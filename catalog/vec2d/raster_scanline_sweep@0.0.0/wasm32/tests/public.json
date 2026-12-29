@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nonzero_aa_span_and_double_winding",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000" },
+        { "offset": 32, "hex": "0080000000800000000001000000ffff0000ffff00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:6", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "80ffffff0000" }]
+    },
+    {
+      "name": "evenodd_double_winding_cancels",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000" },
+        { "offset": 32, "hex": "0080000000800000000001000000ffff0000ffff00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:6", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "80ff00ff0000" }]
+    }
+  ]
+}

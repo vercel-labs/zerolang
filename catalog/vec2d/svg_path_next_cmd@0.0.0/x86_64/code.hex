@@ -1,0 +1,83 @@
+0000: 89 d2                 ; mov edx, edx                ; pos
+0002: 48 39 f2              ; ws_loop: cmp rdx, rsi
+0005: 73 1f                 ; jae ret_eof                 ; -> 0x2a
+0007: 0f b6 04 17           ; movzx eax, byte [rdi+rdx]
+000b: 3c 20                 ; cmp al, 0x20                ; ' '
+000d: 74 12                 ; je skip_ws
+000f: 3c 09                 ; cmp al, 0x09                ; '\t'
+0011: 74 0e                 ; je skip_ws
+0013: 3c 0a                 ; cmp al, 0x0a                ; '\n'
+0015: 74 0a                 ; je skip_ws
+0017: 3c 0d                 ; cmp al, 0x0d                ; '\r'
+0019: 74 06                 ; je skip_ws
+001b: 3c 2c                 ; cmp al, 0x2c                ; ','
+001d: 74 02                 ; je skip_ws
+001f: eb 08                 ; jmp classify                ; -> 0x2d
+0021: 48 ff c2              ; skip_ws: inc rdx            ; (at 0x21! fix je/jae above!)
+0024: eb dc                 ; jmp ws_loop                 ; 0x02 - 0x26 = -0x24 = 0xdc
+0026: 31 c0                 ; ret_eof: xor eax, eax
+0028: c3                    ; ret
+0029: 8d 48 d0              ; classify: lea ecx, [rax-0x30] ; digit '0'..'9'?
+002c: 83 f9 09              ; cmp ecx, 9
+002f: 76 0c                 ; jbe implicit_num
+0031: 3c 2b                 ; cmp al, 0x2b                ; '+'
+0033: 74 08                 ; je implicit_num
+0035: 3c 2d                 ; cmp al, 0x2d                ; '-'
+0037: 74 04                 ; je implicit_num
+0039: 3c 2e                 ; cmp al, 0x2e                ; '.'
+003b: 75 09                 ; jne check_cmd
+003d: b8 00 00 00 0b        ; implicit_num: mov eax, 0x0b000000
+0042: 48 09 d0              ; or rax, rdx
+0045: c3                    ; ret
+0046: 45 31 c0              ; check_cmd: xor r8d, r8d     ; is_rel = 0
+0049: 3c 61                 ; cmp al, 0x61                ; 'a'
+004b: 72 0c                 ; jb upper_ready
+004d: 3c 7a                 ; cmp al, 0x7a                ; 'z'
+004f: 77 08                 ; ja upper_ready
+0051: 2c 20                 ; sub al, 0x20                ; to uppercase
+0053: 41 b8 00 00 08 00     ; mov r8d, 0x00080000         ; 1 << 19
+0059: 3c 4d                 ; upper_ready: cmp al, 0x4d   ; 'M'
+005b: 75 07                 ; jne c_Z
+005d: b8 00 00 20 01        ; mov eax, 0x01200000
+0062: eb 61                 ; jmp finish_cmd
+0064: 3c 5a                 ; c_Z: cmp al, 0x5a           ; 'Z'
+0066: 75 07                 ; jne c_L
+0068: b8 00 00 00 02        ; mov eax, 0x02000000
+006d: eb 56                 ; jmp finish_cmd
+006f: 3c 4c                 ; c_L: cmp al, 0x4c           ; 'L'
+0071: 75 07                 ; jne c_H
+0073: b8 00 00 20 03        ; mov eax, 0x03200000
+0078: eb 4b                 ; jmp finish_cmd
+007a: 3c 48                 ; c_H: cmp al, 0x48           ; 'H'
+007c: 75 07                 ; jne c_V
+007e: b8 00 00 10 04        ; mov eax, 0x04100000
+0083: eb 40                 ; jmp finish_cmd
+0085: 3c 56                 ; c_V: cmp al, 0x56           ; 'V'
+0087: 75 07                 ; jne c_C
+0089: b8 00 00 10 05        ; mov eax, 0x05100000
+008e: eb 35                 ; jmp finish_cmd
+0090: 3c 43                 ; c_C: cmp al, 0x43           ; 'C'
+0092: 75 07                 ; jne c_S
+0094: b8 00 00 60 06        ; mov eax, 0x06600000
+0099: eb 2a                 ; jmp finish_cmd
+009b: 3c 53                 ; c_S: cmp al, 0x53           ; 'S'
+009d: 75 07                 ; jne c_Q
+009f: b8 00 00 40 07        ; mov eax, 0x07400000
+00a4: eb 1f                 ; jmp finish_cmd
+00a6: 3c 51                 ; c_Q: cmp al, 0x51           ; 'Q'
+00a8: 75 07                 ; jne c_T
+00aa: b8 00 00 40 08        ; mov eax, 0x08400000
+00af: eb 14                 ; jmp finish_cmd
+00b1: 3c 54                 ; c_T: cmp al, 0x54           ; 'T'
+00b3: 75 07                 ; jne c_A
+00b5: b8 00 00 20 09        ; mov eax, 0x09200000
+00ba: eb 09                 ; jmp finish_cmd
+00bc: 3c 41                 ; c_A: cmp al, 0x41           ; 'A'
+00be: 75 10                 ; jne fail
+00c0: b8 00 00 70 0a        ; mov eax, 0x0a700000
+00c5: 4c 09 c0              ; finish_cmd: or rax, r8      ; (at 0xc5!)
+00c8: 48 8d 4a 01           ; lea rcx, [rdx+1]
+00cc: 48 09 c8              ; or rax, rcx
+00cf: c3                    ; ret
+00d0: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1           ; (at 0xd0!)
+00d7: c3                    ; ret

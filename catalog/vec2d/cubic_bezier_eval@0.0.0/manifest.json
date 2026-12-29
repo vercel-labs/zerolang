@@ -1,0 +1,324 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "vec2d",
+  "name": "cubic_bezier_eval",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "vec2d/cubic_bezier_eval",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "vec2d/cubic_bezier_eval",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:650a4086254f14734f3a90a06eda017f801357478744864de45db43e9e58361e",
+        "code_bytes": 110,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "p0",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rsi",
+              "name": "p1",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rdx",
+              "name": "p2",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rcx",
+              "name": "p3",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "r8",
+              "name": "t_q12",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "val",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -16777216,
+              "max": 16777216
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:656295344e5dc89ce7846414d4677ed565923154f6959c73eb0e0e8fcd749213",
+        "tests/public.json": "sha256:02467c6ce8587069806df072465aca859344009f380d896e6fa61bc816e4e917",
+        "x86_64/code.hex": "sha256:5eca613b3e8699dabcaa9672c88d2c1b253a7c791d96909f751cb59cd4fe06a2"
+      },
+      "bundle_digest": "sha256:914773dfa3703bcf5339447a12186cd571a68be8617fc683d60381f247a4f943",
+      "tests_digest": "sha256:67a048418c61f6205598388a53b01b8020dd76e995de2d4c99a9be0bb9e4f15d"
+    },
+    "arm64": {
+      "id": "vec2d-arm64/cubic_bezier_eval",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "vec2d-arm64/cubic_bezier_eval",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2b4a98f64eba0b302ec31088f7b90a575c362e1e29d2c231837ea4e7accde451",
+        "code_bytes": 92,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "p0",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x1",
+              "name": "p1",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x2",
+              "name": "p2",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x3",
+              "name": "p3",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x4",
+              "name": "t_q12",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "val",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -16777216,
+              "max": 16777216
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8"
+          ],
+          "preserves": [
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:d43fa457e1be1a70f70c06988feb84baec7bdd26c47a91287bb8503b2d7d069d",
+        "intent.md": "sha256:656295344e5dc89ce7846414d4677ed565923154f6959c73eb0e0e8fcd749213",
+        "tests/public.json": "sha256:02467c6ce8587069806df072465aca859344009f380d896e6fa61bc816e4e917"
+      },
+      "bundle_digest": "sha256:dc462b184d624a5d2baed2183934295721f7228d055cd32cf1f9d5ffd8ee8554",
+      "tests_digest": "sha256:67a048418c61f6205598388a53b01b8020dd76e995de2d4c99a9be0bb9e4f15d"
+    },
+    "wasm32": {
+      "id": "vec2d-wasm/cubic_bezier_eval",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "vec2d-wasm/cubic_bezier_eval",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e7db4f725628866e7d94d71bf9348a282b215e92a25ad31fbf882dd8a27a54c1",
+        "code_bytes": 146,
+        "export": "cubic_bezier_eval",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "p0",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "p1",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "p2",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "p3",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "t_q12",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "val",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:656295344e5dc89ce7846414d4677ed565923154f6959c73eb0e0e8fcd749213",
+        "wasm32/code.hex": "sha256:cb5d7943b8cbbc75cb08b276d73d0921c06d0a89e3cc74090d7fbc3d84f7c8c7",
+        "wasm32/tests/public.json": "sha256:3876104a745d6342f9d66f095b114631852e86242c6619e12ca68f5d8b2f6597"
+      },
+      "bundle_digest": "sha256:794a70581b649aad517604bd49d82b82510fa70d92bb3dcfecd5f0c867cfe47c",
+      "tests_digest": "sha256:51dc5f87838359d100ae2a29b0c0872d68970d30540951daf157b1f2dfcd3a51"
+    }
+  }
+}

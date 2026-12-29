@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 09                                                       ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                  ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                       ; function section
+0015: 01 00                                                       ; 1 func: type 0
+0017: 05 04                                                       ; memory section
+0019: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001d: 07 1e                                                       ; export section
+001f: 02                                                          ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0029: 11 63 6c 69 70 5f 6d 61 73 6b 5f 63 6f 6d 62 69 6e 65 00 00 ; export "clip_mask_combine"
+003d: 0a cb 01                                                    ; code section (fixed by fmt)
+0040: 01                                                          ; 1 body
+0041: c8 01                                                       ; body size (fixed by fmt)
+0043: 01 07 7f                                                    ; 7 i32 locals: 4=i,5=pd,6=ps,7=d,8=s,9=t,10=res
+0046: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                         ; guard n >u 4096 -> -1
+0052: 20 03 41 03 4b 04 40 41 7f 0f 0b                            ; guard op >u 3 -> -1
+005d: 02 40 03 40                                                 ; block $done; loop $L
+0061: 20 04 20 02 4f 0d 01                                        ; i >=u n break $done
+0068: 20 00 20 04 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b       ; pd = dst + i; guard pd >=u 65536
+007a: 20 01 20 04 6a 22 06 41 80 80 04 4f 04 40 41 7f 0f 0b       ; ps = src + i; guard ps >=u 65536
+008c: 20 05 2d 00 00 21 07                                        ; d = dst[i]
+0093: 20 06 2d 00 00 21 08                                        ; s = src[i]
+009a: 20 03 41 03 46 04 40                                        ; if op == 3 (replace)
+00a1: 20 08 21 0a                                                 ; res = s
+00a5: 05 20 03 41 02 46 04 40                                     ; else if op == 2 (subtract)
+00ad: 20 07 41 ff 01 20 08 6b 6c 41 ff 00 6a 22 09                ; t = d*(255-s)+127
+00bc: 20 09 41 08 76 6a 41 01 6a 41 08 76 21 0a                   ; res = (t + (t>>8) + 1) >> 8
+00ca: 05                                                          ; else (op 0 or 1)
+00cb: 20 07 20 08 6c 41 ff 00 6a 22 09                            ; t = d*s + 127
+00d6: 20 09 41 08 76 6a 41 01 6a 41 08 76 21 09                   ; t = div255(d*s + 127)
+00e4: 20 09 20 07 20 08 6a 20 09 6b 20 03 45 1b 21 0a             ; res = (op == 0) ? t : (d + s - t)
+00f4: 0b 0b                                                       ; end if x2
+00f6: 20 05 20 0a 3a 00 00                                        ; dst[i] = res
+00fd: 20 04 41 01 6a 21 04 0c 00 0b 0b                            ; i+=1; br $L; end; end
+0108: 41 00 0b                                                    ; return 0, end

@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "upper_half_cardinals_and_diagonals",
+      "buffers": {
+        "out_t": "000000000000000000000000",
+        "params": "f6ffffff0a0000000a00000000000000"
+      },
+      "params": {
+        "out_t": { "buffer": "out_t", "offset": 0, "len": 12 },
+        "params": { "buffer": "params", "offset": 0, "len": 16 },
+        "n": 3
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_t": "006000000040000000200000"
+      }
+    },
+    {
+      "name": "lower_half_with_45deg_offset",
+      "buffers": {
+        "out_t": "000000000000000000000000",
+        "params": "f6fffffff6ffffff0a00000000200000"
+      },
+      "params": {
+        "out_t": { "buffer": "out_t", "offset": 0, "len": 12 },
+        "params": { "buffer": "params", "offset": 0, "len": 16 },
+        "n": 3
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_t": "0080000000a0000000c00000"
+      }
+    },
+    {
+      "name": "interior_octant_ratio_half",
+      "buffers": {
+        "out_t": "0000000000000000",
+        "params": "140000000a000000ecffffff00000000"
+      },
+      "params": {
+        "out_t": { "buffer": "out_t", "offset": 0, "len": 8 },
+        "params": { "buffer": "params", "offset": 0, "len": 16 },
+        "n": 2
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_t": "c812000000400000"
+      }
+    }
+  ]
+}

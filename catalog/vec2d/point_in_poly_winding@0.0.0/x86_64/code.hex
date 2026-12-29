@@ -1,0 +1,54 @@
+0000: 53                    ; push rbx
+0001: 41 54                 ; push r12
+0003: 41 55                 ; push r13
+0005: 41 56                 ; push r14
+0007: 89 f6                 ; mov esi, esi                ; n
+0009: 48 63 d2              ; movsxd rdx, edx             ; px
+000c: 48 63 c9              ; movsxd rcx, ecx             ; py
+000f: 4c 8d 46 ff           ; lea r8, [rsi-1]             ; n - 1
+0013: 4e 63 0c c7           ; movsxd r9, dword [rdi+r8*8] ; pt_ax = pts[n-1].x
+0017: 4e 63 54 c7 04        ; movsxd r10, dword [rdi+r8*8+4] ; ay = pts[n-1].y
+001c: 31 c0                 ; xor eax, eax                ; wn = 0
+001e: 45 31 c0              ; xor r8d, r8d                ; i = 0
+0021: 49 39 f0              ; loop: cmp r8, rsi
+0024: 73 6c                 ; jae done                    ; -> 0x92
+0026: 4e 63 1c c7           ; movsxd r11, dword [rdi+r8*8] ; pt_bx
+002a: 4a 63 5c c7 04        ; movsxd rbx, dword [rdi+r8*8+4] ; by
+002f: 49 39 ca              ; cmp r10, rcx                ; ay <=> py
+0032: 7f 0d                 ; jg check_down               ; -> 0x41
+0034: 48 39 cb              ; cmp rbx, rcx                ; by <=> py
+0037: 7e 4e                 ; jle next                    ; -> 0x87
+0039: 41 be 01 00 00 00     ; mov r14d, 1                 ; dir = +1
+003f: eb 0c                 ; jmp eval_cross              ; -> 0x4d
+0041: 48 39 cb              ; check_down: cmp rbx, rcx    ; by <=> py
+0044: 7f 41                 ; jg next                     ; -> 0x87
+0046: 49 c7 c6 ff ff ff ff  ; mov r14, -1                 ; dir = -1
+004d: 4d 89 dc              ; eval_cross: mov r12, r11    ; pt_bx
+0050: 4d 29 cc              ; sub r12, r9                 ; pt_bx - pt_ax
+0053: 49 89 cd              ; mov r13, rcx                ; py
+0056: 4d 29 d5              ; sub r13, r10                ; py - ay
+0059: 4d 0f af e5           ; imul r12, r13               ; (bx-ax)*(py-ay)
+005d: 49 89 d5              ; mov r13, rdx                ; px
+0060: 4d 29 cd              ; sub r13, r9                 ; px - pt_ax
+0063: 4c 29 d3              ; sub rbx, r10                ; by - ay
+0066: 4c 0f af eb           ; imul r13, rbx               ; (px-ax)*(by-ay)
+006a: 4c 01 d3              ; add rbx, r10                ; restore by
+006d: 4d 29 ec              ; sub r12, r13                ; cross
+0070: 4d 85 f6              ; test r14, r14
+0073: 78 0a                 ; js is_down                  ; -> 0x7f
+0075: 4d 85 e4              ; test r12, r12
+0078: 7e 0d                 ; jle next                    ; -> 0x87
+007a: 48 ff c0              ; inc rax                     ; wn += 1
+007d: eb 08                 ; jmp next                    ; -> 0x87
+007f: 4d 85 e4              ; is_down: test r12, r12
+0082: 7d 03                 ; jge next                    ; -> 0x87
+0084: 48 ff c8              ; dec rax                     ; wn -= 1
+0087: 4d 89 d9              ; next: mov r9, r11           ; pt_ax = pt_bx
+008a: 49 89 da              ; mov r10, rbx                ; ay = by
+008d: 49 ff c0              ; inc r8
+0090: eb 8f                 ; jmp loop                    ; -> 0x21
+0092: 41 5e                 ; done: pop r14
+0094: 41 5d                 ; pop r13
+0096: 41 5c                 ; pop r12
+0098: 5b                    ; pop rbx
+0099: c3                    ; ret

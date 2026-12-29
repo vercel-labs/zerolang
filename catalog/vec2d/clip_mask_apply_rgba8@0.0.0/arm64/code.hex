@@ -1,0 +1,75 @@
+0000: ea 1f 80 52 ; movz w10, #255             ; 255 const
+0004: 03 09 00 b4 ; loop: cbz x3, done         ; +72 insns -> 0x124
+0008: 45 00 40 39 ; ldrb w5, [x2, #0]          ; m = mask[0]
+000c: 26 0c 40 39 ; ldrb w6, [x1, #3]          ; src_a
+0010: c6 7c 05 1b ; mul w6, w6, w5
+0014: c6 fc 01 11 ; add w6, w6, #127
+0018: c6 20 46 0b ; add w6, w6, w6, lsr #8
+001c: c6 04 00 11 ; add w6, w6, #1
+0020: c6 7c 08 53 ; lsr w6, w6, #8             ; ms_a
+0024: 47 01 06 4b ; sub w7, w10, w6            ; inv = 255 - ms_a
+0028: 08 0c 40 39 ; ldrb w8, [x0, #3]          ; dst_a
+002c: 08 7d 07 1b ; mul w8, w8, w7
+0030: 08 fd 01 11 ; add w8, w8, #127
+0034: 08 21 48 0b ; add w8, w8, w8, lsr #8
+0038: 08 05 00 11 ; add w8, w8, #1
+003c: 08 7d 08 53 ; lsr w8, w8, #8             ; dc_a
+0040: c6 00 08 0b ; add w6, w6, w8
+0044: df 00 0a 6b ; cmp w6, w10
+0048: 46 81 86 1a ; csel w6, w10, w6, hi
+004c: 06 0c 00 39 ; strb w6, [x0, #3]
+0050: 26 00 40 39 ; ldrb w6, [x1, #0]          ; ch 0 (R)
+0054: c6 7c 05 1b ; mul w6, w6, w5
+0058: c6 fc 01 11 ; add w6, w6, #127
+005c: c6 20 46 0b ; add w6, w6, w6, lsr #8
+0060: c6 04 00 11 ; add w6, w6, #1
+0064: c6 7c 08 53 ; lsr w6, w6, #8
+0068: 08 00 40 39 ; ldrb w8, [x0, #0]
+006c: 08 7d 07 1b ; mul w8, w8, w7
+0070: 08 fd 01 11 ; add w8, w8, #127
+0074: 08 21 48 0b ; add w8, w8, w8, lsr #8
+0078: 08 05 00 11 ; add w8, w8, #1
+007c: 08 7d 08 53 ; lsr w8, w8, #8
+0080: c6 00 08 0b ; add w6, w6, w8
+0084: df 00 0a 6b ; cmp w6, w10
+0088: 46 81 86 1a ; csel w6, w10, w6, hi
+008c: 06 00 00 39 ; strb w6, [x0, #0]
+0090: 26 04 40 39 ; ldrb w6, [x1, #1]          ; ch 1 (G)
+0094: c6 7c 05 1b ; mul w6, w6, w5
+0098: c6 fc 01 11 ; add w6, w6, #127
+009c: c6 20 46 0b ; add w6, w6, w6, lsr #8
+00a0: c6 04 00 11 ; add w6, w6, #1
+00a4: c6 7c 08 53 ; lsr w6, w6, #8
+00a8: 08 04 40 39 ; ldrb w8, [x0, #1]
+00ac: 08 7d 07 1b ; mul w8, w8, w7
+00b0: 08 fd 01 11 ; add w8, w8, #127
+00b4: 08 21 48 0b ; add w8, w8, w8, lsr #8
+00b8: 08 05 00 11 ; add w8, w8, #1
+00bc: 08 7d 08 53 ; lsr w8, w8, #8
+00c0: c6 00 08 0b ; add w6, w6, w8
+00c4: df 00 0a 6b ; cmp w6, w10
+00c8: 46 81 86 1a ; csel w6, w10, w6, hi
+00cc: 06 04 00 39 ; strb w6, [x0, #1]
+00d0: 26 08 40 39 ; ldrb w6, [x1, #2]          ; ch 2 (B)
+00d4: c6 7c 05 1b ; mul w6, w6, w5
+00d8: c6 fc 01 11 ; add w6, w6, #127
+00dc: c6 20 46 0b ; add w6, w6, w6, lsr #8
+00e0: c6 04 00 11 ; add w6, w6, #1
+00e4: c6 7c 08 53 ; lsr w6, w6, #8
+00e8: 08 08 40 39 ; ldrb w8, [x0, #2]
+00ec: 08 7d 07 1b ; mul w8, w8, w7
+00f0: 08 fd 01 11 ; add w8, w8, #127
+00f4: 08 21 48 0b ; add w8, w8, w8, lsr #8
+00f8: 08 05 00 11 ; add w8, w8, #1
+00fc: 08 7d 08 53 ; lsr w8, w8, #8
+0100: c6 00 08 0b ; add w6, w6, w8
+0104: df 00 0a 6b ; cmp w6, w10
+0108: 46 81 86 1a ; csel w6, w10, w6, hi
+010c: 06 08 00 39 ; strb w6, [x0, #2]
+0110: 00 10 00 91 ; add x0, x0, #4             ; dst += 4
+0114: 21 10 00 91 ; add x1, x1, #4             ; src += 4
+0118: 42 04 00 91 ; add x2, x2, #1             ; mask += 1
+011c: 63 04 00 d1 ; sub x3, x3, #1             ; n -= 1
+0120: b9 ff ff 17 ; b loop                     ; -71 insns -> 0x04
+0124: 00 00 80 d2 ; done: movz x0, #0
+0128: c0 03 5f d6 ; ret

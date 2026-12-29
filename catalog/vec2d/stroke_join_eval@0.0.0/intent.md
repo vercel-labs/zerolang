@@ -1,0 +1,3 @@
+# stroke_join_eval@0.0.0
+
+Evaluate the 2D stroke join polygon at corner `B` of polyline `A=(x0,y0) -> B=(x1,y1) -> C=(x2,y2)` (`pts[0..24)`, `6 × i32`, `align: 4`, coords `-32768..32767`) with stroke half-width `half_w` (`1..8192`), `join_style` (`0=miter`, `1=bevel`, `2=round`), and `miter_limit_q8` (`256..4096`, SVG default `4.0 = 1024`), writing up to 4 vertices (`32` bytes, `align: 4`) to disjoint `out[0..32)`. Miter checks exact `2*w^2*65536 <= miter_limit_q8^2 * (w^2 + o1·o2)` and automatically falls back to bevel when exceeded; round computes circular arc midpoint along the outer bisector. Returns vertex count (`0` collinear/degenerate, `3` bevel, `4` miter/round).
