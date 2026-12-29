@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "hue_mode0",
+      "buffers": { "dst": "c86464ff", "src": "00c864ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "42a674ff" }
+    },
+    {
+      "name": "saturation_desaturate_mode1",
+      "buffers": { "dst": "c86464ff", "src": "808080ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "828282ff" }
+    },
+    {
+      "name": "color_clip_high_mode2",
+      "buffers": { "dst": "808080ff", "src": "0000ffff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "7070ffff" }
+    },
+    {
+      "name": "luminosity_clip_high_mode3",
+      "buffers": { "dst": "ff0000ff", "src": "808080ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 3
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "ff4a4aff" }
+    }
+  ]
+}

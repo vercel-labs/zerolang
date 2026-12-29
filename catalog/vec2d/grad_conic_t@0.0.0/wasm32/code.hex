@@ -1,0 +1,48 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32,i32,i32)->i32
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 19                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 0c 67 72 61 64 5f 63 6f 6e 69 63 5f 74 00 00                               ; export "grad_conic_t"
+0037: 0a e2 02                                                                   ; code section (fixed by fmt)
+003a: 01                                                                         ; 1 body
+003b: df 02                                                                      ; body size (fixed by fmt)
+003d: 02 04 7f 0b 7e                                                             ; locals: i32(3=i,4=k,5=p,6=ang0), i64(7=dx,8=dy,9=dstep,10=ax,11=ay,12=mn,13=mx,14=r,15=ang,16=rem,17=d)
+0042: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                        ; guard n >u 1024 -> -1
+004e: 20 01 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                     ; guard params >u 65520 (65536 - 16) -> -1
+005b: 20 01 28 02 00 ac 21 07                                                    ; dx = dx0
+0063: 20 01 28 02 04 ac 21 08                                                    ; dy = dy0
+006b: 20 01 28 02 08 ac 21 09                                                    ; dstep
+0073: 20 01 28 02 0c 21 06                                                       ; angle0_q16
+007a: 20 08 42 00 20 08 7d 20 08 42 00 59 1b 21 0b                               ; ay = |dy|
+0089: 02 40 03 40                                                                ; block $done; loop $L
+008d: 20 03 20 02 4f 0d 01                                                       ; i >=u n break $done
+0094: 20 07 42 00 20 07 7d 20 07 42 00 59 1b 21 0a                               ; ax = |dx|
+00a3: 20 0a 20 0b 20 0a 20 0b 54 1b 21 0c                                        ; mn = min(ax, ay)
+00af: 20 0a 20 0b 20 0a 20 0b 56 1b 21 0d                                        ; mx = max(ax, ay)
+00bb: 20 0d 50 04 40                                                             ; if mx == 0
+00c0: 42 00 21 0f                                                                ; ang = 0
+00c4: 05                                                                         ; else
+00c5: 20 0c 42 0d 86 21 10                                                       ; rem = mn << 13
+00cc: 20 0d 42 0d 86 21 11                                                       ; d = mx << 13
+00d3: 42 00 21 0e 41 00 21 04                                                    ; r = 0; k = 0
+00db: 02 40 03 40 20 04 41 0e 4f 0d 01                                           ; block; loop (k < 14)
+00e6: 20 0e 42 01 86 21 0e                                                       ; r <<= 1
+00ed: 20 10 20 11 5a 04 40 20 10 20 11 7d 21 10 20 0e 42 01 84 21 0e 0b          ; if rem >=u d
+0103: 20 11 42 01 88 21 11 20 04 41 01 6a 21 04 0c 00 0b 0b                      ; d >>= 1; k += 1
+0115: 20 0e 42 80 c0 00 20 0e 7d 20 0e 7e 42 0d 88 42 a0 16 7e 42 0d 88 7c 21 0f ; oct = r + ((((8192-r)*r)>>13)*2848)>>13 (8192=80 40, 2848=a0 16)
+012e: 20 0b 20 0a 56 04 40 42 80 80 01 20 0f 7d 21 0f 0b                         ; if ay > ax: ang = 16384 - ang
+013f: 20 07 42 00 53 04 40 42 80 80 02 20 0f 7d 21 0f 0b                         ; if dx < 0: ang = 32768 - ang
+0150: 20 08 42 00 53 04 40 42 80 80 04 20 0f 7d 21 0f 0b                         ; if dy < 0: ang = 65536 - ang
+0161: 0b                                                                         ; end if
+0162: 20 00 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b             ; p = out_t + 4*i
+0177: 20 05 20 0f a7 20 06 6b 41 ff ff 03 71 36 02 00                            ; out_t[i] = (ang - ang0) & 65535
+0187: 20 07 20 09 7c 21 07                                                       ; dx += dstep
+018e: 20 03 41 01 6a 21 03 0c 00 0b 0b                                           ; i+=1; br $L; end; end
+0199: 41 00 0b                                                                   ; return 0, end

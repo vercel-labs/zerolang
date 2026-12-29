@@ -1,0 +1,3 @@
+# stroke_cap_quad@0.0.0
+
+Expand a 2D line segment `[x0, y0, x1, y1]` (`seg[0..16)`, `4 × i32`, `align: 4`, coords `-32768..32767`) with stroke half-width `half_w` (`1..16384`) and cap style `cap_style` (`0=butt`, `1=square`, `2=round`) into a CCW stroke polygon at disjoint `out[0..48)` (`up to 6 × (i32, i32)`, `align: 4`). Computes `len = isqrt(dx*dx + dy*dy)`, scaled tangent `(tx, ty) = (sdiv(dx*half_w, len), sdiv(dy*half_w, len))`, and left normal `(nx, ny) = (-ty, tx)`. Returns vertex count: `0` if degenerate (`len == 0`), `4` for butt/square, or `6` for round (including both semicircle cap apexes).

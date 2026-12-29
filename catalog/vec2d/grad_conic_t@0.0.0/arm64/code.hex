@@ -1,0 +1,46 @@
+0000: 23 00 80 b9 ; ldrsw x3, [x1, #0]          ; dx = dx0
+0004: 24 04 80 b9 ; ldrsw x4, [x1, #4]          ; dy0
+0008: 25 08 80 b9 ; ldrsw x5, [x1, #8]          ; dstep_x
+000c: 26 0c 40 b9 ; ldr w6, [x1, #12]           ; angle0_q16
+0010: 9f 00 00 f1 ; cmp x4, #0
+0014: 87 a4 84 da ; csneg x7, x4, x4, ge        ; ay = |dy0|
+0018: 0e 64 81 52 ; movz w14, #2848             ; 0x0b20 << 5 = 0x16400 -> 0x5281640e
+001c: a2 04 00 b4 ; ploop: cbz x2, done         ; +37 insns -> 0xb0
+0020: 7f 00 00 f1 ; cmp x3, #0
+0024: 69 a4 83 da ; csneg x9, x3, x3, ge        ; ax = |dx|
+0028: 3f 01 07 eb ; cmp x9, x7                  ; ax <=> ay
+002c: 2a 31 87 9a ; csel x10, x9, x7, lo        ; mn = min(ax, ay)
+0030: 2b 81 87 9a ; csel x11, x9, x7, hi        ; mx = max(ax, ay)
+0034: 6b 00 00 b5 ; cbnz x11, nonzero           ; +3 insns -> 0x40
+0038: 0c 00 80 d2 ; movz x12, #0                ; ang = 0
+003c: 16 00 00 14 ; b apply_off                 ; +22 insns -> 0x94
+0040: 4a c9 73 d3 ; nonzero: lsl x10, x10, #13
+0044: 4c 09 cb 9a ; udiv x12, x10, x11          ; r = (mn << 13) / mx
+0048: 0d 00 84 d2 ; movz x13, #8192
+004c: ad 01 0c cb ; sub x13, x13, x12           ; 8192 - r
+0050: ad 7d 0c 9b ; mul x13, x13, x12           ; (8192 - r) * r
+0054: ad fd 4d d3 ; lsr x13, x13, #13           ; >> 13
+0058: ad 7d 0e 9b ; mul x13, x13, x14           ; * 2848
+005c: ad fd 4d d3 ; lsr x13, x13, #13           ; >> 13
+0060: 8c 01 0d 8b ; add x12, x12, x13           ; oct
+0064: 3f 01 07 eb ; cmp x9, x7                  ; ax <=> ay
+0068: 62 00 00 54 ; b.hs q1_done                ; +3 insns -> 0x74
+006c: 0d 00 88 d2 ; movz x13, #16384
+0070: ac 01 0c cb ; sub x12, x13, x12           ; 16384 - oct
+0074: 7f 00 00 f1 ; q1_done: cmp x3, #0         ; dx < 0?
+0078: 6a 00 00 54 ; b.ge dx_pos                 ; +3 insns -> 0x84
+007c: 0d 00 90 d2 ; movz x13, #32768
+0080: ac 01 0c cb ; sub x12, x13, x12           ; 32768 - ang
+0084: 9f 00 00 f1 ; dx_pos: cmp x4, #0          ; dy0 < 0?
+0088: 6a 00 00 54 ; b.ge apply_off              ; +3 insns -> 0x94
+008c: 2d 00 a0 d2 ; movz x13, #1, lsl #16       ; 65536
+0090: ac 01 0c cb ; sub x12, x13, x12           ; 65536 - ang
+0094: 8c 01 06 4b ; apply_off: sub w12, w12, w6 ; ang - angle0_q16
+0098: 8c 3d 00 12 ; and w12, w12, #0xffff       ; & 65535
+009c: 0c 00 00 b9 ; str w12, [x0, #0]
+00a0: 00 10 00 91 ; add x0, x0, #4              ; out_t += 4
+00a4: 63 00 05 8b ; add x3, x3, x5              ; dx += dstep_x
+00a8: 42 04 00 d1 ; sub x2, x2, #1              ; n -= 1
+00ac: dc ff ff 17 ; b ploop                     ; -36 insns -> 0x1c
+00b0: 00 00 80 d2 ; done: movz x0, #0
+00b4: c0 03 5f d6 ; ret

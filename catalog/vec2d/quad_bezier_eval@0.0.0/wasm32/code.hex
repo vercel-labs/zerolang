@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 09                                                    ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                               ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                    ; function section
+0015: 01 00                                                    ; 1 func: type 0
+0017: 05 04                                                    ; memory section
+0019: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001d: 07 1d                                                    ; export section
+001f: 02                                                       ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0029: 10 71 75 61 64 5f 62 65 7a 69 65 72 5f 65 76 61 6c 00 00 ; export "quad_bezier_eval" func 0
+003c: 0a 3b                                                    ; code section
+003e: 01                                                       ; 1 body
+003f: 39                                                       ; body size (54 bytes)
+0040: 01 02 7e                                                 ; 2 i64 locals: 4=u, 5=t
+0043: 42 80 80 01                                              ; i64.const 16384
+0047: 20 03 ad 22 05                                           ; t = zext(t_q14)
+004c: 7d 22 04                                                 ; u = 16384 - t
+004f: 20 04 7e 20 00 ac 7e                                     ; u*u*p0
+0056: 20 04 20 05 7e 42 01 86 20 01 ac 7e 7c                   ; + 2*u*t*p1
+0063: 20 05 20 05 7e 20 02 ac 7e 7c                            ; + t*t*p2
+006d: 42 80 80 80 c0 00 7c                                     ; + (1 << 27)
+0074: 42 1c 87                                                 ; >> 28 (signed)
+0077: a7                                                       ; i32.wrap_i64
+0078: 0b                                                       ; end

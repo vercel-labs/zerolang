@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "proper_x_crossing",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "00000000000000000a0000000a000000000000000a0000000a00000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64"], "expected": "i32:1" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "6400000000000000c8000000000000006400000000000000ffffffffffffffff" }
+      ]
+    },
+    {
+      "name": "disjoint_nonparallel",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "00000000000000000a0000000000000014000000fbffffff1400000005000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "c800000000000000640000000000000032000000000000000100000000000000" }
+      ]
+    },
+    {
+      "name": "collinear_overlap",
+      "mem_writes": [
+        { "offset": 16, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+        { "offset": 64, "hex": "00000000000000000a0000000a00000005000000050000000f0000000f000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64"], "expected": "i32:2" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "collinear_disjoint",
+      "mem_writes": [
+        { "offset": 16, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+        { "offset": 64, "hex": "000000000000000005000000050000000a0000000a0000000f0000000f000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "parallel_noncollinear",
+      "mem_writes": [
+        { "offset": 16, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+        { "offset": 64, "hex": "00000000000000000a0000000000000000000000050000000a00000005000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000000000000000000000000000" }
+      ]
+    }
+  ]
+}

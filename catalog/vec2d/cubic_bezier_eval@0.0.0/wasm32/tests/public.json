@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "endpoint_t0",
+      "steps": [{ "args": ["i32:-1000", "i32:2000", "i32:5000", "i32:9000", "i32:0"], "expected": "i32:-1000" }]
+    },
+    {
+      "name": "endpoint_t1",
+      "steps": [{ "args": ["i32:-1000", "i32:2000", "i32:5000", "i32:9000", "i32:4096"], "expected": "i32:9000" }]
+    },
+    {
+      "name": "midpoint_symmetric",
+      "steps": [{ "args": ["i32:0", "i32:1000", "i32:1000", "i32:0", "i32:2048"], "expected": "i32:750" }]
+    },
+    {
+      "name": "quarter_general",
+      "steps": [{ "args": ["i32:0", "i32:640", "i32:1280", "i32:640", "i32:1024"], "expected": "i32:460" }]
+    },
+    {
+      "name": "midpoint_signed",
+      "steps": [{ "args": ["i32:-4000", "i32:0", "i32:4000", "i32:8000", "i32:2048"], "expected": "i32:2000" }]
+    }
+  ]
+}

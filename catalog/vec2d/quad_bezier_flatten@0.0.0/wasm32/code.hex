@@ -1,0 +1,46 @@
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 09                                                                                              ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                         ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                                                              ; function section
+0015: 01 00                                                                                              ; 1 func: type 0
+0017: 05 04                                                                                              ; memory section
+0019: 01 01 01 01                                                                                        ; 1 mem: min=1 max=1
+001d: 07 20                                                                                              ; export section
+001f: 02                                                                                                 ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0029: 13 71 75 61 64 5f 62 65 7a 69 65 72 5f 66 6c 61 74 74 65 6e 00 00                                  ; export "quad_bezier_flatten" func 0
+003f: 0a e1 02                                                                                           ; code section (fixed by fmt)
+0042: 01                                                                                                 ; 1 body
+0043: de 02                                                                                              ; body size (fixed by fmt)
+0045: 02 02 7f 0b 7e                                                                                     ; locals: i32(4=k,5=po), i64(6=x0,7=y0,8=x1,9=y1,10=x2,11=y2,12=t,13=u,14=w0,15=w1,16=w2)
+004a: 20 02 41 01 49 04 40 41 7f 0f 0b                                                                   ; guard n_segs <u 1 -> -1
+0055: 20 02 41 80 01 4b 04 40 41 7f 0f 0b                                                                ; guard n_segs >u 128 -> -1
+0061: 20 01 41 e8 ff 03 4b 04 40 41 7f 0f 0b                                                             ; guard ctrl >u 65512 -> -1
+006e: 20 00 41 80 80 04 20 02 41 01 6a 41 03 74 6b 4b 04 40 41 7f 0f 0b                                  ; guard out >u 65536 - 8*(n_segs+1) -> -1
+0084: 20 01 28 02 00 ac 21 06                                                                            ; x0
+008c: 20 01 28 02 04 ac 21 07                                                                            ; y0
+0094: 20 01 28 02 08 ac 21 08                                                                            ; x1
+009c: 20 01 28 02 0c ac 21 09                                                                            ; y1
+00a4: 20 01 28 02 10 ac 21 0a                                                                            ; x2
+00ac: 20 01 28 02 14 ac 21 0b                                                                            ; y2
+00b4: 20 00 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                                             ; guard out >u 65528
+00c1: 20 00 20 06 a7 36 02 00                                                                            ; out[0].x = x0
+00c9: 20 00 20 07 a7 36 02 04                                                                            ; out[0].y = y0
+00d1: 41 01 21 04                                                                                        ; k = 1
+00d5: 02 40 03 40                                                                                        ; block $done; loop $L
+00d9: 20 04 20 02 4f 0d 01                                                                               ; k >=u n_segs break $done
+00e0: 20 00 20 04 41 03 74 6a 22 05 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                     ; po = out + 8*k; guard po >u 65528
+00f5: 20 04 ad 20 03 ad 7e 22 0c                                                                         ; t = k * dt_q14
+00fe: 42 80 80 01 20 0c 42 80 80 01 58 1b 22 0c                                                          ; t = t <=u 16384 ? t : 16384
+010c: 42 80 80 01 20 0c 7d 22 0d                                                                         ; u = 16384 - t
+0115: 20 0d 7e 21 0e                                                                                     ; w0 = u*u
+011a: 20 0d 20 0c 7e 42 01 86 21 0f                                                                      ; w1 = 2*u*t
+0124: 20 0c 20 0c 7e 21 10                                                                               ; w2 = t*t
+012b: 20 05 20 0e 20 06 7e 20 0f 20 08 7e 7c 20 10 20 0a 7e 7c 42 80 80 80 c0 00 7c 42 1c 87 a7 36 02 00 ; po.x
+014c: 20 05 20 0e 20 07 7e 20 0f 20 09 7e 7c 20 10 20 0b 7e 7c 42 80 80 80 c0 00 7c 42 1c 87 a7 36 02 04 ; po.y
+016d: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                                   ; k+=1; br $L; end; end
+0178: 20 00 20 02 41 03 74 6a 22 05 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                     ; po = out + 8*n_segs; guard po >u 65528
+018d: 20 05 20 0a a7 36 02 00                                                                            ; po.x = x2
+0195: 20 05 20 0b a7 36 02 04                                                                            ; po.y = y2
+019d: 20 02 41 01 6a 0b                                                                                  ; return n_segs + 1, end

@@ -1,0 +1,30 @@
+0000: 89 d2                 ; mov edx, edx                ; pos (rdx)
+0002: 45 31 c0              ; xor r8d, r8d                ; seen_comma = 0
+0005: 48 39 f2              ; ws_loop: cmp rdx, rsi       ; pos < len?
+0008: 73 3c                 ; jae fail                    ; -> 0x4b
+000a: 0f b6 04 17           ; movzx eax, byte [rdi+rdx]
+000e: 3c 20                 ; cmp al, 0x20                ; ' '
+0010: 74 1b                 ; je skip_b
+0012: 3c 09                 ; cmp al, 0x09                ; '\t'
+0014: 74 17                 ; je skip_b
+0016: 3c 0a                 ; cmp al, 0x0a                ; '\n'
+0018: 74 13                 ; je skip_b
+001a: 3c 0d                 ; cmp al, 0x0d                ; '\r'
+001c: 74 0f                 ; je skip_b
+001e: 3c 2c                 ; cmp al, 0x2c                ; ','
+0020: 75 10                 ; jne check_flag              ; -> 0x33
+0022: 45 85 c0              ; test r8d, r8d               ; already saw comma?
+0025: 75 1f                 ; jnz fail                    ; -> 0x4b
+0027: 41 b8 01 00 00 00     ; mov r8d, 1                  ; seen_comma = 1
+002d: 48 ff c2              ; skip_b: inc rdx             ; (at 0x2d! fix je offsets above!)
+0030: eb d3                 ; jmp ws_loop                 ; 0x05 - 0x32 = -0x2d = 0xd3
+0032: 2c 30                 ; check_flag: sub al, 0x30    ; '0' -> 0, '1' -> 1 (at 0x32!)
+0034: 3c 01                 ; cmp al, 1
+0036: 77 0e                 ; ja fail                     ; -> 0x45
+0038: 83 e0 01              ; and eax, 1                  ; flag (0 or 1)
+003b: c1 e0 10              ; shl eax, 16                 ; flag << 16
+003e: 48 8d 4a 01           ; lea rcx, [rdx+1]            ; next_pos
+0042: 48 09 c8              ; or rax, rcx                 ; (flag << 16) | next_pos
+0045: c3                    ; ret
+0046: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1           ; (at 0x46!)
+004d: c3                    ; ret
