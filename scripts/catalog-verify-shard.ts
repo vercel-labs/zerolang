@@ -18,6 +18,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   statSync,
   writeFileSync,
@@ -25,9 +26,9 @@ import {
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
+import { MAX_JSON_CHARS, asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
 import { discoverCatalogBundleDirs, findForbiddenCatalogTopDirs } from "../src/catalog/layout.ts";
-import { validateBundleDir } from "../src/catalog/validate.ts";
+import { readContainedRegularFile, validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import {
   findEnclosingGitRoot,
@@ -158,14 +159,18 @@ export function discoverCatalogBundles(catalogDir: string): CatalogVerifyTarget[
     let id = `${item.area}/${fallbackName}`;
     let version = fallbackVersion;
     try {
-      const mParsed = parseJson(readFileSync(join(bdir, "manifest.json"), "utf8"));
-      if (mParsed.ok) {
-        const mObj = asObj(mParsed.value);
-        if (mObj !== null) {
-          const mid = asString(objGet(mObj, "id"));
-          const mver = asString(objGet(mObj, "version"));
-          if (mid !== null && mid.length > 0) id = mid;
-          if (mver !== null && mver.length > 0) version = mver;
+      const bdirReal = realpathSync(bdir);
+      const mLoaded = readContainedRegularFile(bdirReal, join(bdir, "manifest.json"), MAX_JSON_CHARS);
+      if (mLoaded.ok) {
+        const mParsed = parseJson(mLoaded.data.toString("utf8"));
+        if (mParsed.ok) {
+          const mObj = asObj(mParsed.value);
+          if (mObj !== null) {
+            const mid = asString(objGet(mObj, "id"));
+            const mver = asString(objGet(mObj, "version"));
+            if (mid !== null && mid.length > 0) id = mid;
+            if (mver !== null && mver.length > 0) version = mver;
+          }
         }
       }
     } catch {

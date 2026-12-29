@@ -6,7 +6,7 @@
  * lengths and digests against `contract.json`, and the canonical `bundle_digest`.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
@@ -101,10 +101,16 @@ export function computeTestsDigest(files: readonly ManifestFileEntry[]): string 
  * oversized file, or a path whose resolution leaves the bundle directory, so the bytes a
  * digest is checked against are the bytes of the file the bundle actually ships.
  */
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const CONTAINED_READ_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+
 export function readContainedRegularFile(
   rootReal: string,
   fullPath: string,
+  maxBytes: number = MAX_BUNDLE_FILE_BYTES,
 ): { ok: true; data: Buffer } | { ok: false; message: string } {
+  const cap = maxBytes < MAX_BUNDLE_FILE_BYTES ? maxBytes : MAX_BUNDLE_FILE_BYTES;
   let st;
   try {
     st = lstatSync(fullPath);
@@ -135,8 +141,8 @@ export function readContainedRegularFile(
       };
     }
   }
-  if (st.size > MAX_BUNDLE_FILE_BYTES) {
-    return { ok: false, message: `bundle file exceeds maximum size (${String(MAX_BUNDLE_FILE_BYTES)} bytes)` };
+  if (st.size > cap) {
+    return { ok: false, message: `bundle file exceeds maximum size (${String(cap)} bytes)` };
   }
   let resolved: string;
   try {
@@ -148,10 +154,39 @@ export function readContainedRegularFile(
   if (!resolved.startsWith(prefix)) {
     return { ok: false, message: "resolved path escapes the catalog bundle directory" };
   }
+  let fd = -1;
   try {
-    return { ok: true, data: readFileSync(resolved) };
+    fd = openSync(resolved, CONTAINED_READ_FLAGS);
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) {
+      return { ok: false, message: "bundle entry must be a regular file" };
+    }
+    if (fst.size > cap) {
+      return { ok: false, message: `bundle file exceeds maximum size (${String(cap)} bytes)` };
+    }
+    const chunks: Buffer[] = [];
+    const scratch = Buffer.allocUnsafe(65536);
+    let total = 0;
+    while (true) {
+      const n = readSync(fd, scratch, 0, scratch.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > cap) {
+        return { ok: false, message: `bundle file exceeds maximum size (${String(cap)} bytes)` };
+      }
+      chunks.push(Buffer.from(scratch.subarray(0, n)));
+    }
+    return { ok: true, data: Buffer.concat(chunks, total) };
   } catch (error) {
     return { ok: false, message: (error as Error).message };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
 }
 

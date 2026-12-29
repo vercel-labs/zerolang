@@ -8,10 +8,14 @@
  *
  * Uses closed `JsonValue` parsing so everything stays in the `scriptc --strict` static subset.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from "node:fs";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
-import { asObj, asString, objGet, parseJson } from "./json.ts";
+import { MAX_JSON_CHARS, asObj, asString, objGet, parseJson } from "./json.ts";
+
+const LAYOUT_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const LAYOUT_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const LAYOUT_READ_FLAGS: number = constants.O_RDONLY | LAYOUT_NOFOLLOW_FLAG | LAYOUT_NONBLOCK_FLAG;
 
 export const CATALOG_AREA_ARCH_DIRS: readonly string[] = [
   "x86_64",
@@ -225,18 +229,55 @@ function areaHasArchSubdir(areaPath: string): boolean {
   return false;
 }
 
-function readManifestIdUnchecked(bundleDir: string): string | null {
-  const mPath = join(bundleDir, "manifest.json");
+function hasManifestEntry(bundleDir: string): boolean {
   try {
+    lstatSync(join(bundleDir, "manifest.json"));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function readManifestIdSafely(bundleDir: string): string | null {
+  const mPath = join(bundleDir, "manifest.json");
+  let fd = -1;
+  try {
+    const dirSt = lstatSync(bundleDir);
+    if (dirSt.isSymbolicLink() || !dirSt.isDirectory()) return null;
+    const rootReal = realpathSync(bundleDir);
     const st = lstatSync(mPath);
-    if (st.isSymbolicLink() || !st.isFile() || st.size > 1_048_576) return null;
-    const parsed = parseJson(readFileSync(mPath, "utf8"));
+    if (st.isSymbolicLink() || !st.isFile() || st.size > MAX_JSON_CHARS) return null;
+    const resolved = realpathSync(mPath);
+    const prefix = rootReal.endsWith(sep) ? rootReal : rootReal + sep;
+    if (!resolved.startsWith(prefix)) return null;
+    fd = openSync(resolved, LAYOUT_READ_FLAGS);
+    const fst = fstatSync(fd);
+    if (!fst.isFile() || fst.size > MAX_JSON_CHARS) return null;
+    const chunks: Buffer[] = [];
+    const scratch = Buffer.allocUnsafe(65536);
+    let total = 0;
+    while (true) {
+      const n = readSync(fd, scratch, 0, scratch.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > MAX_JSON_CHARS) return null;
+      chunks.push(Buffer.from(scratch.subarray(0, n)));
+    }
+    const parsed = parseJson(Buffer.concat(chunks, total).toString("utf8"));
     if (!parsed.ok) return null;
     const obj = asObj(parsed.value);
     if (obj === null) return null;
     return asString(objGet(obj, "id"));
   } catch {
     return null;
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
 }
 
@@ -272,7 +313,7 @@ export function resolveCatalogBundleDir(
       return cand.path;
     }
     if (cand.kind === "cross_arch") {
-      const mId = readManifestIdUnchecked(cand.path);
+      const mId = readManifestIdSafely(cand.path);
       if (mId === id) {
         return cand.path;
       }
@@ -355,7 +396,7 @@ export function discoverCatalogBundleDirs(catalogDir: string): DiscoveredBundleD
             continue;
           }
           if (bSt.isSymbolicLink() || !bSt.isDirectory()) continue;
-          if (!existsSync(join(bdir, "manifest.json"))) continue;
+          if (!hasManifestEntry(bdir)) continue;
           out.push({
             area,
             archDir: child,
@@ -365,7 +406,7 @@ export function discoverCatalogBundleDirs(catalogDir: string): DiscoveredBundleD
           });
         }
       } else if (child.indexOf("@") > 0) {
-        if (!existsSync(join(childPath, "manifest.json"))) continue;
+        if (!hasManifestEntry(childPath)) continue;
         out.push({
           area,
           archDir: null,

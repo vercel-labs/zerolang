@@ -12,9 +12,12 @@ import {
   isShareableBundleRelPath,
   resolveCatalogBundleDir,
 } from "../src/catalog/layout.ts";
+import { MAX_JSON_CHARS } from "../src/catalog/json.ts";
 import { checkTrustedPosixCatalogTree } from "../src/catalog/place.ts";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { discoverCatalogProofObligations } from "../scripts/catalog-prove-shard.ts";
+import { discoverCatalogBundles, runCatalogVerifyShard } from "../scripts/catalog-verify-shard.ts";
 import { copyCatalogBundle, ROOT } from "./harness.ts";
 
 const CATALOG_DIR = join(ROOT, "catalog");
@@ -137,5 +140,95 @@ test("shared-file overlay validates cleanly and fails closed on symlinks, world-
     assert.equal(validateBundleDir(bundleDir).ok, false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("security regression: shard discovery and layout lookup fail closed on symlinked, oversized, and FIFO manifests without hanging or OOM", () => {
+  const mkHostileCatalog = (
+    label: string,
+    mutateManifest: (manifestPath: string, outsideDir: string) => void,
+  ): { root: string; bundleDir: string; cleanup: () => void } => {
+    const tmp = mkdtempSync(join(tmpdir(), `zl-cat-sec-${label}-`));
+    chmodSync(tmp, 0o755);
+    const cat = join(tmp, "catalog");
+    const outside = join(tmp, "outside");
+    mkdirSync(outside, { recursive: true });
+    const bundleDir = join(cat, "math", "arm64", "rotl_u64@0.0.0");
+    mkdirSync(join(cat, "math", "arm64"), { recursive: true });
+    copyCatalogBundle(join(CATALOG_DIR, "math", "arm64", "rotl_u64@0.0.0"), bundleDir);
+    const manifestPath = join(bundleDir, "manifest.json");
+    unlinkSync(manifestPath);
+    mutateManifest(manifestPath, outside);
+    return {
+      root: cat,
+      bundleDir,
+      cleanup: () => rmSync(tmp, { recursive: true, force: true }),
+    };
+  };
+
+  // 1. Symlinked manifest.json
+  {
+    const fx = mkHostileCatalog("symlink", (manifestPath, outside) => {
+      const target = join(outside, "fake-manifest.json");
+      writeFileSync(target, JSON.stringify({ id: "math/rotl_u64", version: "0.0.0" }), "utf8");
+      symlinkSync(target, manifestPath);
+    });
+    try {
+      // Cross-arch lookup must NOT follow the symlinked manifest to match id.
+      assert.equal(resolveCatalogBundleDir(fx.root, "math/rotl_u64", "0.0.0"), null);
+      // Verify-shard discovery uses fallback id (does not read symlink target) and shard verify fails closed.
+      const discovered = discoverCatalogBundles(fx.root);
+      assert.equal(discovered.length, 1);
+      assert.equal(discovered[0]?.id, "math/rotl_u64");
+      const verifyRep = runCatalogVerifyShard({ shard: 1, shards: 1, catalogDir: fx.root, noCache: true, runCases: false });
+      assert.equal(verifyRep.ok, false);
+      assert.equal(verifyRep.failed, 1);
+      // Prove-shard discovery fails closed before opening symlinked manifest.
+      assert.throws(() => discoverCatalogProofObligations(fx.root, fx.root), /symlink/i);
+    } finally {
+      fx.cleanup();
+    }
+  }
+
+  // 2. Oversized manifest.json (> MAX_JSON_CHARS)
+  {
+    const fx = mkHostileCatalog("oversized", (manifestPath) => {
+      writeFileSync(manifestPath, " ".repeat(MAX_JSON_CHARS + 1024), "utf8");
+    });
+    try {
+      assert.equal(resolveCatalogBundleDir(fx.root, "math/rotl_u64", "0.0.0"), null);
+      const discovered = discoverCatalogBundles(fx.root);
+      assert.equal(discovered.length, 1);
+      const verifyRep = runCatalogVerifyShard({ shard: 1, shards: 1, catalogDir: fx.root, noCache: true, runCases: false });
+      assert.equal(verifyRep.ok, false);
+      assert.equal(verifyRep.failed, 1);
+      assert.throws(() => discoverCatalogProofObligations(fx.root, fx.root), /maximum size|exceeds/i);
+    } finally {
+      fx.cleanup();
+    }
+  }
+
+  // 3. FIFO at manifest.json (POSIX): discovery must NOT block/hang opening the FIFO.
+  if (process.platform !== "win32") {
+    const mkfifoCheck = spawnSync("mkfifo", ["--version"], { encoding: "utf8" });
+    if (mkfifoCheck.status === 0) {
+      const fx = mkHostileCatalog("fifo", (manifestPath) => {
+        const created = spawnSync("mkfifo", [manifestPath], { encoding: "utf8" });
+        assert.equal(created.status, 0, created.stderr);
+      });
+      try {
+        const t0 = Date.now();
+        assert.equal(resolveCatalogBundleDir(fx.root, "math/rotl_u64", "0.0.0"), null);
+        const discovered = discoverCatalogBundles(fx.root);
+        assert.equal(discovered.length, 1);
+        const verifyRep = runCatalogVerifyShard({ shard: 1, shards: 1, catalogDir: fx.root, noCache: true, runCases: false });
+        assert.equal(verifyRep.ok, false);
+        assert.equal(verifyRep.failed, 1);
+        assert.throws(() => discoverCatalogProofObligations(fx.root, fx.root), /regular file/i);
+        assert.ok(Date.now() - t0 < 5000, "FIFO manifest checks must complete immediately without blocking");
+      } finally {
+        fx.cleanup();
+      }
+    }
   }
 });

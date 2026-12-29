@@ -11,14 +11,14 @@
  *     [--rlimit N] [--timeout-ms N] [--no-cache] [--json] [--catalog-dir DIR]
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { asBool, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
+import { MAX_JSON_CHARS, asBool, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
 import { discoverCatalogBundleDirs, resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
-import { resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { isWasmTarget } from "../src/wasm/targets.ts";
 import { ROOT } from "../test/harness.ts";
@@ -130,7 +130,17 @@ export function discoverCatalogProofObligations(
     const bdir = item.absDir;
     const resolvedSpec = resolveBundleFileOnDisk(bdir, "spec.json");
     if (resolvedSpec === null) continue;
-    const mParsed = parseJson(readFileSync(join(bdir, "manifest.json"), "utf8"));
+    let bdirReal: string;
+    try {
+      bdirReal = realpathSync(bdir);
+    } catch (err) {
+      throw new Error(`bundle ${item.relDir} failed validation: ${(err as Error).message}`);
+    }
+    const mLoaded = readContainedRegularFile(bdirReal, join(bdir, "manifest.json"), MAX_JSON_CHARS);
+    if (!mLoaded.ok) {
+      throw new Error(`bundle ${item.relDir} failed validation: manifest.json: ${mLoaded.message}`);
+    }
+    const mParsed = parseJson(mLoaded.data.toString("utf8"));
     if (mParsed.ok) {
       const mObj = asObj(mParsed.value);
       const filesObj = mObj !== null ? asObj(objGet(mObj, "files")) : null;
@@ -143,7 +153,11 @@ export function discoverCatalogProofObligations(
     }
 
     const contractPath = join(bdir, "contract.json");
-    const parsed = parseJson(readFileSync(contractPath, "utf8"));
+    const cLoaded = readContainedRegularFile(bdirReal, contractPath, MAX_JSON_CHARS);
+    if (!cLoaded.ok) {
+      throw new Error(`bundle ${item.relDir} has unreadable contract.json: ${cLoaded.message}`);
+    }
+    const parsed = parseJson(cLoaded.data.toString("utf8"));
     if (!parsed.ok) {
       throw new Error(`bundle ${item.relDir} has unreadable contract.json`);
     }

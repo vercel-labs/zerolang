@@ -1,16 +1,16 @@
 # Routine catalog and contracts
 
-Catalog bundles are organized one folder per area under `catalog/<area>/`, with per-architecture bundles in `catalog/<area>/<arch>/<name>@<version>/` (`<arch>` in `x86_64`, `arm64`, `wasm32`, `wasm64`) and byte-identical shared files (`tests/public.json`, `intent.md`, `spec.json`) in `catalog/<area>/<name>@<version>/`. Top-level `-arm64`/`-wasm` folders are forbidden. Existing bundle IDs (`<area>/<name>`, `<area>-arm64/<name>`, `<area>-wasm/<name>`) resolve automatically. Each bundle seals `<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles) as its verified machine-code source. WebAssembly bundles use `zerolang-wasm-contract-v1`. Manifests seal tests under `tests_digest` separately from `bundle_digest`.
+Catalog bundles live under `catalog/<domain>/<name>@<version>/` with `<arch>/code.hex` (or `src/<arch>/<name>.hex` in `zerolang-manifest-v2` bundles) as the verified machine-code source. WebAssembly bundles use `zerolang-wasm-contract-v1`. Manifests seal tests under `tests_digest` separately from `bundle_digest`.
 
 ## Discover, validate, verify, and place
 
 ```sh
 zero catalog search [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N]
 zero catalog show --id <domain/name[@ver]> [--target <id>] [--hex|--out <file>]
-zero catalog validate --dir catalog/core/x86_64/find_byte@0.0.0
-zero catalog verify --dir catalog/core/x86_64/find_byte@0.0.0
+zero catalog validate --dir catalog/core/find_byte@0.0.0
+zero catalog verify --dir catalog/core/find_byte@0.0.0
 zero create app --range caller:4096:64 --range find_byte:4160:64 --leaf "31 c0 c3"
-zero catalog place --project app (--bundle catalog/core/x86_64/find_byte@0.0.0 | --id core/find_byte) --range find_byte
+zero catalog place --project app (--bundle catalog/core/find_byte@0.0.0 | --id core/find_byte) --range find_byte
 ```
 
 - Use `zero catalog search` and `zero catalog show` (`--out <file>` writes verbatim `.hex` without printing bytes into context) instead of dumping the full catalog tree.

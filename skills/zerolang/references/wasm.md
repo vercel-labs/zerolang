@@ -11,7 +11,7 @@
 - Pass `--target <id>` to hex tools (`fmt`, `fmt --fix-sizes`, `lint`, `lint-offsets`, `offset propose`, `index`, `search`, `slice`) and checks (`validate-wasm`, `verify-wasm-leaf`), and run modules with `trace`, `fuzz --wasm`, `profile --wasm`, and `test --threads`.
 - Unprofiled `validate-wasm` refuses Memory64 and shared memories (`wasm-invalid-limits`). On threads targets, `verify-wasm-leaf` requires `--wasm` (raw `--hex`/`--file` bodies are refused as `target-not-implemented`).
 - Refused: `wasm64-wasi`, `wasi-threads`, `table64`, shared tables, multi-memory, `memory.grow` on `wasm64-*`, and `zero coverage` on threads targets. Project commands (`new`, `create`, `edit`, `write`, `verify --project`, `test --project`) and native commands (`infer-contract`, `run-leaf`, `trace-leaf`, `lsp`) do not accept WebAssembly targets.
-- **Bounded waits on WebAssembly Threads:** never pass a negative (infinite) timeout to `memory.atomic.wait32`/`wait64`. Clamp timeout to `0..1000000000` ns, re-check the condition with `i32/i64.atomic.load` in a bounded retry loop, and declare browser-threads modules `--worker-only` (and `--blocking-context worker` under `prove --concurrency-model interference-havoc`). See `catalog/wasm/wasm32/bounded_wait32@0.0.0`.
+- **Bounded waits on WebAssembly Threads:** never pass a negative (infinite) timeout to `memory.atomic.wait32`/`wait64`. Clamp timeout to `0..1000000000` ns, re-check the condition with `i32/i64.atomic.load` in a bounded retry loop, and declare browser-threads modules `--worker-only` (and `--blocking-context worker` under `prove --concurrency-model interference-havoc`). See `catalog/wasm/bounded_wait32@0.0.0`.
 
 ## wasm32 example (47 B `add(i32, i32) -> i32`)
 
