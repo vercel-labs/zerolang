@@ -1,0 +1,14 @@
+0000: 45 31 c0              ; xor r8d, r8d
+0003: 49 39 d0              ; loop: cmp r8, rdx
+0006: 73 1f                 ; jae ok
+0008: 0f b7 06              ; movzx eax, word [rsi]
+000b: 69 c0 ff 00 00 00     ; imul eax, eax, 255
+0011: 05 00 80 00 00        ; add eax, 32768
+0016: c1 e8 10              ; shr eax, 16
+0019: 88 07                 ; mov byte [rdi], al
+001b: 48 83 c6 02           ; add rsi, 2
+001f: 48 ff c7              ; inc rdi
+0022: 49 ff c0              ; inc r8
+0025: eb dc                 ; jmp loop
+0027: 31 c0                 ; ok: xor eax, eax
+0029: c3                    ; ret
