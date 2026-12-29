@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cose/pgp_is_pkt_hdr",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f788843c0fb43d1574495c83dac5f77dae249eef8678f8372a27fb1c05a50c02",
+    "intent.md": "sha256:2697d95bb379597f1f5371499ae34df763f91f46ef67977a70e1dd45690f8fd6",
+    "tests/public.json": "sha256:36727eb7e93f679cba8aa3e04e995ea3c2861c30eec1af2ebbb4e7f18bef5f2a",
+    "x86_64/code.hex": "sha256:8da4e578785372fa53f07759ef801348a87cdf5747d1101143dad3a5f4ea5528",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:7969eafd4293a3a852e1b8f6234e1660aff679063714f9d28c65ce50bfc711e6"
+  },
+  "bundle_digest": "sha256:d21a3a9b7565647bd0f67b0f276db454603718d686c2d595ebfe564ca585da10",
+  "tests_digest": "sha256:0b25dd1673ce0671ae87e09097430f6c4d941abd2d5353b1c6f5d269cabb633a"
+}

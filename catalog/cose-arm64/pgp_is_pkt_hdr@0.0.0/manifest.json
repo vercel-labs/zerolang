@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cose-arm64/pgp_is_pkt_hdr",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:30046828ba305658d8751dbd855f7f1c3af9301308952dbada3792b22fd7e1c0",
+    "contract.json": "sha256:72db5bb4885fe8febad02b2a2f342856a39668738bd6c8fc9ed66e83ae9bcc44",
+    "intent.md": "sha256:cfd508f5e61064adc0cb8f7af02194171e7ab1d270aef09a88a3ce15aa5f9ab5",
+    "src/aarch64/pgp_is_pkt_hdr.hex": "sha256:46cf2cbf7671b6c596e8f85ba497d067acb7cfd56a2a85a70ae19605f4ef0ce8",
+    "tests/public.json": "sha256:36727eb7e93f679cba8aa3e04e995ea3c2861c30eec1af2ebbb4e7f18bef5f2a"
+  },
+  "bundle_digest": "sha256:0962b6fb64548daac98cb0561f4b6cc6781ef4111162fe1d06f1c2d2c33aa5e5",
+  "tests_digest": "sha256:0b25dd1673ce0671ae87e09097430f6c4d941abd2d5353b1c6f5d269cabb633a"
+}

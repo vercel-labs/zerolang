@@ -1,0 +1,10 @@
+; cose/curve_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = crv (0..255) -> rax = 1 if RFC 9053 §7.1 COSE elliptic curve ID (1..7: P-256..Ed448), else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 e8 01       ; sub eax, 1
+0005: 83 f8 06       ; cmp eax, 6
+0008: 77 06          ; ja ret0
+000a: b8 01 00 00 00 ; mov eax, 1
+000f: c3             ; ret
+0010: 31 c0          ; ret0: xor eax, eax
+0012: c3             ; ret
