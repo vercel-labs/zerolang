@@ -1,0 +1,3 @@
+# block_match_sad_8x8@0.0.0
+
+Perform full-search 8x8 block-matching motion estimation minimizing Sum of Absolute Differences (SAD) between `cur_block[0..64)` (8x8 row-major luma) and a 24x24 reference search window `ref_patch[0..576)` centered at `(8, 8)`. Searches `dy in [-radius..+radius]` and `dx in [-radius..+radius]` in row-major `(dy, dx)` order for `radius` in `0..8` (returns `-1` if `radius > 8`). Updates `(best_dx, best_dy, best_sad)` on strictly smaller SAD (`sad < best_sad`, deterministic tie-break). Writes `[best_dx_i32, best_dy_i32, best_sad_u32]` (12 bytes LE) to `out[0..12)` and returns `0`. Disjoint `out` from `ref_patch` and `cur_block`.

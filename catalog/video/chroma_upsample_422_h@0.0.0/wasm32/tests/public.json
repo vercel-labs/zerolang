@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "four_samples",
+      "mem_writes": [{ "offset": 64, "hex": "103070f0" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "1020305070b0f0f0" }]
+    },
+    {
+      "name": "single_sample",
+      "mem_writes": [{ "offset": 64, "hex": "81" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "8181" }]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}

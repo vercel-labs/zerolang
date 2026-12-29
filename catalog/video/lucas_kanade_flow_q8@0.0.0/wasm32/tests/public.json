@@ -1,0 +1,34 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "horizontal_shift_plus_1px",
+      "mem_writes": [
+        { "offset": 64, "hex": "414045506178953f3e434e5f76934140455061789547464b56677e9b515055607188a55f5e636e7f96b37170758091a8c5" },
+        { "offset": 128, "hex": "48414045506178463f3e434e5f76484140455061784e47464b56677e58515055607188665f5e636e7f96787170758091a8" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:1000"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "e5000000dfffffff00b8db0700000000" }]
+    },
+    {
+      "name": "zero_motion_identical_patches",
+      "mem_writes": [
+        { "offset": 16, "hex": "ffffffffffffffffffffffffffffffff" },
+        { "offset": 64, "hex": "414045506178953f3e434e5f76934140455061789547464b56677e9b515055607188a55f5e636e7f96b37170758091a8c5" },
+        { "offset": 128, "hex": "414045506178953f3e434e5f76934140455061789547464b56677e9b515055607188a55f5e636e7f96b37170758091a8c5" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:1000"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "000000000000000000b8db0700000000" }]
+    },
+    {
+      "name": "flat_patch_singular_rc1",
+      "mem_writes": [
+        { "offset": 16, "hex": "ffffffffffffffffffffffffffffffff" },
+        { "offset": 64, "hex": "80808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080" },
+        { "offset": 128, "hex": "90909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:1000"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000000000000000000000000000" }]
+    }
+  ]
+}

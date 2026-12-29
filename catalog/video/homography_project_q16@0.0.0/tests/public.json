@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "scale_2x_translate_10_20",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "src": "00000300000004000000feff00000500",
+        "mat_h": "000002000000000000000a00000000000000020000001400000000000000000000000100"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 16 },
+        "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
+        "npts": 2
+      },
+      "returns": { "valid": 2 },
+      "post": { "dst": "0000100000001c000000060000001e00" }
+    },
+    {
+      "name": "perspective_with_degenerate_w0",
+      "buffers": {
+        "dst": "ffffffffffffffffffffffffffffffff",
+        "src": "00000200000004000000feff00000400",
+        "mat_h": "000001000000000000000000000000000000010000000000008000000000000000000100"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 16 },
+        "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
+        "npts": 2
+      },
+      "returns": { "valid": 1 },
+      "post": { "dst": "00000100000002000000000000000000" }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "", "src": "",
+        "mat_h": "000001000000000000000000000000000000010000000000000000000000000000000100"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
+        "npts": 0
+      },
+      "returns": { "valid": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}
