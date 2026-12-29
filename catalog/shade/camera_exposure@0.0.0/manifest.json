@@ -1,0 +1,344 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "shade",
+  "name": "camera_exposure",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "shade/camera_exposure",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade/camera_exposure",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2b8900c9a7716816e436170e2655fec59852a152034d52a14241df315c29a963",
+        "code_bytes": 74,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "dst_out",
+              "kind": "ptr_alias",
+              "same_as_param": "rdi"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "flags",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:76bfff0a5774944dff7d5393d8b9000cf3e775168c8552c2b20bb603aba63ffa",
+        "tests/public.json": "sha256:a17d937a612f5a29973bdcd1f7efd9c1b43da49babcf37baa71e17ae8ce461dc",
+        "x86_64/code.hex": "sha256:bd67a3ace96546f4795e6963e39a6fd80a9f53c3ef9b1594c5daf7c82b456146"
+      },
+      "bundle_digest": "sha256:27ae4d52bb672561299ba3fac3fc612b430b1f6e79979ba29b5b14f508a966b4",
+      "tests_digest": "sha256:9d6b4fa72f776c06b78089038c19b7248a8a16706037d607dc0cb3dbe195257b"
+    },
+    "arm64": {
+      "id": "shade-arm64/camera_exposure",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/camera_exposure",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:7756f3a3d8ca2617c19d62195aadd55f91b295298c2922440e1e1206969ecaca",
+        "code_bytes": 60,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "dst_out",
+              "kind": "ptr_alias",
+              "same_as_param": "x0"
+            }
+          ],
+          "clobbers": [
+            "x2",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7"
+          ],
+          "preserves": [
+            "x0",
+            "x1",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:1c25ddbc7fafba3a4437bf1c2a6f459d8784904357760e779d7dc54099cb568f",
+        "intent.md": "sha256:76bfff0a5774944dff7d5393d8b9000cf3e775168c8552c2b20bb603aba63ffa",
+        "tests/public.json": "sha256:a17d937a612f5a29973bdcd1f7efd9c1b43da49babcf37baa71e17ae8ce461dc"
+      },
+      "bundle_digest": "sha256:f40757616f7cba8241e47ef8664ace100c327b5ce2c22f8c79f6d17a7ab7429b",
+      "tests_digest": "sha256:9d6b4fa72f776c06b78089038c19b7248a8a16706037d607dc0cb3dbe195257b"
+    },
+    "wasm32": {
+      "id": "shade-wasm/camera_exposure",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/camera_exposure",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:e4a920ffb1cfe3cc44e8d91905f66adfd6f90b128780d88c95d2e244cc452ae0",
+        "code_bytes": 150,
+        "export": "camera_exposure",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "params",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:76bfff0a5774944dff7d5393d8b9000cf3e775168c8552c2b20bb603aba63ffa",
+        "wasm32/code.hex": "sha256:346da285aa24780a4714f1686e93df0298ed3da800a833fed75e55ace2367c17",
+        "wasm32/tests/public.json": "sha256:58c69df982272a3db1178120a14dcc86774cbc30bb3b8fc592be5c7f432762c4"
+      },
+      "bundle_digest": "sha256:17f2083b9013d180fb5cc30e7b33e48c13ea87ceb30da643565c4c2bb4777408",
+      "tests_digest": "sha256:5857a3eac5078a4fa4233016f58609fa8200a4aaffe4fd70b51b87c0237d7d39"
+    }
+  }
+}

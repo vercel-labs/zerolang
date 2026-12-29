@@ -1,0 +1,31 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exact_pow2_sbs",
+      "buffers": {
+        "dst": "0000000000000000",
+        "params": "000080400000003e0000f0420000803f"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "params": { "buffer": "params", "offset": 0, "len": 16 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000003c00000043" }
+    },
+    {
+      "name": "with_ec_plus1_ev",
+      "buffers": {
+        "dst": "0000000000000000",
+        "params": "000000400000803e0000f04300000040"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "params": { "buffer": "params", "offset": 0, "len": 16 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000003f00008040" }
+    }
+  ]
+}

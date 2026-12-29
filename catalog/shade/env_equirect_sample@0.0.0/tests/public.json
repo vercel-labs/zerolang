@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exact_texel_00_equator",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "env": "0000803f00000000000000000000803f0000000000000040000000000000803f0000000000000000000080400000803f0000004000000040000000400000803f",
+        "uv_dir": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "env": { "buffer": "env", "offset": 0, "len": 64 },
+        "uv_dir": { "buffer": "uv_dir", "offset": 0, "len": 16 },
+        "width": 2,
+        "height": 2,
+        "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803f00000000000000000000803f" }
+    },
+    {
+      "name": "center_bilinear",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "env": "0000803f00000000000000000000803f0000000000000040000000000000803f0000000000000000000080400000803f0000004000000040000000400000803f",
+        "uv_dir": "0000803e0000003f0000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "env": { "buffer": "env", "offset": 0, "len": 64 },
+        "uv_dir": { "buffer": "uv_dir", "offset": 0, "len": 16 },
+        "width": 2,
+        "height": 2,
+        "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000403f0000803f0000c03f0000803f" }
+    },
+    {
+      "name": "horizontal_seam_wrap_pole",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "env": "0000803f00000000000000000000803f0000000000000040000000000000803f0000000000000000000080400000803f0000004000000040000000400000803f",
+        "uv_dir": "0000403f0000803f0000803f00000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "env": { "buffer": "env", "offset": 0, "len": 64 },
+        "uv_dir": { "buffer": "uv_dir", "offset": 0, "len": 16 },
+        "width": 2,
+        "height": 2,
+        "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803f0000803f0000404000000000" }
+    }
+  ]
+}

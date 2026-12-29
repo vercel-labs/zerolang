@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "exact_pow2_sbs",
+      "mem_writes": [{ "offset": 0, "hex": "000080400000003e0000f0420000803f" }],
+      "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000003c00000043" }]
+    },
+    {
+      "name": "with_ec_plus1_ev",
+      "mem_writes": [{ "offset": 0, "hex": "000000400000803e0000f04300000040" }],
+      "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000003f00008040" }]
+    },
+    {
+      "name": "rejects_oob_ptr",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65532", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "normal_incidence_lambert_limit",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "params": "0000803f0000003f0000803e0000003f0000803f0000803f0000803f00000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "params": { "buffer": "params", "offset": 0, "len": 32 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "83f9a23e83f9223e83f9a23d83f9a23e" }
+    },
+    {
+      "name": "grazing_retroreflection",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "params": "0000803f0000803f0000803f0000803f00000000000000000000803f00000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "params": { "buffer": "params", "offset": 0, "len": 32 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "dda5fe3fdda5fe3fdda5fe3fdda5fe3f" }
+    },
+    {
+      "name": "grazing_smooth",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "params": "0000803f0000803f0000803f0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "params": { "buffer": "params", "offset": 0, "len": 32 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "83f9a23d83f9a23d83f9a23d83f9a23d" }
+    }
+  ]
+}

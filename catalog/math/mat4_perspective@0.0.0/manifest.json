@@ -129,6 +129,231 @@
       },
       "bundle_digest": "sha256:d093d89f9785df86294b02379701ac7fc24f5845d6747b7775883eea71bd3684",
       "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889"
+    },
+    "arm64": {
+      "id": "math-arm64/mat4_perspective",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math-arm64/mat4_perspective",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:239c4cb935846922be2ed28347314bd455a44ae261fe3b97da6a13aabe81d24a",
+        "code_bytes": 76,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "v0",
+              "name": "tan_half_fov",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "aspect",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "v2",
+              "name": "znear",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "v3",
+              "name": "zfar",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "dst_out",
+              "kind": "ptr_alias",
+              "same_as_param": "x0"
+            }
+          ],
+          "clobbers": [
+            "x1",
+            "v4",
+            "v5",
+            "v6",
+            "v7"
+          ],
+          "preserves": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:710bde781467b1a9d38051863cd7f7de0d497bba3c6e6309da86447a9294c190",
+        "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
+        "tests/public.json": "sha256:7cd659dae02aaa277b7a5189156ca63e2b8648b6b4f510f9d8cffae4a6318cdf"
+      },
+      "bundle_digest": "sha256:06d6af5389c384d41138fcf9f2b96bf16266e5eac363fcfb950dc9d84da5335f",
+      "tests_digest": "sha256:d9850cad76c73138acf9b274bdb5f6e92c513d4f061f438ea091ebfef957a889"
+    },
+    "wasm32": {
+      "id": "math-wasm/mat4_perspective",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/mat4_perspective",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:ab851700db7db560c6c90e430b873a690b3c43c442dc1483f71ecf85f0abdf56",
+        "code_bytes": 258,
+        "export": "mat4_perspective",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "tan_half_fov",
+              "type": "f32"
+            },
+            {
+              "index": 2,
+              "name": "aspect",
+              "type": "f32"
+            },
+            {
+              "index": 3,
+              "name": "znear",
+              "type": "f32"
+            },
+            {
+              "index": 4,
+              "name": "zfar",
+              "type": "f32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ce97f3af9aa2a91d4d4b6414ec1ffb8fae939b103b80fd027f5fc96a520068ee",
+        "wasm32/code.hex": "sha256:8c45acff4ffecec7a548857e8e6980e0f559ba6d6b7f8a7a2d7bc15668eb2df0",
+        "wasm32/tests/public.json": "sha256:93d403876159509a21106c53d0e9f4bd34d3264bb00796204a2865be718837d0"
+      },
+      "bundle_digest": "sha256:ea0e8301ccf73dc5d885d4189ce3f9ea69de55b4e5630785fea24008ece72f50",
+      "tests_digest": "sha256:463d618219c985ee52aeb60b55c6e54f98f168652a07879cc0e66ed0e4de2b96"
     }
   }
 }

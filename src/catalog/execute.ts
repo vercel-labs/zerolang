@@ -619,8 +619,9 @@ function comparePlan(plan: CasePlan, reply: RunReply): string {
       continue;
     }
     const reg = plan.returnRegs[expected.name];
-    if (reg === undefined || !reg.startsWith("xmm")) return expected.name + " is a vector return the contract does not place in a vector register";
-    const lane = Number.parseInt(reg.slice(3), 10);
+    const isVecReg = reg !== undefined && (reg.startsWith("xmm") || (reg.startsWith("v") && reg.length >= 2));
+    if (!isVecReg) return expected.name + " is a vector return the contract does not place in a vector register";
+    const lane = Number.parseInt(reg.startsWith("xmm") ? reg.slice(3) : reg.slice(1), 10);
     const reported = reply.run.vectors?.[lane];
     if (reported === undefined || reported === null) return expected.name + " has no reported vector register";
     if (expected.tolerance !== undefined) {
@@ -794,7 +795,7 @@ function runV2Cases(
       for (const plan of plans) {
         for (const e of plan.returns) {
           const reg = plan.returnRegs[e.name];
-          if (reg !== undefined && !reg.startsWith("xmm") && reg !== "rax" && reg !== "x0") needsTrace = true;
+          if (reg !== undefined && !reg.startsWith("xmm") && !reg.startsWith("v") && reg !== "rax" && reg !== "x0") needsTrace = true;
         }
       }
       const last = plans[plans.length - 1] as CasePlan;
@@ -903,7 +904,7 @@ function runV2Cases(
       for (const e of plan.returns) {
         const reg = plan.returnRegs[e.name];
         if (reg === undefined) continue;
-        if (reg.startsWith("xmm")) needsVecs = true;
+        if (reg.startsWith("xmm") || reg.startsWith("v")) needsVecs = true;
         else if (reg !== "rax" && reg !== "x0") needsTrace = true;
       }
       const vecValues: Record<string, string> = {};

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "equal",
+      "mem_writes": [],
+      "steps": [{ "args": ["f32:2", "f32:2"], "expected": "f32:0.5" }]
+    },
+    {
+      "name": "zero_both",
+      "mem_writes": [],
+      "steps": [{ "args": ["f32:0", "f32:0"], "expected": "f32:0" }]
+    }
+  ]
+}

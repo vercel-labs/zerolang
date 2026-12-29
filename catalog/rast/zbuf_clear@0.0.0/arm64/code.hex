@@ -1,0 +1,8 @@
+0000: e1 00 00 b4          ; cbz x1,0x1c
+0004: e2 03 00 aa          ; mov x2,x0
+0008: e3 03 01 aa          ; mov x3,x1
+000c: 40 00 00 bd          ; str s0,[x2]
+0010: 42 10 00 91          ; add x2,x2,#0x4
+0014: 63 04 00 d1          ; sub x3,x3,#0x1
+0018: a3 ff ff b5          ; cbnz x3,0xc
+001c: c0 03 5f d6          ; ret

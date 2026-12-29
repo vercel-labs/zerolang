@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "fully_lit",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000003f0000003f0000803e0000403f" },
+        { "offset": 16, "hex": "0000003f0000003f0000803e00000000" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16", "i32:2", "i32:2", "i32:4"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "0000803f" }]
+    },
+    {
+      "name": "quarter_shadow_edge",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000003f0000003f0000803e0000403f" },
+        { "offset": 16, "hex": "0000003f0000003f0000203f00000000" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16", "i32:2", "i32:2", "i32:4"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "0000803e" }]
+    },
+    {
+      "name": "bias_prevents_acne",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000003f0000003f0000803e0000403f" },
+        { "offset": 16, "hex": "00000000000000000000103f0000003e" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16", "i32:2", "i32:2", "i32:4"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "0000803f" }]
+    },
+    {
+      "name": "fully_occluded",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000003f0000003f0000803e0000403f" },
+        { "offset": 16, "hex": "0000003f0000003f0000603f00000000" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16", "i32:2", "i32:2", "i32:4"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "00000000" }]
+    }
+  ]
+}

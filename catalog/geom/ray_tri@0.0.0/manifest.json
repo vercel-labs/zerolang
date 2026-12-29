@@ -143,6 +143,239 @@
       },
       "bundle_digest": "sha256:d35111e28c9dfa8bb63ed18c28e13b0ddd9272956462245c6e17b378248d6ef1",
       "tests_digest": "sha256:6c3dc9365691207292bac929e2ce38e30cf6d42cdcaaa61cebb6240f682b45b1"
+    },
+    "arm64": {
+      "id": "geom-arm64/ray_tri",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/ray_tri",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:828ca94d48f55412a32936af4cbb14a58b7fbbd89bd5d6247a727748bb4a113e",
+        "code_bytes": 368,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "tri",
+              "kind": "struct_ptr",
+              "struct_type": "tri_edge_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "v0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            },
+            {
+              "reg": "v0",
+              "name": "tuv",
+              "kind": "vec4f"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "flags",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30"
+          ],
+          "preserves": [
+            "x1",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:9115982574caae2e768ba68b201df48d2aac5c6814af7eff899260b140987a55",
+        "intent.md": "sha256:c948019c555b91b8939e331ef6ba0a473b0f7c72eb88d6149fcbd6d4040b0fee",
+        "tests/public.json": "sha256:d5b08e08f03969749287807f3b91051f2de0105da8cfeae1ffea6e4a69cca96f"
+      },
+      "bundle_digest": "sha256:50cef72f6db63a30526623858a9e4e3c852bf9762e96695351f35a29280911f8",
+      "tests_digest": "sha256:6c3dc9365691207292bac929e2ce38e30cf6d42cdcaaa61cebb6240f682b45b1"
+    },
+    "wasm32": {
+      "id": "geom-wasm/ray_tri",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/ray_tri",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:12f93f3dd4d1c1bfdf6cb1f8d7d7907d7697d2328208228ae9a43cf1f27ffedc",
+        "code_bytes": 484,
+        "export": "ray_tri",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "ray",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "tri",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "tmax",
+              "type": "f32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "hit",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c948019c555b91b8939e331ef6ba0a473b0f7c72eb88d6149fcbd6d4040b0fee",
+        "wasm32/code.hex": "sha256:ee5d416bd2e68614088cc9b8bbd6771d1b536961a4fcb5b702570ac2c7bb52a2",
+        "wasm32/tests/public.json": "sha256:14e0c00061f2149c581a600b01c14ff57bc8a779cc3ec51b39563fa1ec95e006"
+      },
+      "bundle_digest": "sha256:43e022d3dd019d19caba3c0efecabeeac15163719637c3b7f7ed4348842b2395",
+      "tests_digest": "sha256:ba0918fee65284a89bbfa7baf89cc4b37d7d360ba5ccb3c54dd1fe1687949ff4"
     }
   }
 }

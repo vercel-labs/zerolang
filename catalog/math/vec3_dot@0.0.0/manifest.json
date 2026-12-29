@@ -100,6 +100,187 @@
       },
       "bundle_digest": "sha256:eacd93cfe913fb2f4c021288b59847fe2884277cae08c50416b045de011f1de0",
       "tests_digest": "sha256:4767de30a792b5506d2ca7161b4b8564534ab1660d8ae0ba8a7c786b842fc061"
+    },
+    "arm64": {
+      "id": "math-arm64/vec3_dot",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math-arm64/vec3_dot",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2037f48afa1e50547c30d431eba60a6f3b5507a0756b893cb612ea07f68ed482",
+        "code_bytes": 24,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "a",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "b",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "dot",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "v0",
+            "v2",
+            "v3"
+          ],
+          "preserves": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags",
+            "v1",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:89b7b85e8f2acd296667c91766f08a1c0dde5af2b4f487469b2a4a735cf93b7f",
+        "intent.md": "sha256:be05daf4730e4fe1a8776e21039f7c1167ee73c39fb789a86be442749a8f1b57",
+        "tests/public.json": "sha256:cd5e014d00a5ea996806ccb23368962586e11fb4d767d0a2ee65cbfc7440f899"
+      },
+      "bundle_digest": "sha256:99bf553b64c48c97402e455fe8d04ced3560cf63335bcf31e124ad63cd2bf252",
+      "tests_digest": "sha256:4767de30a792b5506d2ca7161b4b8564534ab1660d8ae0ba8a7c786b842fc061"
+    },
+    "wasm32": {
+      "id": "math-wasm/vec3_dot",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/vec3_dot",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:be091f3b980b7c1720c0db9f1598c260de4262ccf027c996248a44063ecf1ae4",
+        "code_bytes": 123,
+        "export": "vec3_dot",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "a",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "b",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dot",
+              "type": "f32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:be05daf4730e4fe1a8776e21039f7c1167ee73c39fb789a86be442749a8f1b57",
+        "wasm32/code.hex": "sha256:71ba8029ecc8a5f67c1e90a7b1fb0a4c21ab2f986d1d754c870551fc17d91049",
+        "wasm32/tests/public.json": "sha256:69b8ac810cd0452e1363cf7e8b00c3ca2fc7af0abb4c447d2e44725132b612b1"
+      },
+      "bundle_digest": "sha256:65539f83dd6acdfc5a4515e80fdf00916bf0fcdf7e99ce3470945c56f86f862f",
+      "tests_digest": "sha256:1e246b92900303ff49f97c700dfb446d4663f30d16f6cc29c95469394b4a02ef"
     }
   }
 }

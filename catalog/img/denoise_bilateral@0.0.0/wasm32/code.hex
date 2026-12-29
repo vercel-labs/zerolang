@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 08                                                       ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                     ; (i32, i32, i32) -> i32
+0012: 03 02                                                       ; function section
+0014: 01 00                                                       ; 1 func: type 0
+0016: 05 04                                                       ; memory section
+0018: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001c: 07 1e                                                       ; export section
+001e: 02                                                          ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0028: 11 64 65 6e 6f 69 73 65 5f 62 69 6c 61 74 65 72 61 6c 00 00 ; export "denoise_bilateral"
+003c: 0a 9b 02                                                    ; code section
+003f: 01                                                          ; 1 body
+0040: 98 02                                                       ; body size
+0042: 02 02 7f 0c 7d                                              ; locals: 2 i32 (3=k,4=p), 12 f32 (5..7=c, 8=inv_sr2, 9..11=acc, 12=wsum, 13..15=px, 16=w)
+0047: 20 00 41 f0 ff 03 4b 04 40 41 00 0f 0b                      ; if u32(dst) > 65520 return 0
+0054: 20 01 41 f0 fe 03 4b 04 40 41 00 0f 0b                      ; if u32(patch) > 65392 return 0 (65536 - 144 = 65392 = 0xff70 -> f0 fe 03? wait: 0x70 + (0x7e<<7) + (3<<14) = 112+16128+49152 = 65392! YES!)
+0061: 20 02 41 f0 ff 03 4b 04 40 41 00 0f 0b                      ; if u32(cfg) > 65520 return 0
+006e: 20 01 2a 02 40 21 05                                        ; cr
+0075: 20 01 2a 02 44 21 06                                        ; cg
+007c: 20 01 2a 02 48 21 07                                        ; cb
+0083: 20 02 2a 02 0c 21 08                                        ; inv_sr2
+008a: 41 00 21 03                                                 ; k = 0
+008e: 02 40                                                       ; block $done
+0090: 03 40                                                       ; loop $step
+0092: 20 03 41 09 4f 0d 01                                        ; if k >=u 9 break $done
+0099: 20 03 41 04 74 20 01 6a 21 04                               ; p = patch + (k<<4)
+00a3: 20 04 2a 02 00 21 0d                                        ; pr
+00aa: 20 04 2a 02 04 21 0e                                        ; pg
+00b1: 20 04 2a 02 08 21 0f                                        ; pb
+00b8: 20 02 2a 02 00 20 02 2a 02 04 20 02 2a 02 08 20 03 41 01 71 1b 20 03 41 04 46 1b 20 0d 20 05 93 22 10 20 10 94 20 0e 20 06 93 22 10 20 10 94 92 20 0f 20 07 93 22 10 20 10 94 92 20 08 94 43 00 00 80 3f 92 95 21 10 ; w = w_s / (d2*inv_sr2 + 1)
+00ff: 20 09 20 0d 20 10 94 92 21 09                               ; acc.r += pr * w
+0109: 20 0a 20 0e 20 10 94 92 21 0a                               ; acc.g += pg * w
+0113: 20 0b 20 0f 20 10 94 92 21 0b                               ; acc.b += pb * w
+011d: 20 0c 20 10 92 21 0c                                        ; wsum += w
+0124: 20 03 41 01 6a 21 03                                        ; k += 1
+012b: 0c 00                                                       ; br $step
+012d: 0b 0b                                                       ; end loop, end block
+012f: 20 00 20 09 20 0c 95 38 02 00                               ; dst.r = acc.r / wsum
+0139: 20 00 20 0a 20 0c 95 38 02 04                               ; dst.g = acc.g / wsum
+0143: 20 00 20 0b 20 0c 95 38 02 08                               ; dst.b = acc.b / wsum
+014d: 20 00 20 01 2a 02 4c 38 02 0c                               ; dst.a = patch[4].a
+0157: 20 00 0b                                                    ; return dst
