@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "arch-arm64/rpm_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:f832fa2d2adb89ff9ebd55e9deb3d6cf1cfbcd0b019aa13e4ddcb7ae11f19142",
+    "contract.json": "sha256:50df3717b1d855e3b52096355bcf713093c65b03d06c244be35773cd32a37f57",
+    "intent.md": "sha256:48e194232912087294d87220d82c0adb21c8917749e394ae4b4a3b9794499e74",
+    "src/aarch64/rpm_has_magic.hex": "sha256:c2f526a6af4ce40c6fc7a6d76e230e001740072e1535499b4113793b45874662",
+    "tests/public.json": "sha256:8c9b04238dcccd711f87b716bc39846ffc51fbb5130aac419e96008934a884df"
+  },
+  "bundle_digest": "sha256:862ae85ef514807ae7a092529d4ebba41e8587fd5489112f37f6dbccb5ffebfd",
+  "tests_digest": "sha256:d4383c9e50c5db3f9f55cec6ee41424da47b50286f3e3901638d780953c2e953"
+}

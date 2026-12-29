@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "arch-arm64/javaclass_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:18b32cde3abe1fe3bffed48d85a2e142ec126eb8fc67f589a3081a65d5fcf1c1",
+    "contract.json": "sha256:94dfd10b34ce382b87e97a1a3d5c70b2cf1605679cf2c7108a8cca4953d1a105",
+    "intent.md": "sha256:dda6c877204fad31dcc05b9a8440efe887412d8d0bfedb4b960749e5ce101eb4",
+    "src/aarch64/javaclass_has_magic.hex": "sha256:9ed49a5b21d43b22bc78dd723e97a8c35a976cc52b0b0df69501e716a1acc5be",
+    "tests/public.json": "sha256:d6af645ffb6b99ec26374560c7f1730e625b97bc381f9b986cac1afb9e132464"
+  },
+  "bundle_digest": "sha256:4e11bdcf88ec847649906120b6cb34f54056b0247824512fae333d83fa4db62b",
+  "tests_digest": "sha256:ad58f8c8764ab045f97e1be4bd84e4a5cfb9d79bbf0807b85322fafc38c6d488"
+}
