@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { resolve } from "node:path";
 import test from "node:test";
 
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
@@ -19,6 +20,7 @@ import {
   PORTABLE_CAT_X64,
   PORTABLE_ECHO_X64,
   darwinX64SlotThunkVa,
+  hostExecutionCapability,
   inspectMachoSignatureFlags,
   measureDarwinX64ShimStats,
   packDarwinX64PortableMachO,
@@ -26,6 +28,7 @@ import {
   packWin32X64PortablePe,
   parseDarwinX64ShimChunkBytes,
   parsePilotBytes,
+  resolveDarwinGuestExecHelper,
   runDarwinX64PortableNative,
   runXplatPackCommand,
   runXplatVerifyImageCommand,
@@ -257,6 +260,24 @@ test("xplat-pack and xplat-verify-image support darwin-x86_64 end-to-end", () =>
       "--compact",
     ]);
     assert.equal(badVerify.status, 1);
+
+    // Review regression (r5082619707 & r5082619711):
+    // 1. Intel macOS host capability matrix enables native darwin-x86_64 while refusing unverified native.
+    const cap = hostExecutionCapability("darwin", "x64", "x86_64");
+    assert.equal(cap.mode, "native");
+    assert.equal(cap.unverifiedMode, "unavailable");
+    assert.equal(cap.nativeTarget, "darwin-x86_64");
+
+    // 2. Helper resolution prefers guest-exec-darwin-x64 on x64 and guest-exec-macos.c audits CPU_TYPE_X86_64.
+    const fakeBin = join(dir, "zero");
+    const x64Helper = join(dir, "guest-exec-darwin-x64");
+    writeFileSync(fakeBin, "");
+    writeFileSync(x64Helper, "");
+    assert.equal(resolveDarwinGuestExecHelper(fakeBin, "file:///nonexistent/a/b.ts", "x64"), x64Helper);
+
+    const helperSrc = readFileSync(resolve(import.meta.dirname, "..", "native", "guest-exec-macos.c"), "utf8");
+    assert.ok(helperSrc.includes("#if defined(__x86_64__)"));
+    assert.ok(helperSrc.includes("CPU_TYPE_X86_64"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

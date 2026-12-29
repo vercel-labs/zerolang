@@ -474,16 +474,20 @@ function isNodeHostBinary(execPath: string): boolean {
 export function resolveDarwinGuestExecHelper(
   execPath: string = process.execPath,
   moduleUrl: string = DARWIN_MODULE_URL,
+  hostArch: string = process.arch,
 ): string | null {
+  const archHelper = hostArch === "x64" || hostArch === "x86_64"
+    ? "guest-exec-darwin-x64"
+    : "guest-exec-darwin-arm64";
   const candidates: string[] = [];
   if (execPath.length > 0 && !isNodeHostBinary(execPath)) {
     const execDir = resolve(dirname(execPath));
-    candidates.push(join(execDir, "guest-exec-darwin-arm64"));
+    candidates.push(join(execDir, archHelper));
     candidates.push(join(execDir, "guest-exec-macos"));
   }
   const pkgRoot = installRootFromModuleUrl(moduleUrl);
   if (pkgRoot !== null) {
-    candidates.push(join(pkgRoot, "dist", "guest-exec-darwin-arm64"));
+    candidates.push(join(pkgRoot, "dist", archHelper));
     candidates.push(join(pkgRoot, "dist", "guest-exec-macos"));
   }
   for (let i = 0; i < candidates.length; i++) {
@@ -960,7 +964,8 @@ export function runDarwinX64PortableNative(opts: RunDarwinPortableOptions): Darw
     };
   }
 
-  const helper = opts.guestExecPath ?? resolveDarwinGuestExecHelper();
+  const helper =
+    opts.guestExecPath ?? resolveDarwinGuestExecHelper(process.execPath, DARWIN_MODULE_URL, "x64");
   if (helper === null || !existsSync(helper)) {
     return {
       ok: false,
@@ -979,7 +984,7 @@ export function runDarwinX64PortableNative(opts: RunDarwinPortableOptions): Darw
       receipt: packed.receipt,
       error:
         helper === null
-          ? "darwin-guest-exec-missing: guest-exec-macos not found in zero install directory"
+          ? "darwin-guest-exec-missing: guest-exec-darwin-x64 / guest-exec-macos not found in zero install directory"
           : `guest-exec-macos helper not found at ${helper}`,
     };
   }

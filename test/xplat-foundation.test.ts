@@ -121,6 +121,15 @@ test("Host x Arch execution matrix blocks native unverified runs on macOS and Wi
   assert.equal(macX64.mode, "unavailable");
   assert.equal(macX64.unverifiedMode, "unavailable");
 
+  // Intel macOS x64
+  const macIntelX64 = hostExecutionCapability("darwin", "x64", "x86_64");
+  assert.equal(macIntelX64.mode, "native");
+  assert.equal(macIntelX64.unverifiedMode, "unavailable");
+  assert.equal(macIntelX64.nativeTarget, "darwin-x86_64");
+  const macIntelArm = hostExecutionCapability("darwin", "x64", "aarch64");
+  assert.equal(macIntelArm.mode, "emulated");
+  assert.equal(macIntelArm.unverifiedMode, "emulated-only");
+
   // Windows x64 & ARM64
   const winX64 = hostExecutionCapability("win32", "x64", "x86_64");
   assert.equal(winX64.mode, "native");

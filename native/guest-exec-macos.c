@@ -264,10 +264,17 @@ static bool inspect_macho_fd(
     snprintf(errbuf, errlen, "not a 64-bit Mach-O binary");
     return false;
   }
+#if defined(__x86_64__)
+  if (hdr.cputype != CPU_TYPE_X86_64 || hdr.filetype != MH_EXECUTE) {
+    snprintf(errbuf, errlen, "expected x86_64 MH_EXECUTE Mach-O");
+    return false;
+  }
+#else
   if (hdr.cputype != CPU_TYPE_ARM64 || hdr.filetype != MH_EXECUTE) {
     snprintf(errbuf, errlen, "expected ARM64 MH_EXECUTE Mach-O");
     return false;
   }
+#endif
   if ((uint64_t)sizeof(hdr) + (uint64_t)hdr.sizeofcmds > file_size) {
     snprintf(errbuf, errlen, "Mach-O load commands exceed file size");
     return false;
