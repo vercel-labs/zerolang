@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { resolveBundleFileOnDisk } from "../../src/catalog/layout.ts";
+
 import {
   checkBvToAufliaTranslation,
   checkConcatExtractSimplification,
@@ -189,7 +191,7 @@ test(
         "--hex",
         resetMutHex,
         "--spec",
-        join(ROOT, "catalog/arena/x86_64/reset@0.0.0/spec.json"),
+        resolveBundleFileOnDisk(join(ROOT, "catalog/arena/x86_64/reset@0.0.0"), "spec.json")!.path,
         "--contract",
         join(ROOT, "catalog/arena/x86_64/reset@0.0.0/contract.json"),
         "--solver",
@@ -209,7 +211,7 @@ test(
         "--hex",
         findMutHex,
         "--spec",
-        join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/spec.json"),
+        resolveBundleFileOnDisk(join(ROOT, "catalog/core/x86_64/find_byte@0.0.0"), "spec.json")!.path,
         "--contract",
         join(ROOT, "catalog/core/x86_64/find_byte@0.0.0/contract.json"),
         "--hints",

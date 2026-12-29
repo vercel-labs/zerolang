@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { guestBinaryExists } from "../src/host/guest-exec.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
-import { ROOT, readHexFile, runCli as runZero } from "./harness.ts";
+import { copyCatalogBundle, ROOT, readHexFile, runCli as runZero } from "./harness.ts";
 
 /** A starter leaf the verifier accepts: clear rax and return. */
 const STARTER = "31 c0 c3";
@@ -332,7 +332,7 @@ test("test runs a placed range whose contract is the leaf ABI", () => {
 /** A copy of a bundle whose cases file disagrees with its bytes, sealed like the original. */
 function bundleWithWrongCase(source: string): string {
   const dir = join(fresh(), "bundle");
-  cpSync(join(ROOT, source), dir, { recursive: true });
+  copyCatalogBundle(join(ROOT, source), dir);
   const casesPath = join(dir, "tests", "public.json");
   const cases = JSON.parse(readFileSync(casesPath, "utf8")) as {
     cases: { returns?: Record<string, number> }[];
