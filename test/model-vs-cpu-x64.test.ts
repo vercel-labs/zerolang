@@ -594,6 +594,59 @@ function buildFormCatalog(): FormSpec[] {
         });
       },
     },
+    {
+      formId: "idiv/idiv_r32",
+      hex: "f7 f9",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
+      width: 32,
+      buildCases: () => {
+        const pairs: readonly [number, number, number][] = [
+          [0, 0, 1],
+          [0, 255, 7],
+          [0xffffffff, 0xffffff01, 7], // -255 / 7
+          [0, 255, 0xfffffff9], // 255 / -7
+          [0xffffffff, 0xffffff01, 0xfffffff9], // -255 / -7
+          [0, 0x7fffffff, 3],
+          [0xffffffff, 0x80000000, 2], // INT32_MIN / 2
+          [0xffffffff, 0x80000001, 0xffffffff], // (INT32_MIN + 1) / -1
+        ];
+        return pairs.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = u64FromLoHi(hi >>> 0, 0x12345678);
+          regs[gprIndex("rax")] = u64FromLoHi(lo >>> 0, 0x9abcdef0);
+          regs[gprIndex("rcx")] = u64FromLoHi(d >>> 0, 0xdeadbeef);
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
+    {
+      formId: "idiv/idiv_r64",
+      hex: "48 f7 f9",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
+      width: 64,
+      buildCases: () => {
+        const triples: readonly [U64Word, U64Word, U64Word][] = [
+          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x10001, 0)],
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff01, 0xffffffff), u64FromLoHi(7, 0)], // -255 / 7
+          [u64FromLoHi(0, 0), u64FromLoHi(255, 0), u64FromLoHi(0xfffffff9, 0xffffffff)], // 255 / -7
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff01, 0xffffffff), u64FromLoHi(0xfffffff9, 0xffffffff)], // -255 / -7
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000000, 0x80000000), u64FromLoHi(2, 0)], // INT64_MIN / 2
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000001, 0x80000000), u64FromLoHi(0xffffffff, 0xffffffff)], // (INT64_MIN + 1) / -1
+        ];
+        return triples.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = hi;
+          regs[gprIndex("rax")] = lo;
+          regs[gprIndex("rcx")] = d;
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
 
     // CMOVcc / SETcc
     { formId: "cmovcc/r16_r16", hex: "66 0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 16, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },

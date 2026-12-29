@@ -1,0 +1,3 @@
+# otio_rational_time_parse@0.0.0
+
+Parse an OpenTimelineIO (OTIO) JSON `RationalTime` object from `src[0..len)` (`len` in `0..4096`, requires `len >= 32`). Accepts arbitrary JSON whitespace (`' '`, `'\t'`, `'\n'`, `'\r'`), arbitrary key order, and skips unknown keys (including nested objects/arrays/strings). Requires `"OTIO_SCHEMA"` string value starting with `"RationalTime."`, signed decimal `"value"`, and strictly positive decimal `"rate"`. Converts decimal numbers (up to 6 fractional digits with half-up rounding; trailing digits beyond 6 are consumed cleanly) into signed Q16.16 fixed-point `i64` values. Writes `[value_q16_i64, rate_q16_i64]` (16 bytes LE) to `out[0..16)` and returns `0`, or `-1` on malformed/missing/non-positive-rate input. Disjoint buffers.

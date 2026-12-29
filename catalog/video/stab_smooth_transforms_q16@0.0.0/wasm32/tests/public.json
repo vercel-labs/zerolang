@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "smooth_4_frames_radius1",
+      "mem_writes": [
+        { "offset": 128, "hex": "0000000064000000ceffffff1e00000082000000ecffffff5a000000be000000280000003c000000a00000000a000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:128", "i32:4", "i32:1", "i32:48"], "expected": "i32:0" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "0a0000006e000000d8ffffff280000008c000000f6ffffff3c000000a00000000a00000046000000aa00000014000000" }
+      ]
+    },
+    {
+      "name": "radius0_identity",
+      "mem_writes": [{ "offset": 128, "hex": "01000000feffffff7f000000" }],
+      "steps": [{ "args": ["i32:16", "i32:128", "i32:1", "i32:0", "i32:12"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "01000000feffffff7f000000" }]
+    },
+    {
+      "name": "invalid_radius_17",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:128", "i32:1", "i32:17", "i32:12"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "buffer_too_small_rejected",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:128", "i32:2", "i32:1", "i32:12"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:128", "i32:0", "i32:2", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}
