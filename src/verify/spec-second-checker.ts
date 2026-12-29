@@ -18,6 +18,8 @@ import { decodeArm64WithOracle } from "./oracle-arm64.ts";
 import { decodeWithOracle, type OracleInsn } from "./oracle-x64.ts";
 
 export const SPEC_SECOND_CHECKER_ID = "zerolang-spec-second-checker-v1";
+export const MAX_SPEC2_LEAF_BYTES = 65_536;
+const STATEMENT_ID_HEX_RE = /^[0-9a-f]{64}$/;
 
 export type SecondCheckerArch = "linux-x86_64" | "linux-aarch64";
 
@@ -46,7 +48,7 @@ const X64_ALLOWED_MNEMONICS: ReadonlySet<string> = new Set([
   "mov", "movabs", "movzx", "movsx", "movsxd", "xchg",
   "add", "adc", "sub", "sbb", "and", "or", "xor", "cmp", "test",
   "inc", "dec", "neg", "not",
-  "imul", "mul", "div", "idiv",
+  "imul", "mul",
   "cdq", "cqo", "cwde", "cdqe",
   "shl", "sal", "shr", "sar", "rol", "ror", "shld", "shrd",
   "bt", "bts", "btr", "btc", "bsf", "bsr", "tzcnt", "lzcnt", "popcnt", "bswap",
@@ -82,9 +84,107 @@ const ARM64_ALLOWED_MNEMONICS: ReadonlySet<string> = new Set([
   ...ARM64_BRANCH_MNEMONICS,
 ]);
 
-const ARM64_FORBIDDEN_DST_REGS: ReadonlySet<string> = new Set([
-  "x18", "w18", "x30", "w30", "lr", "sp", "wsp",
+const X64_FORBIDDEN_DST_REGS: ReadonlySet<string> = new Set([
+  "rsp", "esp", "sp", "spl",
+  "rbp", "ebp", "bp", "bpl",
+  "rbx", "ebx", "bx", "bh", "bl",
+  "r12", "r12d", "r12w", "r12b",
+  "r13", "r13d", "r13w", "r13b",
+  "r14", "r14d", "r14w", "r14b",
+  "r15", "r15d", "r15w", "r15b",
 ]);
+
+const X64_READ_ONLY_MNEMONICS: ReadonlySet<string> = new Set([
+  "nop", "ret", "cmp", "test", "bt", "cdq", "cqo", "cwde", "cdqe",
+]);
+
+const ARM64_FORBIDDEN_DST_REGS: ReadonlySet<string> = new Set([
+  "x18", "w18",
+  "x19", "w19", "x20", "w20", "x21", "w21", "x22", "w22", "x23", "w23",
+  "x24", "w24", "x25", "w25", "x26", "w26", "x27", "w27", "x28", "w28",
+  "x29", "w29", "fp",
+  "x30", "w30", "lr",
+  "sp", "wsp",
+]);
+
+function hasRipToken(ops: string): boolean {
+  const open = ops.indexOf("[");
+  if (open < 0) return false;
+  const close = ops.indexOf("]", open + 1);
+  if (close < 0) return true;
+  return ops.slice(open + 1, close).includes("rip");
+}
+
+/**
+ * Verifies that every instruction reachable from entry (index 0) can reach at least one `ret`.
+ * Rejects multi-instruction infinite loops (`nop; jmp 0`, `jmp 2; jmp 0`, dead-end cycles).
+ */
+function hasNonTerminatingReachableCfg(
+  insns: readonly OracleInsn[],
+  indexByOffset: ReadonlyMap<number, number>,
+  getSuccs: (idx: number, insn: OracleInsn) => readonly number[],
+  isRet: (insn: OracleInsn) => boolean,
+): number | null {
+  const n = insns.length;
+  const succs: number[][] = new Array(n);
+  const preds: number[][] = new Array(n);
+  for (let i = 0; i < n; i++) {
+    succs[i] = [];
+    preds[i] = [];
+  }
+  for (let i = 0; i < n; i++) {
+    const s = getSuccs(i, insns[i]!);
+    for (let j = 0; j < s.length; j++) {
+      const nxt = s[j]!;
+      if (nxt >= 0 && nxt < n) {
+        succs[i]!.push(nxt);
+        preds[nxt]!.push(i);
+      }
+    }
+  }
+  // Forward BFS from entry (index 0)
+  const reachable = new Uint8Array(n);
+  const qFwd: number[] = [0];
+  reachable[0] = 1;
+  for (let head = 0; head < qFwd.length; head++) {
+    const u = qFwd[head]!;
+    const su = succs[u]!;
+    for (let j = 0; j < su.length; j++) {
+      const v = su[j]!;
+      if (reachable[v] === 0) {
+        reachable[v] = 1;
+        qFwd.push(v);
+      }
+    }
+  }
+  // Reverse BFS from all `ret` instructions
+  const canRet = new Uint8Array(n);
+  const qRev: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (isRet(insns[i]!)) {
+      canRet[i] = 1;
+      qRev.push(i);
+    }
+  }
+  for (let head = 0; head < qRev.length; head++) {
+    const u = qRev[head]!;
+    const pu = preds[u]!;
+    for (let j = 0; j < pu.length; j++) {
+      const v = pu[j]!;
+      if (canRet[v] === 0) {
+        canRet[v] = 1;
+        qRev.push(v);
+      }
+    }
+  }
+  void indexByOffset;
+  for (let i = 0; i < n; i++) {
+    if (reachable[i] === 1 && canRet[i] === 0) {
+      return insns[i]!.offset;
+    }
+  }
+  return null;
+}
 
 function sha256Bytes(bytes: readonly number[]): string {
   return createHash("sha256").update(Uint8Array.from(bytes)).digest("hex");
@@ -149,7 +249,11 @@ function checkX64OracleStream(
   imageSha256: string,
 ): SpecSecondCheckResult {
   const offsets = new Set<number>();
-  for (let i = 0; i < insns.length; i++) offsets.add(insns[i]!.offset);
+  const indexByOffset = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    offsets.add(insns[i]!.offset);
+    indexByOffset.set(insns[i]!.offset, i);
+  }
 
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
@@ -174,7 +278,7 @@ function checkX64OracleStream(
       );
     }
     if (mnem === "lea") {
-      if (/\[(?:[^[\]]*\b)?rip(?:\b|[+-]?0x|[+-]\d|\])/.test(ops)) {
+      if (hasRipToken(ops)) {
         return reject(
           statementId,
           imageSha256,
@@ -221,6 +325,30 @@ function checkX64OracleStream(
           insns.length,
         );
       }
+    } else if (!X64_READ_ONLY_MNEMONICS.has(mnem) && ops.length > 0) {
+      const parts = ops.split(",");
+      const dst0 = parts[0]!.trim();
+      if (X64_FORBIDDEN_DST_REGS.has(dst0)) {
+        return reject(
+          statementId,
+          imageSha256,
+          "spec2-forbidden-reg-write",
+          `x86-64 write to forbidden register '${dst0}' at 0x${insn.offset.toString(16)}`,
+          insns.length,
+        );
+      }
+      if (mnem === "xchg" && parts.length >= 2) {
+        const dst1 = parts[1]!.trim();
+        if (X64_FORBIDDEN_DST_REGS.has(dst1)) {
+          return reject(
+            statementId,
+            imageSha256,
+            "spec2-forbidden-reg-write",
+            `x86-64 xchg write to forbidden register '${dst1}' at 0x${insn.offset.toString(16)}`,
+            insns.length,
+          );
+        }
+      }
     }
   }
 
@@ -232,6 +360,35 @@ function checkX64OracleStream(
       imageSha256,
       "spec2-unclosed-cfg",
       `final x86-64 instruction '${lastMnem}' at 0x${last.offset.toString(16)} falls through past slice end`,
+      insns.length,
+    );
+  }
+
+  const stuckOff = hasNonTerminatingReachableCfg(
+    insns,
+    indexByOffset,
+    (idx, insn) => {
+      const m = insn.mnemonic.trim().toLowerCase();
+      if (m === "ret") return [];
+      if (X64_BRANCH_MNEMONICS.has(m)) {
+        const tgt = parseHexTarget(insn.operands.trim().toLowerCase());
+        const tgtIdx = tgt !== null ? indexByOffset.get(tgt) : undefined;
+        if (m === "jmp") return tgtIdx !== undefined ? [tgtIdx] : [];
+        const out: number[] = [];
+        if (tgtIdx !== undefined) out.push(tgtIdx);
+        if (idx + 1 < insns.length) out.push(idx + 1);
+        return out;
+      }
+      return idx + 1 < insns.length ? [idx + 1] : [];
+    },
+    (insn) => insn.mnemonic.trim().toLowerCase() === "ret",
+  );
+  if (stuckOff !== null) {
+    return reject(
+      statementId,
+      imageSha256,
+      "spec2-non-terminating-cfg",
+      `reachable x86-64 instruction at 0x${stuckOff.toString(16)} has no path to ret`,
       insns.length,
     );
   }
@@ -256,7 +413,11 @@ function checkArm64OracleStream(
   imageSha256: string,
 ): SpecSecondCheckResult {
   const offsets = new Set<number>();
-  for (let i = 0; i < insns.length; i++) offsets.add(insns[i]!.offset);
+  const indexByOffset = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    offsets.add(insns[i]!.offset);
+    indexByOffset.set(insns[i]!.offset, i);
+  }
 
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
@@ -277,6 +438,15 @@ function checkArm64OracleStream(
         imageSha256,
         "spec2-memory-operand-forbidden",
         `memory operand in '${mnem} ${ops}' at 0x${insn.offset.toString(16)} is forbidden in scalar leaf policy`,
+        insns.length,
+      );
+    }
+    if (/\b[xw]18\b/.test(ops)) {
+      return reject(
+        statementId,
+        imageSha256,
+        "spec2-forbidden-reg-write",
+        `AArch64 platform register x18/w18 access at 0x${insn.offset.toString(16)} is forbidden`,
         insns.length,
       );
     }
@@ -338,6 +508,36 @@ function checkArm64OracleStream(
     );
   }
 
+  const stuckOff = hasNonTerminatingReachableCfg(
+    insns,
+    indexByOffset,
+    (idx, insn) => {
+      const m = insn.mnemonic.trim().toLowerCase();
+      if (m === "ret") return [];
+      if (ARM64_BRANCH_MNEMONICS.has(m)) {
+        const parts = insn.operands.trim().toLowerCase().split(",");
+        const tgt = parseHexTarget(parts[parts.length - 1]!.trim());
+        const tgtIdx = tgt !== null ? indexByOffset.get(tgt) : undefined;
+        if (m === "b") return tgtIdx !== undefined ? [tgtIdx] : [];
+        const out: number[] = [];
+        if (tgtIdx !== undefined) out.push(tgtIdx);
+        if (idx + 1 < insns.length) out.push(idx + 1);
+        return out;
+      }
+      return idx + 1 < insns.length ? [idx + 1] : [];
+    },
+    (insn) => insn.mnemonic.trim().toLowerCase() === "ret",
+  );
+  if (stuckOff !== null) {
+    return reject(
+      statementId,
+      imageSha256,
+      "spec2-non-terminating-cfg",
+      `reachable AArch64 instruction at 0x${stuckOff.toString(16)} has no path to ret`,
+      insns.length,
+    );
+  }
+
   return {
     verdict: {
       checker_id: SPEC_SECOND_CHECKER_ID,
@@ -358,8 +558,19 @@ function checkArm64OracleStream(
  * suitable for `arbitrateKernelCheckedVerdicts`.
  */
 export function runSpecSecondChecker(input: SpecSecondCheckInput): SpecSecondCheckResult {
+  if (!STATEMENT_ID_HEX_RE.test(input.statement_id)) {
+    return reject(input.statement_id, "0".repeat(64), "spec2-invalid-statement-id", "statement_id must be 64 lowercase hex chars");
+  }
   if (input.bytes.length === 0) {
     return reject(input.statement_id, sha256Bytes([]), "spec2-empty-input", "empty byte stream");
+  }
+  if (input.bytes.length > MAX_SPEC2_LEAF_BYTES) {
+    return reject(
+      input.statement_id,
+      "0".repeat(64),
+      "spec2-input-too-large",
+      `byte stream length ${String(input.bytes.length)} exceeds cap ${String(MAX_SPEC2_LEAF_BYTES)}`,
+    );
   }
   for (let i = 0; i < input.bytes.length; i++) {
     const b = input.bytes[i]!;

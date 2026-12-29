@@ -108,6 +108,15 @@ test("runSpecSecondChecker catches mutants that a compromised primary checker wr
     { label: "arm64 ret x1", arch: "linux-aarch64", bytes: [0x20, 0x00, 0x5f, 0xd6], expectedCode: "spec2-disallowed-ret" },
     { label: "arm64 OOB branch", arch: "linux-aarch64", bytes: [0x10, 0x00, 0x00, 0x14, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-bad-branch-target" },
     { label: "arm64 fallthrough", arch: "linux-aarch64", bytes: [0x00, 0x00, 0x01, 0x8b], expectedCode: "spec2-unclosed-cfg" },
+    // Security hardening regressions
+    { label: "x64 clobber rsp", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xe4, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "x64 clobber rbx", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xdb, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "x64 xchg rax r12", arch: "linux-x86_64", bytes: [0x49, 0x94, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "x64 trapping div", arch: "linux-x86_64", bytes: [0x48, 0xf7, 0xf6, 0xc3], expectedCode: "spec2-disallowed-mnemonic" },
+    { label: "x64 2-insn infinite loop", arch: "linux-x86_64", bytes: [0x90, 0xeb, 0xfd], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 read x18", arch: "linux-aarch64", bytes: [0xe0, 0x03, 0x12, 0xaa, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "arm64 write x19", arch: "linux-aarch64", bytes: [0xf3, 0x03, 0x00, 0xaa, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "arm64 2-insn infinite loop", arch: "linux-aarch64", bytes: [0x1f, 0x20, 0x03, 0xd5, 0xff, 0xff, 0xff, 0x17], expectedCode: "spec2-non-terminating-cfg" },
   ];
 
   for (const tc of cases) {
@@ -135,4 +144,14 @@ test("runSpecSecondChecker catches mutants that a compromised primary checker wr
     assert.equal(arb.ok, false, `${tc.label}: arbiter must reject when checker2_spec catches mutant`);
     assert.equal(arb.label, "rejected");
   }
+
+  // Input size ceiling and statement_id validation
+  const oversized = new Array<number>(65_537).fill(0x90);
+  const resOver = runSpecSecondChecker({ arch: "linux-x86_64", bytes: oversized, statement_id: STMT_ID });
+  assert.equal(resOver.verdict.accepted, false);
+  assert.equal(resOver.verdict.code, "spec2-input-too-large");
+
+  const resBadStmt = runSpecSecondChecker({ arch: "linux-x86_64", bytes: [0xc3], statement_id: "not-a-sha256" });
+  assert.equal(resBadStmt.verdict.accepted, false);
+  assert.equal(resBadStmt.verdict.code, "spec2-invalid-statement-id");
 });
