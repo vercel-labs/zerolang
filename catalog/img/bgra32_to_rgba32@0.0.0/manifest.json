@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/bgra32_to_rgba32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:928d4ff2ee389146b55463a59cf396f03f12e6848b441872a2c15737fe4269bc",
+    "intent.md": "sha256:ba3f8f515a0fd50869638121405b8424d124d46848a3d2337857f05afa7a0ded",
+    "src/x86_64/bgra32_to_rgba32.hex": "sha256:302be5924df4271a757e7131e35b5b374c3acadfb4a57ddf7f66f58b0450480c",
+    "tests/public.json": "sha256:587985212fe55b094a1f345c16e05f7fecc6dc7f8ca01b6d2fcd770b0ad4b13f",
+    "x86_64/convention.md": "sha256:1412c134d89f68f6e85d0364e7b4a26cf9d532b623b77f7c8f33bd6eb0ab54c6",
+    "x86_64/proof-card.md": "sha256:c7f03b637a5d71d5dce3e1dce859fdd50800608b631680d8c89ceb20d1d1fc37"
+  },
+  "bundle_digest": "sha256:e90655c1db7270a2249ae19c52533e70acab5a158432be4692fbb616d893fc84",
+  "tests_digest": "sha256:ae9a367f682726410820e454944f0bdbe5626412cf9e869a40084f8add3a245f"
+}

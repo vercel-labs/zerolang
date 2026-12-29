@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_rgb24_top",
+      "buffers": {
+        "buf": "000002000000000000000000400020001820"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "packed": 307871847809088
+      }
+    },
+    {
+      "name": "valid_rle_rgba32_bottom",
+      "buffers": {
+        "buf": "00000a000000000000000000800000012008"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "packed": 35227338539136
+      }
+    },
+    {
+      "name": "valid_gray8",
+      "buffers": {
+        "buf": "000003000000000000000000100008000800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "packed": 8808978448400
+      }
+    },
+    {
+      "name": "reject_colormap",
+      "buffers": {
+        "buf": "000102000000000000000000100010001820"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "reject_gray24_mismatch",
+      "buffers": {
+        "buf": "000003000000000000000000100010001820"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "reject_zero_width",
+      "buffers": {
+        "buf": "000002000000000000000000000010001820"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "reject_short",
+      "buffers": {
+        "buf": "0000020000000000000000004000200018"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "packed": -1
+      }
+    }
+  ]
+}
