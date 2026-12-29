@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:ac7bc0faf32cecfc9432b03d575d3467d4795c35cbe40b762f8dec9a0979b012",
-        "code_bytes": 539,
+        "code_sha256": "sha256:8f2ed6e2e2e48d31691aa1a79a644a00c3c1d263eb772af1bb7fd3a5e4a10b53",
+        "code_bytes": 504,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -73,7 +73,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -149,9 +149,9 @@
       "files": {
         "intent.md": "sha256:d4983814f129d146885f848b659b6bd911b9bb1540c4beb5d179aaf39029b083",
         "tests/public.json": "sha256:1b2a5361c42b9f189caa69cc983317939b682ed81e75357e11565df2c6d2b4d9",
-        "x86_64/code.hex": "sha256:67e16b307db0672be4e54e7b1ce5dbbeb7b2d833e61c423bc6a507444819d209"
+        "x86_64/code.hex": "sha256:b72925920bccf3da048dac3e787385c650fe816b899a050afd328eb5913a6d05"
       },
-      "bundle_digest": "sha256:c7938554046dc895d017652cd3084c694a2cac7bd73f2964bb11a4cc262e18d8",
+      "bundle_digest": "sha256:28aba064a3774c47ad35045c87e0cd9598db00364c24010a8953bf4766f3444f",
       "tests_digest": "sha256:0ed5727e94ff92a4b37380c46627ff7fa6f59e1ad5258f9e7808247f8c598874"
     },
     "arm64": {
@@ -163,8 +163,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:e61f89317d774638f4c1e7b16cd7a1d22755cf8f900fff40a13861057d2d491e",
-        "code_bytes": 404,
+        "code_sha256": "sha256:346559a605dd74e35dd77f17543c4c369522b142908843b5655f5794c150b54e",
+        "code_bytes": 372,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -222,7 +222,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -328,11 +328,11 @@
       },
       "proof_notes": "Verified arm64 Garland-Heckbert plane error quadric accumulator (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:a997b59e81698972f9bac1781881c572b1aafb23894e5e1357eff91277c6eead",
+        "arm64/code.hex": "sha256:6abc259f87e08dafc3dac7cfe319a5961cd9ef6e18554a27d11ea51fd43ca8a4",
         "intent.md": "sha256:d4983814f129d146885f848b659b6bd911b9bb1540c4beb5d179aaf39029b083",
         "tests/public.json": "sha256:1b2a5361c42b9f189caa69cc983317939b682ed81e75357e11565df2c6d2b4d9"
       },
-      "bundle_digest": "sha256:73182bbe2eab263e029d62aff155584afbe44e4094f7d3b4495fd81f9589f704",
+      "bundle_digest": "sha256:b80b824dc317ba0c67147d2f804448d5d40dc565990f9e51ce9a0d720c9d649d",
       "tests_digest": "sha256:0ed5727e94ff92a4b37380c46627ff7fa6f59e1ad5258f9e7808247f8c598874"
     },
     "wasm32": {

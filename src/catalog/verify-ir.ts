@@ -55,7 +55,8 @@ export type CatalogCutoverGap = {
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
     | "2d-nested-event-loop"
-    | "high-zero-nibble-scan";
+    | "high-zero-nibble-scan"
+    | "multi-region-dynamic-span";
   reason: string;
 };
 
@@ -185,6 +186,114 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
+  },
+  {
+    id: "tex/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
+    id: "env/lsystem_turtle_branch",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (rules_in[r8], segs_out[r9*32]) proved by catalog verifier",
+  },
+  {
+    id: "env-arm64/lsystem_turtle_branch",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (rules_in[x4], segs_out[x5*32]) proved by catalog verifier",
+  },
+  {
+    id: "geom/halfedge_build_twins",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "dynamic `16 * idx` half-edge gather/scatter across `he[he[i].next]`",
+  },
+  {
+    id: "geom-arm64/halfedge_build_twins",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 dynamic `16 * idx` half-edge gather/scatter across `he[he[i].next]`",
+  },
+  {
+    id: "geom/halfedge_edge_flip",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "dynamic `16 * idx` half-edge gather/scatter across twin/next topology links",
+  },
+  {
+    id: "geom-arm64/halfedge_edge_flip",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 dynamic `16 * idx` half-edge gather/scatter across twin/next topology links",
+  },
+  {
+    id: "geom/mesh_extrude_face",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-section output buffers (`2*k` two-ring vertices and `2*k + (k-2)` side+cap indices)",
+  },
+  {
+    id: "geom-arm64/mesh_extrude_face",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-section output buffers (`2*k` two-ring vertices and `2*k + (k-2)` side+cap indices)",
+  },
+  {
+    id: "geom/mesh_gen_grid",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length output spans (verts_out[rcx*12], indices_out[r8*12]) proved by catalog verifier",
+  },
+  {
+    id: "geom-arm64/mesh_gen_grid",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length output spans (verts_out[x3*12], indices_out[x4*12]) proved by catalog verifier",
+  },
+  {
+    id: "geom/mesh_inset_face",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-section output buffers (`2*k` two-ring vertices and `2*k + (k-2)` side+cap indices)",
+  },
+  {
+    id: "geom-arm64/mesh_inset_face",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-section output buffers (`2*k` two-ring vertices and `2*k + (k-2)` side+cap indices)",
+  },
+  {
+    id: "geom/mesh_lathe_profile",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (profile_in[rcx*8], verts_out[r9*12]) proved by catalog verifier",
+  },
+  {
+    id: "geom-arm64/mesh_lathe_profile",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (profile_in[x3*8], verts_out[x5*12]) proved by catalog verifier",
   },
 ];
 

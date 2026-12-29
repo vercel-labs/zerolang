@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:442ea5fef17ac34212946b5129c606f6374402243a655779787d432411849058",
-        "code_bytes": 421,
+        "code_sha256": "sha256:82e3032de2ead0bd8dfdc5f1be1bbbaa7765eccc7060dffbc30474c91b59c46c",
+        "code_bytes": 402,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -92,7 +92,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "r8",
@@ -101,7 +101,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 255
+              "max": 4
             }
           ],
           "returns": [
@@ -181,9 +181,9 @@
       "files": {
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
         "tests/public.json": "sha256:f1e644269f36624611b7ac30b63325f28a9ba964f44d84cb483a2325785c79f1",
-        "x86_64/code.hex": "sha256:195e3b21b47f4c30f6d503325d529e196136e27c451c0fcb7e1a847a9db3248d"
+        "x86_64/code.hex": "sha256:7d36adfb777d178dedf4073b47e159eb104849174f61934fb8e22af4e005250e"
       },
-      "bundle_digest": "sha256:6fc8c6404c0c4d957757cb21e411c1066fe1eb4ee37ecd3b801462c9f873d0a7",
+      "bundle_digest": "sha256:ca3c494836d91899254bf859184258481a4db365e79413e9beaf539394982f2a",
       "tests_digest": "sha256:d40b08ccf2f1b3b71892f287347f57f2f433f36ad9bc3a0812d6863188cfd2bf"
     },
     "arm64": {
@@ -195,8 +195,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:4ad52eecfe5718b62434d5ebc54a4ab5cfb880a92734ecd9f8447ffe9b90e9ab",
-        "code_bytes": 472,
+        "code_sha256": "sha256:153a1834c38f2dbfe8386d76916002b5fcd77017eb082294e562139c3a6f3380",
+        "code_bytes": 440,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -273,7 +273,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x4",
@@ -282,7 +282,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 255
+              "max": 4
             }
           ],
           "returns": [
@@ -392,11 +392,11 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/subdiv_loop_step@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:ecbb32b7a39e801859c0b8441c95b366ca1c2802359cacdc5ae3399f31723a5b",
+        "arm64/code.hex": "sha256:62d54abd10c31f61a8d78b1095b80d68ee2649b84e1ba0785d1ca89b52f4ad79",
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
         "tests/public.json": "sha256:f1e644269f36624611b7ac30b63325f28a9ba964f44d84cb483a2325785c79f1"
       },
-      "bundle_digest": "sha256:ef40ddba9fe99b1ed62a53cfef24b31178b9f76cdcbfff4d05e1f413d284715a",
+      "bundle_digest": "sha256:27a9cc3680149a4b2ee720dafdbfb2622719d8e71d938be2f60d042e98502ada",
       "tests_digest": "sha256:d40b08ccf2f1b3b71892f287347f57f2f433f36ad9bc3a0812d6863188cfd2bf"
     },
     "wasm32": {

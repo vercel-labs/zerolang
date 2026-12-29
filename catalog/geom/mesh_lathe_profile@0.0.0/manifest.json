@@ -199,7 +199,7 @@
           {
             "id": "geom/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:d2ccb6fa03076fd525ddc2695e3bc99f5ad0e5eed1830de1080304f3376dfe03"
+            "bundle_digest": "sha256:b8776c54e6c8de6cb0b3b5f09e4334e92426841b047e9bc0bc07fda3fd489e97"
           }
         ]
       },
@@ -209,7 +209,7 @@
         "tests/public.json": "sha256:6013aed932ab6562ceaf055d3b80936a9c0bd501a43c58097390f6746cfd26a6",
         "x86_64/code.hex": "sha256:add41b67f7b9a971760af7d09c3030f03106fd64e36a5d2c22154ae808a8dd7b"
       },
-      "bundle_digest": "sha256:c05d0253d606ef2011b62f9d421b95be93d25b5f999285c4893c35150dab3414",
+      "bundle_digest": "sha256:60b86e38a1f7121643446b298e91638377e1d5bf81ed69ede94afe51b203a66a",
       "tests_digest": "sha256:582e86e18a5a522404d2127ae5d811b2fef68e697cafcc2c81fc4f0679668899"
     },
     "arm64": {
@@ -438,7 +438,7 @@
           {
             "id": "geom-arm64/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:cebb76c2127024d24b92080c26940d7c685f2a0db4cf6a1f8d408e72875df386"
+            "bundle_digest": "sha256:450c6d78cec06c8430e251482ce4c14f2c5c6e2065bcd8bfa6b815314806c085"
           }
         ]
       },
@@ -448,7 +448,7 @@
         "intent.md": "sha256:f498bb9b40ca66d2daa794a4ef6659967bdd5ec81a60f5cf58e18c908adf77e5",
         "tests/public.json": "sha256:6013aed932ab6562ceaf055d3b80936a9c0bd501a43c58097390f6746cfd26a6"
       },
-      "bundle_digest": "sha256:96e31b90c8885aa1311d1f86e39151c118061059122d394fdce0e55680a3907a",
+      "bundle_digest": "sha256:86666e2ebbdc97fc71eaa540fdfbb79238854d956c7d693bcc9d51efe5bf0d67",
       "tests_digest": "sha256:582e86e18a5a522404d2127ae5d811b2fef68e697cafcc2c81fc4f0679668899"
     },
     "wasm32": {

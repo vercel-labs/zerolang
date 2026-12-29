@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:b8b1784e5b099b49722be2f13495d77a767a4c4f0de4d71f43b867382dfbe9b0",
-        "code_bytes": 280,
+        "code_sha256": "sha256:62a6e909e32be057385dbd7315d434e6f02b3c13c3c918d41159b7b31bc4fb2f",
+        "code_bytes": 241,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -80,7 +80,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 65536
+              "max": 65537
             },
             {
               "reg": "rcx",
@@ -89,7 +89,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 65536
+              "max": 65537
             },
             {
               "reg": "r8",
@@ -98,7 +98,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 257
             }
           ],
           "returns": [
@@ -174,9 +174,9 @@
       "files": {
         "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
         "tests/public.json": "sha256:6b71b0f0fe0e11f511fb73dc0a95b1330b678081da38f7ead559fca796e21466",
-        "x86_64/code.hex": "sha256:440f20d0b5ac6eead95f359f82a9e0be3c5d2b2f9e8826f5efb38e523c4f415d"
+        "x86_64/code.hex": "sha256:91022a2b64fb9d6fbd9ab2a402dacc422a23484f158399b028c787271883d338"
       },
-      "bundle_digest": "sha256:d8caed74da4e15aace97b821852cbc55af5c56810b6e38f27dd22d9518cdc302",
+      "bundle_digest": "sha256:ad5c0105afe61ad1e5c4446df24934da1998193cbd3749b69bd6a522fc67920f",
       "tests_digest": "sha256:7b7a009069defbf784b472bfc06ec2449e81c2d816654122a4b4f10e2f27acce"
     },
     "arm64": {
@@ -188,8 +188,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:c043f82290ba472594c626be6ed8c393a05d2e5555b5c5c53d0f96488bc38a52",
-        "code_bytes": 232,
+        "code_sha256": "sha256:32e645badbd787e0e170726c369fa73ce35341a2e7a3b542e8142f322cfc8b71",
+        "code_bytes": 196,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -254,7 +254,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 65536
+              "max": 65537
             },
             {
               "reg": "x3",
@@ -263,7 +263,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 65536
+              "max": 65537
             },
             {
               "reg": "x4",
@@ -272,7 +272,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 257
             }
           ],
           "returns": [
@@ -378,11 +378,11 @@
       },
       "proof_notes": "Verified arm64 bit-exact 2D UV atlas shelf packer (Tier 1).",
       "files": {
-        "arm64/code.hex": "sha256:9c179c4d5aca3e48743c0a71a6a158d6e3e1935cab031c34392b847c609c8ab2",
+        "arm64/code.hex": "sha256:d2c9aa021910dd97a9a52fbef4b028276afc5afedbc2403da6b84ead0581e50a",
         "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
         "tests/public.json": "sha256:6b71b0f0fe0e11f511fb73dc0a95b1330b678081da38f7ead559fca796e21466"
       },
-      "bundle_digest": "sha256:1c4e1ca53d357911dc9e2e36665494fe4fb07ef9ca168966c0f5da1e249f7105",
+      "bundle_digest": "sha256:a36a510973de8f2ca127a96890c950fa035f0a3d9ed53542f538e60c4db2024d",
       "tests_digest": "sha256:7b7a009069defbf784b472bfc06ec2449e81c2d816654122a4b4f10e2f27acce"
     },
     "wasm32": {

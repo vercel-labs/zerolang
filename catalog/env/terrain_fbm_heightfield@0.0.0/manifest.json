@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:dfbd379c589b55cb9ed937001e72f4c2c094888821112f8e85f06ce323458284",
-        "code_bytes": 678,
+        "code_sha256": "sha256:2bd2a1d2b2f0b18069e00fba0e2b972612a924411b6762c84d035bb5ebc811f7",
+        "code_bytes": 660,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -73,7 +73,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "rcx",
@@ -82,7 +82,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "r8",
@@ -91,7 +91,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 4097
             }
           ],
           "returns": [
@@ -142,7 +142,7 @@
             "r14",
             "r15"
           ],
-          "stack_bytes": 48,
+          "stack_bytes": 72,
           "stack_align": 16
         },
         "memory": {
@@ -167,9 +167,9 @@
       "files": {
         "intent.md": "sha256:218d398fb05719bdf799ef27198a1470576c4ec6b08c7d8accbebda424ca3554",
         "tests/public.json": "sha256:cb9420c1fbfb201c028c1436944873553b2be71d9cf8fc8dda84293a3cc4f40d",
-        "x86_64/code.hex": "sha256:026f294add187c59ec130717e4c4fa45aa404fe6b7998b2015100edcc1d1e071"
+        "x86_64/code.hex": "sha256:8e471affaf8fb02e6371d0c40e09584da63e03a60cb4a3e0724921f96c0f3328"
       },
-      "bundle_digest": "sha256:bf395474dce11aeb37a29e4db99a1c25132c6f99a7b0fddfdd8c9b7dd3370e44",
+      "bundle_digest": "sha256:ec726538dd6ed0758d0c39c6a68a33fb0ab7b2a5e9ea565c54fe2bbab284b376",
       "tests_digest": "sha256:8f39dfbee2963a5fd87186d6678aae98039ae587090714acc212527dd76311cd"
     },
     "arm64": {
@@ -181,8 +181,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:c712d2e82459f3cb080e3ec21a3dfff1c7fa267a6cce6b6a1a2e10211fb8008b",
-        "code_bytes": 584,
+        "code_sha256": "sha256:f95904eb83885c29cf244d2b976cd15e2a44ac6e9c12299311918c80b6758894",
+        "code_bytes": 548,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -240,7 +240,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x3",
@@ -249,7 +249,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x4",
@@ -258,7 +258,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 4097
             }
           ],
           "returns": [
@@ -364,11 +364,11 @@
       },
       "proof_notes": "Verified arm64 multi-octave 2D value-noise fBm terrain heightfield generator (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:ba7ed1394e3dd90e171ecaa684835544eb404cea2dff3178b20970d71acb843e",
+        "arm64/code.hex": "sha256:c6edc5ec3745c110d3b2d86deecab8deb56d9e07788cb42b6e40acfd198b1279",
         "intent.md": "sha256:218d398fb05719bdf799ef27198a1470576c4ec6b08c7d8accbebda424ca3554",
         "tests/public.json": "sha256:cb9420c1fbfb201c028c1436944873553b2be71d9cf8fc8dda84293a3cc4f40d"
       },
-      "bundle_digest": "sha256:a2863abd3aeaefd40d4fd313e3424d3efa2fa278692ca68c2180d3ec9ed837cc",
+      "bundle_digest": "sha256:790d87e4ebbb16e5fd6f2c9674b48eceb183135354288ab84681a30e8fc2d567",
       "tests_digest": "sha256:8f39dfbee2963a5fd87186d6678aae98039ae587090714acc212527dd76311cd"
     },
     "wasm32": {

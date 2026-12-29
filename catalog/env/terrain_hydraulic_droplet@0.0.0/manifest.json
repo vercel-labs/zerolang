@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:a0409e6fbc8518b451a5b9d2e3bff568b843b4e2996ab5b338ea1d30b6587bb7",
-        "code_bytes": 1353,
+        "code_sha256": "sha256:ee2d2822b6071d706cb74bf72e5061bbc7a5861079a09aaa442cee2150cc2565",
+        "code_bytes": 1287,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -73,7 +73,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "rcx",
@@ -82,7 +82,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "r8",
@@ -91,7 +91,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 4097
             },
             {
               "reg": "r9",
@@ -100,7 +100,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -151,7 +151,7 @@
             "r14",
             "r15"
           ],
-          "stack_bytes": 64,
+          "stack_bytes": 72,
           "stack_align": 16
         },
         "memory": {
@@ -176,9 +176,9 @@
       "files": {
         "intent.md": "sha256:ef099a79e7ab9aa2e314ef16340444e3e2fa577d8def079b703b7a5eb234f28a",
         "tests/public.json": "sha256:530ff9292d4fbf1ee88a096c07e85155c97b00f273644bbc19f355df3112d518",
-        "x86_64/code.hex": "sha256:b3b4bc6cd16549ef415720eb3c7f72ac459086f6c5652f15ed4a0d0731a4989a"
+        "x86_64/code.hex": "sha256:62c0c00433e01d4de7a178cf1b95f9bf119cc936fdd369276344d1a7a9cbd5c2"
       },
-      "bundle_digest": "sha256:440d16e945a109dd551b175353269fa6cab3ccb1df08fedeef75d674f4fd7382",
+      "bundle_digest": "sha256:e421213d6a46d8218bb2e1280686bc2bc0b240b03853dcf7d4220af87b903802",
       "tests_digest": "sha256:4f11daf5ed9bbd04b4c21ff001fbe755aeb6b98e4794dec82bc99ebcbcc586ec"
     },
     "arm64": {
@@ -190,8 +190,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:6130a823e73ce0a35b4cd0de0878b7920ba603b3e142fad809d25fafead1697b",
-        "code_bytes": 976,
+        "code_sha256": "sha256:1f088359da9787ae7d702f9890d2a9186bafbd4920cb5a8ad4d8d346e6506bba",
+        "code_bytes": 884,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -249,7 +249,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x3",
@@ -258,7 +258,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x4",
@@ -267,7 +267,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 4097
             },
             {
               "reg": "x5",
@@ -276,7 +276,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -382,11 +382,11 @@
       },
       "proof_notes": "Verified arm64 Beyer 2015 hydraulic erosion droplet tracer (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:5571b69887c14252818ea09b5b7ba8331d8d5bf414134579abea68f00f5a97e6",
+        "arm64/code.hex": "sha256:61fc30de9be4500a82978cf84252121d1e4711b853d0eede8b842d7bcc565c87",
         "intent.md": "sha256:ef099a79e7ab9aa2e314ef16340444e3e2fa577d8def079b703b7a5eb234f28a",
         "tests/public.json": "sha256:530ff9292d4fbf1ee88a096c07e85155c97b00f273644bbc19f355df3112d518"
       },
-      "bundle_digest": "sha256:ca1cd44aeb601794fea902c4e12ccb4dd92feba0046c5dc518c8e033b36276b8",
+      "bundle_digest": "sha256:982bec9ef792c1cba364a481f602375869b3fe85ffb5fa9d008a8daaebe00c3a",
       "tests_digest": "sha256:4f11daf5ed9bbd04b4c21ff001fbe755aeb6b98e4794dec82bc99ebcbcc586ec"
     },
     "wasm32": {

@@ -1,0 +1,97 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "trilinear_lod_half",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "040000000400000000000000020000000200000040000000000100000001000080000000000000000000000001000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 48
+        }
+      },
+      "returns": {
+        "rgba8": 1566069678
+      }
+    },
+    {
+      "name": "aniso_4tap_blended",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "040000000400000000000000020000000200000040000000800100008001000060000000400000002000000004000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 48
+        }
+      },
+      "returns": {
+        "rgba8": 2003082656
+      }
+    },
+    {
+      "name": "reject_mip1_oob",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "040000000400000000000000020000000200000048000000000100000001000040000000200000000000000004000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 48
+        }
+      },
+      "returns": {
+        "rgba8": -1
+      }
+    },
+    {
+      "name": "reject_lod_gt_256",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "04000000040000000000000002000000020000004000000000010000000100002c010000200000000000000004000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 48
+        }
+      },
+      "returns": {
+        "rgba8": -1
+      }
+    }
+  ]
+}

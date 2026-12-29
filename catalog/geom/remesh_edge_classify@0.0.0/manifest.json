@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:f3d366b719fc8278f1f0273474b6fbe017bc78b0ffbd27c7408ede3f00f41871",
-        "code_bytes": 233,
+        "code_sha256": "sha256:b1f293d4bd3975b99f9f3b003a37b2763688850585a62975918097b42e972beb",
+        "code_bytes": 189,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -99,7 +99,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 1024
+              "max": 1025
             }
           ],
           "returns": [
@@ -179,9 +179,9 @@
       "files": {
         "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
         "tests/public.json": "sha256:2aa6f0eb18727085609be136fb41ab83cbde7ba6e5f84348643eeb97c607807b",
-        "x86_64/code.hex": "sha256:1420444c77a1d93c44b86d0833c4b97d516d9f225d5231ab84cd387010fa5df4"
+        "x86_64/code.hex": "sha256:d068d30fbe4e051580885e39213ff9b322aa7b91de91b4b1de1b284d7c807e94"
       },
-      "bundle_digest": "sha256:580ebd4b9342a43b79c338d1935646bb325f8e90307ff3207114ef1698d6133b",
+      "bundle_digest": "sha256:4a68fa0e43ce2a48eb906115a8269fc47e0ce956e3e287d831a48be952250899",
       "tests_digest": "sha256:0f23a06f58ec2da5fdacf65431fdfe41ba7fee420e64c53e17da0d6821ceeea1"
     },
     "arm64": {
@@ -193,8 +193,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:767ced1b600716adc9d7738b64a56be9103bb08e23a4feb5350f6a4aed429e65",
-        "code_bytes": 248,
+        "code_sha256": "sha256:301f77990b2fcc5e1d6860b69be9494ede009712c01176fefddef979977583ae",
+        "code_bytes": 196,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -278,7 +278,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 1024
+              "max": 1025
             }
           ],
           "returns": [
@@ -388,11 +388,11 @@
       },
       "proof_notes": "Verified arm64 Botsch-Kobbelt isotropic remeshing edge classifier (Tier 2).",
       "files": {
-        "arm64/code.hex": "sha256:433750a2547ac0870b08e3b535c5bdf1e9db18769c22bca22833d2e55963e951",
+        "arm64/code.hex": "sha256:cf8b0976809f1b9d9225cabea073face780f1170564c19ad32f94879de30aadd",
         "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
         "tests/public.json": "sha256:2aa6f0eb18727085609be136fb41ab83cbde7ba6e5f84348643eeb97c607807b"
       },
-      "bundle_digest": "sha256:d03e9f8cd3e5ae715e390b17b417b715c925659c9e27314f522fc8f6dfb326ff",
+      "bundle_digest": "sha256:bb4141b1f9bcd157140d20be678dbbd08b34334960bf902162769a5b431e5b4a",
       "tests_digest": "sha256:0f23a06f58ec2da5fdacf65431fdfe41ba7fee420e64c53e17da0d6821ceeea1"
     },
     "wasm32": {

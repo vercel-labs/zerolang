@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:1177044c644c18270a0724dc75f9b026437bd082c73cf97854d92534916bfcf9",
-        "code_bytes": 202,
+        "code_sha256": "sha256:c63fe42cc029ab0622509bf0bb2d26b6b1dc4f816462b531813c2774772d2ab8",
+        "code_bytes": 185,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -124,7 +124,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -216,9 +216,9 @@
       "files": {
         "intent.md": "sha256:d161bfc01d1da9008bbc914d57151c66b91e26b9c8d227ca6db294fc922a210e",
         "tests/public.json": "sha256:9946073ff982fab1a300b80f23e9a6c60e387f90304cda08d170fb2c2f1ccfcc",
-        "x86_64/code.hex": "sha256:834d44844084276b39e4ee9116a16afa0ccc5d6c2da3c997e3e8503220adc6ac"
+        "x86_64/code.hex": "sha256:ed0dd36c7f225d6f8f22df5a2f97003bcac415cbc3a31af952b0dd0ee965120e"
       },
-      "bundle_digest": "sha256:4a1e17d39895a3e4e246dde2984b1196754b437c286ef0556f2a4ad649aec859",
+      "bundle_digest": "sha256:fd38033398d75dee74daabf121d0823c561709eaeafd41ed36bc0eaa7cecdb15",
       "tests_digest": "sha256:e2249d7103d564b2596351cf18bb70d3ef883677dd6d4cbecbc28cae7c44905c"
     },
     "arm64": {
@@ -230,8 +230,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:3bc088d89aa3bdb48882c6951f14305ec84e59c7139344803b1f8b8f374fdca1",
-        "code_bytes": 256,
+        "code_sha256": "sha256:315c43a6175b370fa55f67e1be666d47aed4633f9641e0024fb51eafb641405f",
+        "code_bytes": 188,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -340,7 +340,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -462,11 +462,11 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/mesh_bevel_vertex@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:0a4adeb22c2206e234efca40c293d2a7824aa8acb5c2309671d3cc813eb11844",
+        "arm64/code.hex": "sha256:2b2e07c5334a738771cd28d439204c858194c81d46a4bd984f55a048dc60d498",
         "intent.md": "sha256:d161bfc01d1da9008bbc914d57151c66b91e26b9c8d227ca6db294fc922a210e",
         "tests/public.json": "sha256:9946073ff982fab1a300b80f23e9a6c60e387f90304cda08d170fb2c2f1ccfcc"
       },
-      "bundle_digest": "sha256:5b1e74a8aa7862f2d4946789997442ad69fba37dfe230d3c6bc2a1f1a49f87c6",
+      "bundle_digest": "sha256:fcdf98289b537ca43c504c82fdef10f610ea1086d4abbb175c12350e3fb933d0",
       "tests_digest": "sha256:e2249d7103d564b2596351cf18bb70d3ef883677dd6d4cbecbc28cae7c44905c"
     },
     "wasm32": {

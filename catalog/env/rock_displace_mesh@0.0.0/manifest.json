@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:8bbd5b2cf115386cba73931cf27b11e92738f6184d4cb8d853df8106a3a9e011",
-        "code_bytes": 912,
+        "code_sha256": "sha256:f63ff69bdd8b12c20e7fc8f353800ec8a037c1c0be87c9f0230ee1eb155d936f",
+        "code_bytes": 880,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -99,7 +99,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 257
             }
           ],
           "returns": [
@@ -150,7 +150,7 @@
             "r14",
             "r15"
           ],
-          "stack_bytes": 80,
+          "stack_bytes": 96,
           "stack_align": 16
         },
         "memory": {
@@ -179,9 +179,9 @@
       "files": {
         "intent.md": "sha256:1c9278f1a52614e3f70701d71992118e791405ff995197746f911b750cea4d37",
         "tests/public.json": "sha256:346b86e6e6a3558d90c82a67d054c16560b33b3093b3e1a3a7351a282756d4b9",
-        "x86_64/code.hex": "sha256:15f7110626e65c838abd921fd8461bd42445cee731496188ce5a59ef0cb4c8f1"
+        "x86_64/code.hex": "sha256:a50f03e4f7b022b8559e34673f72239463c8a6c30feb73551243a3e083c00d7c"
       },
-      "bundle_digest": "sha256:4fa3afafda3ff09b1b6b54aa2ac0b079c96a12f08d17c14011f4dc4b0b696899",
+      "bundle_digest": "sha256:3abdde41e8138f80515cffc03fcdc89f3e3ae227fd9e1716b43a0e552ef0791f",
       "tests_digest": "sha256:ee512e235bac79e0f6fbc10f5f96dfab33e7cf2d2aaa1f7a5b03d9516fc4e722"
     },
     "arm64": {
@@ -193,8 +193,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:c49b32fa62f2b5b7dea3792305d46531d00cee3975fa67d3b5c57fed1bdce7c7",
-        "code_bytes": 692,
+        "code_sha256": "sha256:8b004481fb275adafd0e6bbf8702fff13c83eff895c3975d90687dfcaa164330",
+        "code_bytes": 660,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -278,7 +278,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 257
             }
           ],
           "returns": [
@@ -388,11 +388,11 @@
       },
       "proof_notes": "Verified arm64 3D ridged value-noise procedural rock vertex displacer (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:be7c4797eaf0c38c0dba6c0e9d82251cc3ee1c4a7eccf5b39e649d862672f559",
+        "arm64/code.hex": "sha256:25c35ecf89fcdf1bde4ad6cc7f93ea6b78c59614d5d920926d77ad710842901a",
         "intent.md": "sha256:1c9278f1a52614e3f70701d71992118e791405ff995197746f911b750cea4d37",
         "tests/public.json": "sha256:346b86e6e6a3558d90c82a67d054c16560b33b3093b3e1a3a7351a282756d4b9"
       },
-      "bundle_digest": "sha256:004907d0b834bfb8b5989058211ec0c90bc2e5ae161d73debf909a7ef25b9f2e",
+      "bundle_digest": "sha256:26706223475bb5d1339ca4ff945c0e40f0ec871e4044e3cdda663ae8ef6b6a67",
       "tests_digest": "sha256:ee512e235bac79e0f6fbc10f5f96dfab33e7cf2d2aaa1f7a5b03d9516fc4e722"
     },
     "wasm32": {

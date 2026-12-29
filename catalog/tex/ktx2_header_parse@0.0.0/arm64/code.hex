@@ -1,0 +1,76 @@
+0000: 3f a0 01 f1 ; cmp x1, #104
+0004: 23 09 00 54 ; b.lo fail
+0008: 3f 04 40 f1 ; cmp x1, #4096
+000c: e8 08 00 54 ; b.hi fail
+0010: 5f a0 01 f1 ; cmp x2, #104
+0014: a3 08 00 54 ; b.lo fail
+0018: 04 00 40 b9 ; ldr w4, [x0, #0]
+001c: 65 75 89 52 ; movz w5, #0x4bab
+0020: 85 0a ab 72 ; movk w5, #0x5854, lsl #16
+0024: 9f 00 05 6b ; cmp w4, w5
+0028: 01 08 00 54 ; b.ne fail
+002c: 04 04 40 b9 ; ldr w4, [x0, #4]
+0030: 05 44 86 52 ; movz w5, #0x3220
+0034: 05 66 b7 72 ; movk w5, #0xbb30, lsl #16
+0038: 9f 00 05 6b ; cmp w4, w5
+003c: 61 07 00 54 ; b.ne fail
+0040: 04 08 40 b9 ; ldr w4, [x0, #8]
+0044: a5 41 81 52 ; movz w5, #0x0a0d
+0048: 45 43 a1 72 ; movk w5, #0x0a1a, lsl #16
+004c: 9f 00 05 6b ; cmp w4, w5
+0050: c1 06 00 54 ; b.ne fail
+0054: 29 00 a0 52 ; movz w9, #1, lsl #16 (65536)
+0058: 04 14 40 b9 ; ldr w4, [x0, #20] (width)
+005c: 64 06 00 34 ; cbz w4, fail
+0060: 9f 00 09 6b ; cmp w4, w9
+0064: 28 06 00 54 ; b.hi fail
+0068: 05 18 40 b9 ; ldr w5, [x0, #24] (height)
+006c: bf 00 09 6b ; cmp w5, w9
+0070: c8 05 00 54 ; b.hi fail
+0074: 06 1c 40 b9 ; ldr w6, [x0, #28] (depth)
+0078: df 00 09 6b ; cmp w6, w9
+007c: 68 05 00 54 ; b.hi fail
+0080: 07 24 40 b9 ; ldr w7, [x0, #36] (faceCount)
+0084: ff 04 00 71 ; cmp w7, #1
+0088: 60 00 00 54 ; b.eq face_ok
+008c: ff 18 00 71 ; cmp w7, #6
+0090: c1 04 00 54 ; b.ne fail
+0094: 09 28 40 b9 ; face_ok: ldr w9, [x0, #40] (levelCount)
+0098: 49 00 00 35 ; cbnz w9, lvl_nz
+009c: 29 00 80 52 ; movz w9, #1
+00a0: 3f 41 00 71 ; lvl_nz: cmp w9, #16
+00a4: 28 04 00 54 ; b.hi fail
+00a8: 64 04 00 b9 ; str w4, [x3, #4]
+00ac: 65 08 00 b9 ; str w5, [x3, #8]
+00b0: 66 0c 00 b9 ; str w6, [x3, #12]
+00b4: 67 10 00 b9 ; str w7, [x3, #16]
+00b8: 69 14 00 b9 ; str w9, [x3, #20]
+00bc: 04 0c 40 b9 ; ldr w4, [x0, #12] (vkFormat)
+00c0: 05 2c 40 b9 ; ldr w5, [x0, #44] (supercompression)
+00c4: bf 0c 00 71 ; cmp w5, #3
+00c8: 08 03 00 54 ; b.hi fail
+00cc: 44 00 00 35 ; cbnz w4, fmt_ok
+00d0: c5 02 00 34 ; cbz w5, fail
+00d4: 06 54 40 b9 ; fmt_ok: ldr w6, [x0, #84] (off_hi)
+00d8: 86 02 00 35 ; cbnz w6, fail
+00dc: 06 5c 40 b9 ; ldr w6, [x0, #92] (len_hi)
+00e0: 46 02 00 35 ; cbnz w6, fail
+00e4: 06 50 40 b9 ; ldr w6, [x0, #80] (lvl0_off)
+00e8: 07 58 40 b9 ; ldr w7, [x0, #88] (lvl0_len)
+00ec: e7 01 00 34 ; cbz w7, fail
+00f0: 0a 03 80 d2 ; movz x10, #24
+00f4: 2a 7d 0a 9b ; mul x10, x9, x10
+00f8: 4a 41 01 91 ; add x10, x10, #80
+00fc: df 00 0a eb ; cmp x6, x10
+0100: 43 01 00 54 ; b.lo fail
+0104: ca 00 07 8b ; add x10, x6, x7
+0108: 5f 01 02 eb ; cmp x10, x2
+010c: e8 00 00 54 ; b.hi fail
+0110: 64 00 00 b9 ; str w4, [x3, #0]
+0114: 65 18 00 b9 ; str w5, [x3, #24]
+0118: 66 1c 00 b9 ; str w6, [x3, #28]
+011c: 67 20 00 b9 ; str w7, [x3, #32]
+0120: e0 03 09 aa ; mov x0, x9
+0124: c0 03 5f d6 ; ret
+0128: 00 00 80 92 ; fail: movn x0, #0
+012c: c0 03 5f d6 ; ret

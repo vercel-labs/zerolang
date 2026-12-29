@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:e3307f19b7dfcb86b2274e061251f51c903598f44c07c09704524bbaed629795",
-        "code_bytes": 234,
+        "code_sha256": "sha256:ddb18e5aea9158f16ad2434094fa913209723a0b60d487aac9ee4bff90c18c13",
+        "code_bytes": 218,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -92,7 +92,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -172,9 +172,9 @@
       "files": {
         "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
         "tests/public.json": "sha256:2818f24808de0e6ad6ceefd20835f22e645e9b5e69ac29b15e391ff234741631",
-        "x86_64/code.hex": "sha256:7391a78f13d4c222c1f9148c493aa39691aec67ac4518916308ace4f68f6cede"
+        "x86_64/code.hex": "sha256:572f33afeda1cc48d2e87aecc54499f88ca18d471e33c462f4c4b0be2e3a916a"
       },
-      "bundle_digest": "sha256:74b42d1d2fab2fd90adc7cc2d2d2cf2485f187b7a2f1c43f5fdca9fd1b1a02d0",
+      "bundle_digest": "sha256:1c3dbb20fde6ddb2072f60b572337cd15d82ac4079c37b016b4d7b9ba17ec219",
       "tests_digest": "sha256:9834345d8379620c0a3e839ebcce30984716d017fad70ac1bec81c632884dd1c"
     },
     "arm64": {
@@ -186,8 +186,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:91583ee6fd0b1859f1fbab6145b5b3be13c8efe006a235544d10b49f65747ffc",
-        "code_bytes": 256,
+        "code_sha256": "sha256:616567edc0b0c0b83d635f2c29541593b631c1384b2204011ec3b1d6f4b07149",
+        "code_bytes": 228,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -264,7 +264,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             }
           ],
           "returns": [
@@ -374,11 +374,11 @@
       },
       "proof_notes": "Verified arm64 Botsch-Kobbelt tangential Laplacian vertex smoother (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:bf348c0e46eec86a9e25db09ae545713346d5da4a67a5c681df829392e44040e",
+        "arm64/code.hex": "sha256:0679e8d2fb5c1685340691c9660222d859a48907bf52794c031ea096a36bb943",
         "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
         "tests/public.json": "sha256:2818f24808de0e6ad6ceefd20835f22e645e9b5e69ac29b15e391ff234741631"
       },
-      "bundle_digest": "sha256:3032ff19aaae953333162a690dad28647d702525c0f10262f6bfeaba42ee1234",
+      "bundle_digest": "sha256:f4d13460dc082f25d62b7136558c0e4179aa73b490ac44185b1479cf555908a1",
       "tests_digest": "sha256:9834345d8379620c0a3e839ebcce30984716d017fad70ac1bec81c632884dd1c"
     },
     "wasm32": {

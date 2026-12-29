@@ -181,7 +181,7 @@
           {
             "id": "geom/qem_quadric_accum",
             "version": "0.0.0",
-            "bundle_digest": "sha256:c7938554046dc895d017652cd3084c694a2cac7bd73f2964bb11a4cc262e18d8"
+            "bundle_digest": "sha256:28aba064a3774c47ad35045c87e0cd9598db00364c24010a8953bf4766f3444f"
           }
         ]
       },
@@ -191,7 +191,7 @@
         "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa",
         "x86_64/code.hex": "sha256:a317b3e3608aebb1881a66c038ca4479dff8c7600a5a0bea8cb9cd94187742ab"
       },
-      "bundle_digest": "sha256:83286c0424a967365c013e1eb58f6553704dc4b463520805ae57f9408304a9aa",
+      "bundle_digest": "sha256:8d5330bb8d54bba4ff971f2f956e75f868c6452b0e8923074ceda9ed0ffe6afb",
       "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
     },
     "arm64": {
@@ -402,7 +402,7 @@
           {
             "id": "geom-arm64/qem_quadric_accum",
             "version": "0.0.0",
-            "bundle_digest": "sha256:73182bbe2eab263e029d62aff155584afbe44e4094f7d3b4495fd81f9589f704"
+            "bundle_digest": "sha256:b80b824dc317ba0c67147d2f804448d5d40dc565990f9e51ce9a0d720c9d649d"
           }
         ]
       },
@@ -412,7 +412,7 @@
         "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
         "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa"
       },
-      "bundle_digest": "sha256:99c5d8ef64f45fd6fc1562c7cb710af6b6ec399014b2fcbe2b3d5d314d1354fb",
+      "bundle_digest": "sha256:f2a062ea87edfbe6d624701b1fa78ae35672c9f6fa78887aa72d99d57eace3e6",
       "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
     },
     "wasm32": {

@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:fc5daf665dd86dd1e66cfc7c26113e5e9bf371a270f74c1af46295efaa7a5a17",
-        "code_bytes": 157,
+        "code_sha256": "sha256:968836b345807f89c5dcb03f54bdc314ebce824c48ae9e57eee41478571c8152",
+        "code_bytes": 151,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -54,7 +54,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "rdx",
@@ -63,7 +63,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "rcx",
@@ -95,11 +95,11 @@
             "r9",
             "r10",
             "r11",
-            "flags"
+            "flags",
+            "rdi"
           ],
           "preserves": [
             "rbx",
-            "rdi",
             "rbp",
             "rsp",
             "r12",
@@ -143,9 +143,9 @@
       "files": {
         "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
         "tests/public.json": "sha256:382cdb3b4241ab3bffd1815099828de42aa8ac25e68fc647a6df96e6577609c3",
-        "x86_64/code.hex": "sha256:87f74ce8eb107dc28a46d643f1139c6698e52a59d4f58ccf689b992f58789e8d"
+        "x86_64/code.hex": "sha256:fdcfd878d18040c3eb53cd7f0c4b3b9253627fa3d0f8f001e7529e1e7df0d0c9"
       },
-      "bundle_digest": "sha256:d2ccb6fa03076fd525ddc2695e3bc99f5ad0e5eed1830de1080304f3376dfe03",
+      "bundle_digest": "sha256:b8776c54e6c8de6cb0b3b5f09e4334e92426841b047e9bc0bc07fda3fd489e97",
       "tests_digest": "sha256:94166fedf6a41c2009ce4f7f551574637faf9bce586869411ebcff5695d054f5"
     },
     "arm64": {
@@ -157,8 +157,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:5f3a455937ff7f2d716998bfc3e5171c1ec90381955f382ae8727a7cec0fb3fc",
-        "code_bytes": 216,
+        "code_sha256": "sha256:5903f79ac4e2d926a335095b8cc2c3403ab6511adc226e368b6583c3f6175427",
+        "code_bytes": 192,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -197,7 +197,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x2",
@@ -206,7 +206,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x3",
@@ -316,11 +316,11 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/mesh_loft_rings@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:4f2d725cedfa69f8b26cd67a5cd8a3ae49f5017637a23613ea3127872e178412",
+        "arm64/code.hex": "sha256:78fcc2226973e4281511f09e5bccb581af0e29ebb2ee4e4c4bcc9a115129ae6b",
         "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
         "tests/public.json": "sha256:382cdb3b4241ab3bffd1815099828de42aa8ac25e68fc647a6df96e6577609c3"
       },
-      "bundle_digest": "sha256:cebb76c2127024d24b92080c26940d7c685f2a0db4cf6a1f8d408e72875df386",
+      "bundle_digest": "sha256:450c6d78cec06c8430e251482ce4c14f2c5c6e2065bcd8bfa6b815314806c085",
       "tests_digest": "sha256:94166fedf6a41c2009ce4f7f551574637faf9bce586869411ebcff5695d054f5"
     },
     "wasm32": {

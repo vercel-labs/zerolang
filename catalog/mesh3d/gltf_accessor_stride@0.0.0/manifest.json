@@ -1,0 +1,344 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "mesh3d",
+  "name": "gltf_accessor_stride",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "mesh3d/gltf_accessor_stride",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "mesh3d/gltf_accessor_stride",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "component_type",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "rsi",
+              "name": "type_code",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 15
+            },
+            {
+              "reg": "rdx",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "rcx",
+              "name": "byte_offset",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "r8",
+              "name": "byte_stride",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            },
+            {
+              "reg": "r9",
+              "name": "view_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 16777216
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "effective_stride",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        },
+        "code_sha256": "sha256:3bee96734b9540709229e448bcb79951b8317d1f888c50c478edefb04030f555",
+        "code_bytes": 239
+      },
+      "files": {
+        "intent.md": "sha256:d6be730050c807d600e0a54064636a287d1caf35f9a677d04396219a574f509b",
+        "tests/public.json": "sha256:fe8878efac2eb2e91dd0eddc757bdecbf9e3f3ee1e5939c03cdf3d59c2c03dcb",
+        "x86_64/code.hex": "sha256:ad1fe72e05e38b3b5751399d18bbb0d63d17ad450bcd3d1480aea8c647dc4a9b"
+      },
+      "bundle_digest": "sha256:c62bd4cf208affe091ed671fd2c85da1ed76a6af1af66f8886219ae1ac8255f0",
+      "tests_digest": "sha256:cf30488be22229e8ca090839de46aefbfaff8884ccf85f378fb561a251fe7cf7"
+    },
+    "arm64": {
+      "id": "mesh3d-arm64/gltf_accessor_stride",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "mesh3d-arm64/gltf_accessor_stride",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "component_type",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "x1",
+              "name": "type_code",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 15
+            },
+            {
+              "reg": "x2",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "x3",
+              "name": "byte_offset",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "x4",
+              "name": "byte_stride",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            },
+            {
+              "reg": "x5",
+              "name": "view_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 16777216
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "effective_stride",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        },
+        "code_sha256": "sha256:392ed75b203135577b345e6cdf998973d3365abb971e3b1a467fb2a53cc90384",
+        "code_bytes": 280
+      },
+      "files": {
+        "arm64/code.hex": "sha256:ef9213e99778cd6a0cfcab7a32c7907a7d466253d45d8c77eb1e2e0dea136d18",
+        "intent.md": "sha256:d6be730050c807d600e0a54064636a287d1caf35f9a677d04396219a574f509b",
+        "tests/public.json": "sha256:fe8878efac2eb2e91dd0eddc757bdecbf9e3f3ee1e5939c03cdf3d59c2c03dcb"
+      },
+      "bundle_digest": "sha256:0ae59d07537ec5687fbe2fba6727fd238e72b0343598198b1e0ec311cd8491e1",
+      "tests_digest": "sha256:cf30488be22229e8ca090839de46aefbfaff8884ccf85f378fb561a251fe7cf7"
+    },
+    "wasm32": {
+      "id": "mesh3d-wasm/gltf_accessor_stride",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "mesh3d-wasm/gltf_accessor_stride",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:233d4fe7f616bfe906f26ce7e40434cf45439c2c705dd215bdbadc40907c7e6f",
+        "code_bytes": 352,
+        "export": "gltf_accessor_stride",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "component_type",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "type_code",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "byte_offset",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "byte_stride",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "view_len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "effective_stride",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d6be730050c807d600e0a54064636a287d1caf35f9a677d04396219a574f509b",
+        "wasm32/code.hex": "sha256:97e7652a6493e358425f84deddeb826e5ea084923e048a667d8d8aa3402caa05",
+        "wasm32/tests/public.json": "sha256:0479c470d0635a68834aaf5f66294a83901b3ffa601e091064d3ca070fbbd535"
+      },
+      "bundle_digest": "sha256:136f69f1087e2630ec19b3e66cd9831ab828c460ab79b4d0992a30608d2e4519",
+      "tests_digest": "sha256:a51e9c91f82bf3c4495804b9c4ddf49a60975af64b5a036bb5c66c10c80e8f64"
+    }
+  }
+}

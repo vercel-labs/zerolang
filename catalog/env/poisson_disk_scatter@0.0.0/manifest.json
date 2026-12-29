@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:81659c043b64fb93e9119a3d0d1f31ad4ea5f146c40f45eec6d6fa481ddc1c12",
-        "code_bytes": 383,
+        "code_sha256": "sha256:6f7ea7ddf0dc6c4eee15f9b40ec5848efb5ce713c3ce9fe14f8f97bff2a4c07e",
+        "code_bytes": 354,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -73,7 +73,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "rcx",
@@ -82,7 +82,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 512
+              "max": 513
             }
           ],
           "returns": [
@@ -158,9 +158,9 @@
       "files": {
         "intent.md": "sha256:cb6a2483ac166f0a3baa4395075cd28eaf1fffd83328bc7fd0a9e14f76c833b0",
         "tests/public.json": "sha256:998c210d51783e88194d9fec6d414fc75b0ada2ae472521002249dfbf93a4be4",
-        "x86_64/code.hex": "sha256:51f90a2ca663094ae9255eab3b0fec7c56455cb6e0258972aac1c0a663236f17"
+        "x86_64/code.hex": "sha256:2d80a66b64667cf136a50523be408b31c063a0f47c204ba73dd0ed2d4617e61a"
       },
-      "bundle_digest": "sha256:613da6905473444ae3ceffdd5a71339f5afef1cd51e0c96101ba1ac06ed61b2c",
+      "bundle_digest": "sha256:450241cb47091f2677a3f9395a033f556bba41560abee27ee01ce7a1eb9bc12a",
       "tests_digest": "sha256:82bc66b1205bb68d681f84a2043d32b9e096dc7a3c58cea4ab73a66faf45e14e"
     },
     "arm64": {
@@ -172,8 +172,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:3656f1a463657b0578331a70aac810d278df8dcafd587c41dc039f9d3481ca50",
-        "code_bytes": 324,
+        "code_sha256": "sha256:aaa4d631ecfe91dd1be88261f8d49addbbcc684b3123803263b42ff435143a8a",
+        "code_bytes": 300,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -231,7 +231,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 64
+              "max": 65
             },
             {
               "reg": "x3",
@@ -240,7 +240,7 @@
               "width": 32,
               "signed": false,
               "min": 0,
-              "max": 512
+              "max": 513
             }
           ],
           "returns": [
@@ -274,12 +274,12 @@
             "v5",
             "v6",
             "v7",
-            "flags"
+            "flags",
+            "x12",
+            "x13"
           ],
           "preserves": [
             "x1",
-            "x12",
-            "x13",
             "x14",
             "x15",
             "x16",
@@ -346,11 +346,11 @@
       },
       "proof_notes": "Verified arm64 deterministic 2D blue-noise Poisson-disk scatterer (Tier 2, 1e-5).",
       "files": {
-        "arm64/code.hex": "sha256:75e2d38109d3c230bd53d803ece897f757a349e344d213197c1ed7462fa9c5e4",
+        "arm64/code.hex": "sha256:b573a47341a91c08eaf47d874c78a0edc254ddc9783c3337038c82af946b1127",
         "intent.md": "sha256:cb6a2483ac166f0a3baa4395075cd28eaf1fffd83328bc7fd0a9e14f76c833b0",
         "tests/public.json": "sha256:998c210d51783e88194d9fec6d414fc75b0ada2ae472521002249dfbf93a4be4"
       },
-      "bundle_digest": "sha256:928d6216454e6e4d52d14613595882996f8cea7569b7c52315b52c4e48a9b38c",
+      "bundle_digest": "sha256:ed2f870a577273d855204f2db954657bcf9bb7af6501dfc318f7eed68fa56be7",
       "tests_digest": "sha256:82bc66b1205bb68d681f84a2043d32b9e096dc7a3c58cea4ab73a66faf45e14e"
     },
     "wasm32": {
