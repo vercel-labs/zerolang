@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "four_samples_tpdf_dither",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000003f000000bf0000c03f" },
+        { "offset": 64, "hex": "78563412" }
+      ],
+      "steps": [{ "args": ["i32:48", "i32:16", "i32:4", "i32:64"], "expected": "i32:4" }],
+      "mem_checks": [
+        { "offset": 48, "hex": "0000ff3f01c0ff7f" },
+        { "offset": 64, "hex": "2085d0f2" }
+      ]
+    },
+    {
+      "name": "count_over_2048",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:48", "i32:16", "i32:2049", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "inverse_dist_with_air_lp",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf0000803e",
+        "params": "0000a0400000803f000020410000803f0000803e",
+        "state": "00000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "9a99193e6766e63d000040bd3433d33c",
+        "state": "3433d33c"
+      }
+    }
+  ]
+}

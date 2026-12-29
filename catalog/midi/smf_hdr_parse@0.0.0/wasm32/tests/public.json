@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "format1_4tracks_480ppqn",
+      "mem_writes": [{ "offset": 16, "hex": "4d546864000000060001000401e0" }],
+      "steps": [{ "args": ["i32:16", "i32:14", "i32:64"], "expected": "i32:14" }],
+      "mem_checks": [{ "offset": 64, "hex": "010000000400000000000000e0010000" }]
+    },
+    {
+      "name": "format0_smpte_25fps_40tpf",
+      "mem_writes": [{ "offset": 16, "hex": "4d5468640000000600000001e728" }],
+      "steps": [{ "args": ["i32:16", "i32:14", "i32:64"], "expected": "i32:14" }],
+      "mem_checks": [{ "offset": 64, "hex": "00000000010000000100000028670000" }]
+    },
+    {
+      "name": "format0_multiple_tracks_invalid",
+      "mem_writes": [{ "offset": 16, "hex": "4d546864000000060000000201e0" }],
+      "steps": [{ "args": ["i32:16", "i32:14", "i32:64"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "bad_smpte_fps",
+      "mem_writes": [{ "offset": 16, "hex": "4d5468640000000600010001e628" }],
+      "steps": [{ "args": ["i32:16", "i32:14", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

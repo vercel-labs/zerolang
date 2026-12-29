@@ -46,8 +46,11 @@ A flag with no value:
 
 One experimental feature is included:
 
-- `prove`: check, render, concretely evaluate, and prove `zerolang-spec-v1` routine specifications
-  for `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64` (`docs/experimental/prove.md`).
+- `clobbers`: standalone read-only register liveness and clobber analysis for `.hex` and ELF64 symbols.
+
+Graduated features accepted as deprecated no-ops for one release (printing a warning on stderr):
+
+- `prove`: `zero prove`, `zero prove-all`, `zero spec-check`, `zero spec-fmt`, `zero spec-parse`, `zero spec-eval`, `zero scaffold`, `zero verify-receipt`, `zero coverage --with-proofs`, and `zero lsp --with-proofs` are now on the main CLI (`docs/content/docs/prove.mdx`).
 
 ## Without an opt-in
 

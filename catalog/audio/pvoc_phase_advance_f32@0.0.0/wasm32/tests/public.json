@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "unwrap_and_stretch_1p5x",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000000000803e000000bf0000803f"
+        },
+        {
+          "offset": 64,
+          "hex": "cdcccc3d00000040000040c00000b040"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000cdcc4c3e00002040000000c0"
+        },
+        {
+          "offset": 192,
+          "hex": "db0fc93f0000c03fdb0fc94083f9223e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:192",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "9a99193ecccc3c403ebe2c3f00004441"
+        },
+        {
+          "offset": 128,
+          "hex": "cdcccc3d00000040000040c00000b040"
+        }
+      ]
+    },
+    {
+      "name": "rejects_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:192",
+            "i32:4097"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

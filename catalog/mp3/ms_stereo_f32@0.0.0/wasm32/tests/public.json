@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "four_lines_ms_decode",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000803f00000040000080bf00000000" },
+        { "offset": 32, "hex": "0000803f000000c00000803f00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:4"], "expected": "i32:4" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "f304b53f000000000000000000000000" },
+        { "offset": 32, "hex": "00000000f3043540f304b5bf00000000" }
+      ]
+    },
+    {
+      "name": "count_over_576",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:577"], "expected": "i32:-1" }]
+    }
+  ]
+}

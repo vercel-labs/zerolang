@@ -1,0 +1,47 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1b                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0e 61 73 73 5f 74 69 6d 65 5f 70 61 72 73 65 00 00             ; export "ass_time_parse" func 0
+0038: 0a b1 02                                                       ; code section
+003b: 01                                                             ; 1 body
+003c: ae 02                                                          ; body size
+003e: 01 04 7f                                                       ; 4 i32 locals: 2=d, 3=acc, 4=t, 5=p
+0041: 02 40                                                          ; block $fail
+0043: 20 01 41 0a 46                                                 ; if len == 10
+0048: 04 40                                                          ; then
+004a: 20 00 41 f6 ff 03 4b 0d 01                                     ; buf >u 65526 -> fail
+0053: 20 00 2d 00 01 41 3a 47 0d 01                                  ; buf[1] != ':' -> fail
+005d: 20 00 2d 00 00 41 30 6b 22 03 41 09 4b 0d 01                   ; acc = H in 0..9
+006c: 20 00 41 02 6a 21 05                                           ; p = buf + 2
+0073: 05                                                             ; else
+0074: 20 01 41 0b 47 0d 01                                           ; len != 11 -> fail
+007b: 20 00 41 f5 ff 03 4b 0d 01                                     ; buf >u 65525 -> fail
+0084: 20 00 2d 00 02 41 3a 47 0d 01                                  ; buf[2] != ':' -> fail
+008e: 20 00 2d 00 00 41 30 6b 22 02 41 09 4b 0d 01                   ; d0 in 0..9
+009d: 20 00 2d 00 01 41 30 6b 22 04 41 09 4b 0d 01                   ; d1 in 0..9
+00ac: 20 02 41 0a 6c 20 04 6a 21 03                                  ; acc = HH
+00b6: 20 00 41 03 6a 21 05                                           ; p = buf + 3
+00bd: 0b                                                             ; end if
+00be: 20 05 41 f8 ff 03 4b 0d 00                                     ; p >u 65528 -> fail
+00c7: 20 05 2d 00 02 41 3a 47 0d 00                                  ; p[2] != ':' -> fail
+00d1: 20 05 2d 00 05 41 2e 47 0d 00                                  ; p[5] != '.' -> fail
+00db: 20 05 2d 00 00 41 30 6b 22 02 41 05 4b 0d 00                   ; MM hi in 0..5
+00ea: 20 05 2d 00 01 41 30 6b 22 04 41 09 4b 0d 00                   ; MM lo in 0..9
+00f9: 20 03 41 3c 6c 20 02 41 0a 6c 6a 20 04 6a 21 03                ; acc = HH*60 + MM
+0109: 20 05 2d 00 03 41 30 6b 22 02 41 05 4b 0d 00                   ; SS hi in 0..5
+0118: 20 05 2d 00 04 41 30 6b 22 04 41 09 4b 0d 00                   ; SS lo in 0..9
+0127: 20 03 41 3c 6c 20 02 41 0a 6c 6a 20 04 6a 41 e8 07 6c 21 03    ; acc = total_sec * 1000
+013b: 20 05 2d 00 06 41 30 6b 22 02 41 09 4b 0d 00                   ; c0 in 0..9
+014a: 20 05 2d 00 07 41 30 6b 22 04 41 09 4b 0d 00                   ; c1 in 0..9
+0159: 20 03 20 02 41 0a 6c 20 04 6a 41 0a 6c 6a 0f                   ; return acc + (c0*10+c1)*10
+0168: 0b                                                             ; end $fail
+0169: 41 7f                                                          ; -1
+016b: 0b                                                             ; end

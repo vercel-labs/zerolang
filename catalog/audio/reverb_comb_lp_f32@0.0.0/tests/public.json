@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "dst": "0000003f",
+        "src": "0000803f",
+        "ring": "0000803e000000bf0000403f",
+        "state": "cdcc4c3f0000803e0000403f0000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "ring": {
+          "buffer": "ring",
+          "offset": 0,
+          "len": 12
+        },
+        "ring_len": 3,
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "dst": "0000003f",
+        "state": "cdcc4c3f0000803e0000403f0000000000000000"
+      }
+    },
+    {
+      "name": "damped_comb_accum",
+      "buffers": {
+        "dst": "cdcccc3dcdcc4c3e9a99993ecdcccc3e0000003f",
+        "src": "0000803f000000000000003f000080be00000000",
+        "ring": "0000803e000000bf0000403f",
+        "state": "cdcc4c3f0000803e0000403f0000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 20
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 20
+        },
+        "ring": {
+          "buffer": "ring",
+          "offset": 0,
+          "len": 12
+        },
+        "ring_len": 3,
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "dst": "3333b33e9a9999be6666863f6666c63f3233733e",
+        "ring": "703d093f07d71f3d6666623f",
+        "state": "cdcc4c3f0000803e0000403f02000000c8cc473d"
+      }
+    }
+  ]
+}

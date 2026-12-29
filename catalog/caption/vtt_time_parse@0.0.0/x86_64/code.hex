@@ -1,0 +1,68 @@
+0000: 48 83 fe 09          ; cmp rsi,0x9
+0004: 75 04                ; jne 0xa
+0006: 31 c0                ; xor eax,eax
+0008: eb 38                ; jmp 0x42
+000a: 48 83 fe 0c          ; cmp rsi,0xc
+000e: 0f 85 d9 00 00 00    ; jne 0xed
+0014: 80 7f 02 3a          ; cmp BYTE PTR [rdi+0x2],0x3a
+0018: 0f 85 cf 00 00 00    ; jne 0xed
+001e: 0f b6 07             ; movzx eax,BYTE PTR [rdi]
+0021: 83 e8 30             ; sub eax,0x30
+0024: 83 f8 09             ; cmp eax,0x9
+0027: 0f 87 c0 00 00 00    ; ja 0xed
+002d: 0f b6 4f 01          ; movzx ecx,BYTE PTR [rdi+0x1]
+0031: 83 e9 30             ; sub ecx,0x30
+0034: 83 f9 09             ; cmp ecx,0x9
+0037: 0f 87 b0 00 00 00    ; ja 0xed
+003d: 6b c0 0a             ; imul eax,eax,0xa
+0040: 01 c8                ; add eax,ecx
+0042: 4c 8d 4e f7          ; lea r9,[rsi-0x9]
+0046: 42 80 7c 0f 02 3a    ; cmp BYTE PTR [rdi+r9*1+0x2],0x3a
+004c: 0f 85 9b 00 00 00    ; jne 0xed
+0052: 42 80 7c 0f 05 2e    ; cmp BYTE PTR [rdi+r9*1+0x5],0x2e
+0058: 0f 85 8f 00 00 00    ; jne 0xed
+005e: 42 0f b6 0c 0f       ; movzx ecx,BYTE PTR [rdi+r9*1]
+0063: 83 e9 30             ; sub ecx,0x30
+0066: 83 f9 05             ; cmp ecx,0x5
+0069: 0f 87 7e 00 00 00    ; ja 0xed
+006f: 42 0f b6 54 0f 01    ; movzx edx,BYTE PTR [rdi+r9*1+0x1]
+0075: 83 ea 30             ; sub edx,0x30
+0078: 83 fa 09             ; cmp edx,0x9
+007b: 77 70                ; ja 0xed
+007d: 6b c9 0a             ; imul ecx,ecx,0xa
+0080: 01 d1                ; add ecx,edx
+0082: 6b c0 3c             ; imul eax,eax,0x3c
+0085: 01 c8                ; add eax,ecx
+0087: 42 0f b6 4c 0f 03    ; movzx ecx,BYTE PTR [rdi+r9*1+0x3]
+008d: 83 e9 30             ; sub ecx,0x30
+0090: 83 f9 05             ; cmp ecx,0x5
+0093: 77 58                ; ja 0xed
+0095: 42 0f b6 54 0f 04    ; movzx edx,BYTE PTR [rdi+r9*1+0x4]
+009b: 83 ea 30             ; sub edx,0x30
+009e: 83 fa 09             ; cmp edx,0x9
+00a1: 77 4a                ; ja 0xed
+00a3: 6b c9 0a             ; imul ecx,ecx,0xa
+00a6: 01 d1                ; add ecx,edx
+00a8: 6b c0 3c             ; imul eax,eax,0x3c
+00ab: 01 c8                ; add eax,ecx
+00ad: 69 c0 e8 03 00 00    ; imul eax,eax,0x3e8
+00b3: 42 0f b6 4c 0f 06    ; movzx ecx,BYTE PTR [rdi+r9*1+0x6]
+00b9: 83 e9 30             ; sub ecx,0x30
+00bc: 83 f9 09             ; cmp ecx,0x9
+00bf: 77 2c                ; ja 0xed
+00c1: 42 0f b6 54 0f 07    ; movzx edx,BYTE PTR [rdi+r9*1+0x7]
+00c7: 83 ea 30             ; sub edx,0x30
+00ca: 83 fa 09             ; cmp edx,0x9
+00cd: 77 1e                ; ja 0xed
+00cf: 46 0f b6 44 0f 08    ; movzx r8d,BYTE PTR [rdi+r9*1+0x8]
+00d5: 41 83 e8 30          ; sub r8d,0x30
+00d9: 41 83 f8 09          ; cmp r8d,0x9
+00dd: 77 0e                ; ja 0xed
+00df: 6b c9 0a             ; imul ecx,ecx,0xa
+00e2: 01 d1                ; add ecx,edx
+00e4: 6b c9 0a             ; imul ecx,ecx,0xa
+00e7: 44 01 c1             ; add ecx,r8d
+00ea: 01 c8                ; add eax,ecx
+00ec: c3                   ; ret
+00ed: 48 c7 c0 ff ff ff ff ; mov rax,-1
+00f4: c3                   ; ret

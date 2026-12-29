@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "samples": "0000803f000000bf",
+        "coeffs": "0000803e0000003f0000803e000000bf0000803e",
+        "state": "0000003f000080be"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "samples": "0000803f000000bf",
+        "state": "0000003f000080be"
+      }
+    },
+    {
+      "name": "five_mono_samples",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf0000803e000080bf",
+        "coeffs": "0000803e0000003f0000803e000000bf0000803e",
+        "state": "0000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 20
+        },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "samples": "0000803e0000403f0000303f0000c03d0000c0be",
+        "state": "000026bf000020be"
+      }
+    }
+  ]
+}

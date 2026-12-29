@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "resynth_four_quadrants",
+      "buffers": {
+        "fft_out": "0000000000000000000000000000000000000000000000000000000000000000",
+        "mag_in": "0000803f000000400000003f0000c03f",
+        "phase_in": "00000000db0fc93fdb0f4940db0f49bf",
+        "params": "83f9223e6666663e"
+      },
+      "params": {
+        "fft_out": {
+          "buffer": "fft_out",
+          "offset": 0,
+          "len": 32
+        },
+        "mag_in": {
+          "buffer": "mag_in",
+          "offset": 0,
+          "len": 16
+        },
+        "phase_in": {
+          "buffer": "phase_in",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "bins": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "fft_out": "0000803f000000000000000000000040000000bf0000000066e6873f66e687bf"
+      }
+    }
+  ]
+}
