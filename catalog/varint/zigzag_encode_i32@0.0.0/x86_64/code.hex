@@ -1,0 +1,7 @@
+; varint/zigzag_encode_i32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u32 bit pattern of i32) -> rax = ZigZag32 encoded u32 ((v << 1) ^ (v >>s 31))
+0000: 89 f8    ; mov eax, edi
+0002: 01 c0    ; add eax, eax
+0004: c1 ff 1f ; sar edi, 31
+0007: 31 f8    ; xor eax, edi
+0009: c3       ; ret

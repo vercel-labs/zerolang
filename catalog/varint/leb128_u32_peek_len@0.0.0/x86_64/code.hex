@@ -1,0 +1,40 @@
+; varint/leb128_u32_peek_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length (1..5) of valid u32 LEB128 in buf[0..len), else 0
+0000: 31 d2       ; xor edx, edx
+0002: 48 83 fe 01 ; cmp rsi, 1
+0006: 72 44       ; jb ret0
+0008: 0f b6 07    ; movzx eax, byte ptr [rdi]
+000b: 83 f8 7f    ; cmp eax, 0x7f
+000e: 76 3f       ; jbe ret1
+0010: 48 83 fe 02 ; cmp rsi, 2
+0014: 72 36       ; jb ret0
+0016: 0f b6 47 01 ; movzx eax, byte ptr [rdi + 1]
+001a: 83 f8 7f    ; cmp eax, 0x7f
+001d: 76 34       ; jbe ret2
+001f: 48 83 fe 03 ; cmp rsi, 3
+0023: 72 27       ; jb ret0
+0025: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
+0029: 83 f8 7f    ; cmp eax, 0x7f
+002c: 76 29       ; jbe ret3
+002e: 48 83 fe 04 ; cmp rsi, 4
+0032: 72 18       ; jb ret0
+0034: 0f b6 47 03 ; movzx eax, byte ptr [rdi + 3]
+0038: 83 f8 7f    ; cmp eax, 0x7f
+003b: 76 1e       ; jbe ret4
+003d: 48 83 fe 05 ; cmp rsi, 5
+0041: 72 09       ; jb ret0
+0043: 0f b6 47 04 ; movzx eax, byte ptr [rdi + 4]
+0047: 83 f8 0f    ; cmp eax, 0x0f
+004a: 76 13       ; jbe ret5
+004c: 31 c0       ; ret0: xor eax, eax
+004e: c3          ; ret
+004f: 8d 42 01    ; ret1: lea eax, [rdx + 1]
+0052: c3          ; ret
+0053: 8d 42 02    ; ret2: lea eax, [rdx + 2]
+0056: c3          ; ret
+0057: 8d 42 03    ; ret3: lea eax, [rdx + 3]
+005a: c3          ; ret
+005b: 8d 42 04    ; ret4: lea eax, [rdx + 4]
+005e: c3          ; ret
+005f: 8d 42 05    ; ret5: lea eax, [rdx + 5]
+0062: c3          ; ret

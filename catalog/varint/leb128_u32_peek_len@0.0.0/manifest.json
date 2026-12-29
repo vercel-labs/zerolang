@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "varint/leb128_u32_peek_len",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:843ac51c6dc1d71cc32887a8aaa6cd5722b9a8a6553473d4c0e987889b9788bc",
+    "intent.md": "sha256:201de9931bde5c68a625f1adff90df0315c595da32ec55246aefde64864c5867",
+    "tests/public.json": "sha256:279e5615253203193f032dba0f9e71ce64e4ee0dc9554f0ab14eccb004f45813",
+    "x86_64/code.hex": "sha256:6547f2668dd47eab838e641c65c1e76870325621db68431caeabf25865bfb284",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:bbf507568f0f0c5aafcad91ed5ce1bdc1161428456289273b96239595649977b"
+  },
+  "bundle_digest": "sha256:a4a4bc4605f045d1793e4fca344574c7c459e5c036a7bf6028fc4bedc312410c",
+  "tests_digest": "sha256:d28e2f57be672ff5438889e265a080af320f56b565e4cfd501647033f5a4fe9f"
+}
