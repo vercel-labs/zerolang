@@ -36,8 +36,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "param",
-                "reg": "rsi"
+                "op": "const",
+                "value": 4096
               },
               "align": 1,
               "nullable": false
@@ -158,11 +158,11 @@
       },
       "files": {
         "intent.md": "sha256:0568e5ab77087bcea0d70bb646b4fc9bcd866b4f669ed835b6710133ef8d6c38",
-        "tests/public.json": "sha256:32d72b4f55ece0243e1a5105bf96764bb21770676b95c98b215236b3e8f9799f",
+        "tests/public.json": "sha256:434f2fd437ad94606a4c05ec389d67b487045b30e0095cc35f936352b654ba8c",
         "x86_64/code.hex": "sha256:8cd1a59179f9271e53b1a80a60ac4b5466d16d98aded6ade544ddd97355a8d4c"
       },
-      "bundle_digest": "sha256:11e5dd122810da94125af9b80c3a896fcceb727b274a067ef6a54b74c7d5d8f5",
-      "tests_digest": "sha256:617f3c2d5ed62727d12c1a3f449a9acd187c854063d0ff93e8dd26a2bd00997e"
+      "bundle_digest": "sha256:cf2fe3fe29c580a4215665706cf24bf80189298ecbbe062c6f0cfd5737bda50b",
+      "tests_digest": "sha256:c23ef3e3f0c69c2edd3a53e1c2fd55a4b58c07dbc93b7090d453853f32f14947"
     },
     "arm64": {
       "id": "flac-arm64/rice_residual_decode",
@@ -195,8 +195,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "param",
-                "reg": "x1"
+                "op": "const",
+                "value": 4096
               },
               "align": 1,
               "nullable": false
@@ -334,10 +334,10 @@
       "files": {
         "arm64/code.hex": "sha256:cddb917b8b009933cb67aae52bd8e8d182e5c34271f5fe328bd6ae9fe07c61d2",
         "intent.md": "sha256:0568e5ab77087bcea0d70bb646b4fc9bcd866b4f669ed835b6710133ef8d6c38",
-        "tests/public.json": "sha256:32d72b4f55ece0243e1a5105bf96764bb21770676b95c98b215236b3e8f9799f"
+        "tests/public.json": "sha256:434f2fd437ad94606a4c05ec389d67b487045b30e0095cc35f936352b654ba8c"
       },
-      "bundle_digest": "sha256:d28c305cb09f6e5bbe3f9c8b5f08d15396b78815e24f8219ce0c0ed384d8615d",
-      "tests_digest": "sha256:617f3c2d5ed62727d12c1a3f449a9acd187c854063d0ff93e8dd26a2bd00997e"
+      "bundle_digest": "sha256:44b7fa8ede2e59d55ef3d41716b531ba7e38b8c46ed7e51fa9622fd7cd55b8e5",
+      "tests_digest": "sha256:c23ef3e3f0c69c2edd3a53e1c2fd55a4b58c07dbc93b7090d453853f32f14947"
     },
     "wasm32": {
       "id": "flac-wasm/rice_residual_decode",

@@ -1,10 +1,10 @@
 0000: 49 83 f9 01          ; cmp r9,0x1
-0004: 0f 87 95 00 00 00    ; ja 0x9f
+0004: 0f 87 9a 00 00 00    ; ja 0xa4
 000a: 4d 8d 50 01          ; lea r10,[r8+0x1]
 000e: 49 83 e2 fe          ; and r10,-2
 0012: 49 83 c2 08          ; add r10,0x8
 0016: 49 39 f2             ; cmp r10,rsi
-0019: 0f 87 80 00 00 00    ; ja 0x9f
+0019: 0f 87 85 00 00 00    ; ja 0xa4
 001f: 89 d0                ; mov eax,edx
 0021: 88 07                ; mov BYTE PTR [rdi],al
 0023: c1 e8 08             ; shr eax,0x8
@@ -34,20 +34,22 @@
 0069: 45 31 db             ; xor r11d,r11d
 006c: b8 08 00 00 00       ; mov eax,0x8
 0071: 4d 39 c3             ; cmp r11,r8
-0074: 73 16                ; jae 0x8c
-0076: 48 39 f0             ; cmp rax,rsi
-0079: 73 24                ; jae 0x9f
-007b: 46 0f b6 14 19       ; movzx r10d,BYTE PTR [rcx+r11*1]
-0080: 44 88 14 07          ; mov BYTE PTR [rdi+rax*1],r10b
-0084: 49 ff c3             ; inc r11
-0087: 48 ff c0             ; inc rax
-008a: eb e5                ; jmp 0x71
-008c: 41 f6 c0 01          ; test r8b,0x1
-0090: 74 0c                ; je 0x9e
-0092: 48 39 f0             ; cmp rax,rsi
-0095: 73 08                ; jae 0x9f
-0097: c6 04 07 00          ; mov BYTE PTR [rdi+rax*1],0x0
-009b: 48 ff c0             ; inc rax
-009e: c3                   ; ret
-009f: 48 c7 c0 ff ff ff ff ; mov rax,-1
-00a6: c3                   ; ret
+0074: 73 1b                ; jae 0x91
+0076: 49 39 f3             ; cmp r11,rsi
+0079: 73 29                ; jae 0xa4
+007b: 48 39 f0             ; cmp rax,rsi
+007e: 73 24                ; jae 0xa4
+0080: 46 0f b6 14 19       ; movzx r10d,BYTE PTR [rcx+r11*1]
+0085: 44 88 14 07          ; mov BYTE PTR [rdi+rax*1],r10b
+0089: 49 ff c3             ; inc r11
+008c: 48 ff c0             ; inc rax
+008f: eb e0                ; jmp 0x71
+0091: 41 f6 c0 01          ; test r8b,0x1
+0095: 74 0c                ; je 0xa3
+0097: 48 39 f0             ; cmp rax,rsi
+009a: 73 08                ; jae 0xa4
+009c: c6 04 07 00          ; mov BYTE PTR [rdi+rax*1],0x0
+00a0: 48 ff c0             ; inc rax
+00a3: c3                   ; ret
+00a4: 48 c7 c0 ff ff ff ff ; mov rax,-1
+00ab: c3                   ; ret

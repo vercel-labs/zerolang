@@ -36,15 +36,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rsi"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 8
-                }
+                "op": "const",
+                "value": 512
               },
               "align": 8,
               "nullable": false
@@ -147,11 +140,11 @@
       },
       "files": {
         "intent.md": "sha256:613dcec16397f8e11acc1b1d4bb2fa55c6504875e9bb1484cec2ee1e959d3f7d",
-        "tests/public.json": "sha256:f89ae66905998bfadb6e3bfe21d9ce4e5e1905b257f52e6c3719c74a4da667ff",
+        "tests/public.json": "sha256:e92c99c1c296e63b36bb73660e78e232991c90f1d656e4c388b31b5e019913d3",
         "x86_64/code.hex": "sha256:2ce21c6dd98cee3f7ea2672bd69aaa5f33f4abbb3c8cca4d9a2816b4d6862d20"
       },
-      "bundle_digest": "sha256:8f1a0a7876a111d59eff3624a474c8dd3f78d6c9f2ee5bc0d5981589e65c2d5a",
-      "tests_digest": "sha256:7afe77f8376901e0ff10f18c8aa5cfc7a15e1c9c9c46b306c55bb2e990e2663f"
+      "bundle_digest": "sha256:23468c863ce4765fbf4bf2c160a1d0df033859b2caaa3d639f76e4e60b24aaf1",
+      "tests_digest": "sha256:4f703e45b77cb1f6c2b35daefd182cad203d07611ea2f29ede9c1e715beaf358"
     },
     "arm64": {
       "id": "ogg-arm64/vorbis_floor1_curve",
@@ -184,15 +177,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x1"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 8
-                }
+                "op": "const",
+                "value": 512
               },
               "align": 8,
               "nullable": false
@@ -312,10 +298,10 @@
       "files": {
         "arm64/code.hex": "sha256:6ad0ee11b17717717c836b09ba75dfa3a20f8b5ea7cea5845f2f5e7e2eb8ed22",
         "intent.md": "sha256:613dcec16397f8e11acc1b1d4bb2fa55c6504875e9bb1484cec2ee1e959d3f7d",
-        "tests/public.json": "sha256:f89ae66905998bfadb6e3bfe21d9ce4e5e1905b257f52e6c3719c74a4da667ff"
+        "tests/public.json": "sha256:e92c99c1c296e63b36bb73660e78e232991c90f1d656e4c388b31b5e019913d3"
       },
-      "bundle_digest": "sha256:7b264842c38b1321af65f62f09f178ad238034c438b988764d72061f1fb4f215",
-      "tests_digest": "sha256:7afe77f8376901e0ff10f18c8aa5cfc7a15e1c9c9c46b306c55bb2e990e2663f"
+      "bundle_digest": "sha256:238ac63ad87f1ffa7706613b7615ad7ef1401804dc5e670483319c27bcf07fad",
+      "tests_digest": "sha256:4f703e45b77cb1f6c2b35daefd182cad203d07611ea2f29ede9c1e715beaf358"
     },
     "wasm32": {
       "id": "ogg-wasm/vorbis_floor1_curve",

@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:254bed2363f506da43f11a6bdeb44931ec81f8f88ab6bc172c47abd6d0f297dd",
-        "code_bytes": 262,
+        "code_sha256": "sha256:fa43afd3ff45f271789295a4289635c8f64603045f1b4bdac2b9e1fb9ba968dd",
+        "code_bytes": 267,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -71,7 +71,7 @@
                 "op": "mul",
                 "a": {
                   "op": "param",
-                  "reg": "rcx"
+                  "reg": "rsi"
                 },
                 "b": {
                   "op": "const",
@@ -169,11 +169,11 @@
       },
       "files": {
         "intent.md": "sha256:b1a3846e817a60d84199e2ef91cc331053cb1f369df7bb80e92f996e38d62601",
-        "tests/public.json": "sha256:a23fe0cec437c56a11e0680fb8d387674d80e72b916f860a0f3050a86b2587f4",
-        "x86_64/code.hex": "sha256:66abe98f6d214086f43adbc78e8026ca10ec7c0ac3130a929ef06e002b2f44e0"
+        "tests/public.json": "sha256:6a14a204b3c3fafcc99dda8d3071173d415b0400a66b381cffc33b420d4e6d75",
+        "x86_64/code.hex": "sha256:91220850ba5edf077f2d9bebeb9efbb34e8149454ef4488268688987baefe5d6"
       },
-      "bundle_digest": "sha256:c3b09b18b34a1b873639119f24f24e368bbc70e90a493f844f41df86d7bcbbf4",
-      "tests_digest": "sha256:92098c055d1da80842d8f430cf29f010a56c7c579f4013ff252e0b5ef859d1d3"
+      "bundle_digest": "sha256:2f84a7fc79f94e0582a2ef0fb434cb089903ee09c958c80f97e2045ec2f2ccac",
+      "tests_digest": "sha256:883a38e4cd913088052b48b812f5ef1704f1c0acb2bb6ef0504539f1d21bd20a"
     },
     "arm64": {
       "id": "music-arm64/beat_peak_pick",
@@ -184,8 +184,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:c6b1b3bc954108e07bb2e123a8217a5e0cf8a1db5c49ff2dc4032b8001b623b7",
-        "code_bytes": 248,
+        "code_sha256": "sha256:413104b1a1253785ac007bebc8973cf0fb280d3ab23f36c1a6bbf7699bd6e703",
+        "code_bytes": 256,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -241,7 +241,7 @@
                 "op": "mul",
                 "a": {
                   "op": "param",
-                  "reg": "x3"
+                  "reg": "x1"
                 },
                 "b": {
                   "op": "const",
@@ -354,12 +354,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:80043eb8e8baf532c062445c55648c3433812432d8f2a74da801bb7dd4ebde9f",
+        "arm64/code.hex": "sha256:603ce88dacf4b7988212a32fdbf2e411f91f6354f5c36a9231c3f25a3eb9e2b0",
         "intent.md": "sha256:b1a3846e817a60d84199e2ef91cc331053cb1f369df7bb80e92f996e38d62601",
-        "tests/public.json": "sha256:a23fe0cec437c56a11e0680fb8d387674d80e72b916f860a0f3050a86b2587f4"
+        "tests/public.json": "sha256:6a14a204b3c3fafcc99dda8d3071173d415b0400a66b381cffc33b420d4e6d75"
       },
-      "bundle_digest": "sha256:92f3570d203099052503f0fd2f927f78311da219e1946d16cb577fbdb314468e",
-      "tests_digest": "sha256:92098c055d1da80842d8f430cf29f010a56c7c579f4013ff252e0b5ef859d1d3"
+      "bundle_digest": "sha256:c6faff2be28b9a3f5a5e3a9d531639cb68f6ba844ea63c14006c0f30f8b35254",
+      "tests_digest": "sha256:883a38e4cd913088052b48b812f5ef1704f1c0acb2bb6ef0504539f1d21bd20a"
     },
     "wasm32": {
       "id": "music-wasm/beat_peak_pick",

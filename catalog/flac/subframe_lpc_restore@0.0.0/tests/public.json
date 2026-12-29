@@ -5,81 +5,141 @@
       "name": "fixed_order2_ramp",
       "buffers": {
         "samples": "0a00000014000000000000000000000000000000",
-        "coeffs": "02000000ffffffff"
+        "coeffs": "02000000ffffffff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
       },
       "params": {
-        "samples": { "buffer": "samples", "offset": 0, "len": 20 },
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 20
+        },
         "count": 5,
-        "coeffs": { "buffer": "coeffs", "offset": 0, "len": 8 },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 128
+        },
         "order": 2,
         "qlp_shift": 0
       },
-      "returns": { "restored": 5 },
-      "post": { "samples": "0a000000140000001e0000002800000032000000" }
+      "returns": {
+        "restored": 5
+      },
+      "post": {
+        "samples": "0a000000140000001e0000002800000032000000"
+      }
     },
     {
       "name": "lpc_order2_q11",
       "buffers": {
         "samples": "640000007800000005000000fdffffff",
-        "coeffs": "000c000000fcffff"
+        "coeffs": "000c000000fcffff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
       },
       "params": {
-        "samples": { "buffer": "samples", "offset": 0, "len": 16 },
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
         "count": 4,
-        "coeffs": { "buffer": "coeffs", "offset": 0, "len": 8 },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 128
+        },
         "order": 2,
         "qlp_shift": 11
       },
-      "returns": { "restored": 4 },
-      "post": { "samples": "6400000078000000870000008b000000" }
+      "returns": {
+        "restored": 4
+      },
+      "post": {
+        "samples": "6400000078000000870000008b000000"
+      }
     },
     {
       "name": "negative_arithmetic_shift",
       "buffers": {
         "samples": "0300000001000000",
-        "coeffs": "fbffffff"
+        "coeffs": "fbffffff00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
       },
       "params": {
-        "samples": { "buffer": "samples", "offset": 0, "len": 8 },
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 8
+        },
         "count": 2,
-        "coeffs": { "buffer": "coeffs", "offset": 0, "len": 4 },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 128
+        },
         "order": 1,
         "qlp_shift": 1
       },
-      "returns": { "restored": 2 },
-      "post": { "samples": "03000000f9ffffff" }
+      "returns": {
+        "restored": 2
+      },
+      "post": {
+        "samples": "03000000f9ffffff"
+      }
     },
     {
       "name": "invalid_order_zero",
       "buffers": {
         "samples": "0a000000",
-        "coeffs": "01000000"
+        "coeffs": "0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
       },
       "params": {
-        "samples": { "buffer": "samples", "offset": 0, "len": 4 },
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 4
+        },
         "count": 1,
-        "coeffs": { "buffer": "coeffs", "offset": 0, "len": 4 },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 128
+        },
         "order": 0,
         "qlp_shift": 0
       },
-      "returns": { "restored": -1 },
-      "post": { "samples": "0a000000" }
+      "returns": {
+        "restored": -1
+      },
+      "post": {
+        "samples": "0a000000"
+      }
     },
     {
       "name": "invalid_shift_32",
       "buffers": {
         "samples": "0a00000001000000",
-        "coeffs": "01000000"
+        "coeffs": "0100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
       },
       "params": {
-        "samples": { "buffer": "samples", "offset": 0, "len": 8 },
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 8
+        },
         "count": 2,
-        "coeffs": { "buffer": "coeffs", "offset": 0, "len": 4 },
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 128
+        },
         "order": 1,
         "qlp_shift": 32
       },
-      "returns": { "restored": -1 },
-      "post": { "samples": "0a00000001000000" }
+      "returns": {
+        "restored": -1
+      },
+      "post": {
+        "samples": "0a00000001000000"
+      }
     }
   ]
 }

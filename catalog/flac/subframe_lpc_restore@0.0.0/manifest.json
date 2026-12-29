@@ -69,15 +69,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rcx"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 128
               },
               "align": 4,
               "nullable": false
@@ -89,7 +82,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": "profile.max_tracked"
+              "max": 32
             },
             {
               "reg": "r8",
@@ -156,11 +149,11 @@
       },
       "files": {
         "intent.md": "sha256:f346ccca3fa434eb3ce1703b58acec903358a444ff82cd3c1fbef530c16f0c8d",
-        "tests/public.json": "sha256:e030c6d004d173c498da22309a19ad38fee4bdf83c5bc0affd7512942414dbef",
+        "tests/public.json": "sha256:96aab5da5ddeba14b106cde79c5b389df26906aec4195cf0cce92d6df29e8aa2",
         "x86_64/code.hex": "sha256:7292ca678c7e61b9ce9fa37fadddc9f49bd858f54bec8660b4f0690640ef9ba7"
       },
-      "bundle_digest": "sha256:50b9a409d192abf3693f172760a3bac3a14dc1009544674667d3dada993455ee",
-      "tests_digest": "sha256:91ca843486c3f4014d880bcd3326efb51d5e984b824fce412a9fc9b4e11b020e"
+      "bundle_digest": "sha256:8fed2e9c71744a55073b7f0c9655ac7a0da71c321ea6550ad68bdd46fa66ed49",
+      "tests_digest": "sha256:950f4f502407d8ee7aa08c0828adcccba5341f7d52160cc34a929700f317dc73"
     },
     "arm64": {
       "id": "flac-arm64/subframe_lpc_restore",
@@ -226,15 +219,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x3"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 128
               },
               "align": 4,
               "nullable": false
@@ -246,7 +232,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": "profile.max_tracked"
+              "max": 32
             },
             {
               "reg": "x4",
@@ -330,10 +316,10 @@
       "files": {
         "arm64/code.hex": "sha256:de79b0a8964141b5ed021466271d1ec3e1b7b6a05dc3a14207e5b811fc04b0dd",
         "intent.md": "sha256:f346ccca3fa434eb3ce1703b58acec903358a444ff82cd3c1fbef530c16f0c8d",
-        "tests/public.json": "sha256:e030c6d004d173c498da22309a19ad38fee4bdf83c5bc0affd7512942414dbef"
+        "tests/public.json": "sha256:96aab5da5ddeba14b106cde79c5b389df26906aec4195cf0cce92d6df29e8aa2"
       },
-      "bundle_digest": "sha256:e85364836f7f861e709a93477223e729255a072a33dc3190557bb68613b77db7",
-      "tests_digest": "sha256:91ca843486c3f4014d880bcd3326efb51d5e984b824fce412a9fc9b4e11b020e"
+      "bundle_digest": "sha256:b871e3ccfe2222600f3390246462c928b4070ec575b2bc5e5328d4fa681acfc6",
+      "tests_digest": "sha256:950f4f502407d8ee7aa08c0828adcccba5341f7d52160cc34a929700f317dc73"
     },
     "wasm32": {
       "id": "flac-wasm/subframe_lpc_restore",

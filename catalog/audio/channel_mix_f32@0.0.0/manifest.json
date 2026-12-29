@@ -68,15 +68,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rcx"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 16384
               },
               "align": 4,
               "nullable": false
@@ -194,11 +187,11 @@
       },
       "files": {
         "intent.md": "sha256:42c67ae37d6fcafea248e9ad5cf8e4ddc4c5124f08cc83f6b33c6a9fb9e3b671",
-        "tests/public.json": "sha256:9bc0148a6ec9bf21c444807a8a111bc32353e1005b0e71425391e03bd97c8dbc",
+        "tests/public.json": "sha256:734de622e8a8a69de3b205883bfab35b372fe444f4457c55048bdf682157eb01",
         "x86_64/code.hex": "sha256:c0ada044dcccac6197be18a064fa648f5da102987e7dfcf72cb37e76715e08cf"
       },
-      "bundle_digest": "sha256:2b6ccc855a3b33e6d608ea69a23d0ccbaeb44faaedc1bcf7644d68c7bdbb4aed",
-      "tests_digest": "sha256:e87a18c42d05bceb10579872d8d81d6f4f3118c607bf5774410c0f630b6bc8e4"
+      "bundle_digest": "sha256:3d9982d5364cf4313c20d08a35736c50fcb6e7b53ad13db022ef58089009845c",
+      "tests_digest": "sha256:431c671561faa2fb66c20429776a44c7135c6935dba4f85c549e4702c84d141a"
     },
     "arm64": {
       "id": "audio-arm64/channel_mix_f32",
@@ -263,15 +256,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x3"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 16384
               },
               "align": 4,
               "nullable": false
@@ -422,10 +408,10 @@
       "files": {
         "arm64/code.hex": "sha256:3d77309dfab9a005ba2b11217365877001258551e226917d3265ef4996505c47",
         "intent.md": "sha256:42c67ae37d6fcafea248e9ad5cf8e4ddc4c5124f08cc83f6b33c6a9fb9e3b671",
-        "tests/public.json": "sha256:9bc0148a6ec9bf21c444807a8a111bc32353e1005b0e71425391e03bd97c8dbc"
+        "tests/public.json": "sha256:734de622e8a8a69de3b205883bfab35b372fe444f4457c55048bdf682157eb01"
       },
-      "bundle_digest": "sha256:4c817bc2a063c718fe6a32c796656ea60738f307e73776e42cc22cf50b5a7be4",
-      "tests_digest": "sha256:e87a18c42d05bceb10579872d8d81d6f4f3118c607bf5774410c0f630b6bc8e4"
+      "bundle_digest": "sha256:1cc7d245a74cd7ee87a64ed10577794a343fb24772a67a7cfd812a40a2c2aebf",
+      "tests_digest": "sha256:431c671561faa2fb66c20429776a44c7135c6935dba4f85c549e4702c84d141a"
     },
     "wasm32": {
       "id": "audio-wasm/channel_mix_f32",
