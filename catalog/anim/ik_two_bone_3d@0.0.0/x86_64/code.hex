@@ -1,0 +1,164 @@
+; rdi=inp(48B: root[3],L1, target[3],L2, pole[3],pad), rsi=out(32B: mid[3],cos_elbow, end[3],d)
+0000: 0f 57 c0                ; xorps xmm0, xmm0          ; 0.0f
+0003: f3 0f 10 0f             ; movss xmm1, [rdi]         ; rx
+0007: f3 0f 10 57 04          ; movss xmm2, [rdi+4]       ; ry
+000c: f3 0f 10 5f 08          ; movss xmm3, [rdi+8]       ; rz
+; dt = target - root -> xmm4, xmm5, xmm6; raw_d = sqrt(dt^2) -> xmm7
+0011: f3 0f 10 67 10          ; movss xmm4, [rdi+16]
+0016: f3 0f 5c e1             ; subss xmm4, xmm1          ; dtx
+001a: f3 0f 10 6f 14          ; movss xmm5, [rdi+20]
+001f: f3 0f 5c ea             ; subss xmm5, xmm2          ; dty
+0023: f3 0f 10 77 18          ; movss xmm6, [rdi+24]
+0028: f3 0f 5c f3             ; subss xmm6, xmm3          ; dtz
+002c: 0f 28 fc                ; movaps xmm7, xmm4
+002f: f3 0f 59 fc             ; mulss xmm7, xmm4
+0033: 44 0f 28 c5             ; movaps xmm8, xmm5
+0037: f3 44 0f 59 c5          ; mulss xmm8, xmm5
+003c: f3 41 0f 58 f8          ; addss xmm7, xmm8
+0041: 44 0f 28 c6             ; movaps xmm8, xmm6
+0045: f3 44 0f 59 c6          ; mulss xmm8, xmm6
+004a: f3 41 0f 58 f8          ; addss xmm7, xmm8
+004f: f3 0f 51 ff             ; sqrtss xmm7, xmm7         ; raw_d
+; u = raw_d > 0 ? dt/raw_d : (1,0,0) -> xmm4, xmm5, xmm6
+0053: 0f 2e f8                ; ucomiss xmm7, xmm0
+0056: 76 0e                   ; jbe u_fallback
+0058: f3 0f 5e e7             ; divss xmm4, xmm7
+005c: f3 0f 5e ef             ; divss xmm5, xmm7
+0060: f3 0f 5e f7             ; divss xmm6, xmm7
+0064: eb 0f                   ; jmp u_done
+0066: b8 00 00 80 3f          ; u_fallback: mov eax, 0x3f800000
+006b: 66 0f 6e e0             ; movd xmm4, eax            ; ux = 1
+006f: 0f 28 e8                ; movaps xmm5, xmm0         ; uy = 0
+0072: 0f 28 f0                ; movaps xmm6, xmm0         ; uz = 0
+; u_done (0x75): L1 -> xmm8, L2 -> xmm9; clamp d -> xmm7 in [|L1-L2|, L1+L2]
+0075: f3 44 0f 10 47 0c       ; movss xmm8, [rdi+12]      ; L1
+007b: f3 44 0f 10 4f 1c       ; movss xmm9, [rdi+28]      ; L2
+0081: 45 0f 28 d0             ; movaps xmm10, xmm8
+0085: f3 45 0f 5c d1          ; subss xmm10, xmm9         ; L1 - L2
+008a: 44 0f 2e d0             ; ucomiss xmm10, xmm0
+008e: 73 09                   ; jae abs_ok
+0090: 44 0f 28 d8             ; movaps xmm11, xmm0
+0094: f3 45 0f 5c da          ; subss xmm11, xmm10
+0099: 45 0f 28 d3             ; movaps xmm10, xmm11       ; min_d = |L1-L2|
+009d: 45 0f 28 d8             ; abs_ok: movaps xmm11, xmm8
+00a1: f3 45 0f 58 d9          ; addss xmm11, xmm9         ; max_d = L1 + L2
+00a6: 41 0f 2e fa             ; ucomiss xmm7, xmm10
+00aa: 73 04                   ; jae chk_max
+00ac: 41 0f 28 fa             ; movaps xmm7, xmm10
+00b0: 41 0f 2e fb             ; chk_max: ucomiss xmm7, xmm11
+00b4: 76 04                   ; jbe d_ok
+00b6: 41 0f 28 fb             ; movaps xmm7, xmm11
+; d_ok (0xba): x = d > 0 ? ((L1^2 - L2^2) + d^2)/(2*d) : L1 -> xmm10; h = sqrt(max(0, L1^2 - x^2)) -> xmm11
+00ba: 45 0f 28 e0             ; movaps xmm12, xmm8
+00be: f3 45 0f 59 e0          ; mulss xmm12, xmm8         ; L1^2 -> xmm12
+00c3: 45 0f 28 e9             ; movaps xmm13, xmm9
+00c7: f3 45 0f 59 e9          ; mulss xmm13, xmm9         ; L2^2 -> xmm13
+00cc: 44 0f 28 f7             ; movaps xmm14, xmm7
+00d0: f3 44 0f 59 f7          ; mulss xmm14, xmm7         ; d^2 -> xmm14
+00d5: 45 0f 28 d0             ; movaps xmm10, xmm8        ; default x = L1
+00d9: 0f 2e f8                ; ucomiss xmm7, xmm0
+00dc: 76 1c                   ; jbe comp_h (0xfa)
+00de: 45 0f 28 d4             ; movaps xmm10, xmm12
+00e2: f3 45 0f 5c d5          ; subss xmm10, xmm13        ; L1^2 - L2^2
+00e7: f3 45 0f 58 d6          ; addss xmm10, xmm14        ; + d^2
+00ec: 44 0f 28 ff             ; movaps xmm15, xmm7
+00f0: f3 44 0f 58 ff          ; addss xmm15, xmm7         ; 2*d
+00f5: f3 45 0f 5e d7          ; divss xmm10, xmm15        ; x = xmm10
+; comp_h (0xfa): h2 = L1^2 - x^2 -> xmm11
+00fa: 45 0f 28 da             ; movaps xmm11, xmm10
+00fe: f3 45 0f 59 da          ; mulss xmm11, xmm10        ; x^2
+0103: 45 0f 28 fc             ; movaps xmm15, xmm12
+0107: f3 45 0f 5c fb          ; subss xmm15, xmm11        ; L1^2 - x^2
+010c: 44 0f 28 d8             ; movaps xmm11, xmm0        ; h = 0
+0110: 44 0f 2e f8             ; ucomiss xmm15, xmm0
+0114: 76 05                   ; jbe comp_cos
+0116: f3 45 0f 51 df          ; sqrtss xmm11, xmm15       ; h = xmm11
+; comp_cos (0x11b): cos_elbow = ((L1^2 + L2^2) - d^2) / (2*L1*L2) -> [rsi+12]
+011b: f3 45 0f 58 e5          ; addss xmm12, xmm13        ; L1^2 + L2^2
+0120: f3 45 0f 5c e6          ; subss xmm12, xmm14        ; - d^2
+0125: f3 45 0f 59 c1          ; mulss xmm8, xmm9          ; L1 * L2
+012a: f3 45 0f 58 c0          ; addss xmm8, xmm8          ; 2*L1*L2
+012f: 44 0f 28 c8             ; movaps xmm9, xmm0         ; default cos = 0
+0133: 44 0f 2e c0             ; ucomiss xmm8, xmm0
+0137: 76 09                   ; jbe st_cos
+0139: 45 0f 28 cc             ; movaps xmm9, xmm12
+013d: f3 45 0f 5e c8          ; divss xmm9, xmm8
+0142: f3 44 0f 11 4e 0c       ; st_cos: movss [rsi+12], xmm9 ; cos_elbow
+0148: f3 0f 11 7e 1c          ; movss [rsi+28], xmm7      ; clamped d
+; end = root + d * u -> [rsi+16..24]
+014d: 44 0f 28 c4             ; movaps xmm8, xmm4
+0151: f3 44 0f 59 c7          ; mulss xmm8, xmm7
+0156: f3 44 0f 58 c1          ; addss xmm8, xmm1
+015b: f3 44 0f 11 46 10       ; movss [rsi+16], xmm8
+0161: 44 0f 28 c5             ; movaps xmm8, xmm5
+0165: f3 44 0f 59 c7          ; mulss xmm8, xmm7
+016a: f3 44 0f 58 c2          ; addss xmm8, xmm2
+016f: f3 44 0f 11 46 14       ; movss [rsi+20], xmm8
+0175: 44 0f 28 c6             ; movaps xmm8, xmm6
+0179: f3 44 0f 59 c7          ; mulss xmm8, xmm7
+017e: f3 44 0f 58 c3          ; addss xmm8, xmm3
+0183: f3 44 0f 11 46 18       ; movss [rsi+24], xmm8
+; pole orthogonalization: dp = pole - root -> xmm12..14; p_perp = dp - dot(dp, u)*u
+0189: f3 44 0f 10 67 20       ; movss xmm12, [rdi+32]
+018f: f3 44 0f 5c e1          ; subss xmm12, xmm1
+0194: f3 44 0f 10 6f 24       ; movss xmm13, [rdi+36]
+019a: f3 44 0f 5c ea          ; subss xmm13, xmm2
+019f: f3 44 0f 10 77 28       ; movss xmm14, [rdi+40]
+01a5: f3 44 0f 5c f3          ; subss xmm14, xmm3
+; dot(dp, u) -> xmm15
+01aa: 45 0f 28 fc             ; movaps xmm15, xmm12
+01ae: f3 44 0f 59 fc          ; mulss xmm15, xmm4
+01b3: 45 0f 28 c5             ; movaps xmm8, xmm13
+01b7: f3 44 0f 59 c5          ; mulss xmm8, xmm5
+01bc: f3 45 0f 58 f8          ; addss xmm15, xmm8
+01c1: 45 0f 28 c6             ; movaps xmm8, xmm14
+01c5: f3 44 0f 59 c6          ; mulss xmm8, xmm6
+01ca: f3 45 0f 58 f8          ; addss xmm15, xmm8         ; proj
+; p_perp -> xmm12..14
+01cf: 45 0f 28 c7             ; movaps xmm8, xmm15
+01d3: f3 44 0f 59 c4          ; mulss xmm8, xmm4
+01d8: f3 45 0f 5c e0          ; subss xmm12, xmm8
+01dd: 45 0f 28 c7             ; movaps xmm8, xmm15
+01e1: f3 44 0f 59 c5          ; mulss xmm8, xmm5
+01e6: f3 45 0f 5c e8          ; subss xmm13, xmm8
+01eb: 45 0f 28 c7             ; movaps xmm8, xmm15
+01ef: f3 44 0f 59 c6          ; mulss xmm8, xmm6
+01f4: f3 45 0f 5c f0          ; subss xmm14, xmm8
+; plen = sqrt(p_perp^2) -> xmm15
+01f9: 45 0f 28 fc             ; movaps xmm15, xmm12
+01fd: f3 45 0f 59 fc          ; mulss xmm15, xmm12
+0202: 45 0f 28 c5             ; movaps xmm8, xmm13
+0206: f3 45 0f 59 c5          ; mulss xmm8, xmm13
+020b: f3 45 0f 58 f8          ; addss xmm15, xmm8
+0210: 45 0f 28 c6             ; movaps xmm8, xmm14
+0214: f3 45 0f 59 c6          ; mulss xmm8, xmm14
+0219: f3 45 0f 58 f8          ; addss xmm15, xmm8
+021e: f3 45 0f 51 ff          ; sqrtss xmm15, xmm15       ; plen
+0223: 44 0f 2e f8             ; ucomiss xmm15, xmm0
+0227: 76 11                   ; jbe v_fallback
+0229: f3 45 0f 5e e7          ; divss xmm12, xmm15
+022e: f3 45 0f 5e ef          ; divss xmm13, xmm15
+0233: f3 45 0f 5e f7          ; divss xmm14, xmm15
+0238: eb 12                   ; jmp comp_mid
+023a: 44 0f 28 e0             ; v_fallback: movaps xmm12, xmm0
+023e: b8 00 00 80 3f          ; mov eax, 0x3f800000
+0243: 66 44 0f 6e e8          ; movd xmm13, eax           ; vy = 1
+0248: 44 0f 28 f0             ; movaps xmm14, xmm0
+; comp_mid (0x24c): mid = root + x*u + h*v -> [rsi+0..8]
+024c: f3 41 0f 59 e2          ; mulss xmm4, xmm10         ; x*ux
+0251: f3 45 0f 59 e3          ; mulss xmm12, xmm11        ; h*vx
+0256: f3 0f 58 cc             ; addss xmm1, xmm4
+025a: f3 41 0f 58 cc          ; addss xmm1, xmm12
+025f: f3 0f 11 0e             ; movss [rsi], xmm1
+0263: f3 41 0f 59 ea          ; mulss xmm5, xmm10
+0268: f3 45 0f 59 eb          ; mulss xmm13, xmm11
+026d: f3 0f 58 d5             ; addss xmm2, xmm5
+0271: f3 41 0f 58 d5          ; addss xmm2, xmm13
+0276: f3 0f 11 56 04          ; movss [rsi+4], xmm2
+027b: f3 41 0f 59 f2          ; mulss xmm6, xmm10
+0280: f3 45 0f 59 f3          ; mulss xmm14, xmm11
+0285: f3 0f 58 de             ; addss xmm3, xmm6
+0289: f3 41 0f 58 de          ; addss xmm3, xmm14
+028e: f3 0f 11 5e 08          ; movss [rsi+8], xmm3
+0293: 31 c0                   ; xor eax, eax
+0295: c3                      ; ret

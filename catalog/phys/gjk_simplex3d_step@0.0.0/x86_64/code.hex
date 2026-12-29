@@ -1,0 +1,320 @@
+; rdi = simplex (64B), rsi = out_dir (16B)
+; xmm0=0, xmm1..3=AO, xmm4..6=AB, xmm7..9=AC, xmm10..12=N, xmm13..15=scratch
+0000: 0f 57 c0                ; xorps xmm0, xmm0
+0003: 0f 28 c8                ; movaps xmm1, xmm0
+0006: f3 0f 5c 0f             ; subss xmm1, [rdi]         ; AOx
+000a: 0f 28 d0                ; movaps xmm2, xmm0
+000d: f3 0f 5c 57 04          ; subss xmm2, [rdi+4]       ; AOy
+0012: 0f 28 d8                ; movaps xmm3, xmm0
+0015: f3 0f 5c 5f 08          ; subss xmm3, [rdi+8]       ; AOz
+001a: f3 0f 10 67 10          ; movss xmm4, [rdi+16]
+001f: f3 0f 5c 27             ; subss xmm4, [rdi]         ; ABx
+0023: f3 0f 10 6f 14          ; movss xmm5, [rdi+20]
+0028: f3 0f 5c 6f 04          ; subss xmm5, [rdi+4]       ; ABy
+002d: f3 0f 10 77 18          ; movss xmm6, [rdi+24]
+0032: f3 0f 5c 77 08          ; subss xmm6, [rdi+8]       ; ABz
+0037: 8b 47 0c                ; mov eax, [rdi+12]         ; count
+003a: 83 f8 02                ; cmp eax, 2
+003d: 75 34                   ; jne load_ac (0x73)
+; --- segment (count == 2) ---
+003f: 44 0f 28 ec             ; movaps xmm13, xmm4
+0043: f3 44 0f 59 e9          ; mulss xmm13, xmm1
+0048: 44 0f 28 f5             ; movaps xmm14, xmm5
+004c: f3 44 0f 59 f2          ; mulss xmm14, xmm2
+0051: f3 45 0f 58 ee          ; addss xmm13, xmm14
+0056: 44 0f 28 f6             ; movaps xmm14, xmm6
+005a: f3 44 0f 59 f3          ; mulss xmm14, xmm3
+005f: f3 45 0f 58 ee          ; addss xmm13, xmm14        ; d = dot(AB, AO)
+0064: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+0068: 0f 87 fc 03 00 00       ; ja emit_edge (0x46a)
+006e: e9 63 04 00 00          ; jmp emit_point_a (0x4d6)
+; --- load_ac (0x73) ---
+0073: f3 0f 10 7f 20          ; movss xmm7, [rdi+32]
+0078: f3 0f 5c 3f             ; subss xmm7, [rdi]         ; ACx
+007c: f3 44 0f 10 47 24       ; movss xmm8, [rdi+36]
+0082: f3 44 0f 5c 47 04       ; subss xmm8, [rdi+4]       ; ACy
+0088: f3 44 0f 10 4f 28       ; movss xmm9, [rdi+40]
+008e: f3 44 0f 5c 4f 08       ; subss xmm9, [rdi+8]       ; ACz
+; N = AB x AC -> xmm10, xmm11, xmm12
+0094: 44 0f 28 d5             ; movaps xmm10, xmm5
+0098: f3 45 0f 59 d1          ; mulss xmm10, xmm9
+009d: 44 0f 28 ee             ; movaps xmm13, xmm6
+00a1: f3 45 0f 59 e8          ; mulss xmm13, xmm8
+00a6: f3 45 0f 5c d5          ; subss xmm10, xmm13        ; Nx
+00ab: 44 0f 28 de             ; movaps xmm11, xmm6
+00af: f3 44 0f 59 df          ; mulss xmm11, xmm7
+00b4: 44 0f 28 ec             ; movaps xmm13, xmm4
+00b8: f3 45 0f 59 e9          ; mulss xmm13, xmm9
+00bd: f3 45 0f 5c dd          ; subss xmm11, xmm13        ; Ny
+00c2: 44 0f 28 e4             ; movaps xmm12, xmm4
+00c6: f3 45 0f 59 e0          ; mulss xmm12, xmm8
+00cb: 44 0f 28 ed             ; movaps xmm13, xmm5
+00cf: f3 44 0f 59 ef          ; mulss xmm13, xmm7
+00d4: f3 45 0f 5c e5          ; subss xmm12, xmm13        ; Nz
+00d9: 83 f8 03                ; cmp eax, 3
+00dc: 0f 85 da 01 00 00       ; jne tetra (0x2bc)
+; --- triangle ---
+; eAC = N x AC -> dot with AO into xmm13
+00e2: 45 0f 28 eb             ; movaps xmm13, xmm11
+00e6: f3 45 0f 59 e9          ; mulss xmm13, xmm9
+00eb: 45 0f 28 f4             ; movaps xmm14, xmm12
+00ef: f3 45 0f 59 f0          ; mulss xmm14, xmm8
+00f4: f3 45 0f 5c ee          ; subss xmm13, xmm14
+00f9: f3 44 0f 59 e9          ; mulss xmm13, xmm1         ; eACx*AOx
+00fe: 45 0f 28 f4             ; movaps xmm14, xmm12
+0102: f3 44 0f 59 f7          ; mulss xmm14, xmm7
+0107: 45 0f 28 fa             ; movaps xmm15, xmm10
+010b: f3 45 0f 59 f9          ; mulss xmm15, xmm9
+0110: f3 45 0f 5c f7          ; subss xmm14, xmm15
+0115: f3 44 0f 59 f2          ; mulss xmm14, xmm2         ; eACy*AOy
+011a: f3 45 0f 58 ee          ; addss xmm13, xmm14
+011f: 45 0f 28 f2             ; movaps xmm14, xmm10
+0123: f3 45 0f 59 f0          ; mulss xmm14, xmm8
+0128: 45 0f 28 fb             ; movaps xmm15, xmm11
+012c: f3 44 0f 59 ff          ; mulss xmm15, xmm7
+0131: f3 45 0f 5c f7          ; subss xmm14, xmm15
+0136: f3 44 0f 59 f3          ; mulss xmm14, xmm3         ; eACz*AOz
+013b: f3 45 0f 58 ee          ; addss xmm13, xmm14
+0140: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+0144: 76 58                   ; jbe tri_check_ab (0x19e)
+; dot(AC, AO)
+0146: 44 0f 28 ef             ; movaps xmm13, xmm7
+014a: f3 44 0f 59 e9          ; mulss xmm13, xmm1
+014f: 45 0f 28 f0             ; movaps xmm14, xmm8
+0153: f3 44 0f 59 f2          ; mulss xmm14, xmm2
+0158: f3 45 0f 58 ee          ; addss xmm13, xmm14
+015d: 45 0f 28 f1             ; movaps xmm14, xmm9
+0161: f3 44 0f 59 f3          ; mulss xmm14, xmm3
+0166: f3 45 0f 58 ee          ; addss xmm13, xmm14
+016b: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+016f: 0f 86 61 03 00 00       ; jbe emit_point_a (0x4d6)
+; B <- C, count=2, U = AC -> xmm4..6, jmp emit_edge
+0175: 8b 4f 20                ; mov ecx, [rdi+32]
+0178: 89 4f 10                ; mov [rdi+16], ecx
+017b: 8b 4f 24                ; mov ecx, [rdi+36]
+017e: 89 4f 14                ; mov [rdi+20], ecx
+0181: 8b 4f 28                ; mov ecx, [rdi+40]
+0184: 89 4f 18                ; mov [rdi+24], ecx
+0187: c7 47 0c 02 00 00 00    ; mov dword [rdi+12], 2
+018e: 0f 28 e7                ; movaps xmm4, xmm7
+0191: 41 0f 28 e8             ; movaps xmm5, xmm8
+0195: 41 0f 28 f1             ; movaps xmm6, xmm9
+0199: e9 cc 02 00 00          ; jmp emit_edge (0x46a)
+; --- tri_check_ab (0x19e) ---
+019e: 44 0f 28 ed             ; movaps xmm13, xmm5
+01a2: f3 45 0f 59 ec          ; mulss xmm13, xmm12
+01a7: 44 0f 28 f6             ; movaps xmm14, xmm6
+01ab: f3 45 0f 59 f3          ; mulss xmm14, xmm11
+01b0: f3 45 0f 5c ee          ; subss xmm13, xmm14
+01b5: f3 44 0f 59 e9          ; mulss xmm13, xmm1
+01ba: 44 0f 28 f6             ; movaps xmm14, xmm6
+01be: f3 45 0f 59 f2          ; mulss xmm14, xmm10
+01c3: 44 0f 28 fc             ; movaps xmm15, xmm4
+01c7: f3 45 0f 59 fc          ; mulss xmm15, xmm12
+01cc: f3 45 0f 5c f7          ; subss xmm14, xmm15
+01d1: f3 44 0f 59 f2          ; mulss xmm14, xmm2
+01d6: f3 45 0f 58 ee          ; addss xmm13, xmm14
+01db: 44 0f 28 f4             ; movaps xmm14, xmm4
+01df: f3 45 0f 59 f3          ; mulss xmm14, xmm11
+01e4: 44 0f 28 fd             ; movaps xmm15, xmm5
+01e8: f3 45 0f 59 fa          ; mulss xmm15, xmm10
+01ed: f3 45 0f 5c f7          ; subss xmm14, xmm15
+01f2: f3 44 0f 59 f3          ; mulss xmm14, xmm3
+01f7: f3 45 0f 58 ee          ; addss xmm13, xmm14
+01fc: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+0200: 76 3b                   ; jbe tri_face (0x23d)
+; dot(AB, AO)
+0202: 44 0f 28 ec             ; movaps xmm13, xmm4
+0206: f3 44 0f 59 e9          ; mulss xmm13, xmm1
+020b: 44 0f 28 f5             ; movaps xmm14, xmm5
+020f: f3 44 0f 59 f2          ; mulss xmm14, xmm2
+0214: f3 45 0f 58 ee          ; addss xmm13, xmm14
+0219: 44 0f 28 f6             ; movaps xmm14, xmm6
+021d: f3 44 0f 59 f3          ; mulss xmm14, xmm3
+0222: f3 45 0f 58 ee          ; addss xmm13, xmm14
+0227: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+022b: 0f 86 a5 02 00 00       ; jbe emit_point_a (0x4d6)
+0231: c7 47 0c 02 00 00 00    ; mov dword [rdi+12], 2
+0238: e9 2d 02 00 00          ; jmp emit_edge (0x46a)
+; --- tri_face (0x23d) ---
+023d: 45 0f 28 ea             ; movaps xmm13, xmm10
+0241: f3 44 0f 59 e9          ; mulss xmm13, xmm1
+0246: 45 0f 28 f3             ; movaps xmm14, xmm11
+024a: f3 44 0f 59 f2          ; mulss xmm14, xmm2
+024f: f3 45 0f 58 ee          ; addss xmm13, xmm14
+0254: 45 0f 28 f4             ; movaps xmm14, xmm12
+0258: f3 44 0f 59 f3          ; mulss xmm14, xmm3
+025d: f3 45 0f 58 ee          ; addss xmm13, xmm14
+0262: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+0266: 0f 87 7d 02 00 00       ; ja emit_n (0x4e9)
+; swap B <-> C, negate N -> emit_n
+026c: 8b 4f 10                ; mov ecx, [rdi+16]
+026f: 8b 57 20                ; mov edx, [rdi+32]
+0272: 89 57 10                ; mov [rdi+16], edx
+0275: 89 4f 20                ; mov [rdi+32], ecx
+0278: 8b 4f 14                ; mov ecx, [rdi+20]
+027b: 8b 57 24                ; mov edx, [rdi+36]
+027e: 89 57 14                ; mov [rdi+20], edx
+0281: 89 4f 24                ; mov [rdi+36], ecx
+0284: 8b 4f 18                ; mov ecx, [rdi+24]
+0287: 8b 57 28                ; mov edx, [rdi+40]
+028a: 89 57 18                ; mov [rdi+24], edx
+028d: 89 4f 28                ; mov [rdi+40], ecx
+0290: 44 0f 28 e8             ; movaps xmm13, xmm0
+0294: f3 45 0f 5c ea          ; subss xmm13, xmm10
+0299: 45 0f 28 d5             ; movaps xmm10, xmm13
+029d: 44 0f 28 e8             ; movaps xmm13, xmm0
+02a1: f3 45 0f 5c eb          ; subss xmm13, xmm11
+02a6: 45 0f 28 dd             ; movaps xmm11, xmm13
+02aa: 44 0f 28 e8             ; movaps xmm13, xmm0
+02ae: f3 45 0f 5c ec          ; subss xmm13, xmm12
+02b3: 45 0f 28 e5             ; movaps xmm12, xmm13
+02b7: e9 2d 02 00 00          ; jmp emit_n (0x4e9)
+; --- tetra (0x2bc) ---
+; Face 1: N = AB x AC
+02bc: 45 0f 28 ea             ; movaps xmm13, xmm10
+02c0: f3 44 0f 59 e9          ; mulss xmm13, xmm1
+02c5: 45 0f 28 f3             ; movaps xmm14, xmm11
+02c9: f3 44 0f 59 f2          ; mulss xmm14, xmm2
+02ce: f3 45 0f 58 ee          ; addss xmm13, xmm14
+02d3: 45 0f 28 f4             ; movaps xmm14, xmm12
+02d7: f3 44 0f 59 f3          ; mulss xmm14, xmm3
+02dc: f3 45 0f 58 ee          ; addss xmm13, xmm14
+02e1: 44 0f 2e e8             ; ucomiss xmm13, xmm0
+02e5: 76 0c                   ; jbe tetra_f2 (0x2f3)
+02e7: c7 47 0c 03 00 00 00    ; mov dword [rdi+12], 3
+02ee: e9 f6 01 00 00          ; jmp emit_n (0x4e9)
+; --- tetra_f2 (0x2f3): AD -> xmm13,14,15; N2 = AC x AD -> xmm10,11,12 ---
+02f3: f3 44 0f 10 6f 30       ; movss xmm13, [rdi+48]
+02f9: f3 44 0f 5c 2f          ; subss xmm13, [rdi]        ; ADx
+02fe: f3 44 0f 10 77 34       ; movss xmm14, [rdi+52]
+0304: f3 44 0f 5c 77 04       ; subss xmm14, [rdi+4]      ; ADy
+030a: f3 44 0f 10 7f 38       ; movss xmm15, [rdi+56]
+0310: f3 44 0f 5c 7f 08       ; subss xmm15, [rdi+8]      ; ADz
+0316: 45 0f 28 d0             ; movaps xmm10, xmm8        ; ACy
+031a: f3 45 0f 59 d7          ; mulss xmm10, xmm15        ; ACy*ADz
+031f: 45 0f 28 d9             ; movaps xmm11, xmm9        ; ACz (temp)
+0323: f3 45 0f 59 de          ; mulss xmm11, xmm14        ; ACz*ADy
+0328: f3 45 0f 5c d3          ; subss xmm10, xmm11        ; N2x = xmm10
+032d: 45 0f 28 d9             ; movaps xmm11, xmm9        ; ACz
+0331: f3 45 0f 59 dd          ; mulss xmm11, xmm13        ; ACz*ADx
+0336: 44 0f 28 e7             ; movaps xmm12, xmm7        ; ACx (temp)
+033a: f3 45 0f 59 e7          ; mulss xmm12, xmm15        ; ACx*ADz
+033f: f3 45 0f 5c dc          ; subss xmm11, xmm12        ; N2y = xmm11
+0344: 44 0f 28 e7             ; movaps xmm12, xmm7        ; ACx
+0348: f3 45 0f 59 e6          ; mulss xmm12, xmm14        ; ACx*ADy
+034d: 41 0f 28 f8             ; movaps xmm7, xmm8         ; ACy
+0351: f3 41 0f 59 fd          ; mulss xmm7, xmm13         ; ACy*ADx (41 0f 59 fd -> reg=7, B=1 rm=5(13))
+0356: f3 44 0f 5c e7          ; subss xmm12, xmm7         ; N2z = xmm12
+; dot(N2, AO) -> xmm7
+035b: 41 0f 28 fa             ; movaps xmm7, xmm10
+035f: f3 0f 59 f9             ; mulss xmm7, xmm1
+0363: 45 0f 28 c3             ; movaps xmm8, xmm11
+0367: f3 44 0f 59 c2          ; mulss xmm8, xmm2
+036c: f3 41 0f 58 f8          ; addss xmm7, xmm8
+0371: 45 0f 28 c4             ; movaps xmm8, xmm12
+0375: f3 44 0f 59 c3          ; mulss xmm8, xmm3
+037a: f3 41 0f 58 f8          ; addss xmm7, xmm8
+037f: 0f 2e f8                ; ucomiss xmm7, xmm0
+0382: 76 30                   ; jbe tetra_f3 (0x3b4)
+; B <- C, C <- D, count=3, jmp emit_n
+0384: 8b 4f 20                ; mov ecx, [rdi+32]
+0387: 89 4f 10                ; mov [rdi+16], ecx
+038a: 8b 4f 24                ; mov ecx, [rdi+36]
+038d: 89 4f 14                ; mov [rdi+20], ecx
+0390: 8b 4f 28                ; mov ecx, [rdi+40]
+0393: 89 4f 18                ; mov [rdi+24], ecx
+0396: 8b 4f 30                ; mov ecx, [rdi+48]
+0399: 89 4f 20                ; mov [rdi+32], ecx
+039c: 8b 4f 34                ; mov ecx, [rdi+52]
+039f: 89 4f 24                ; mov [rdi+36], ecx
+03a2: 8b 4f 38                ; mov ecx, [rdi+56]
+03a5: 89 4f 28                ; mov [rdi+40], ecx
+03a8: c7 47 0c 03 00 00 00    ; mov dword [rdi+12], 3
+03af: e9 35 01 00 00          ; jmp emit_n (0x4e9)
+; --- tetra_f3 (0x3b4): N3 = AD x AB -> xmm10,11,12 ---
+03b4: 45 0f 28 d6             ; movaps xmm10, xmm14       ; ADy
+03b8: f3 44 0f 59 d6          ; mulss xmm10, xmm6         ; ADy*ABz
+03bd: 45 0f 28 df             ; movaps xmm11, xmm15       ; ADz (temp)
+03c1: f3 44 0f 59 dd          ; mulss xmm11, xmm5         ; ADz*ABy
+03c6: f3 45 0f 5c d3          ; subss xmm10, xmm11        ; N3x
+03cb: 45 0f 28 df             ; movaps xmm11, xmm15       ; ADz
+03cf: f3 44 0f 59 dc          ; mulss xmm11, xmm4         ; ADz*ABx
+03d4: 45 0f 28 e5             ; movaps xmm12, xmm13       ; ADx (temp)
+03d8: f3 44 0f 59 e6          ; mulss xmm12, xmm6         ; ADx*ABz
+03dd: f3 45 0f 5c dc          ; subss xmm11, xmm12        ; N3y
+03e2: 45 0f 28 e5             ; movaps xmm12, xmm13       ; ADx
+03e6: f3 44 0f 59 e5          ; mulss xmm12, xmm5         ; ADx*ABy
+03eb: 41 0f 28 fe             ; movaps xmm7, xmm14        ; ADy
+03ef: f3 0f 59 fc             ; mulss xmm7, xmm4          ; ADy*ABx
+03f3: f3 44 0f 5c e7          ; subss xmm12, xmm7         ; N3z
+; dot(N3, AO) -> xmm7
+03f8: 41 0f 28 fa             ; movaps xmm7, xmm10
+03fc: f3 0f 59 f9             ; mulss xmm7, xmm1
+0400: 45 0f 28 c3             ; movaps xmm8, xmm11
+0404: f3 44 0f 59 c2          ; mulss xmm8, xmm2
+0409: f3 41 0f 58 f8          ; addss xmm7, xmm8
+040e: 45 0f 28 c4             ; movaps xmm8, xmm12
+0412: f3 44 0f 59 c3          ; mulss xmm8, xmm3
+0417: f3 41 0f 58 f8          ; addss xmm7, xmm8
+041c: 0f 2e f8                ; ucomiss xmm7, xmm0
+041f: 76 30                   ; jbe emit_hit (0x451)
+; C <- B, B <- D, count=3, jmp emit_n
+0421: 8b 4f 10                ; mov ecx, [rdi+16]
+0424: 89 4f 20                ; mov [rdi+32], ecx
+0427: 8b 4f 14                ; mov ecx, [rdi+20]
+042a: 89 4f 24                ; mov [rdi+36], ecx
+042d: 8b 4f 18                ; mov ecx, [rdi+24]
+0430: 89 4f 28                ; mov [rdi+40], ecx
+0433: 8b 4f 30                ; mov ecx, [rdi+48]
+0436: 89 4f 10                ; mov [rdi+16], ecx
+0439: 8b 4f 34                ; mov ecx, [rdi+52]
+043c: 89 4f 14                ; mov [rdi+20], ecx
+043f: 8b 4f 38                ; mov ecx, [rdi+56]
+0442: 89 4f 18                ; mov [rdi+24], ecx
+0445: c7 47 0c 03 00 00 00    ; mov dword [rdi+12], 3
+044c: e9 98 00 00 00          ; jmp emit_n (0x4e9)
+; --- emit_hit (0x451) ---
+0451: f3 0f 11 06             ; movss [rsi], xmm0
+0455: f3 0f 11 46 04          ; movss [rsi+4], xmm0
+045a: f3 0f 11 46 08          ; movss [rsi+8], xmm0
+045f: f3 0f 11 46 0c          ; movss [rsi+12], xmm0
+0464: b8 01 00 00 00          ; mov eax, 1
+0469: c3                      ; ret
+; --- emit_edge (0x46a): U=(xmm4..6), d=xmm13 -> dir = AO*(U.U) - U*d -> xmm10..12 ---
+046a: 44 0f 28 f4             ; movaps xmm14, xmm4
+046e: f3 44 0f 59 f4          ; mulss xmm14, xmm4
+0473: 44 0f 28 fd             ; movaps xmm15, xmm5
+0477: f3 44 0f 59 fd          ; mulss xmm15, xmm5
+047c: f3 45 0f 58 f7          ; addss xmm14, xmm15
+0481: 44 0f 28 fe             ; movaps xmm15, xmm6
+0485: f3 44 0f 59 fe          ; mulss xmm15, xmm6
+048a: f3 45 0f 58 f7          ; addss xmm14, xmm15        ; uu = xmm14
+048f: 44 0f 28 d1             ; movaps xmm10, xmm1
+0493: f3 45 0f 59 d6          ; mulss xmm10, xmm14        ; AOx*uu
+0498: 44 0f 28 fc             ; movaps xmm15, xmm4
+049c: f3 45 0f 59 fd          ; mulss xmm15, xmm13        ; Ux*d
+04a1: f3 45 0f 5c d7          ; subss xmm10, xmm15
+04a6: 44 0f 28 da             ; movaps xmm11, xmm2
+04aa: f3 45 0f 59 de          ; mulss xmm11, xmm14        ; AOy*uu
+04af: 44 0f 28 fd             ; movaps xmm15, xmm5
+04b3: f3 45 0f 59 fd          ; mulss xmm15, xmm13        ; Uy*d
+04b8: f3 45 0f 5c df          ; subss xmm11, xmm15
+04bd: 44 0f 28 e3             ; movaps xmm12, xmm3
+04c1: f3 45 0f 59 e6          ; mulss xmm12, xmm14        ; AOz*uu
+04c6: 44 0f 28 fe             ; movaps xmm15, xmm6
+04ca: f3 45 0f 59 fd          ; mulss xmm15, xmm13        ; Uz*d
+04cf: f3 45 0f 5c e7          ; subss xmm12, xmm15
+04d4: eb 13                   ; jmp emit_n (0x4e9)
+; --- emit_point_a (0x4d6) ---
+04d6: c7 47 0c 01 00 00 00    ; mov dword [rdi+12], 1
+04dd: 44 0f 28 d1             ; movaps xmm10, xmm1
+04e1: 44 0f 28 da             ; movaps xmm11, xmm2
+04e5: 44 0f 28 e3             ; movaps xmm12, xmm3
+; --- emit_n (0x4e9) ---
+04e9: f3 44 0f 11 16          ; movss [rsi], xmm10
+04ee: f3 44 0f 11 5e 04       ; movss [rsi+4], xmm11
+04f4: f3 44 0f 11 66 08       ; movss [rsi+8], xmm12
+04fa: f3 0f 11 46 0c          ; movss [rsi+12], xmm0
+04ff: 31 c0                   ; xor eax, eax
+0501: c3                      ; ret

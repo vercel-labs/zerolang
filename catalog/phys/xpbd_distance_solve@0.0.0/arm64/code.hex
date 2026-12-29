@@ -1,0 +1,63 @@
+; word-order: le32
+; x0 = constraints (count * 64 B), x1 = count (0..256)
+0000: b4000761 ; cbz x1, done (0xec)
+0004: 1e2703e0 ; fmov s0, wzr           ; 0.0f
+0008: bd400001 ; loop: ldr s1, [x0, #0] ; p1x
+000c: bd401004 ; ldr s4, [x0, #16]      ; p2x
+0010: 1e243830 ; fsub s16, s1, s4       ; dx
+0014: bd400402 ; ldr s2, [x0, #4]       ; p1y
+0018: bd401405 ; ldr s5, [x0, #20]      ; p2y
+001c: 1e253851 ; fsub s17, s2, s5       ; dy
+0020: bd400803 ; ldr s3, [x0, #8]       ; p1z
+0024: bd401806 ; ldr s6, [x0, #24]      ; p2z
+0028: 1e263872 ; fsub s18, s3, s6       ; dz
+002c: 1e300a13 ; fmul s19, s16, s16
+0030: 1e310a34 ; fmul s20, s17, s17
+0034: 1e342a73 ; fadd s19, s19, s20
+0038: 1e320a54 ; fmul s20, s18, s18
+003c: 1e342a73 ; fadd s19, s19, s20
+0040: 1e21c273 ; fsqrt s19, s19         ; len
+0044: 1e202268 ; fcmp s19, #0.0
+0048: 540004cd ; b.le next (0xe0)
+004c: bd400c14 ; ldr s20, [x0, #12]     ; w1
+0050: bd401c15 ; ldr s21, [x0, #28]     ; w2
+0054: bd402416 ; ldr s22, [x0, #36]     ; alpha
+0058: 1e352a97 ; fadd s23, s20, s21
+005c: 1e362af7 ; fadd s23, s23, s22     ; denom
+0060: 1e2022e8 ; fcmp s23, #0.0
+0064: 540003ed ; b.le next (0xe0)
+0068: bd402018 ; ldr s24, [x0, #32]     ; rest
+006c: 1e383a78 ; fsub s24, s19, s24     ; C = len - rest
+0070: bd402819 ; ldr s25, [x0, #40]     ; lambda
+0074: 1e360b3a ; fmul s26, s25, s22     ; lambda * alpha
+0078: 1e3a2b18 ; fadd s24, s24, s26     ; C + alpha*lambda
+007c: 1e383818 ; fsub s24, s0, s24      ; -(C + alpha*lambda)
+0080: 1e371b18 ; fdiv s24, s24, s23     ; dl
+0084: 1e382b39 ; fadd s25, s25, s24     ; lambda'
+0088: bd002819 ; str s25, [x0, #40]
+008c: 1e331b18 ; fdiv s24, s24, s19     ; s = dl / len
+0090: 1e380a94 ; fmul s20, s20, s24     ; s1 = w1 * s
+0094: 1e380ab5 ; fmul s21, s21, s24     ; s2 = w2 * s
+0098: 1e340a16 ; fmul s22, s16, s20
+009c: 1e362821 ; fadd s1, s1, s22
+00a0: bd000001 ; str s1, [x0, #0]
+00a4: 1e350a16 ; fmul s22, s16, s21
+00a8: 1e363884 ; fsub s4, s4, s22
+00ac: bd001004 ; str s4, [x0, #16]
+00b0: 1e340a36 ; fmul s22, s17, s20
+00b4: 1e362842 ; fadd s2, s2, s22
+00b8: bd000402 ; str s2, [x0, #4]
+00bc: 1e350a36 ; fmul s22, s17, s21
+00c0: 1e3638a5 ; fsub s5, s5, s22
+00c4: bd001405 ; str s5, [x0, #20]
+00c8: 1e340a56 ; fmul s22, s18, s20
+00cc: 1e362863 ; fadd s3, s3, s22
+00d0: bd000803 ; str s3, [x0, #8]
+00d4: 1e350a56 ; fmul s22, s18, s21
+00d8: 1e3638c6 ; fsub s6, s6, s22
+00dc: bd001806 ; str s6, [x0, #24]
+00e0: 91010000 ; next: add x0, x0, #64
+00e4: d1000421 ; sub x1, x1, #1
+00e8: b5fff901 ; cbnz x1, loop (0x08)
+00ec: d2800000 ; done: mov x0, #0
+00f0: d65f03c0 ; ret

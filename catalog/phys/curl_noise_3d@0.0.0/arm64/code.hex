@@ -1,0 +1,212 @@
+; word-order: le32
+; x0=pos(16B: px,py,pz,freq), w1=seed(u32), x2=out_vel(16B)
+; Zero-stack! Wait: we can use sp-48 (stack_bytes=48) for the 8 corner floats so corner loop is 1 tiny loop of 8!
+; Let's use sub sp, sp, #48 -> [sp+0..28] = 8 corner floats!
+; constants: s24=6.0, s25=15.0, s26=10.0, s27=2.0, s28=1.0, s29=30.0
+0000: 1e231018 ; fmov s24, #6.0         ; exp=2(101->b=0,c=0,d=1), frac=8(1000)->imm8=0x18->0x18<<13=0x30000 -> 1e231018
+0008: 1e25d019 ; fmov s25, #15.0        ; exp=3(110->b=0,c=1,d=0), frac=14(1110)->imm8=0x2e->0x2e<<13=0x5c000 -> 1e25d019
+000c: 1e24901a ; fmov s26, #10.0        ; exp=3(010), frac=4(0100)->imm8=0x24->0x24<<13=0x48000 -> 1e24901a
+0010: 1e20101b ; fmov s27, #2.0         ; imm8=0x00 -> 1e20101b
+0014: 1e2e101c ; fmov s28, #1.0         ; imm8=0x70 -> 1e2e101c
+0018: 1e27d01d ; fmov s29, #30.0        ; exp=4(111->011), frac=14(1110)->imm8=0x3e->0x3e<<13=0x7c000 -> 1e27d01d
+001c: bd400c00 ; ldr s0, [x0, #12]      ; freq
+; X -> w3=ix, s1=ux, s4=dux*freq
+0020: bd400001 ; ldr s1, [x0, #0]
+0024: 1e200821 ; fmul s1, s1, s0
+0028: 1e380023 ; fcvtzs w3, s1
+002c: 1e220067 ; scvtf s7, w3
+0030: 1e2120e0 ; fcmp s7, s1
+0034: 5400006d ; b.le +12
+0038: 51000463 ; sub w3, w3, #1
+003c: 1e220067 ; scvtf s7, w3
+0040: 1e273821 ; fsub s1, s1, s7        ; fx
+0044: 1e210b07 ; fmul s7, s24, s1
+0048: 1e3938e7 ; fsub s7, s7, s25
+004c: 1e2108e7 ; fmul s7, s7, s1
+0050: 1e3a28e7 ; fadd s7, s7, s26
+0054: 1e210830 ; fmul s16, s1, s1       ; fx^2
+0058: 1e3008e7 ; fmul s7, s7, s16
+005c: 1e2108e7 ; fmul s7, s7, s1        ; ux = s7
+0060: 1e3b3824 ; fsub s4, s1, s27
+0064: 1e210884 ; fmul s4, s4, s1
+0068: 1e3c2884 ; fadd s4, s4, s28
+006c: 1e300884 ; fmul s4, s4, s16
+0070: 1e3d0884 ; fmul s4, s4, s29
+0074: 1e200884 ; fmul s4, s4, s0        ; dux*freq
+0078: 1e2040e1 ; fmov s1, s7            ; ux = s1
+; Y -> w4=iy, s2=uy, s5=duy*freq
+007c: bd400402 ; ldr s2, [x0, #4]
+0080: 1e200842 ; fmul s2, s2, s0
+0084: 1e380044 ; fcvtzs w4, s2
+0088: 1e220087 ; scvtf s7, w4
+008c: 1e2220e0 ; fcmp s7, s2
+0090: 5400006d ; b.le +12
+0094: 51000484 ; sub w4, w4, #1
+0098: 1e220087 ; scvtf s7, w4
+009c: 1e273842 ; fsub s2, s2, s7        ; fy
+00a0: 1e220b07 ; fmul s7, s24, s2
+00a4: 1e3938e7 ; fsub s7, s7, s25
+00a8: 1e2208e7 ; fmul s7, s7, s2
+00ac: 1e3a28e7 ; fadd s7, s7, s26
+00b0: 1e220850 ; fmul s16, s2, s2       ; fy^2
+00b4: 1e3008e7 ; fmul s7, s7, s16
+00b8: 1e2208e7 ; fmul s7, s7, s2        ; uy = s7
+00bc: 1e3b3845 ; fsub s5, s2, s27
+00c0: 1e2208a5 ; fmul s5, s5, s2
+00c4: 1e3c28a5 ; fadd s5, s5, s28
+00c8: 1e3008a5 ; fmul s5, s5, s16
+00cc: 1e3d08a5 ; fmul s5, s5, s29
+00d0: 1e2008a5 ; fmul s5, s5, s0        ; duy*freq
+00d4: 1e2040e2 ; fmov s2, s7            ; uy = s2
+; Z -> w5=iz, s3=uz, s6=duz*freq
+00d8: bd400803 ; ldr s3, [x0, #8]
+00dc: 1e200863 ; fmul s3, s3, s0
+00e0: 1e380065 ; fcvtzs w5, s3
+00e4: 1e2200a7 ; scvtf s7, w5
+00e8: 1e2320e0 ; fcmp s7, s3
+00ec: 5400006d ; b.le +12
+00f0: 510004a5 ; sub w5, w5, #1
+00f4: 1e2200a7 ; scvtf s7, w5
+00f8: 1e273863 ; fsub s3, s3, s7        ; fz
+00fc: 1e230b07 ; fmul s7, s24, s3
+0100: 1e3938e7 ; fsub s7, s7, s25
+0104: 1e2308e7 ; fmul s7, s7, s3
+0108: 1e3a28e7 ; fadd s7, s7, s26
+010c: 1e230870 ; fmul s16, s3, s3       ; fz^2
+0110: 1e3008e7 ; fmul s7, s7, s16
+0114: 1e2308e7 ; fmul s7, s7, s3        ; uz = s7
+0118: 1e3b3866 ; fsub s6, s3, s27
+011c: 1e2308c6 ; fmul s6, s6, s3
+0120: 1e3c28c6 ; fadd s6, s6, s28
+0124: 1e3008c6 ; fmul s6, s6, s16
+0128: 1e3d08c6 ; fmul s6, s6, s29
+012c: 1e2008c6 ; fmul s6, s6, s0        ; duz*freq
+0130: 1e2040e3 ; fmov s3, s7            ; uz = s3
+; s0 = 1/32768 (0x38000000), s24=vx=0, s25=vy=0, s26=vz=0
+0134: 52a70006 ; movz w6, #0x3800, lsl #16
+0138: 1e2700c0 ; fmov s0, w6            ; 1/32768
+013c: 1e2703f8 ; fmov s24, wzr          ; vx = 0
+0140: 1e2703f9 ; fmov s25, wzr          ; vy = 0
+0144: 1e2703fa ; fmov s26, wzr          ; vz = 0
+; preload hash primes: w11=P1(0x165667b1), w12=P2(0x27d4eb2f), w13=P3(0x7fffffff), w14=P4(0x4bf19f61), w15=C_STEP(0x3c6ef35f)
+0148: 528cf62b ; movz w11, #0x67b1
+014c: 72a2cacb ; movk w11, #0x1656, lsl #16
+0150: 529d65ec ; movz w12, #0xeb2f
+0154: 72a4fa8c ; movk w12, #0x27d4, lsl #16
+0158: 529fffed ; movz w13, #0xffff
+015c: 72afffed ; movk w13, #0x7fff, lsl #16
+015c: 5293ec2e ; movz w14, #0x9f61
+0160: 72a97e2e ; movk w14, #0x4bf1, lsl #16
+0164: 529e6bef ; movz w15, #0xf35f
+0168: 72a78dcf ; movk w15, #0x3c6e, lsl #16
+; ch loop: x6 = 0..2
+016c: d2800006 ; mov x6, #0
+0170: 1b0f04c7 ; ch_loop: madd w7, w6, w15, w1 ; ch_seed = ch*C_STEP + seed
+; corner loop: x8 = 0..7
+0174: d2800008 ; mov x8, #0
+0178: 12000109 ; c_loop: and w9, w8, #1 ; a
+017c: 0b030129 ; add w9, w9, w3         ; cx
+0180: 1b0b7d29 ; mul w9, w9, w11        ; cx * P1
+0184: 5301050a ; ubfx w10, w8, #1, #1   ; b
+0188: 0b04014a ; add w10, w10, w4       ; cy
+018c: 1b0c2549 ; madd w9, w10, w12, w9  ; + cy * P2
+0190: 53027d0a ; lsr w10, w8, #2        ; d
+0194: 0b05014a ; add w10, w10, w5       ; cz
+0198: 1b0d2549 ; madd w9, w10, w13, w9  ; + cz * P3
+019c: 4a070129 ; eor w9, w9, w7         ; ^ ch_seed
+01a0: 4a493529 ; eor w9, w9, w9, lsr #13
+01a4: 1b0e7d29 ; mul w9, w9, w14        ; * P4
+01a8: 4a494129 ; eor w9, w9, w9, lsr #16
+01ac: 12003d29 ; and w9, w9, #0xffff
+01b0: 1e220127 ; scvtf s7, w9
+01b4: 1e2008e7 ; fmul s7, s7, s0        ; * 1/32768
+01b8: 1e3c38e7 ; fsub s7, s7, s28       ; - 1.0
+01bc: f100011f ; cmp x8, #0
+01c0: 54000041 ; b.ne +8
+01c4: 1e2040f0 ; fmov s16, s7
+01c8: f100051f ; cmp x8, #1
+01cc: 54000041 ; b.ne +8
+01d0: 1e2040f1 ; fmov s17, s7
+01d4: f100091f ; cmp x8, #2
+01d8: 54000041 ; b.ne +8
+01dc: 1e2040f2 ; fmov s18, s7
+01e0: f1000d1f ; cmp x8, #3
+01e4: 54000041 ; b.ne +8
+01e8: 1e2040f3 ; fmov s19, s7
+01ec: f100111f ; cmp x8, #4
+01f0: 54000041 ; b.ne +8
+01f4: 1e2040f4 ; fmov s20, s7
+01f8: f100151f ; cmp x8, #5
+01fc: 54000041 ; b.ne +8
+0200: 1e2040f5 ; fmov s21, s7
+0204: f100191f ; cmp x8, #6
+0208: 54000041 ; b.ne +8
+020c: 1e2040f6 ; fmov s22, s7
+0210: f1001d1f ; cmp x8, #7
+0214: 54000041 ; b.ne +8
+0218: 1e2040f7 ; fmov s23, s7
+021c: 91000508 ; add x8, x8, #1
+0220: f100211f ; cmp x8, #8
+0224: 54fffaa3 ; b.lo c_loop
+; d00=s17-s16 -> s17, d10=s19-s18 -> s19, d01=s21-s20 -> s21, d11=s23-s22 -> s23
+01ec: 1e303a31 ; fsub s17, s17, s16     ; d00
+01f0: 1e323a73 ; fsub s19, s19, s18     ; d10
+01f4: 1e343ab5 ; fsub s21, s21, s20     ; d01
+01f8: 1e363af7 ; fsub s23, s23, s22     ; d11
+; dpsi/dx -> s27 (clobber s27=2.0, no longer needed!)
+01fc: 1e313a7b ; fsub s27, s19, s17
+0200: 1e220b7b ; fmul s27, s27, s2
+0204: 1e312b7b ; fadd s27, s27, s17     ; dx0
+0208: 1e353aff ; fsub s31, s23, s21
+020c: 1e220bff ; fmul s31, s31, s2
+0210: 1e352bff ; fadd s31, s31, s21     ; dx1
+0214: 1e3b3bff ; fsub s31, s31, s27
+0218: 1e230bff ; fmul s31, s31, s3
+021c: 1e3b2bff ; fadd s31, s31, s27
+0220: 1e240bfb ; fmul s27, s31, s4      ; dpsi/dx = s27
+; c00=s16+d00*ux -> s16, c10=s18+d10*ux -> s18, c01=s20+d01*ux -> s20, c11=s22+d11*ux -> s22
+0224: 1e210a31 ; fmul s17, s17, s1
+0228: 1e302a30 ; fadd s16, s17, s16     ; c00
+022c: 1e210a73 ; fmul s19, s19, s1
+0230: 1e322a72 ; fadd s18, s19, s18     ; c10
+0234: 1e210ab5 ; fmul s21, s21, s1
+0238: 1e342ab4 ; fadd s20, s21, s20     ; c01
+023c: 1e210af7 ; fmul s23, s23, s1
+0240: 1e362af6 ; fadd s22, s23, s22     ; c11
+; dy0=c10-c00 -> s18, dy1=c11-c01 -> s22
+0244: 1e303a52 ; fsub s18, s18, s16     ; dy0
+0248: 1e343ad6 ; fsub s22, s22, s20     ; dy1
+; c0=c00+dy0*uy -> s16, c1=c01+dy1*uy -> s20; dpsi/dz=(c1-c0)*duz -> s30
+024c: 1e220a5f ; fmul s31, s18, s2
+0250: 1e302bf0 ; fadd s16, s31, s16     ; c0
+0254: 1e220adf ; fmul s31, s22, s2
+0258: 1e342bf4 ; fadd s20, s31, s20     ; c1
+025c: 1e303a9e ; fsub s30, s20, s16
+0260: 1e260bde ; fmul s30, s30, s6      ; dpsi/dz = s30
+; dpsi/dy=(dy0 + (dy1-dy0)*uz)*duy -> s29 (clobber s29=30.0, no longer needed!)
+0264: 1e323add ; fsub s29, s22, s18
+0268: 1e230bbd ; fmul s29, s29, s3
+026c: 1e322bbd ; fadd s29, s29, s18
+0270: 1e250bbd ; fmul s29, s29, s5      ; dpsi/dy = s29
+; Accumulate by ch (x6)
+0274: b5000086 ; cbnz x6, ch1_or_2 (0x284)
+0278: 1e3e2b39 ; fadd s25, s25, s30     ; vy += dpsi0/dz
+027c: 1e3d3b5a ; fsub s26, s26, s29     ; vz -= dpsi0/dy
+0280: 14000008 ; b next_ch (0x2a0)
+0284: f10004df ; ch1_or_2: cmp x6, #1
+0288: 54000081 ; b.ne ch2 (0x298)
+028c: 1e3b2b5a ; fadd s26, s26, s27     ; vz += dpsi1/dx
+0290: 1e3e3b18 ; fsub s24, s24, s30     ; vx -= dpsi1/dz
+0294: 14000003 ; b next_ch (0x2a0)
+0298: 1e3d2b18 ; ch2: fadd s24, s24, s29 ; vx += dpsi2/dy
+029c: 1e3b3b39 ; fsub s25, s25, s27     ; vy -= dpsi2/dx
+02a0: 910004c6 ; next_ch: add x6, x6, #1
+02a4: f1000cdf ; cmp x6, #3
+02a8: 54fff463 ; b.lo ch_loop
+02ac: bd000058 ; str s24, [x2, #0]
+02b0: bd000459 ; str s25, [x2, #4]
+02b4: bd00085a ; str s26, [x2, #8]
+02b8: 1e2703e7 ; fmov s7, wzr
+02bc: bd000c47 ; str s7, [x2, #12]
+02c0: d2800000 ; mov x0, #0
+02c4: d65f03c0 ; ret

@@ -1,0 +1,193 @@
+; word-order: le32
+; x0=buf(len B), x1=len(0..4096), x2=out_info(16B) -> x0=0(ok)/1(err)
+0000: d2800003 ; mov x3, #0             ; pos = 0
+0004: 52800004 ; mov w4, #0             ; state = 0
+0008: 52800005 ; mov w5, #0             ; h/acc = 0
+000c: 52800006 ; mov w6, #0             ; flags = 0
+0010: 52800007 ; mov w7, #0             ; joints = 0
+0014: 52800008 ; mov w8, #0             ; chans = 0
+0018: 52800009 ; mov w9, #0             ; frames = 0
+001c: 5280000a ; mov w10, #0            ; data_off = 0
+0020: 528003ec ; mov w12, #31
+0024: 5280014d ; mov w13, #10
+0028: b4001301 ; cbz x1, finish (0x288)
+; loop (0x2c)
+002c: 3940000b ; ldrb w11, [x0, #0]
+0030: 35000184 ; cbnz w4, chk_s1 (0x60)
+0034: 7100817f ; cmp w11, #0x20
+0038: 54001200 ; b.eq next_byte (0x278)
+003c: 7100257f ; cmp w11, #0x09
+0040: 540011c0 ; b.eq next_byte (0x278)
+0044: 7100357f ; cmp w11, #0x0d
+0048: 54001180 ; b.eq next_byte (0x278)
+004c: 7100297f ; cmp w11, #0x0a
+0050: 54001140 ; b.eq next_byte (0x278)
+0054: 2a0b03e5 ; mov w5, w11
+0058: 52800024 ; mov w4, #1
+005c: 14000087 ; b next_byte (0x278)
+; State 1: READ_KW (0x60)
+0060: 7100049f ; chk_s1: cmp w4, #1
+0064: 54000981 ; b.ne chk_s2 (0x194)
+0068: 7100817f ; cmp w11, #0x20
+006c: 54000180 ; b.eq kw_end (0x9c)
+0070: 7100257f ; cmp w11, #0x09
+0074: 54000140 ; b.eq kw_end (0x9c)
+0078: 7100357f ; cmp w11, #0x0d
+007c: 54000100 ; b.eq kw_end (0x9c)
+0080: 7100297f ; cmp w11, #0x0a
+0084: 540000c0 ; b.eq kw_end (0x9c)
+0088: 7100e97f ; cmp w11, #0x3a
+008c: 54000080 ; b.eq kw_end (0x9c)
+0090: 1b0c7ca5 ; mul w5, w5, w12
+0094: 0b0b00a5 ; add w5, w5, w11
+0098: 14000078 ; b next_byte (0x278)
+; kw_end (0x9c)
+009c: 529442ae ; movz w14, #0xa215
+00a0: 72a4854e ; movk w14, #0x242a, lsl #16
+00a4: 6b0e00bf ; cmp w5, w14
+00a8: 54000061 ; b.ne kw_mot (0xb4)
+00ac: 320000c6 ; orr w6, w6, #1
+00b0: 14000033 ; b kw_skip_or_0 (0x17c)
+00b4: 529676ce ; kw_mot: movz w14, #0xb3b6
+00b8: 72b0fcae ; movk w14, #0x87e5, lsl #16
+00bc: 6b0e00bf ; cmp w5, w14
+00c0: 54000061 ; b.ne kw_root (0xcc)
+00c4: 321f00c6 ; orr w6, w6, #2
+00c8: 1400002d ; b kw_skip_or_0 (0x17c)
+00cc: 721f00df ; kw_root: tst w6, #2
+00d0: 540002e1 ; b.ne kw_in_mot (0x12c)
+00d4: 528f1c4e ; movz w14, #0x78e2
+00d8: 72a004ce ; movk w14, #0x0026, lsl #16
+00dc: 6b0e00bf ; cmp w5, w14
+00e0: 540000c0 ; b.eq kw_inc_j (0xf8)
+00e4: 529a0d4e ; movz w14, #0xd06a
+00e8: 72a086ee ; movk w14, #0x0437, lsl #16
+00ec: 6b0e00bf ; cmp w5, w14
+00f0: 54000081 ; b.ne kw_ch (0x100)
+00f4: d503201f ; nop
+00f8: 110004e7 ; kw_inc_j: add w7, w7, #1
+00fc: 14000020 ; b kw_skip_or_0 (0x17c)
+0100: 52827a0e ; kw_ch: movz w14, #0x13d0
+0104: 72b0814e ; movk w14, #0x840a, lsl #16
+0108: 6b0e00bf ; cmp w5, w14
+010c: 54000381 ; b.ne kw_skip_or_0 (0x17c)
+0110: 7100297f ; cmp w11, #0x0a
+0114: 54000340 ; b.eq kw_skip_or_0 (0x17c)
+0118: 52800005 ; mov w5, #0
+011c: 5280040e ; movz w14, #32
+0120: 0a2e00c6 ; bic w6, w6, w14
+0124: 52800044 ; mov w4, #2
+0128: 14000054 ; b next_byte (0x278)
+; kw_in_mot (0x12c)
+012c: 528e18ce ; kw_in_mot: movz w14, #0x70c6
+0130: 72afbcee ; movk w14, #0x7de7, lsl #16
+0134: 6b0e00bf ; cmp w5, w14
+0138: 54000101 ; b.ne kw_frame (0x158)
+013c: 7100297f ; cmp w11, #0x0a
+0140: 540001e0 ; b.eq kw_skip_or_0 (0x17c)
+0144: 52800005 ; mov w5, #0
+0148: 5280040e ; movz w14, #32
+014c: 0a2e00c6 ; bic w6, w6, w14
+0150: 52800084 ; mov w4, #4
+0154: 14000049 ; b next_byte (0x278)
+0158: 529729ae ; kw_frame: movz w14, #0xb94d
+015c: 72a081ee ; movk w14, #0x040f, lsl #16
+0160: 6b0e00bf ; cmp w5, w14
+0164: 540000c1 ; b.ne kw_skip_or_0 (0x17c)
+0168: 7100297f ; cmp w11, #0x0a
+016c: 54000080 ; b.eq kw_skip_or_0 (0x17c)
+0170: 52800005 ; mov w5, #0
+0174: 528000a4 ; mov w4, #5
+0178: 14000040 ; b next_byte (0x278)
+; kw_skip_or_0 (0x17c)
+017c: 7100297f ; kw_skip_or_0: cmp w11, #0x0a
+0180: 54000060 ; b.eq set_s0 (0x18c)
+0184: 52800064 ; mov w4, #3
+0188: 1400003c ; b next_byte (0x278)
+018c: 52800004 ; set_s0: mov w4, #0
+0190: 1400003a ; b next_byte (0x278)
+; --- State 2 & 4 (0x194) ---
+0194: 7100089f ; chk_s2: cmp w4, #2
+0198: 54000060 ; b.eq read_num (0x1a4)
+019c: 7100109f ; cmp w4, #4
+01a0: 54000301 ; b.ne chk_s3 (0x200)
+; read_num (0x1a4)
+01a4: 7100c17f ; cmp w11, #0x30
+01a8: 54000103 ; b.lo not_dig (0x1c8)
+01ac: 7100e57f ; cmp w11, #0x39
+01b0: 540000c8 ; b.hi not_dig (0x1c8)
+01b4: 5100c16e ; sub w14, w11, #0x30
+01b8: 1b0d7ca5 ; mul w5, w5, w13
+01bc: 0b0e00a5 ; add w5, w5, w14
+01c0: 321b00c6 ; orr w6, w6, #32
+01c4: 1400002d ; b next_byte (0x278)
+; not_dig (0x1c8)
+01c8: 721b00df ; tst w6, #32
+01cc: 540000c1 ; b.ne commit_num (0x1e4)
+01d0: 7100817f ; cmp w11, #0x20
+01d4: 54000520 ; b.eq next_byte (0x278)
+01d8: 7100257f ; cmp w11, #0x09
+01dc: 540004e0 ; b.eq next_byte (0x278)
+01e0: 17ffffe7 ; b kw_skip_or_0 (0x17c)
+; commit_num (0x1e4)
+01e4: 7100089f ; cmp w4, #2
+01e8: 54000061 ; b.ne commit_frm (0x1f4)
+01ec: 0b050108 ; add w8, w8, w5
+01f0: 17ffffe3 ; b kw_skip_or_0 (0x17c)
+01f4: 2a0503e9 ; commit_frm: mov w9, w5
+01f8: 321e00c6 ; orr w6, w6, #4
+01fc: 17ffffe0 ; b kw_skip_or_0 (0x17c)
+; --- State 3: SKIP_LINE (0x200) ---
+0200: 71000c9f ; chk_s3: cmp w4, #3
+0204: 54000141 ; b.ne state5 (0x22c)
+0208: 7100297f ; cmp w11, #0x0a
+020c: 54000361 ; b.ne next_byte (0x278)
+0210: 721d00df ; tst w6, #8
+0214: 54000080 ; b.eq s3_s0 (0x224)
+0218: 1100046a ; add w10, w3, #1
+021c: 321c00c6 ; orr w6, w6, #16
+0220: 1400001a ; b finish (0x288)
+0224: 52800004 ; s3_s0: mov w4, #0
+0228: 14000014 ; b next_byte (0x278)
+; --- State 5: READ_TIME_KW (0x22c) ---
+022c: 7100297f ; state5: cmp w11, #0x0a
+0230: 54ffffa0 ; b.eq s3_s0 (0x224)
+0234: 7100e97f ; cmp w11, #0x3a
+0238: 54000101 ; b.ne s5_char (0x258)
+023c: 5298ddae ; movz w14, #0xc6ed
+0240: 72a004ee ; movk w14, #0x0027, lsl #16
+0244: 6b0e00bf ; cmp w5, w14
+0248: 54000041 ; b.ne s5_skip (0x250)
+024c: 321d00c6 ; orr w6, w6, #8
+0250: 52800064 ; s5_skip: mov w4, #3
+0254: 14000009 ; b next_byte (0x278)
+0258: 350000c5 ; s5_char: cbnz w5, s5_acc (0x270)
+025c: 7100817f ; cmp w11, #0x20
+0260: 540000c0 ; b.eq next_byte (0x278)
+0264: 7100257f ; cmp w11, #0x09
+0268: 54000080 ; b.eq next_byte (0x278)
+026c: d503201f ; nop
+0270: 1b0c7ca5 ; s5_acc: mul w5, w5, w12
+0274: 0b0b00a5 ; add w5, w5, w11
+; next_byte (0x278)
+0278: 91000400 ; add x0, x0, #1
+027c: 91000463 ; add x3, x3, #1
+0280: d1000421 ; sub x1, x1, #1
+0284: b5ffed41 ; cbnz x1, loop (0x2c)
+; finish (0x288)
+0288: 120010c6 ; and w6, w6, #31
+028c: 71007cdf ; cmp w6, #31
+0290: 54000101 ; b.ne fail (0x2b0)
+0294: 340000e7 ; cbz w7, fail (0x2b0)
+0298: b9000047 ; str w7, [x2, #0]
+029c: b9000448 ; str w8, [x2, #4]
+02a0: b9000849 ; str w9, [x2, #8]
+02a4: b9000c4a ; str w10, [x2, #12]
+02a8: d2800000 ; mov x0, #0
+02ac: d65f03c0 ; ret
+02b0: b900005f ; fail: str wzr, [x2, #0]
+02b4: b900045f ; str wzr, [x2, #4]
+02b8: b900085f ; str wzr, [x2, #8]
+02bc: b9000c5f ; str wzr, [x2, #12]
+02c0: d2800020 ; mov x0, #1
+02c4: d65f03c0 ; ret

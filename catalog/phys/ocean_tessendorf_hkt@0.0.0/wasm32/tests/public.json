@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "two_wavevectors_t1_25",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000803e0000003f000000bf000000409a99193fcdcc4c3f000000009a9999becdcc4c3fcdcccc3ecdcccc3d0000b040000080bf0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2",
+            "i32:128",
+            "i32:1067450368"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "dc45d3bf58c1ff3e0274993e09877d3fad9acc3eb004a93fbf174dbf7935193f8d729dbee67db63ee67db6be8d729dbe00000000000000804776543f6ed00e3f"
+        }
+      ]
+    },
+    {
+      "name": "oob_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:600",
+            "i32:128",
+            "i32:1067450368"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

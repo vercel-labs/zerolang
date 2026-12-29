@@ -1,0 +1,453 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "phys",
+  "name": "grid_hash3d_cell",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "phys/grid_hash3d_cell",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "phys/grid_hash3d_cell",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:323dd711a3de57eefd6589fd14515c9045179fc31f9d29a3894770955437d440",
+        "code_bytes": 164,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1024
+            },
+            {
+              "reg": "rdx",
+              "name": "out_cells",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "inv_cell_bits",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "r8",
+              "name": "table_mask",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "ok",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8207a6a2e9b16e41ccad5fe127e3d7fdd9227db5d710b98a201ed00c57ed709b",
+        "tests/public.json": "sha256:80c755f4e4892a900e26b2de7b9dd03270fdca181d5b7d7264b5edbb6f1669ee",
+        "x86_64/code.hex": "sha256:7617d88c6f05cc8cb8527cebd0d6039fab81111669f7fb8afdfe0d624ab80aaa"
+      },
+      "bundle_digest": "sha256:2b21a260be684a3037c43861a362b52bd2f55e205dadc37de1ccb9f3bd4bb924",
+      "tests_digest": "sha256:cb540a7e8f536e243dfcd3003679b633d9b3e63248cb0578891f8eeeefaff18f"
+    },
+    "arm64": {
+      "id": "phys-arm64/grid_hash3d_cell",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "phys-arm64/grid_hash3d_cell",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9e8066a1c353fb2b69b4e4560e2ee9ac68005b652aac0e8fba62e0ad34cd9aa1",
+        "code_bytes": 180,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "pts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1024
+            },
+            {
+              "reg": "x2",
+              "name": "out_cells",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "inv_cell_bits",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x4",
+              "name": "table_mask",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "ok",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "v0",
+            "v1",
+            "v2",
+            "flags"
+          ],
+          "preserves": [
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:67ab4efdeb32d844132198392d0a4868818ada5e25fdf55264edc9c908c71244",
+        "intent.md": "sha256:8207a6a2e9b16e41ccad5fe127e3d7fdd9227db5d710b98a201ed00c57ed709b",
+        "tests/public.json": "sha256:80c755f4e4892a900e26b2de7b9dd03270fdca181d5b7d7264b5edbb6f1669ee"
+      },
+      "bundle_digest": "sha256:af3e7fca0be2253c4e9f04c31c1fbe58bbdc993542077cc43c86e13ab61996c6",
+      "tests_digest": "sha256:cb540a7e8f536e243dfcd3003679b633d9b3e63248cb0578891f8eeeefaff18f"
+    },
+    "wasm32": {
+      "id": "phys-wasm/grid_hash3d_cell",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "phys-wasm/grid_hash3d_cell",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:4d98b2157eef5df3db4a58a84b84dcd8740709239104c7c1b96a07a584255108",
+        "code_bytes": 346,
+        "export": "grid_hash3d_cell",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pts",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out_cells",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "inv_cell_bits",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "table_mask",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ok",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 1024
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8207a6a2e9b16e41ccad5fe127e3d7fdd9227db5d710b98a201ed00c57ed709b",
+        "wasm32/code.hex": "sha256:f44e73dd0cc31a2ce8893b33d9f14eb0b20ed514a9484155b45765d52e92a2d1",
+        "wasm32/tests/public.json": "sha256:cb674156d0298f593518dfa6a68c1ec777d0ad42ad0bc9c8ccaa22253fcadb9e"
+      },
+      "bundle_digest": "sha256:a900890728887aa398064d9c90e02a2eca6b1458a3835977f57d6fe4b7434b39",
+      "tests_digest": "sha256:bef8b9fd5d8a996ce2b8bf40138935e949b79294e82c174365bbed66ce898fb9"
+    }
+  }
+}

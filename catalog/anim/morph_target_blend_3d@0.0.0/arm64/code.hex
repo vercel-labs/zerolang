@@ -1,0 +1,27 @@
+; word-order: le32
+; x0=dst(vcount*16B), x1=delta(vcount*16B), x2=vcount(0..1024), w3=weight_bits
+0000: b40002e2 ; cbz x2, done (0x5c)
+0004: 1e270060 ; fmov s0, w3            ; w
+0008: 1e202008 ; fcmp s0, #0.0
+000c: 54000280 ; b.eq done (0x5c)
+0010: bd400021 ; loop: ldr s1, [x1, #0]
+0014: 1e200821 ; fmul s1, s1, s0
+0018: bd400002 ; ldr s2, [x0, #0]
+001c: 1e222821 ; fadd s1, s1, s2
+0020: bd000001 ; str s1, [x0, #0]
+0024: bd400421 ; ldr s1, [x1, #4]
+0028: 1e200821 ; fmul s1, s1, s0
+002c: bd400402 ; ldr s2, [x0, #4]
+0030: 1e222821 ; fadd s1, s1, s2
+0034: bd000401 ; str s1, [x0, #4]
+0038: bd400821 ; ldr s1, [x1, #8]
+003c: 1e200821 ; fmul s1, s1, s0
+0040: bd400802 ; ldr s2, [x0, #8]
+0044: 1e222821 ; fadd s1, s1, s2
+0048: bd000801 ; str s1, [x0, #8]
+004c: 91004000 ; add x0, x0, #16
+0050: 91004021 ; add x1, x1, #16
+0054: d1000442 ; sub x2, x2, #1
+0058: b5fffdc2 ; cbnz x2, loop (0x10)
+005c: d2800000 ; done: mov x0, #0
+0060: d65f03c0 ; ret

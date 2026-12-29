@@ -1,0 +1,69 @@
+; rdi=particles(count*64B), rsi=count(0..256), rdx=cfg(32B: gx,gy,gz,dt,drag,0,0,0) -> rax=alive_count
+0000: 31 c0                   ; xor eax, eax              ; alive = 0
+0002: 48 85 f6                ; test rsi, rsi
+0005: 0f 84 38 01 00 00       ; jz done (0x143)
+000b: f3 0f 10 42 0c          ; movss xmm0, [rdx+12]      ; dt
+0010: f3 0f 10 4a 10          ; movss xmm1, [rdx+16]      ; drag
+0015: f3 0f 10 12             ; movss xmm2, [rdx]         ; gx
+0019: f3 0f 59 d0             ; mulss xmm2, xmm0          ; gx*dt
+001d: f3 0f 10 5a 04          ; movss xmm3, [rdx+4]       ; gy
+0022: f3 0f 59 d8             ; mulss xmm3, xmm0          ; gy*dt
+0026: f3 0f 10 62 08          ; movss xmm4, [rdx+8]       ; gz
+002b: f3 0f 59 e0             ; mulss xmm4, xmm0          ; gz*dt
+002f: 45 31 c0                ; xor r8d, r8d              ; i = 0
+0032: 4d 89 c1                ; loop: mov r9, r8
+0035: 49 c1 e1 06             ; shl r9, 6                 ; off = i*64
+; age += dt; if age >= lifetime -> alive=0
+0039: f3 42 0f 10 6c 0f 0c    ; movss xmm5, [rdi+r9+12]   ; age
+0040: f3 0f 58 e8             ; addss xmm5, xmm0          ; age'
+0044: f3 42 0f 11 6c 0f 0c    ; movss [rdi+r9+12], xmm5
+004b: f3 42 0f 10 74 0f 1c    ; movss xmm6, [rdi+r9+28]   ; lifetime
+0052: 0f 2e ee                ; ucomiss xmm5, xmm6
+0055: 72 0e                   ; jb alive_step (0x65)
+0057: 42 c7 44 0f 2c 00 00 00 00 ; mov dword [rdi+r9+44], 0
+0060: e9 d2 00 00 00          ; jmp next (0x137)
+; alive_step (0x65): shift trail2 <- trail1, trail1 <- pos
+0065: f3 42 0f 10 6c 0f 20    ; movss xmm5, [rdi+r9+32]   ; t1x
+006c: f3 42 0f 11 6c 0f 30    ; movss [rdi+r9+48], xmm5   ; t2x
+0073: f3 42 0f 10 6c 0f 24    ; movss xmm5, [rdi+r9+36]
+007a: f3 42 0f 11 6c 0f 34    ; movss [rdi+r9+52], xmm5
+0081: f3 42 0f 10 6c 0f 28    ; movss xmm5, [rdi+r9+40]
+0088: f3 42 0f 11 6c 0f 38    ; movss [rdi+r9+56], xmm5
+; X: t1x=px, vx=(vx+gx*dt)*drag, px+=vx*dt
+008f: f3 42 0f 10 2c 0f       ; movss xmm5, [rdi+r9]      ; px
+0095: f3 42 0f 11 6c 0f 20    ; movss [rdi+r9+32], xmm5   ; t1x
+009c: f3 42 0f 10 74 0f 10    ; movss xmm6, [rdi+r9+16]   ; vx
+00a3: f3 0f 58 f2             ; addss xmm6, xmm2
+00a7: f3 0f 59 f1             ; mulss xmm6, xmm1
+00ab: f3 42 0f 11 74 0f 10    ; movss [rdi+r9+16], xmm6   ; vx'
+00b2: f3 0f 59 f0             ; mulss xmm6, xmm0
+00b6: f3 0f 58 ee             ; addss xmm5, xmm6
+00ba: f3 42 0f 11 2c 0f       ; movss [rdi+r9], xmm5      ; px'
+; Y
+00c0: f3 42 0f 10 6c 0f 04    ; movss xmm5, [rdi+r9+4]
+00c7: f3 42 0f 11 6c 0f 24    ; movss [rdi+r9+36], xmm5
+00ce: f3 42 0f 10 74 0f 14    ; movss xmm6, [rdi+r9+20]
+00d5: f3 0f 58 f3             ; addss xmm6, xmm3
+00d9: f3 0f 59 f1             ; mulss xmm6, xmm1
+00dd: f3 42 0f 11 74 0f 14    ; movss [rdi+r9+20], xmm6
+00e4: f3 0f 59 f0             ; mulss xmm6, xmm0
+00e8: f3 0f 58 ee             ; addss xmm5, xmm6
+00ec: f3 42 0f 11 6c 0f 04    ; movss [rdi+r9+4], xmm5
+; Z
+00f3: f3 42 0f 10 6c 0f 08    ; movss xmm5, [rdi+r9+8]
+00fa: f3 42 0f 11 6c 0f 28    ; movss [rdi+r9+40], xmm5
+0101: f3 42 0f 10 74 0f 18    ; movss xmm6, [rdi+r9+24]
+0108: f3 0f 58 f4             ; addss xmm6, xmm4
+010c: f3 0f 59 f1             ; mulss xmm6, xmm1
+0110: f3 42 0f 11 74 0f 18    ; movss [rdi+r9+24], xmm6
+0117: f3 0f 59 f0             ; mulss xmm6, xmm0
+011b: f3 0f 58 ee             ; addss xmm5, xmm6
+011f: f3 42 0f 11 6c 0f 08    ; movss [rdi+r9+8], xmm5
+0126: 42 c7 44 0f 2c 01 00 00 00 ; mov dword [rdi+r9+44], 1
+012f: 48 39 f0                ; cmp rax, rsi
+0132: 73 03                   ; jae next (0x137)
+0134: 48 ff c0                ; inc rax
+0137: 49 ff c0                ; next: inc r8
+013a: 49 39 f0                ; cmp r8, rsi
+013d: 0f 82 ef fe ff ff       ; jb loop (0x32)
+0143: c3                      ; done: ret

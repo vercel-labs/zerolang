@@ -1,0 +1,153 @@
+; word-order: le32
+; x0=particles(count*32B), x1=count(0..64), x2=out_acc(count*16B), x3=cfg(32B)
+; Uses cmp index < count + [xBase, xIdx, lsl #2] OR walking pointers!
+; Let's use clean walking pointers (save x0,x1 into x10,x11 for inner loops; x4=i, x12=orig_count)!
+0000: b40011e1 ; cbz x1, done (0x23c)
+0004: 1e2703e0 ; fmov s0, wzr           ; 0.0f
+0008: bd400461 ; ldr s1, [x3, #4]       ; h2
+000c: bd400862 ; ldr s2, [x3, #8]       ; poly6_m
+0010: aa0003e8 ; mov x8, x0             ; base_p
+0014: aa0103e9 ; mov x9, x1             ; orig_count
+; === PASS 1: DENSITY & PRESSURE ===
+0018: d2800004 ; mov x4, #0             ; i = 0
+001c: b40005a1 ; p1_i: cbz x1, p2_start (0x0d0)
+0020: bd400003 ; ldr s3, [x0, #0]       ; pix
+0024: bd400404 ; ldr s4, [x0, #4]       ; piy
+0028: bd400805 ; ldr s5, [x0, #8]       ; piz
+002c: 1e204006 ; fmov s6, s0            ; rho = 0
+0030: aa0003ea ; mov x10, x0            ; save outer p
+0034: aa0103eb ; mov x11, x1            ; save outer rem
+0038: aa0803e0 ; mov x0, x8             ; inner p = base_p
+003c: aa0903e1 ; mov x1, x9             ; inner rem = orig_count
+0040: bd400007 ; p1_j: ldr s7, [x0, #0] ; pjx
+0044: 1e273867 ; fsub s7, s3, s7        ; dx
+0048: 1e2708e7 ; fmul s7, s7, s7
+004c: bd400410 ; ldr s16, [x0, #4]      ; pjy
+0050: 1e303890 ; fsub s16, s4, s16      ; dy
+0054: 1e300a10 ; fmul s16, s16, s16
+0058: 1e3028e7 ; fadd s7, s7, s16
+005c: bd400810 ; ldr s16, [x0, #8]      ; pjz
+0060: 1e3038b0 ; fsub s16, s5, s16      ; dz
+0064: 1e300a10 ; fmul s16, s16, s16
+0068: 1e3028e7 ; fadd s7, s7, s16       ; r2
+006c: 1e2120e0 ; fcmp s7, s1
+0070: 540000ca ; b.ge p1_j_next (0x88)
+0074: 1e273830 ; fsub s16, s1, s7       ; q = h2 - r2
+0078: 1e300a11 ; fmul s17, s16, s16     ; q^2
+007c: 1e300a31 ; fmul s17, s17, s16     ; q^3
+0080: 1e220a31 ; fmul s17, s17, s2      ; poly6_m * q^3
+0084: 1e3128c6 ; fadd s6, s6, s17       ; rho +=
+0088: 91008000 ; p1_j_next: add x0, x0, #32
+008c: d1000421 ; sub x1, x1, #1
+0090: b5fffd81 ; cbnz x1, p1_j (0x40)
+0094: aa0a03e0 ; mov x0, x10            ; restore outer p
+0098: aa0b03e1 ; mov x1, x11            ; restore outer rem
+009c: bd000c06 ; str s6, [x0, #12]      ; store rho
+00a0: bd401467 ; ldr s7, [x3, #20]      ; rest_rho
+00a4: 1e2738c6 ; fsub s6, s6, s7
+00a8: bd401867 ; ldr s7, [x3, #24]      ; k
+00ac: 1e2708c6 ; fmul s6, s6, s7
+00b0: 1e2020c8 ; fcmp s6, #0.0
+00b4: 1e20ccc6 ; fcsel s6, s6, s0, gt   ; P = max(0, k*(rho - rest_rho))
+00b8: bd001c06 ; str s6, [x0, #28]      ; store P
+00bc: 91008000 ; add x0, x0, #32
+00c0: 91000484 ; add x4, x4, #1
+00c4: d1000421 ; sub x1, x1, #1
+00c8: eb09009f ; cmp x4, x9
+00cc: 54fffa83 ; b.lo p1_i (0x1c)
+; === PASS 2 (0x0d0): PRESSURE & VISCOSITY ACCEL ===
+00d0: aa0803e0 ; mov x0, x8             ; p_i = base_p
+00d4: aa0903e1 ; mov x1, x9             ; rem_i = orig_count
+00d8: 1e2c1002 ; fmov s2, #0.5          ; 0.5f
+00dc: d2800004 ; mov x4, #0             ; i = 0
+00e0: b4000ae1 ; p2_i: cbz x1, done (0x23c)
+00e4: 1e204003 ; fmov s3, s0            ; ax = 0
+00e8: 1e204004 ; fmov s4, s0            ; ay = 0
+00ec: 1e204005 ; fmov s5, s0            ; az = 0
+00f0: bd400010 ; ldr s16, [x0, #0]      ; pix
+00f4: bd400411 ; ldr s17, [x0, #4]      ; piy
+00f8: bd400812 ; ldr s18, [x0, #8]      ; piz
+00fc: bd401013 ; ldr s19, [x0, #16]     ; vix
+0100: bd401414 ; ldr s20, [x0, #20]     ; viy
+0104: bd401815 ; ldr s21, [x0, #24]     ; viz
+0108: bd401c16 ; ldr s22, [x0, #28]     ; Pi
+010c: bd400c17 ; ldr s23, [x0, #12]     ; rho_i
+0110: aa0003ea ; mov x10, x0            ; save outer p
+0114: aa0103eb ; mov x11, x1            ; save outer rem
+0118: aa0803e0 ; mov x0, x8             ; inner p = base_p
+011c: aa0903e1 ; mov x1, x9             ; inner rem = orig_count
+0120: bd400018 ; p2_j: ldr s24, [x0, #0] ; pjx
+0124: 1e383a18 ; fsub s24, s16, s24     ; dx
+0128: bd400419 ; ldr s25, [x0, #4]      ; pjy
+012c: 1e393a39 ; fsub s25, s17, s25     ; dy
+0130: bd40081a ; ldr s26, [x0, #8]      ; pjz
+0134: 1e3a3a5a ; fsub s26, s18, s26     ; dz
+0138: 1e380b1b ; fmul s27, s24, s24
+013c: 1e390b3c ; fmul s28, s25, s25
+0140: 1e3c2b7b ; fadd s27, s27, s28
+0144: 1e3a0b5c ; fmul s28, s26, s26
+0148: 1e3c2b7b ; fadd s27, s27, s28     ; r2
+014c: 1e202368 ; fcmp s27, #0.0
+0150: 540004ed ; b.le p2_j_next (0x1ec)
+0154: 1e212360 ; fcmp s27, s1
+0158: 540004aa ; b.ge p2_j_next (0x1ec)
+015c: bd400c1c ; ldr s28, [x0, #12]     ; rho_j
+0160: 1e202388 ; fcmp s28, #0.0
+0164: 5400044d ; b.le p2_j_next (0x1ec)
+0168: 1e21c37b ; fsqrt s27, s27         ; r
+016c: bd40007d ; ldr s29, [x3, #0]      ; h
+0170: 1e3b3bbd ; fsub s29, s29, s27     ; hr = h - r
+; ps = ((((Pi + Pj) * 0.5) / rho_j) * (spiky_m * (hr * hr))) / r -> s30
+0174: bd401c1e ; ldr s30, [x0, #28]     ; Pj
+0178: 1e3e2ade ; fadd s30, s22, s30     ; Pi + Pj
+017c: 1e220bde ; fmul s30, s30, s2      ; * 0.5
+0180: 1e3c1bde ; fdiv s30, s30, s28     ; / rho_j
+0184: 1e3d0bbf ; fmul s31, s29, s29     ; hr^2
+0188: bd400c67 ; ldr s7, [x3, #12]      ; spiky_m
+018c: 1e270bff ; fmul s31, s31, s7      ; hr^2 * spiky_m
+0190: 1e3f0bde ; fmul s30, s30, s31
+0194: 1e3b1bde ; fdiv s30, s30, s27     ; ps
+0198: 1e3e0b18 ; fmul s24, s24, s30
+019c: 1e382863 ; fadd s3, s3, s24
+01a0: 1e3e0b39 ; fmul s25, s25, s30
+01a4: 1e392884 ; fadd s4, s4, s25
+01a8: 1e3e0b5a ; fmul s26, s26, s30
+01ac: 1e3a28a5 ; fadd s5, s5, s26
+; vs = (visc_m * hr) / rho_j -> s29
+01b0: bd401067 ; ldr s7, [x3, #16]      ; visc_m
+01b4: 1e270bbd ; fmul s29, s29, s7
+01b8: 1e3c1bbd ; fdiv s29, s29, s28     ; vs
+01bc: bd401018 ; ldr s24, [x0, #16]     ; vjx
+01c0: 1e333b18 ; fsub s24, s24, s19
+01c4: 1e3d0b18 ; fmul s24, s24, s29
+01c8: 1e382863 ; fadd s3, s3, s24
+01cc: bd401419 ; ldr s25, [x0, #20]     ; vjy
+01d0: 1e343b39 ; fsub s25, s25, s20
+01d4: 1e3d0b39 ; fmul s25, s25, s29
+01d8: 1e392884 ; fadd s4, s4, s25
+01dc: bd40181a ; ldr s26, [x0, #24]     ; vjz
+01e0: 1e353b5a ; fsub s26, s26, s21
+01e4: 1e3d0b5a ; fmul s26, s26, s29
+01e8: 1e3a28a5 ; fadd s5, s5, s26
+01ec: 91008000 ; p2_j_next: add x0, x0, #32
+01f0: d1000421 ; sub x1, x1, #1
+01f4: b5fff961 ; cbnz x1, p2_j (0x120)
+01f8: aa0a03e0 ; mov x0, x10            ; restore outer p
+01fc: aa0b03e1 ; mov x1, x11            ; restore outer rem
+0200: 1e2022e8 ; fcmp s23, #0.0
+0204: 5400008d ; b.le p2_store (0x214)
+0208: 1e371863 ; fdiv s3, s3, s23
+020c: 1e371884 ; fdiv s4, s4, s23
+0210: 1e3718a5 ; fdiv s5, s5, s23
+0214: bd000043 ; p2_store: str s3, [x2, #0]
+0218: bd000444 ; str s4, [x2, #4]
+021c: bd000845 ; str s5, [x2, #8]
+0220: bd000c40 ; str s0, [x2, #12]
+0224: 91004042 ; add x2, x2, #16        ; out_acc walking pointer!
+0228: 91008000 ; add x0, x0, #32
+022c: 91000484 ; add x4, x4, #1
+0230: d1000421 ; sub x1, x1, #1
+0234: eb09009f ; cmp x4, x9
+0238: 54fff543 ; b.lo p2_i (0xe0)
+023c: d2800000 ; done: mov x0, #0
+0240: d65f03c0 ; ret

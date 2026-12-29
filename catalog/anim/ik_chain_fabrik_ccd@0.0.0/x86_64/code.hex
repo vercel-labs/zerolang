@@ -1,0 +1,342 @@
+; rdi=joints(n*16B: [px,py,pz,len]), rsi=n(0..32), rdx=target(16B), rcx=iters(0..16), r8d=mode(0=FABRIK,1=CCD,2=FK)
+; Stack: 16B for saved root [rsp+0..11] (and push rbx,rbp,r12,r13 = 32B -> total 48B)
+0000: 53                      ; push rbx
+0001: 55                      ; push rbp
+0002: 41 54                   ; push r12
+0004: 41 55                   ; push r13
+0006: 48 83 ec 18             ; sub rsp, 24
+000a: 48 83 fe 02             ; cmp rsi, 2
+000e: 0f 82 47 05 00 00       ; jb done (0x55b)
+0014: 0f 57 c0                ; xorps xmm0, xmm0          ; 0.0f
+0017: 41 83 f8 02             ; cmp r8d, 2
+001b: 0f 85 85 00 00 00       ; jne not_fk (0xa6)
+; === MODE 2: FK ===
+0021: 41 b9 01 00 00 00       ; mov r9d, 1                ; k = 1
+0027: 4c 89 c8                ; fk_loop: mov rax, r9
+0026: 48 83 e8 01             ; sub rax, 1                ; k - 1
+002a: 48 c1 e0 04             ; shl rax, 4                ; (k-1)*16
+002e: 4d 89 ca                ; mov r10, r9
+0031: 49 c1 e2 04             ; shl r10, 4                ; k*16
+0035: f3 42 0f 10 0c 17       ; movss xmm1, [rdi+r10]     ; dx
+003b: f3 42 0f 10 54 17 04    ; movss xmm2, [rdi+r10+4]   ; dy
+0042: f3 42 0f 10 5c 17 08    ; movss xmm3, [rdi+r10+8]   ; dz
+0049: 0f 28 e1                ; movaps xmm4, xmm1
+004c: f3 0f 59 e1             ; mulss xmm4, xmm1
+0050: 0f 28 ea                ; movaps xmm5, xmm2
+0053: f3 0f 59 ea             ; mulss xmm5, xmm2
+0057: f3 0f 58 e5             ; addss xmm4, xmm5
+005b: 0f 28 eb                ; movaps xmm5, xmm3
+005e: f3 0f 59 eb             ; mulss xmm5, xmm3
+0062: f3 0f 58 e5             ; addss xmm4, xmm5
+0066: f3 0f 51 e4             ; sqrtss xmm4, xmm4
+006a: f3 0f 11 64 07 0c       ; movss [rdi+rax+12], xmm4  ; len[k-1]
+0070: f3 0f 58 0c 07          ; addss xmm1, [rdi+rax]
+0075: f3 42 0f 11 0c 17       ; movss [rdi+r10], xmm1
+007b: f3 0f 58 54 07 04       ; addss xmm2, [rdi+rax+4]
+0081: f3 42 0f 11 54 17 04    ; movss [rdi+r10+4], xmm2
+0088: f3 0f 58 5c 07 08       ; addss xmm3, [rdi+rax+8]
+008e: f3 42 0f 11 5c 17 08    ; movss [rdi+r10+8], xmm3
+0095: 49 ff c1                ; inc r9
+0098: 49 39 f1                ; cmp r9, rsi
+009b: 72 86                   ; jb fk_loop (0x23)
+00a1: e9 b5 04 00 00          ; jmp done (0x55b)
+; --- not_fk (0xa6) ---
+00a6: 48 85 c9                ; test rcx, rcx             ; iters == 0?
+00a9: 0f 84 ac 04 00 00       ; jz done (0x55b)
+00af: 45 85 c0                ; test r8d, r8d
+00b2: 0f 85 a7 01 00 00       ; jnz ccd_mode (0x25f)
+; === MODE 0: FABRIK ===
+; save root [rdi+0..8] -> [rsp+0..8]
+00b4: 8b 07                   ; mov eax, [rdi]
+00b6: 89 04 24                ; mov [rsp], eax
+00b9: 8b 47 04                ; mov eax, [rdi+4]
+00bc: 89 44 24 04             ; mov [rsp+4], eax
+00c0: 8b 47 08                ; mov eax, [rdi+8]
+00c3: 89 44 24 08             ; mov [rsp+8], eax
+00c7: 45 31 c9                ; xor r9d, r9d              ; it = 0
+; fab_it (0xca): set joints[n-1] = target
+00ca: 48 89 f0                ; mov rax, rsi
+00cd: 48 83 e8 01             ; sub rax, 1                ; n - 1
+00d1: 48 c1 e0 04             ; shl rax, 4
+00d5: 8b 1a                   ; mov ebx, [rdx]
+00d7: 89 1c 07                ; mov [rdi+rax], ebx
+00da: 8b 5a 04                ; mov ebx, [rdx+4]
+00dd: 89 5c 07 04             ; mov [rdi+rax+4], ebx
+00e1: 8b 5a 08                ; mov ebx, [rdx+8]
+00e4: 89 5c 07 08             ; mov [rdi+rax+8], ebx
+; forward reach: r10 = n - 1 down to 1 (k = r10 - 1, k+1 = r10)
+00e8: 49 89 f2                ; mov r10, rsi
+00eb: 49 83 ea 01             ; sub r10, 1                ; r10 = n - 1 (>= 1)
+00ef: 4d 89 d3                ; fab_fwd: mov r11, r10
+00f2: 49 83 eb 01             ; sub r11, 1                ; k = r10 - 1
+00f6: 4c 89 d0                ; mov rax, r10
+00f9: 48 c1 e0 04             ; shl rax, 4                ; (k+1)*16
+00fd: 4c 89 db                ; mov rbx, r11
+0100: 48 c1 e3 04             ; shl rbx, 4                ; k*16
+0104: f3 0f 10 0c 1f          ; movss xmm1, [rdi+rbx]
+0109: f3 0f 5c 0c 07          ; subss xmm1, [rdi+rax]     ; dx
+010e: f3 0f 10 54 1f 04       ; movss xmm2, [rdi+rbx+4]
+0114: f3 0f 5c 54 07 04       ; subss xmm2, [rdi+rax+4]   ; dy
+011a: f3 0f 10 5c 1f 08       ; movss xmm3, [rdi+rbx+8]
+0120: f3 0f 5c 5c 07 08       ; subss xmm3, [rdi+rax+8]   ; dz
+0126: 0f 28 e1                ; movaps xmm4, xmm1
+0129: f3 0f 59 e1             ; mulss xmm4, xmm1
+012d: 0f 28 ea                ; movaps xmm5, xmm2
+0130: f3 0f 59 ea             ; mulss xmm5, xmm2
+0134: f3 0f 58 e5             ; addss xmm4, xmm5
+0138: 0f 28 eb                ; movaps xmm5, xmm3
+013b: f3 0f 59 eb             ; mulss xmm5, xmm3
+013f: f3 0f 58 e5             ; addss xmm4, xmm5
+0143: f3 0f 51 e4             ; sqrtss xmm4, xmm4         ; dist
+0147: 0f 2e e0                ; ucomiss xmm4, xmm0
+014e: 76 38                   ; jbe fab_fwd_next (0x188)
+014c: f3 0f 10 6c 1f 0c       ; movss xmm5, [rdi+rbx+12]  ; len[k]
+0152: f3 0f 5e ec             ; divss xmm5, xmm4          ; s = len/dist
+0156: f3 0f 59 cd             ; mulss xmm1, xmm5
+015a: f3 0f 58 0c 07          ; addss xmm1, [rdi+rax]
+015f: f3 0f 11 0c 1f          ; movss [rdi+rbx], xmm1
+0164: f3 0f 59 d5             ; mulss xmm2, xmm5
+0168: f3 0f 58 54 07 04       ; addss xmm2, [rdi+rax+4]
+016e: f3 0f 11 54 1f 04       ; movss [rdi+rbx+4], xmm2
+0174: f3 0f 59 dd             ; mulss xmm3, xmm5
+0178: f3 0f 58 5c 07 08       ; addss xmm3, [rdi+rax+8]
+017e: f3 0f 11 5c 1f 08       ; movss [rdi+rbx+8], xmm3
+0184: 49 ff ca                ; fab_fwd_next: dec r10
+0187: 4d 85 d2                ; test r10, r10
+018a: 0f 85 5f ff ff ff       ; jnz fab_fwd (0xef)
+; backward reach: restore root -> [rdi+0..8]; r10 = 1 .. n-1 (k = r10 - 1)
+0190: 8b 04 24                ; mov eax, [rsp]
+0193: 89 07                   ; mov [rdi], eax
+0195: 8b 44 24 04             ; mov eax, [rsp+4]
+0199: 89 47 04                ; mov [rdi+4], eax
+019c: 8b 44 24 08             ; mov eax, [rsp+8]
+01a0: 89 47 08                ; mov [rdi+8], eax
+01a3: 41 ba 01 00 00 00       ; mov r10d, 1               ; k+1 = 1
+01a9: 4d 89 d3                ; fab_bwd: mov r11, r10
+01ac: 49 83 eb 01             ; sub r11, 1                ; k = r10 - 1
+01b0: 4c 89 d0                ; mov rax, r10
+01b3: 48 c1 e0 04             ; shl rax, 4                ; (k+1)*16
+01b7: 4c 89 db                ; mov rbx, r11
+01ba: 48 c1 e3 04             ; shl rbx, 4                ; k*16
+01be: f3 0f 10 0c 07          ; movss xmm1, [rdi+rax]
+01c3: f3 0f 5c 0c 1f          ; subss xmm1, [rdi+rbx]     ; dx
+01c8: f3 0f 10 54 07 04       ; movss xmm2, [rdi+rax+4]
+01ce: f3 0f 5c 54 1f 04       ; subss xmm2, [rdi+rbx+4]   ; dy
+01d4: f3 0f 10 5c 07 08       ; movss xmm3, [rdi+rax+8]
+01da: f3 0f 5c 5c 1f 08       ; subss xmm3, [rdi+rbx+8]   ; dz
+01e0: 0f 28 e1                ; movaps xmm4, xmm1
+01e3: f3 0f 59 e1             ; mulss xmm4, xmm1
+01e7: 0f 28 ea                ; movaps xmm5, xmm2
+01ea: f3 0f 59 ea             ; mulss xmm5, xmm2
+01ee: f3 0f 58 e5             ; addss xmm4, xmm5
+01f2: 0f 28 eb                ; movaps xmm5, xmm3
+01f5: f3 0f 59 eb             ; mulss xmm5, xmm3
+01f9: f3 0f 58 e5             ; addss xmm4, xmm5
+01fd: f3 0f 51 e4             ; sqrtss xmm4, xmm4
+0201: 0f 2e e0                ; ucomiss xmm4, xmm0
+0204: 76 38                   ; jbe fab_bwd_next (0x23e)
+0206: f3 0f 10 6c 1f 0c       ; movss xmm5, [rdi+rbx+12]
+020c: f3 0f 5e ec             ; divss xmm5, xmm4
+0210: f3 0f 59 cd             ; mulss xmm1, xmm5
+0214: f3 0f 58 0c 1f          ; addss xmm1, [rdi+rbx]
+0219: f3 0f 11 0c 07          ; movss [rdi+rax], xmm1
+021e: f3 0f 59 d5             ; mulss xmm2, xmm5
+0222: f3 0f 58 54 1f 04       ; addss xmm2, [rdi+rbx+4]
+0228: f3 0f 11 54 07 04       ; movss [rdi+rax+4], xmm2
+022e: f3 0f 59 dd             ; mulss xmm3, xmm5
+0232: f3 0f 58 5c 1f 08       ; addss xmm3, [rdi+rbx+8]
+0238: f3 0f 11 5c 07 08       ; movss [rdi+rax+8], xmm3
+023e: 49 ff c2                ; fab_bwd_next: inc r10
+0241: 49 39 f2                ; cmp r10, rsi
+0244: 0f 82 5f ff ff ff       ; jb fab_bwd (0x1a9)
+024a: 49 ff c1                ; inc r9
+024d: 49 39 c9                ; cmp r9, rcx
+0250: 0f 82 74 fe ff ff       ; jb fab_it (0xca)
+025a: e9 fc 02 00 00          ; jmp done (0x55b)
+; === MODE 1 (0x25b): CCD ===
+; r9 = it (0..iters-1), r10 = k+1 (n-1 down to 1, k = r10-1), r11 = j (r10..n-1)
+; r12 = (n-1)*16
+025b: 49 89 f4                ; mov r12, rsi
+025e: 49 83 ec 01             ; sub r12, 1
+0262: 49 c1 e4 04             ; shl r12, 4                ; end_off = (n-1)*16
+0266: 45 31 c9                ; xor r9d, r9d              ; it = 0
+0269: 49 89 f2                ; ccd_it: mov r10, rsi
+026c: 49 83 ea 01             ; sub r10, 1                ; r10 = n - 1
+0270: 4c 89 d3                ; ccd_k: mov rbx, r10
+0273: 48 83 eb 01             ; sub rbx, 1                ; k = r10 - 1
+0277: 48 c1 e3 04             ; shl rbx, 4                ; k_off = k*16
+; pk = [rdi+rbx] -> xmm1,2,3; pe = end - pk -> xmm4,5,6; pt = target - pk -> xmm7,8,9
+027b: f3 0f 10 0c 1f          ; movss xmm1, [rdi+rbx]
+0280: f3 0f 10 54 1f 04       ; movss xmm2, [rdi+rbx+4]
+0286: f3 0f 10 5c 1f 08       ; movss xmm3, [rdi+rbx+8]
+028c: f3 42 0f 10 24 27       ; movss xmm4, [rdi+r12]
+0292: f3 0f 5c e1             ; subss xmm4, xmm1          ; pex
+0296: f3 42 0f 10 6c 27 04    ; movss xmm5, [rdi+r12+4]
+029d: f3 0f 5c ea             ; subss xmm5, xmm2          ; pey
+02a1: f3 42 0f 10 74 27 08    ; movss xmm6, [rdi+r12+8]
+02a8: f3 0f 5c f3             ; subss xmm6, xmm3          ; pez
+02ac: f3 0f 10 3a             ; movss xmm7, [rdx]
+02b0: f3 0f 5c f9             ; subss xmm7, xmm1          ; ptx
+02b4: f3 44 0f 10 42 04       ; movss xmm8, [rdx+4]
+02ba: f3 44 0f 5c c2          ; subss xmm8, xmm2          ; pty
+02bf: f3 44 0f 10 4a 08       ; movss xmm9, [rdx+8]
+02c5: f3 44 0f 5c cb          ; subss xmm9, xmm3          ; ptz
+; le = sqrt(pe^2) -> xmm10, lt = sqrt(pt^2) -> xmm11
+02ca: 44 0f 28 d4             ; movaps xmm10, xmm4
+02ce: f3 44 0f 59 d4          ; mulss xmm10, xmm4
+02d3: 44 0f 28 dd             ; movaps xmm11, xmm5
+02d7: f3 44 0f 59 dd          ; mulss xmm11, xmm5
+02dc: f3 45 0f 58 d3          ; addss xmm10, xmm11
+02e1: 44 0f 28 de             ; movaps xmm11, xmm6
+02e5: f3 44 0f 59 de          ; mulss xmm11, xmm6
+02ea: f3 45 0f 58 d3          ; addss xmm10, xmm11
+02ef: f3 45 0f 51 d2          ; sqrtss xmm10, xmm10       ; le
+02f4: 44 0f 2e d0             ; ucomiss xmm10, xmm0
+02fc: 0f 86 41 02 00 00       ; jbe ccd_k_next (0x543)
+02fe: 44 0f 28 df             ; movaps xmm11, xmm7
+0302: f3 44 0f 59 df          ; mulss xmm11, xmm7
+0307: 45 0f 28 e0             ; movaps xmm12, xmm8
+030b: f3 45 0f 59 e0          ; mulss xmm12, xmm8
+0310: f3 45 0f 58 dc          ; addss xmm11, xmm12
+0315: 45 0f 28 e1             ; movaps xmm12, xmm9
+0319: f3 45 0f 59 e1          ; mulss xmm12, xmm9
+031e: f3 45 0f 58 dc          ; addss xmm11, xmm12
+0323: f3 45 0f 51 db          ; sqrtss xmm11, xmm11       ; lt
+0328: 44 0f 2e d8             ; ucomiss xmm11, xmm0
+0330: 0f 86 0d 02 00 00       ; jbe ccd_k_next (0x543)
+; ue = pe/le (xmm4..6), ut = pt/lt (xmm7..9)
+0332: f3 41 0f 5e e2          ; divss xmm4, xmm10
+0337: f3 41 0f 5e ea          ; divss xmm5, xmm10
+033c: f3 41 0f 5e f2          ; divss xmm6, xmm10
+0341: f3 41 0f 5e fb          ; divss xmm7, xmm11
+0346: f3 45 0f 5e c3          ; divss xmm8, xmm11
+034b: f3 45 0f 5e cb          ; divss xmm9, xmm11
+; ca = dot(ue, ut) -> xmm10
+0350: 44 0f 28 d4             ; movaps xmm10, xmm4
+0354: f3 44 0f 59 d7          ; mulss xmm10, xmm7
+0359: 44 0f 28 dd             ; movaps xmm11, xmm5
+035d: f3 45 0f 59 d8          ; mulss xmm11, xmm8
+0362: f3 45 0f 58 d3          ; addss xmm10, xmm11
+0367: 44 0f 28 de             ; movaps xmm11, xmm6
+036b: f3 45 0f 59 d9          ; mulss xmm11, xmm9
+0370: f3 45 0f 58 d3          ; addss xmm10, xmm11        ; ca = xmm10
+; ax = ue x ut -> xmm4, xmm5, xmm6 (overwrite ue, done with ue/ut!)
+0375: 44 0f 28 dd             ; movaps xmm11, xmm5
+0379: f3 45 0f 59 d9          ; mulss xmm11, xmm9
+037e: 44 0f 28 e6             ; movaps xmm12, xmm6
+0382: f3 45 0f 59 e0          ; mulss xmm12, xmm8
+0387: f3 45 0f 5c dc          ; subss xmm11, xmm12        ; axx = xmm11
+038c: 44 0f 28 e6             ; movaps xmm12, xmm6
+0390: f3 44 0f 59 e7          ; mulss xmm12, xmm7
+0395: 44 0f 28 ec             ; movaps xmm13, xmm4
+0399: f3 45 0f 59 e9          ; mulss xmm13, xmm9
+039e: f3 45 0f 5c e5          ; subss xmm12, xmm13        ; axy = xmm12
+03a3: f3 41 0f 59 e0          ; mulss xmm4, xmm8
+03a8: f3 0f 59 ef             ; mulss xmm5, xmm7
+03ac: f3 0f 5c e5             ; subss xmm4, xmm5          ; axz = xmm4
+03b4: 0f 28 f4                ; movaps xmm6, xmm4
+03b3: 41 0f 28 e3             ; movaps xmm4, xmm11
+03b7: 41 0f 28 ec             ; movaps xmm5, xmm12
+; sa = sqrt(ax^2) -> xmm7
+03bb: 0f 28 fc                ; movaps xmm7, xmm4
+03be: f3 0f 59 fc             ; mulss xmm7, xmm4
+03c2: 44 0f 28 dd             ; movaps xmm11, xmm5
+03c6: f3 44 0f 59 dd          ; mulss xmm11, xmm5
+03cb: f3 41 0f 58 fb          ; addss xmm7, xmm11
+03d0: 44 0f 28 de             ; movaps xmm11, xmm6
+03d4: f3 44 0f 59 de          ; mulss xmm11, xmm6
+03d9: f3 41 0f 58 fb          ; addss xmm7, xmm11
+03de: f3 0f 51 ff             ; sqrtss xmm7, xmm7         ; sa = xmm7
+03e2: b8 ac c5 27 37          ; mov eax, 0x3727c5ac       ; 1e-5f
+03e7: 66 44 0f 6e d8          ; movd xmm11, eax
+03ec: 41 0f 2e fb             ; ucomiss xmm7, xmm11
+03f4: 0f 86 49 01 00 00       ; jbe ccd_k_next (0x543)
+; ax /= sa; omc = 1.0 - ca -> xmm8
+03f6: f3 0f 5e e7             ; divss xmm4, xmm7
+03fa: f3 0f 5e ef             ; divss xmm5, xmm7
+03fe: f3 0f 5e f7             ; divss xmm6, xmm7
+0402: b8 00 00 80 3f          ; mov eax, 0x3f800000       ; 1.0f
+0407: 66 44 0f 6e c0          ; movd xmm8, eax
+040c: f3 45 0f 5c c2          ; subss xmm8, xmm10         ; omc = 1 - ca -> xmm8
+; rotate joints j = r10 .. rsi-1 around pk(xmm1..3)
+0411: 4d 89 d3                ; mov r11, r10              ; j = k + 1
+0414: 4c 89 d8                ; ccd_j: mov rax, r11
+0417: 48 c1 e0 04             ; shl rax, 4                ; j_off = j*16
+; v = joints[j] - pk -> xmm11, 12, 13
+041b: f3 44 0f 10 1c 07       ; movss xmm11, [rdi+rax]
+0421: f3 44 0f 5c d9          ; subss xmm11, xmm1         ; vx
+0426: f3 44 0f 10 64 07 04    ; movss xmm12, [rdi+rax+4]
+042d: f3 44 0f 5c e2          ; subss xmm12, xmm2         ; vy
+0432: f3 44 0f 10 6c 07 08    ; movss xmm13, [rdi+rax+8]
+0439: f3 44 0f 5c eb          ; subss xmm13, xmm3         ; vz
+; ad = dot(ax, v) * omc -> xmm9
+043e: 45 0f 28 cb             ; movaps xmm9, xmm11
+0442: f3 44 0f 59 cc          ; mulss xmm9, xmm4
+0447: 45 0f 28 f4             ; movaps xmm14, xmm12
+044b: f3 44 0f 59 f5          ; mulss xmm14, xmm5
+0450: f3 45 0f 58 ce          ; addss xmm9, xmm14
+0455: 45 0f 28 f5             ; movaps xmm14, xmm13
+0459: f3 44 0f 59 f6          ; mulss xmm14, xmm6
+045e: f3 45 0f 58 ce          ; addss xmm9, xmm14
+0463: f3 45 0f 59 c8          ; mulss xmm9, xmm8          ; ad = dot(ax,v)*omc
+; rx = (vx*ca + (axy*vz - axz*vy)*sa) + axx*ad + pkx
+0468: 45 0f 28 f5             ; movaps xmm14, xmm13       ; vz
+046c: f3 44 0f 59 f5          ; mulss xmm14, xmm5         ; axy*vz
+0471: 45 0f 28 fc             ; movaps xmm15, xmm12       ; vy
+0475: f3 44 0f 59 fe          ; mulss xmm15, xmm6         ; axz*vy
+047a: f3 45 0f 5c f7          ; subss xmm14, xmm15
+047f: f3 44 0f 59 f7          ; mulss xmm14, xmm7         ; avx*sa
+0484: 45 0f 28 fb             ; movaps xmm15, xmm11
+0488: f3 45 0f 59 fa          ; mulss xmm15, xmm10        ; vx*ca
+048d: f3 45 0f 58 fe          ; addss xmm15, xmm14
+0492: 45 0f 28 f1             ; movaps xmm14, xmm9
+0496: f3 44 0f 59 f4          ; mulss xmm14, xmm4         ; axx*ad
+049b: f3 45 0f 58 fe          ; addss xmm15, xmm14
+04a0: f3 44 0f 58 f9          ; addss xmm15, xmm1
+04a5: f3 44 0f 11 3c 07       ; movss [rdi+rax], xmm15
+; ry = (vy*ca + (axz*vx - axx*vz)*sa) + axy*ad + pky
+04ab: 45 0f 28 f3             ; movaps xmm14, xmm11       ; vx
+04af: f3 44 0f 59 f6          ; mulss xmm14, xmm6         ; axz*vx
+04b4: 45 0f 28 fd             ; movaps xmm15, xmm13       ; vz
+04b8: f3 44 0f 59 fc          ; mulss xmm15, xmm4         ; axx*vz
+04bd: f3 45 0f 5c f7          ; subss xmm14, xmm15
+04c2: f3 44 0f 59 f7          ; mulss xmm14, xmm7         ; avy*sa
+04c7: 45 0f 28 fc             ; movaps xmm15, xmm12
+04cb: f3 45 0f 59 fa          ; mulss xmm15, xmm10        ; vy*ca
+04d0: f3 45 0f 58 fe          ; addss xmm15, xmm14
+04d5: 45 0f 28 f1             ; movaps xmm14, xmm9
+04d9: f3 44 0f 59 f5          ; mulss xmm14, xmm5         ; axy*ad
+04de: f3 45 0f 58 fe          ; addss xmm15, xmm14
+04e3: f3 44 0f 58 fa          ; addss xmm15, xmm2
+04e8: f3 44 0f 11 7c 07 04    ; movss [rdi+rax+4], xmm15
+; rz = (vz*ca + (axx*vy - axy*vx)*sa) + axz*ad + pkz
+04ef: 45 0f 28 f4             ; movaps xmm14, xmm12       ; vy
+04f3: f3 44 0f 59 f4          ; mulss xmm14, xmm4         ; axx*vy
+04f8: 45 0f 28 fb             ; movaps xmm15, xmm11       ; vx
+04fc: f3 44 0f 59 fd          ; mulss xmm15, xmm5         ; axy*vx
+0501: f3 45 0f 5c f7          ; subss xmm14, xmm15
+0506: f3 44 0f 59 f7          ; mulss xmm14, xmm7         ; avz*sa
+050b: 45 0f 28 fd             ; movaps xmm15, xmm13
+050f: f3 45 0f 59 fa          ; mulss xmm15, xmm10        ; vz*ca
+0514: f3 45 0f 58 fe          ; addss xmm15, xmm14
+0519: 45 0f 28 f1             ; movaps xmm14, xmm9
+051d: f3 44 0f 59 f6          ; mulss xmm14, xmm6         ; axz*ad
+0522: f3 45 0f 58 fe          ; addss xmm15, xmm14
+0527: f3 44 0f 58 fb          ; addss xmm15, xmm3
+052c: f3 44 0f 11 7c 07 08    ; movss [rdi+rax+8], xmm15
+0533: 49 ff c3                ; inc r11
+0536: 49 39 f3                ; cmp r11, rsi
+0539: 0f 82 d5 fe ff ff       ; jb ccd_j (0x414)
+053f: 49 ff ca                ; ccd_k_next: dec r10
+0542: 4d 85 d2                ; test r10, r10
+0545: 0f 85 25 fd ff ff       ; jnz ccd_k (0x270)
+054b: 49 ff c1                ; inc r9
+054e: 49 39 c9                ; cmp r9, rcx
+0551: 0f 82 12 fd ff ff       ; jb ccd_it (0x269)
+0557: 48 83 c4 18             ; done: add rsp, 24
+055b: 41 5d                   ; pop r13
+055d: 41 5c                   ; pop r12
+055f: 5d                      ; pop rbp
+0560: 5b                      ; pop rbx
+0561: 31 c0                   ; xor eax, eax
+0563: c3                      ; ret
