@@ -1,0 +1,47 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 48 83 fe 0e           ; cmp rsi, 14
+000b: 0f 82 95 00 00 00     ; jb fail
+0011: 80 3f 71              ; cmp byte [rdi], 0x71
+0014: 0f 85 8c 00 00 00     ; jne fail
+001a: 80 7f 01 6f           ; cmp byte [rdi+1], 0x6f
+001e: 0f 85 82 00 00 00     ; jne fail
+0024: 80 7f 02 69           ; cmp byte [rdi+2], 0x69
+0028: 75 7c                 ; jne fail
+002a: 80 7f 03 66           ; cmp byte [rdi+3], 0x66
+002e: 75 76                 ; jne fail
+0030: 80 7f 04 00           ; cmp byte [rdi+4], 0
+0034: 75 70                 ; jne fail
+0036: 80 7f 05 00           ; cmp byte [rdi+5], 0
+003a: 75 6a                 ; jne fail
+003c: 44 0f b6 47 06        ; movzx r8d, byte [rdi+6]
+0041: 41 c1 e0 08           ; shl r8d, 8
+0045: 0f b6 57 07           ; movzx edx, byte [rdi+7]
+0049: 41 09 d0              ; or r8d, edx
+004c: 45 85 c0              ; test r8d, r8d
+004f: 74 55                 ; jz fail
+0051: 80 7f 08 00           ; cmp byte [rdi+8], 0
+0055: 75 4f                 ; jne fail
+0057: 80 7f 09 00           ; cmp byte [rdi+9], 0
+005b: 75 49                 ; jne fail
+005d: 44 0f b6 4f 0a        ; movzx r9d, byte [rdi+10]
+0062: 41 c1 e1 08           ; shl r9d, 8
+0066: 0f b6 57 0b           ; movzx edx, byte [rdi+11]
+006a: 41 09 d1              ; or r9d, edx
+006d: 45 85 c9              ; test r9d, r9d
+0070: 74 34                 ; jz fail
+0072: 44 0f b6 57 0c        ; movzx r10d, byte [rdi+12]
+0077: 41 83 fa 03           ; cmp r10d, 3
+007b: 72 29                 ; jb fail
+007d: 41 83 fa 04           ; cmp r10d, 4
+0081: 77 23                 ; ja fail
+0083: 44 0f b6 5f 0d        ; movzx r11d, byte [rdi+13]
+0088: 41 83 fb 01           ; cmp r11d, 1
+008c: 77 18                 ; ja fail
+008e: 4c 89 d8              ; mov rax, r11
+0091: 48 c1 e0 08           ; shl rax, 8
+0095: 4c 09 d0              ; or rax, r10
+0098: 48 c1 e0 10           ; shl rax, 16
+009c: 4c 09 c8              ; or rax, r9
+009f: 48 c1 e0 10           ; shl rax, 16
+00a3: 4c 09 c0              ; or rax, r8
+00a6: c3                    ; fail: ret

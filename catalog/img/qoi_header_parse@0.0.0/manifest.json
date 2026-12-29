@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/qoi_header_parse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:689b89610888543d43a1537d56872fd5bcc089dd4e32468062489de9ab4ccdbf",
+    "intent.md": "sha256:954dd8d0670761d5e0e025d058f876150f0b669def92718c0480ecfa023ccd9e",
+    "src/x86_64/qoi_header_parse.hex": "sha256:e6bf0d076c4993f144d8d6c83792a8de2dd9ec9369105e69ee2c37a2475c7841",
+    "tests/public.json": "sha256:40a27096692eb39f26d3fd81296e8ad8846c5330d0cb88bda2b59cf43e1c7a31",
+    "x86_64/convention.md": "sha256:5822e42aa3449945e3f1811479c5e610f45c99afed550c63e50a89986caa3584",
+    "x86_64/proof-card.md": "sha256:97c2db55b8ecf78bb7476467cb9956584d0a32c6ce30718c867781528284dd10"
+  },
+  "bundle_digest": "sha256:39199f53722e7aa80fa6da77e6584e19acc1e517abc07b6f1ea91dfcba3316ee",
+  "tests_digest": "sha256:12278a6e2085a861f1eed7f51afae9d9fa783fa939f352c35b4b56588866eb45"
+}
