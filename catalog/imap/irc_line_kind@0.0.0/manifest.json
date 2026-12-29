@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "imap/irc_line_kind",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:14b85ec7b9a6f09edab6bc0ef9261e8946606cedf6b65adcf833963e70b49353",
+    "intent.md": "sha256:bc104fae0776d8b08a41b1b07133232b7dff54f88ef2b9e0653fd1577a1ea183",
+    "tests/public.json": "sha256:09ca76d11bbe9e4c4e506bd31e3d41d3de823a2224ffcc171b802475566d123f",
+    "x86_64/code.hex": "sha256:7447f1c8d27d52b1d91e5848cf3908d5d3cd86734fb8d47baebb1c769f339c14",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:131ba261e9d5d5fa3d4c5f2019bc7bc5b7a308bdd6f0c0ddebef65773209579a"
+  },
+  "bundle_digest": "sha256:19455518b35531fdf20a7756be82886eee8f040a131f50fa991be3eb1dabfcc0",
+  "tests_digest": "sha256:ebf7537d6086eab8b6a81649b4121939311c437b65779194b0c9f5300ae73f64"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "imap-arm64/resp_kind",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:312a6205a5b7092e7c0d90c0fcb1c8a649c53c61380b123e3d5870585996da28",
+    "contract.json": "sha256:ef372ed2382dd5bba25e532f0b9a44a0456286b8f6f01a9f23e8c961d3aeec7b",
+    "intent.md": "sha256:2a9a40a20e958bc3f733fd6563b2e32c234dfa7c7b87a8d32a9817fc714a419d",
+    "src/aarch64/resp_kind.hex": "sha256:a0d2250a687f5fb6aeb10701a13a44c06b3bd0ae7c07a270ecd394a92296f646",
+    "tests/public.json": "sha256:e79c6c392f2839fe5a567bcc1d19f968520673488492cc25bb2f7277c9577c03"
+  },
+  "bundle_digest": "sha256:e0b5abc06d0dd11b827eee38efe2934b8fc85c00f14cfce9c1323f63864d28f3",
+  "tests_digest": "sha256:26ea95e98664c8cfd41156571696a281b30a9772bebd2c04de1605e8bb149add"
+}

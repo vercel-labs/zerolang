@@ -1,0 +1,40 @@
+; imap/pop3_status_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 1939 §3 POP3 response status: 1="+OK" (+end/SP/CR/LF), 2="-ERR" (+end/SP/CR/LF), else 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 56          ; jb ret0
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 2b 4f 00 00 ; cmp eax, 0x4f2b
+000e: 75 24          ; jne chk_err
+0010: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0014: 83 f8 4b       ; cmp eax, 0x4b
+0017: 75 43          ; jne ret0
+0019: 48 83 fe 03    ; cmp rsi, 3
+001d: 74 40          ; je ret1
+001f: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+0023: 83 f8 20       ; cmp eax, 0x20
+0026: 74 37          ; je ret1
+0028: 83 f8 0d       ; cmp eax, 0x0d
+002b: 74 32          ; je ret1
+002d: 83 f8 0a       ; cmp eax, 0x0a
+0030: 74 2d          ; je ret1
+0032: eb 28          ; jmp ret0
+0034: 48 83 fe 04    ; chk_err: cmp rsi, 4
+0038: 72 22          ; jb ret0
+003a: 8b 07          ; mov eax, dword ptr [rdi]
+003c: 3d 2d 45 52 52 ; cmp eax, 0x5252452d
+0041: 75 19          ; jne ret0
+0043: 48 83 fe 04    ; cmp rsi, 4
+0047: 74 1c          ; je ret2
+0049: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+004d: 83 f8 20       ; cmp eax, 0x20
+0050: 74 13          ; je ret2
+0052: 83 f8 0d       ; cmp eax, 0x0d
+0055: 74 0e          ; je ret2
+0057: 83 f8 0a       ; cmp eax, 0x0a
+005a: 74 09          ; je ret2
+005c: 31 c0          ; ret0: xor eax, eax
+005e: c3             ; ret
+005f: b8 01 00 00 00 ; ret1: mov eax, 1
+0064: c3             ; ret
+0065: b8 02 00 00 00 ; ret2: mov eax, 2
+006a: c3             ; ret

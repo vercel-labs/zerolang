@@ -1,0 +1,16 @@
+; imap-arm64/is_crlf_end (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 2 and buf[len-2..len] == "\r\n", else 0
+0000: 3f 08 00 f1  ; cmp x1, #2
+0004: 63 01 00 54  ; b.lo ret0
+0008: 22 08 00 d1  ; sub x2, x1, #2
+000c: 03 00 02 8b  ; add x3, x0, x2
+0010: 64 00 40 39  ; ldrb w4, [x3, #0]
+0014: 9f 34 00 71  ; cmp w4, #0x0d
+0018: c1 00 00 54  ; b.ne ret0
+001c: 64 04 40 39  ; ldrb w4, [x3, #1]
+0020: 9f 28 00 71  ; cmp w4, #0x0a
+0024: 61 00 00 54  ; b.ne ret0
+0028: 20 00 80 d2  ; movz x0, #1
+002c: c0 03 5f d6  ; ret
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret

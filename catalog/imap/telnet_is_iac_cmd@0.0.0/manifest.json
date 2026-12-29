@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "imap/telnet_is_iac_cmd",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:817bfefa85c27c408c7b6060dfd53d186d834cbb22eaaaff6ad1d8cb62448074",
+    "intent.md": "sha256:dd58b8c5e24cb9d6a3d2a1fa2a42d2c156e9bd384648978a208b5161a6f2bdb5",
+    "tests/public.json": "sha256:04e321ea26d04057280708475a10f38122c230d2f353c8bc3bfaaa97fecf61ca",
+    "x86_64/code.hex": "sha256:a76ced9cb6231339043da6fc8daeee0d48e5f205570346df0d77fae5ba8ab4ab",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:72c50f77927788cefa584a6deb09d525af484caecd81a9631b6e98b836725cbb"
+  },
+  "bundle_digest": "sha256:cffac2323d0781d47db56e6abfdf5e8e39f81722e5894307ac055b98bd33c842",
+  "tests_digest": "sha256:55a48976e2ea3bfa436c1fd15c168580a03d2f5d7709a23806cf1494303064f2"
+}
