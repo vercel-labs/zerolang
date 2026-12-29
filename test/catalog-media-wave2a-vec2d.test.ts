@@ -363,6 +363,15 @@ test("Wave 2a cross-arch parity: strokes, AA scanline rasterizer, gradients, cli
       const r = invokeRoutine(arch, "stroke_join_eval", [new Uint8Array(32), jPts], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 12 }, { kind: "int", value: j }, { kind: "int", value: 1024 }], true);
       return { n: r.result, v: unpackI32(r.bufsAfter[0]!).slice(0, r.result * 2) };
     });
+    // Long segments (> 65535 units within [-32768, 32767]) must use full 64-bit isqrt
+    const longCap = invokeRoutine(arch, "stroke_cap_quad", [new Uint8Array(48), packI32([-32768, -32768, 32767, 32767])], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 1000 }, { kind: "int", value: 0 }], true);
+    assert.equal(longCap.result, 4);
+    const longCapV = unpackI32(longCap.bufsAfter[0]!).slice(0, 8);
+    assert.deepEqual(longCapV, [-32061, -33475, 33474, 32060, 32060, 33474, -33475, -32061]);
+    const longJoin = invokeRoutine(arch, "stroke_join_eval", [new Uint8Array(32), packI32([-32768, -32768, 32767, 32767, -32768, 32767])], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 1000 }, { kind: "int", value: 0 }, { kind: "int", value: 1024 }], true);
+    assert.equal(longJoin.result, 4);
+    const longJoinV = unpackI32(longJoin.bufsAfter[0]!).slice(0, 8);
+    assert.deepEqual(longJoinV, [32767, 32767, 33474, 32060, 35179, 33767, 32767, 33767]);
 
     // AA scanline rasterizer: accumulate left downward edge + right upward edge, sweep nonzero & evenodd
     let deltas: Uint8Array = new Uint8Array(9 * 4);
@@ -385,6 +394,8 @@ test("Wave 2a cross-arch parity: strokes, AA scanline rasterizer, gradients, cli
       Buffer.from(invokeRoutine(arch, "grad_linear_span", [new Uint8Array(16), ramp], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 4 }, { kind: "int", value: -1024 }, { kind: "int", value: 25000 }, { kind: "int", value: sp }], true).bufsAfter[0]!).toString("hex"),
     );
     const radT = unpackI32(invokeRoutine(arch, "grad_radial_t", [new Uint8Array(24), packI32([-64, 48, 32, 16, 1024])], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 6 }], true).bufsAfter[0]!);
+    const radFar = unpackI32(invokeRoutine(arch, "grad_radial_t", [new Uint8Array(16), packI32([65536, 0, 16384, 0, 16])], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 4 }], true).bufsAfter[0]!);
+    assert.deepEqual(radFar, [65536, 81920, 98304, 114688]);
     const conT = unpackI32(invokeRoutine(arch, "grad_conic_t", [new Uint8Array(24), packI32([-30, 15, 15, 4096])], [{ kind: "ptr", bufIndex: 0 }, { kind: "ptr", bufIndex: 1 }, { kind: "int", value: 6 }], true).bufsAfter[0]!);
 
     // Clip mask apply
@@ -406,12 +417,15 @@ test("Wave 2a cross-arch parity: strokes, AA scanline rasterizer, gradients, cli
     snapshots[arch] = JSON.stringify({
       capRes,
       joinRes,
+      longCapV,
+      longJoinV,
       covNz: Buffer.from(covNz).toString("hex"),
       covEo: Buffer.from(covEo).toString("hex"),
       boolOps,
       clipOps,
       linSpans,
       radT,
+      radFar,
       conT,
       clipApplied,
       pdAll,

@@ -7,9 +7,9 @@
 0018: 0a 7d 08 9b ; mul x10, x8, x8             ; dx*dx
 001c: 2a 29 09 9b ; madd x10, x9, x9, x10       ; s = dx*dx + dy*dy
 0020: 0a 09 00 b4 ; cbz x10, ret_zero           ; -> ret_zero (fixed below)
-0024: 0b 00 a8 d2 ; movz x11, #0x4000, lsl #16  ; bit = 1 << 30
+0024: 0b 00 e8 d2 ; movz x11, #0x4000, lsl #48  ; bit = 1 << 62
 0028: 0c 00 80 d2 ; movz x12, #0                ; len = 0
-002c: 0d 02 80 d2 ; movz x13, #16               ; k = 16
+002c: 0d 04 80 d2 ; movz x13, #32               ; k = 32
 0030: 8e 01 0b 8b ; sloop: add x14, x12, x11
 0034: 8c fd 41 d3 ; lsr x12, x12, #1
 0038: 5f 01 0e eb ; cmp x10, x14

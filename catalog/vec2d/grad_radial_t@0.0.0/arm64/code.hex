@@ -9,9 +9,9 @@
 0020: 02 03 00 54 ; b.hs done                   ; +24 insns -> 0x80
 0024: 69 7c 03 9b ; mul x9, x3, x3              ; dx*dx
 0028: 29 01 04 8b ; add x9, x9, x4              ; s = dx*dx + dy2
-002c: 0a 00 a8 d2 ; movz x10, #0x4000, lsl #16  ; bit = 1 << 30
+002c: 0a 00 e8 d2 ; movz x10, #0x4000, lsl #48  ; bit = 1 << 62
 0030: 0b 00 80 d2 ; movz x11, #0                ; res = 0
-0034: 0c 02 80 d2 ; movz x12, #16               ; k = 16
+0034: 0c 04 80 d2 ; movz x12, #32               ; k = 32
 0038: 6d 01 0a 8b ; sloop: add x13, x11, x10    ; tmp = res + bit
 003c: 6b fd 41 d3 ; lsr x11, x11, #1            ; res >>= 1
 0040: 3f 01 0d eb ; cmp x9, x13                 ; s >= tmp?

@@ -16,10 +16,10 @@
 0029: 4d 0f af f6           ; imul r14, r14               ; dy*dy
 002d: 4d 01 f5              ; add r13, r14                ; s = dx*dx + dy*dy
 0030: 4d 85 ed              ; test r13, r13
-0033: 0f 84 71 01 00 00     ; jz ret_zero                 ; (fixed below)
-0039: 41 be 00 00 00 40     ; mov r14d, 0x40000000        ; bit = 1 << 30
-003f: 31 db                 ; xor ebx, ebx                ; len = 0
-0041: 41 bf 10 00 00 00     ; mov r15d, 16                ; k = 16
+0033: 0f 84 75 01 00 00     ; jz ret_zero                 ; -> 0x1ae
+0039: 49 be 00 00 00 00 00 00 00 40 ; mov r14, 0x4000000000000000 ; bit = 1 << 62
+0043: 31 db                 ; xor ebx, ebx                ; len = 0
+0045: 41 bf 20 00 00 00     ; mov r15d, 32                ; k = 32
 0047: 4a 8d 2c 33           ; sloop: lea rbp, [rbx+r14]
 004b: 48 d1 eb              ; shr rbx, 1
 004e: 49 39 ed              ; cmp r13, rbp
