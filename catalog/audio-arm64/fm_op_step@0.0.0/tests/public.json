@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "dst": "00001041",
+        "mod_in": "0000003f",
+        "state": "7856341200000001000000000000803f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "mod_in": {
+          "buffer": "mod_in",
+          "offset": 0,
+          "len": 0
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 0
+      },
+      "returns": {
+        "dst_out": {
+          "param": "dst"
+        }
+      },
+      "post": {
+        "dst": "00001041",
+        "state": "7856341200000001000000000000803f"
+      }
+    },
+    {
+      "name": "modulated_six_samples",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "mod_in": "000000000000803e000000bf0000403f000080bf0000003f",
+        "state": "00000020000000100000804e0000003f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "mod_in": {
+          "buffer": "mod_in",
+          "offset": 0,
+          "len": 24
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 6
+      },
+      "returns": {
+        "dst_out": {
+          "param": "dst"
+        }
+      },
+      "post": {
+        "dst": "0000c03e0000003f0000c03e000000800000c03e000060be",
+        "state": "00000080000000100000804e0000003f"
+      }
+    },
+    {
+      "name": "phase_wrap_quarter_cycle",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "mod_in": "00000000000000000000000000000000",
+        "state": "000000e000000040000000000000803f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "mod_in": {
+          "buffer": "mod_in",
+          "offset": 0,
+          "len": 16
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 4
+      },
+      "returns": {
+        "dst_out": {
+          "param": "dst"
+        }
+      },
+      "post": {
+        "dst": "000040bf0000403f0000403f000040bf",
+        "state": "000000e000000040000000000000803f"
+      }
+    }
+  ]
+}

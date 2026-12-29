@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_pairs",
+      "buffers": {
+        "a": "0000803f00000040",
+        "b": "0000404000008040",
+        "tw": "0000803f00000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "tw": {
+          "buffer": "tw",
+          "offset": 0,
+          "len": 0
+        },
+        "pairs": 0
+      },
+      "returns": {
+        "a_out": {
+          "param": "a"
+        }
+      },
+      "post": {
+        "a": "0000803f00000040",
+        "b": "0000404000008040"
+      }
+    },
+    {
+      "name": "two_pairs_exact",
+      "buffers": {
+        "a": "0000803f0000000000000040000080bf",
+        "b": "0000003f0000803e000080bf0000003f",
+        "tw": "0000803f0000000000000000000080bf"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        },
+        "tw": {
+          "buffer": "tw",
+          "offset": 0,
+          "len": 16
+        },
+        "pairs": 2
+      },
+      "returns": {
+        "a_out": {
+          "param": "a"
+        }
+      },
+      "post": {
+        "a": "0000c03f0000803e0000204000000000",
+        "b": "0000003f000080be0000c03f000000c0"
+      }
+    },
+    {
+      "name": "four_pairs_radix2_stage",
+      "buffers": {
+        "a": "0000803e000000bf0000c03f0000403f000000bf0000803e00000000000080bf",
+        "b": "0000003f0000003f000080be0000803f0000403f000080be0000803f0000003f",
+        "tw": "0000803f00000000f304353ff30435bf00000000000080bff30435bff30435bf"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 32
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 32
+        },
+        "tw": {
+          "buffer": "tw",
+          "offset": 0,
+          "len": 32
+        },
+        "pairs": 4
+      },
+      "returns": {
+        "a_out": {
+          "param": "a"
+        }
+      },
+      "post": {
+        "a": "0000403f00000000eef001401823d13f000040bf000000bff304b5bedbe103c0",
+        "b": "000080be000080bf4a3c783fc01809be000080be0000803ff304b53ec076783d"
+      }
+    }
+  ]
+}
