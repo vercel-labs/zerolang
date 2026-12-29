@@ -306,6 +306,19 @@ test("Wave 3a Batch 2 Pipeline 3 (Synth, FX, Crossfade & Stereo Routing): 4-Wave
     8,
   );
 
+  // Regression: quantization scale 2^31 must not overflow signed 32-bit conversion on x86-64 (+1.0 must stay positive ~+1.0).
+  const scale2p31 = 2147483648.0;
+  const crushEdge = assertThreeWayParity(
+    "bitcrusher_decimate_f32",
+    arches,
+    [f32Buf([1.0, -1.0, 0.5, -0.5]), structBuf([["f32", scale2p31], ["f32", 1 / scale2p31], ["u32", 1], ["f32", 1.0]]), structBuf([["f32", 0], ["u32", 0]])],
+    [{ kind: "buf", index: 0 }, { kind: "buf", index: 1 }, { kind: "buf", index: 2 }, { kind: "imm", value: 4 }],
+    4,
+  );
+  const crushEdgeDv = new DataView(crushEdge.outputs[0]!.buffer, crushEdge.outputs[0]!.byteOffset, crushEdge.outputs[0]!.byteLength);
+  assert.ok(crushEdgeDv.getFloat32(0, true) > 0.999, "full-scale +1.0 must remain positive at levels = 2^31");
+  assert.ok(crushEdgeDv.getFloat32(4, true) < -0.999, "full-scale -1.0 must remain negative at levels = 2^31");
+
   const trem = assertThreeWayParity(
     "ring_mod_tremolo_f32",
     arches,
