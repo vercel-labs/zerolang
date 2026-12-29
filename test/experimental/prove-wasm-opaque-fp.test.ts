@@ -57,7 +57,7 @@ function buildWasmMod(
 }
 
 function runProve(args: readonly string[]): { status: number; json: Record<string, unknown> } {
-  const res = runCli(["--experimental=prove", "prove", "--no-cache", ...args]);
+  const res = runCli(["prove", "--no-cache", ...args]);
   const raw = res.stdout.trim().length > 0 ? res.stdout : res.stderr;
   return { status: res.status, json: JSON.parse(raw) as Record<string, unknown> };
 }

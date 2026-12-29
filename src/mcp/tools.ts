@@ -166,9 +166,9 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
     name: "prove",
     title: "zero prove",
     argv: ["prove"],
-    experimental: "prove",
+    experimental: null,
     description:
-      "Run SMT functional-correctness and constant-time side-channel proofs for a zerolang-spec-v1 specification over linux-x86_64, linux-aarch64, wasm32, or wasm64 machine code (backed by --experimental=prove).",
+      "Run SMT functional-correctness and constant-time side-channel proofs for a zerolang-spec-v1 specification over linux-x86_64, linux-aarch64, wasm32, or wasm64 machine code.",
     options: [
       {
         flag: "target",
@@ -329,7 +329,7 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         prop: "smt_only",
         kind: "boolean",
         defaultValue: false,
-        description: "Skip static verifier checks on linux-x86_64 and prove memory bounds in SMT",
+        description: "Deprecated (produces unsealed receipts): skip static verifier checks on linux-x86_64 and prove memory bounds in SMT",
       },
       {
         flag: "fragment-exit",

@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pcm_44100_stereo_16bit",
+      "buffers": {
+        "buf": "0100020044ac000010b1020004001000",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 16 },
+        "len": 16,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "010000000200000044ac000010b102000400000010000000" }
+    },
+    {
+      "name": "ieee_float_48000_mono_32bit",
+      "buffers": {
+        "buf": "0300010080bb000000ee020004002000",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 16 },
+        "len": 16,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "030000000100000080bb000000ee02000400000020000000" }
+    },
+    {
+      "name": "bad_float_16bit",
+      "buffers": {
+        "buf": "0300020044ac000010b1020004001000",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 16 },
+        "len": 16,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_byte_rate",
+      "buffers": {
+        "buf": "0100020044ac000011b1020004001000",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 16 },
+        "len": 16,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated_15",
+      "buffers": {
+        "buf": "0100020044ac000010b10200040010",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 15 },
+        "len": 15,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 0b                                                                      ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                           ; (i32, i32, i32, i32, i32, i32) -> i32
+0015: 03 02                                                                      ; function section
+0017: 01 00                                                                      ; 1 func: type 0
+0019: 05 04                                                                      ; memory section
+001b: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001f: 07 23                                                                      ; export section
+0021: 02                                                                         ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+002b: 16 72 65 73 61 6d 70 6c 65 5f 70 6f 6c 79 70 68 61 73 65 5f 66 33 32 00 00 ; export "resample_polyphase_f32" func 0
+0044: 0a f5 02                                                                   ; code section
+0047: 01                                                                         ; 1 body
+0048: f2 02                                                                      ; body size
+004a: 03 0a 7f 02 7e 01 7d                                                       ; 10 i32 (6=taps,7=ph,8=o,9=k,10=ii,11=cb,12=p1,13=p2,14=s_idx,15=c_idx) + 2 i64 (16=pos,17=step) + 1 f32 (18=acc)
+0051: 02 40                                                                      ; block $fail
+0053: 20 01 41 80 08 4b 20 03 41 80 20 4b 72 0d 00                               ; out_len>1024 || src_len>4096
+0062: 20 00 41 80 80 04 20 01 41 02 74 6b 4b 0d 00                               ; dst OOB
+0071: 20 02 41 80 80 04 20 03 41 02 74 6b 4b 0d 00                               ; src OOB
+0080: 20 04 41 80 f8 03 4b 0d 00                                                 ; coeffs > 64512 (65536-1024 = 0xfc00 = 80 f8 03)
+0089: 20 05 41 f0 ff 03 4b 0d 00                                                 ; cfg > 65520
+0092: 20 05 28 00 00 22 06 41 01 6b 41 3f 4b 0d 00                               ; taps not in 1..64
+00a1: 20 05 28 00 04 22 07 41 01 6b 41 ff 01 4b 0d 00                            ; phases not in 1..256
+00b1: 20 06 20 07 6c 41 80 02 4b 0d 00                                           ; taps*phases > 256
+00bc: 20 05 28 00 08 ad 21 10                                                    ; pos = u64(cfg[2])
+00c4: 20 05 28 00 0c ad 22 11 50 0d 00                                           ; step = u64(cfg[3]); step==0 -> fail
+00cf: 20 01 45 04 40 41 00 0f 0b                                                 ; if out_len==0 return 0
+00d8: 20 10 20 01 41 01 6b ad 20 11 7e 7c 42 10 88 20 06 ad 7c 20 03 ad 56 0d 00 ; ((pos+(out_len-1)*step)>>16)+taps >u src_len
+00f1: 02 40                                                                      ; block $o_done
+00f3: 03 40                                                                      ; loop $o_lp
+00f5: 20 08 20 01 4f 0d 01                                                       ; o >= out_len -> break
+00fc: 20 10 42 10 88 a7 41 ff 1f 71 21 0a                                        ; ii = (pos>>16) & 0xfff
+0108: 20 10 a7 41 ff ff 03 71 20 07 6c 41 10 76 20 06 6c 41 ff 01 71 21 0b       ; cb = (((pos&0xffff)*phases)>>16)*taps & 0xff
+011f: 43 00 00 00 00 21 12                                                       ; acc = 0.0f
+0126: 41 00 21 09                                                                ; k = 0
+012a: 02 40                                                                      ; block $k_done
+012c: 03 40                                                                      ; loop $k_lp
+012e: 20 09 20 06 4f 0d 01                                                       ; k >= taps -> break
+0135: 20 0a 20 09 6a 22 0e 20 03 4f 0d 04                                        ; s_idx = ii+k >= src_len -> fail
+0141: 20 0b 20 09 6a 22 0f 41 80 02 4f 0d 04                                     ; c_idx = cb+k >= 256 -> fail
+014e: 20 02 20 0e 41 02 74 6a 22 0c 41 fc ff 03 4b 0d 04                         ; p1 = src+s_idx*4
+015f: 20 04 20 0f 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 04                         ; p2 = coeffs+c_idx*4
+0170: 20 12 20 0c 2a 00 00 20 0d 2a 00 00 94 92 21 12                            ; acc += src[]*coeffs[]
+0180: 20 09 41 01 6a 21 09 0c 00                                                 ; k++; br $k_lp
+0189: 0b 0b                                                                      ; end k
+018b: 20 00 20 08 41 02 74 6a 22 0c 41 fc ff 03 4b 0d 02                         ; p1 = dst+o*4
+019c: 20 0c 20 12 38 00 00                                                       ; dst[o] = acc
+01a3: 20 10 20 11 7c 21 10                                                       ; pos += step
+01aa: 20 08 41 01 6a 21 08 0c 00                                                 ; o++; br $o_lp
+01b3: 0b 0b                                                                      ; end o
+01b5: 20 01 0f                                                                   ; return out_len
+01b8: 0b                                                                         ; end $fail
+01b9: 41 7f                                                                      ; -1
+01bb: 0b                                                                         ; end

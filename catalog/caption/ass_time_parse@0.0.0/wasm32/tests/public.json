@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "single_hour_0_01_23_45",
+      "mem_writes": [{ "offset": 16, "hex": "303a30313a32332e3435" }],
+      "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:83450" }]
+    },
+    {
+      "name": "two_hour_12_34_56_78",
+      "mem_writes": [{ "offset": 16, "hex": "31323a33343a35362e3738" }],
+      "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:45296780" }]
+    },
+    {
+      "name": "bad_len_9",
+      "mem_writes": [{ "offset": 16, "hex": "303a30313a32332e34" }],
+      "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "bad_comma",
+      "mem_writes": [{ "offset": 16, "hex": "303a30313a32332c3435" }],
+      "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "bad_min_60",
+      "mem_writes": [{ "offset": 16, "hex": "303a36303a30302e3030" }],
+      "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "oob_ptr",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65530", "i32:10"], "expected": "i32:-1" }]
+    }
+  ]
+}

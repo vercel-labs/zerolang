@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                                                       ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                                            ; func 0: type 0
+0017: 05 04 01 01 01 01                                                                      ; mem: min=1 max=1
+001d: 07 27 02                                                                               ; export section (39B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0029: 1a 64 69 73 74 61 6e 63 65 5f 61 74 74 65 6e 5f 72 6f 6c 6c 6f 66 66 5f 66 33 32 00 00 ; export "distance_atten_rolloff_f32" func 0
+0046: 0a e5 01 01 e2 01                                                                      ; code section (229B), 1 body (226B)
+004c: 02 02 7f 06 7d                                                                         ; locals: 4=i,5=ptr; 6=ref,7=denom,8=gain,9=a,10=oma,11=lp
+0051: 20 03 45 04 40 41 00 0f 0b                                                             ; if count == 0 return 0
+005a: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                                    ; if count >u 4096 return -1
+0066: 20 01 41 ec ff 03 4b 04 40 41 7f 0f 0b                                                 ; if params >u 65516 return -1
+0073: 20 02 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                 ; if state >u 65532 return -1
+0080: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b                               ; if samples >u 65536 - count*4 return -1
+0093: 20 01 2a 02 04 21 06                                                                   ; ref = params[4]
+009a: 20 01 2a 02 00 20 06 97 20 01 2a 02 08 96 20 06 93 20 01 2a 02 0c 94 20 06 92 22 07    ; denom = (min(max(dist,ref),max)-ref)*rolloff + ref
+00b6: 43 00 00 00 00 5e 04 7d 20 06 20 07 95 05 43 00 00 80 3f 0b 21 08                      ; gain = denom>0 ? ref/denom : 1.0
+00cc: 20 01 2a 02 10 22 09 43 00 00 80 3f 20 09 93 21 0a 1a                                  ; a, oma = 1-a (drop extra a)
+00de: 20 02 2a 02 00 21 0b                                                                   ; lp
+00e5: 20 00 21 05                                                                            ; ptr = samples
+00e9: 03 40                                                                                  ; loop
+00eb: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                 ; if ptr >u 65532 return -1
+00f8: 20 05 20 0b 20 09 94 20 05 2a 02 00 20 08 94 20 0a 94 92 22 0b 38 02 00                ; lp = lp*a + load(ptr)*gain*oma; store(ptr, lp)
+0110: 20 05 41 04 6a 21 05                                                                   ; ptr += 4
+0117: 20 04 41 01 6a 22 04 20 03 49 0d 00                                                    ; i += 1; br_if loop
+0123: 0b                                                                                     ; end loop
+0124: 20 02 20 0b 38 02 00                                                                   ; store lp
+012b: 20 03 0b                                                                               ; return count; end

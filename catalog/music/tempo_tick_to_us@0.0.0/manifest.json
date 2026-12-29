@@ -1,0 +1,392 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "music",
+  "name": "tempo_tick_to_us",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "music/tempo_tick_to_us",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music/tempo_tick_to_us",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ef890aaf8679589d2d791285a33139bf6fdf8765250e9ffe89c1bfe4a1519f28",
+        "code_bytes": 202,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "entries",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            },
+            {
+              "reg": "rdx",
+              "name": "ppqn",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "rcx",
+              "name": "target_tick",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "r8",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 8,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rdx",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 16,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "r8"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ba1960eecc8e058847a61b8ace8ae6e320dd61fe4a786cc6542416e2589009b3",
+        "tests/public.json": "sha256:7f9d8dd130c1b009efc73aa0832422a3e256e4d57128ebbba6b94567635878f5",
+        "x86_64/code.hex": "sha256:38d233f54b4d145eca4d5abfbca77e60be65ac19a9ffd22f9897800f0eddbb33"
+      },
+      "bundle_digest": "sha256:531e6827616c88bd30018504d6d2891b585926b540eb6d0595c6644d698c2af2",
+      "tests_digest": "sha256:d8271d674d42894e63756f2d3472eb3f142d95f5df37e60a87adc36860245663"
+    },
+    "arm64": {
+      "id": "music-arm64/tempo_tick_to_us",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music-arm64/tempo_tick_to_us",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:26459b071dd46fd7fdba7dfb873532f116cdb6da990fbc60ee6a0f19d621de6f",
+        "code_bytes": 228,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "entries",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            },
+            {
+              "reg": "x2",
+              "name": "ppqn",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "x3",
+              "name": "target_tick",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "x4",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 8,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x4"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:85ebf9484e3224be96ebd9e889bf21b40d532d15990b881960589b805bce9f75",
+        "intent.md": "sha256:ba1960eecc8e058847a61b8ace8ae6e320dd61fe4a786cc6542416e2589009b3",
+        "tests/public.json": "sha256:7f9d8dd130c1b009efc73aa0832422a3e256e4d57128ebbba6b94567635878f5"
+      },
+      "bundle_digest": "sha256:7727e150ff0df984bda0f9a950f25de9795f964734c00df6f1362ab4aabc6b3e",
+      "tests_digest": "sha256:d8271d674d42894e63756f2d3472eb3f142d95f5df37e60a87adc36860245663"
+    },
+    "wasm32": {
+      "id": "music-wasm/tempo_tick_to_us",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "music-wasm/tempo_tick_to_us",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c755755bb29da5b7f01abdd03c398d034e96a77138112b0c2f810e076a6b2af0",
+        "code_bytes": 366,
+        "export": "tempo_tick_to_us",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "entries",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "ppqn",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "target_tick",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ba1960eecc8e058847a61b8ace8ae6e320dd61fe4a786cc6542416e2589009b3",
+        "wasm32/code.hex": "sha256:e6c009526b1fd56124fd419e9c4dce8a3def0124b9dc2975706a182c368beeb3",
+        "wasm32/tests/public.json": "sha256:4da4171c80ee92d67de9630578665acfa13e064eb6a35faef58b530a8af7a544"
+      },
+      "bundle_digest": "sha256:13fb31e88e6fd52c4ca15a5f31933f97727a7d2236e695668e89263ba1c3aebb",
+      "tests_digest": "sha256:219aad41894ea58bc1c0023345dc9c0ebdcbf13d91f1da3f50d87a7c2acb645b"
+    }
+  }
+}

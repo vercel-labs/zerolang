@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "riff_find_data_after_odd_junk_and_fmt",
+      "buffers": {
+        "buf": "5249464638000000574156454a554e4b0300000001020300666d7420100000000100020044ac000010b10200040010006461746104000000deadbeef"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 60 },
+        "len": 60,
+        "target_fourcc": 1635017060,
+        "is_be": 0
+      },
+      "returns": { "offset": 48 }
+    },
+    {
+      "name": "aiff_find_comm_be",
+      "buffers": {
+        "buf": "464f524d00000022414946464e414d450000000361626300434f4d4d0000000400020010"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 36 },
+        "len": 36,
+        "target_fourcc": 1296912195,
+        "is_be": 1
+      },
+      "returns": { "offset": 24 }
+    },
+    {
+      "name": "truncated_chunk_fails_closed",
+      "buffers": {
+        "buf": "524946462000000057415645666d74201000000001000200"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 24 },
+        "len": 24,
+        "target_fourcc": 544501094,
+        "is_be": 0
+      },
+      "returns": { "offset": -1 }
+    },
+    {
+      "name": "missing_chunk_returns_neg1",
+      "buffers": {
+        "buf": "5249464614000000574156454a554e4b0400000001020304"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 24 },
+        "len": 24,
+        "target_fourcc": 1635017060,
+        "is_be": 0
+      },
+      "returns": { "offset": -1 }
+    },
+    {
+      "name": "wrong_magic_for_mode",
+      "buffers": {
+        "buf": "5249464614000000574156454a554e4b0400000001020304"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 24 },
+        "len": 24,
+        "target_fourcc": 1263424842,
+        "is_be": 1
+      },
+      "returns": { "offset": -1 }
+    }
+  ]
+}

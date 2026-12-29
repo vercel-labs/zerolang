@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 0a                                                                ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                        ; (i32, i32, i32, i32, i32) -> i32
+0014: 03 02                                                                ; function section
+0016: 01 00                                                                ; 1 func: type 0
+0018: 05 04                                                                ; memory section
+001a: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001e: 07 21                                                                ; export section
+0020: 02                                                                   ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+002a: 14 73 75 62 66 72 61 6d 65 5f 6c 70 63 5f 72 65 73 74 6f 72 65 00 00 ; export "subframe_lpc_restore" func 0
+0041: 0a ec 01                                                             ; code section
+0044: 01                                                                   ; 1 body
+0045: e9 01                                                                ; body size
+0047: 02 05 7f 01 7e                                                       ; 5 i32 locals (5=i, 6=k, 7=idx, 8=pa, 9=pb) + 1 i64 local (10=sum)
+004c: 02 40                                                                ; block $fail
+004e: 20 03 45 20 03 41 20 4b 72 20 03 20 01 4b 72 20 04 41 1f 4b 72 0d 00 ; order==0||order>32||order>count||shift>31
+0065: 20 01 41 80 20 4b 0d 00                                              ; count >u 4096
+006d: 20 00 41 80 80 04 20 01 41 02 74 6b 4b 0d 00                         ; samples >u 65536 - count*4
+007c: 20 02 41 80 80 04 20 03 41 02 74 6b 4b 0d 00                         ; coeffs >u 65536 - order*4
+008b: 20 03 21 05                                                          ; i = order
+008f: 02 40                                                                ; block $outer_done
+0091: 03 40                                                                ; loop $outer
+0093: 20 05 20 01 4f 0d 01                                                 ; i >=u count -> break
+009a: 42 00 21 0a                                                          ; sum = 0i64
+009e: 41 00 21 06                                                          ; k = 0
+00a2: 02 40                                                                ; block $inner_done
+00a4: 03 40                                                                ; loop $inner
+00a6: 20 06 20 03 4f 0d 01                                                 ; k >=u order -> break
+00ad: 20 05 41 01 6b 20 06 6b 22 07 20 01 4f 0d 03                         ; idx = i-1-k >=u count -> fail
+00bc: 20 02 20 06 41 02 74 6a 22 08 41 fc ff 03 4b 0d 03                   ; pa = coeffs+k*4 > 65532 -> fail
+00cd: 20 00 20 07 41 02 74 6a 22 09 41 fc ff 03 4b 0d 03                   ; pb = samples+idx*4 > 65532 -> fail
+00de: 20 0a 20 08 28 00 00 ac 20 09 28 00 00 ac 7e 7c 21 0a                ; sum += i64(coeffs[k]) * i64(samples[idx])
+00f0: 20 06 41 01 6a 21 06 0c 00                                           ; k++; br $inner
+00f9: 0b 0b                                                                ; end inner loop, end block
+00fb: 20 00 20 05 41 02 74 6a 22 09 41 fc ff 03 4b 0d 02                   ; pb = samples+i*4 > 65532 -> fail
+010c: 20 09 20 09 28 00 00 20 0a 20 04 ad 87 a7 6a 36 00 00                ; samples[i] += i32(sum >>s qlp_shift)
+011e: 20 05 41 01 6a 21 05 0c 00                                           ; i++; br $outer
+0127: 0b 0b                                                                ; end outer loop, end block
+0129: 20 01 0f                                                             ; return count
+012c: 0b                                                                   ; end $fail
+012d: 41 7f                                                                ; -1
+012f: 0b                                                                   ; end

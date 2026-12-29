@@ -1,0 +1,35 @@
+0000: 22 04 00 b4 ; cbz x2, fail
+0004: 7f 04 00 f1 ; cmp x3, #1
+0008: e8 03 00 54 ; b.hi fail
+000c: 24 00 40 39 ; ldrb w4, [x1, #0]
+0010: a4 03 00 34 ; cbz w4, fail
+0014: 25 00 80 d2 ; movz x5, #1
+0018: 06 10 80 52 ; movz w6, #0x80
+001c: 9f 00 06 6a ; find_len: tst w4, w6
+0020: c1 00 00 54 ; b.ne got_len
+0024: bf 20 00 f1 ; cmp x5, #8
+0028: e2 02 00 54 ; b.hs fail
+002c: c6 7c 01 53 ; lsr w6, w6, #1
+0030: a5 04 00 91 ; add x5, x5, #1
+0034: fa ff ff 17 ; b find_len
+0038: bf 00 02 eb ; got_len: cmp x5, x2
+003c: 48 02 00 54 ; b.hi fail
+0040: 63 00 00 b4 ; cbz x3, init_loop
+0044: c6 04 00 51 ; sub w6, w6, #1
+0048: 84 00 06 0a ; and w4, w4, w6
+004c: 26 00 80 d2 ; init_loop: movz x6, #1
+0050: df 00 05 eb ; acc_loop: cmp x6, x5
+0054: 02 01 00 54 ; b.hs done
+0058: df 00 02 eb ; cmp x6, x2
+005c: 42 01 00 54 ; b.hs fail
+0060: 27 68 66 38 ; ldrb w7, [x1, x6]
+0064: 84 dc 78 d3 ; lsl x4, x4, #8
+0068: 84 00 07 aa ; orr x4, x4, x7
+006c: c6 04 00 91 ; add x6, x6, #1
+0070: f8 ff ff 17 ; b acc_loop
+0074: 04 00 00 f9 ; done: str x4, [x0, #0]
+0078: 05 04 00 f9 ; str x5, [x0, #8]
+007c: 00 00 80 d2 ; movz x0, #0
+0080: c0 03 5f d6 ; ret
+0084: 00 00 80 92 ; fail: movn x0, #0
+0088: c0 03 5f d6 ; ret

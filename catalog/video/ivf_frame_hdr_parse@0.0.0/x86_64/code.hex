@@ -1,0 +1,13 @@
+0000: 48 83 fa 0c           ; cmp rdx, 12
+0004: 72 19                 ; jb fail
+0006: 8b 06                 ; mov eax, dword [rsi]
+0008: 48 8d 48 0c           ; lea rcx, [rax+12]
+000c: 48 39 d1              ; cmp rcx, rdx
+000f: 77 0e                 ; ja fail
+0011: 48 8b 4e 04           ; mov rcx, qword [rsi+4]
+0015: 48 89 07              ; mov qword [rdi], rax
+0018: 48 89 4f 08           ; mov qword [rdi+8], rcx
+001c: 31 c0                 ; xor eax, eax
+001e: c3                    ; ret
+001f: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+0026: c3                    ; ret

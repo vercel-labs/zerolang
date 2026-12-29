@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_frame_4_bytes",
+      "mem_writes": [{ "offset": 64, "hex": "040000002a00000000000000deadbeef" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:16"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "04000000000000002a00000000000000" }]
+    },
+    {
+      "name": "valid_high_pts_zero_payload",
+      "mem_writes": [{ "offset": 64, "hex": "000000000102030405060708" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:12"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000000000000102030405060708" }]
+    },
+    {
+      "name": "truncated_header_11",
+      "mem_writes": [{ "offset": 64, "hex": "0000000001020304050607" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:11"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "payload_exceeds_len",
+      "mem_writes": [{ "offset": 64, "hex": "100000000000000000000000deadbeef" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:16"], "expected": "i32:-1" }]
+    }
+  ]
+}

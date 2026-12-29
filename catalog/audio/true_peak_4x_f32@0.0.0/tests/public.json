@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "samples": "0000803f",
+        "state": "cdcccc3dcdcc4c3e9a99993e0000003f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "state": "cdcccc3dcdcc4c3e9a99993e0000003f"
+      }
+    },
+    {
+      "name": "intersample_overshoot_1p25",
+      "buffers": {
+        "samples": "0000803f0000803f000080bf000080bf0000003f00000000",
+        "state": "00000000000000000000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 24
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 6
+      },
+      "returns": {
+        "processed": 6
+      },
+      "post": {
+        "state": "000080bf0000003f0000000000009c3f"
+      }
+    }
+  ]
+}

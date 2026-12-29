@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "four_quads",
+      "mem_writes": [
+        { "offset": 64, "hex": "0000ffff80821020" },
+        { "offset": 128, "hex": "0000ffff80823040" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "00ff8128" }]
+    },
+    {
+      "name": "rounding_half_up",
+      "mem_writes": [
+        { "offset": 64, "hex": "01000101" },
+        { "offset": 128, "hex": "01000100" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0101" }]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:128", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1d                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 10 69 76 66 5f 68 65 61 64 65 72 5f 70 61 72 73 65 00 00       ; export "ivf_header_parse" func 0
+003b: 0a d6 01                                                       ; code section
+003e: 01                                                             ; 1 body
+003f: d3 01                                                          ; body size
+0041: 01 06 7f                                                       ; locals: 3=fourcc, 4=w, 5=h, 6=den, 7=num, 8=fc
+0044: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                         ; if out >u 32768 return -1
+0051: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                         ; if src >u 32768 return -1
+005e: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                            ; if len >u 4096 return -1
+006a: 20 02 41 20 49 04 40 41 7f 0f 0b                               ; if len <u 32 return -1
+0075: 20 01 28 00 00 41 c4 96 a5 b2 04 47 04 40 41 7f 0f 0b          ; if i32.load[src] != 0x46494b44 return -1
+0087: 20 01 2f 00 04 04 40 41 7f 0f 0b                               ; if version != 0 return -1
+0092: 20 01 2f 00 06 41 20 47 04 40 41 7f 0f 0b                      ; if hdr_len != 32 return -1
+00a0: 20 01 28 00 08 21 03                                           ; fourcc
+00a7: 20 01 2f 00 0c 22 04 45 04 40 41 7f 0f 0b                      ; w = u16[12]; if w == 0 return -1
+00b5: 20 01 2f 00 0e 22 05 45 04 40 41 7f 0f 0b                      ; h = u16[14]; if h == 0 return -1
+00c3: 20 01 28 00 10 22 06 45 04 40 41 7f 0f 0b                      ; den = u32[16]; if den == 0 return -1
+00d1: 20 01 28 00 14 22 07 45 04 40 41 7f 0f 0b                      ; num = u32[20]; if num == 0 return -1
+00df: 20 01 28 00 18 21 08                                           ; fc = u32[24]
+00e6: 20 00 20 03 36 00 00                                           ; out[0] = fourcc
+00ed: 20 00 20 04 36 00 04                                           ; out[4] = w
+00f4: 20 00 20 05 36 00 08                                           ; out[8] = h
+00fb: 20 00 20 06 36 00 0c                                           ; out[12] = den
+0102: 20 00 20 07 36 00 10                                           ; out[16] = num
+0109: 20 00 20 08 36 00 14                                           ; out[20] = fc
+0110: 41 00 0f                                                       ; return 0
+0113: 0b                                                             ; end

@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bt601_six_pixels",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000",
+        "src": "000000ffffffff000000ff000000ff808080"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 18 },
+        "src": { "buffer": "src", "offset": 0, "len": 18 },
+        "npixels": 6,
+        "std": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "108080eb8080515af091362229f06e7e8080" }
+    },
+    {
+      "name": "bt709_six_pixels",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000",
+        "src": "000000ffffffff000000ff000000ff808080"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 18 },
+        "src": { "buffer": "src", "offset": 0, "len": 18 },
+        "npixels": 6,
+        "std": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "108080eb80803f66f0ad2a1a20f0767e8080" }
+    },
+    {
+      "name": "bt2020_six_pixels",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000",
+        "src": "000000ffffffff000000ff000000ff808080"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 18 },
+        "src": { "buffer": "src", "offset": 0, "len": 18 },
+        "npixels": 6,
+        "std": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "108080eb80804a61f0a42f191df0777e8080" }
+    },
+    {
+      "name": "invalid_std_3",
+      "buffers": { "dst": "000000", "src": "000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 3 },
+        "src": { "buffer": "src", "offset": 0, "len": 3 },
+        "npixels": 1,
+        "std": 3
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "npixels": 0,
+        "std": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "damped_comb_accum",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "cdcccc3dcdcc4c3e9a99993ecdcccc3e0000003f"
+        },
+        {
+          "offset": 64,
+          "hex": "0000803f000000000000003f000080be00000000"
+        },
+        {
+          "offset": 128,
+          "hex": "0000803e000000bf0000403f"
+        },
+        {
+          "offset": 192,
+          "hex": "cdcc4c3f0000803e0000403f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:3",
+            "i32:192",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "3333b33e9a9999be6666863f6666c63f3233733e"
+        },
+        {
+          "offset": 128,
+          "hex": "703d093f07d71f3d6666623f"
+        },
+        {
+          "offset": 192,
+          "hex": "cdcc4c3f0000803e0000403f02000000c8cc473d"
+        }
+      ]
+    },
+    {
+      "name": "rejects_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:3",
+            "i32:192",
+            "i32:4097"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

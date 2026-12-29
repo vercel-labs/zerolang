@@ -55,7 +55,8 @@ export type CatalogCutoverGap = {
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
     | "2d-nested-event-loop"
-    | "high-zero-nibble-scan";
+    | "high-zero-nibble-scan"
+    | "multi-region-dynamic-span";
   reason: string;
 };
 
@@ -71,6 +72,90 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "return-value",
     catalogOnlyFeature: "struct-ptr-field-return",
     reason: "returns bump pointer loaded from struct_ptr arena header [rdi+8]",
+  },
+  {
+    id: "audio-arm64/binaural_hrtf_itd_ild_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/binaural_hrtf_itd_ild_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio-arm64/chorus_flanger_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/chorus_flanger_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio-arm64/delay_line_fb_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/delay_line_fb_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio-arm64/doppler_delay_shift_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/doppler_delay_shift_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio-arm64/granular_grain_add_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and src_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/granular_grain_add_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and src_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio-arm64/reverb_allpass_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/reverb_allpass_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio-arm64/reverb_comb_lp_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
+  },
+  {
+    id: "audio/reverb_comb_lp_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (count and ring_len) proven via catalog per-param ltParam",
   },
   {
     id: "core/fmt_i64_dec",
@@ -187,51 +272,75 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
   },
   {
+    id: "tex/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
     id: "anim/retarget_pose_map",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "multi-length skeleton retarget contract (src_count and dst_count drivers)",
   },
   {
     id: "anim-arm64/retarget_pose_map",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 multi-length skeleton retarget contract (src_count and dst_count drivers)",
   },
   {
     id: "anim/skin_lbs_3d",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "multi-length 4-bone LBS skinning contract (vcount and bcount drivers)",
   },
   {
     id: "anim-arm64/skin_lbs_3d",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 multi-length 4-bone LBS skinning contract (vcount and bcount drivers)",
   },
   {
     id: "anim/skin_dqs_3d",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "multi-length 4-bone DQS skinning contract (vcount and bcount drivers)",
   },
   {
     id: "anim-arm64/skin_dqs_3d",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 multi-length 4-bone DQS skinning contract (vcount and bcount drivers)",
   },
   {
     id: "phys/sap_aabb3d_pairs",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "multi-length broadphase contract (count and max_pairs drivers)",
   },
   {
     id: "phys-arm64/sap_aabb3d_pairs",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 multi-length broadphase nested walk (count and max_pairs drivers)",
   },
   {

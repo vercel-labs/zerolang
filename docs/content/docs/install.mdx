@@ -75,7 +75,7 @@ without WSL2 is refused with `wsl-missing` rather than run without a guest.
 | `pnpm` | `11.29.0` (`packageManager`) | Workspace dependency installation and scripts |
 | `clang` and `lld` | Debian/Ubuntu: `apt-get install clang lld`, macOS: Xcode Command Line Tools | Links `scriptc --strict` output (and compiles `native/guest-exec.c` on Linux) |
 | Zydis (optional) | Debian/Ubuntu: `libzydis-dev`, macOS: `brew install zydis` | Required only for `test:crosscheck` and `crosscheck:*` third-decoder fuzzing |
-| Z3 (optional) | `z3` on `PATH` | Required only for `test:prove` and live SMT solving with `--experimental=prove` |
+| Z3 (optional) | `z3` on `PATH` | Required only for `test:prove` and live SMT solving with `zero prove` |
 
 ### Compile and verify
 

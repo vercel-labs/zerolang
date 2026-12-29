@@ -1,0 +1,24 @@
+0000: 49 81 f9 00 04 00 00 ; cmp r9,0x400
+0007: 77 4e                ; ja 0x57
+0009: 45 31 d2             ; xor r10d,r10d
+000c: 4d 39 ca             ; cmp r10,r9
+000f: 73 42                ; jae 0x53
+0011: 4d 8d 59 ff          ; lea r11,[r9-0x1]
+0015: 4d 29 d3             ; sub r11,r10
+0018: 41 81 e3 ff 03 00 00 ; and r11d,0x3ff
+001f: 4d 39 cb             ; cmp r11,r9
+0022: 73 33                ; jae 0x57
+0024: f3 42 0f 10 04 96    ; movss xmm0,DWORD PTR [rsi+r10*4]
+002a: f3 43 0f 59 04 98    ; mulss xmm0,DWORD PTR [r8+r11*4]
+0030: f3 42 0f 10 0c 92    ; movss xmm1,DWORD PTR [rdx+r10*4]
+0036: f3 43 0f 59 0c 90    ; mulss xmm1,DWORD PTR [r8+r10*4]
+003c: f3 0f 58 c1          ; addss xmm0,xmm1
+0040: f3 42 0f 11 04 97    ; movss DWORD PTR [rdi+r10*4],xmm0
+0046: 42 8b 04 91          ; mov eax,DWORD PTR [rcx+r10*4]
+004a: 42 89 04 96          ; mov DWORD PTR [rsi+r10*4],eax
+004e: 49 ff c2             ; inc r10
+0051: eb b9                ; jmp 0xc
+0053: 4c 89 c8             ; mov rax,r9
+0056: c3                   ; ret
+0057: 48 c7 c0 ff ff ff ff ; mov rax,-1
+005e: c3                   ; ret

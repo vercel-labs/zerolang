@@ -1,0 +1,40 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 0b 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                  ; type: (i32,i32,i32,i32,i32,i32)->i32
+0015: 03 02 01 00                                                             ; func 0: type 0
+0019: 05 04 01 01 01 01                                                       ; mem: min=1 max=1
+001f: 07 1e 02                                                                ; export section (30B), 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+002b: 11 64 65 6c 61 79 5f 6c 69 6e 65 5f 66 62 5f 66 33 32 00 00             ; export "delay_line_fb_f32" func 0
+003f: 0a e7 02 01 e4 02                                                       ; code section (359B), 1 body (356B)
+0045: 02 06 7f 06 7d                                                          ; locals: 6=i,7=sp,8=delay,9=w,10=r,11=rp; 12=fb,13=wet,14=dry,15=del,16=x,17=fbin
+004a: 20 05 45 04 40 41 00 0f 0b                                              ; if count == 0 return 0
+0053: 20 02 45 04 40 41 00 0f 0b                                              ; if ring_len == 0 return 0
+005c: 20 05 41 80 20 4b 04 40 41 7f 0f 0b                                     ; if count >u 4096 return -1
+0068: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                     ; if ring_len >u 4096 return -1
+0074: 20 03 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                  ; if params >u 65520 return -1
+0081: 20 04 41 fc ff 03 4b 04 40 41 7f 0f 0b                                  ; if state >u 65532 return -1
+008e: 20 00 41 80 80 04 20 05 41 02 74 6b 4b 04 40 41 7f 0f 0b                ; if samples >u 65536 - count*4 return -1
+00a1: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                ; if ring >u 65536 - ring_len*4 return -1
+00b4: 20 03 28 02 00 22 08 20 02 4f 04 40 41 00 0f 0b                         ; delay = params[0]; if delay >=u ring_len return 0
+00c4: 20 03 2a 02 04 21 0c                                                    ; fb
+00cb: 20 03 2a 02 08 21 0d                                                    ; wet
+00d2: 20 03 2a 02 0c 21 0e                                                    ; dry
+00d9: 20 04 28 02 00 22 09 20 02 4f 04 40 41 00 21 09 0b                      ; w = state[0]; if w >=u ring_len w = 0
+00ea: 20 00 21 07                                                             ; sp = samples
+00ee: 03 40                                                                   ; loop
+00f0: 20 07 41 fc ff 03 4b 04 40 41 7f 0f 0b                                  ; if sp >u 65532 return -1
+00fd: 20 09 20 08 4f 04 7f 20 09 20 08 6b 05 20 09 20 02 6a 20 08 6b 0b 21 0a ; r = (w>=delay)?w-delay:w+ring_len-delay
+0115: 20 01 20 0a 41 02 74 6a 22 0b 41 fc ff 03 4b 04 40 41 7f 0f 0b          ; rp = ring + r*4; if rp >u 65532 return -1
+012a: 20 0b 2a 02 00 21 0f                                                    ; del = load(rp)
+0131: 20 07 2a 02 00 21 10                                                    ; x = load(sp)
+0138: 20 0f 20 0c 94 20 10 92 43 00 00 80 c0 97 43 00 00 80 40 96 21 11       ; fbin = min(max(del*fb + x, -4), 4)
+014e: 20 01 20 09 41 02 74 6a 22 0b 41 fc ff 03 4b 04 40 41 7f 0f 0b          ; wp = ring + w*4; if wp >u 65532 return -1
+0163: 20 0b 20 11 38 02 00                                                    ; store(wp, fbin)
+016a: 20 07 20 10 20 0e 94 20 0f 20 0d 94 92 38 02 00                         ; store(sp, x*dry + del*wet)
+017a: 20 09 41 01 6a 22 09 20 02 4f 04 40 41 00 21 09 0b                      ; w += 1; if w >=u ring_len w = 0
+018b: 20 07 41 04 6a 21 07                                                    ; sp += 4
+0192: 20 06 41 01 6a 22 06 20 05 49 0d 00                                     ; i += 1; br_if loop (i <u count)
+019e: 0b                                                                      ; end loop
+019f: 20 04 20 09 36 02 00                                                    ; state[0] = w
+01a6: 20 05 0b                                                                ; return count; end

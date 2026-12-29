@@ -1,0 +1,52 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 0b                                                                ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                     ; (i32, i32, i32, i32, i32, i32) -> i32
+0015: 03 02                                                                ; function section
+0017: 01 00                                                                ; 1 func: type 0
+0019: 05 04                                                                ; memory section
+001b: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001f: 07 1c                                                                ; export section
+0021: 02                                                                   ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+002b: 0f 63 68 61 6e 6e 65 6c 5f 6d 69 78 5f 66 33 32 00 00                ; export "channel_mix_f32" func 0
+003d: 0a a7 02                                                             ; code section
+0040: 01                                                                   ; 1 body
+0041: a4 02                                                                ; body size
+0043: 02 08 7f 01 7d                                                       ; 8 i32 (6=och, 7=ich, 8=frames, 9=f, 10=oc, 11=ic, 12=p1, 13=p2) + 1 f32 (14=acc)
+0048: 02 40                                                                ; block $fail
+004a: 20 05 41 0f 71 22 06 41 01 6b 41 07 4b 0d 00                         ; och not in 1..8
+0059: 20 05 41 04 76 41 0f 71 22 07 41 01 6b 41 07 4b 0d 00                ; ich not in 1..8
+006b: 20 05 41 08 76 22 08 41 80 04 4b 0d 00                               ; frames > 512
+0078: 20 08 20 06 6c 20 01 47 0d 00                                        ; frames*och != dst_len
+0082: 20 08 20 07 6c 20 03 47 0d 00                                        ; frames*ich != src_len
+008c: 20 00 41 80 80 04 20 01 41 02 74 6b 4b 0d 00                         ; dst OOB
+009b: 20 02 41 80 80 04 20 03 41 02 74 6b 4b 0d 00                         ; src OOB
+00aa: 20 04 41 80 fe 03 4b 0d 00                                           ; matrix > 65280 (65536-256)
+00b3: 02 40                                                                ; block $f_done
+00b5: 03 40                                                                ; loop $f_lp
+00b7: 20 09 20 08 4f 0d 01                                                 ; f >= frames -> break
+00be: 41 00 21 0a                                                          ; oc = 0
+00c2: 02 40                                                                ; block $oc_done
+00c4: 03 40                                                                ; loop $oc_lp
+00c6: 20 0a 20 06 4f 0d 01                                                 ; oc >= och -> break
+00cd: 43 00 00 00 00 21 0e                                                 ; acc = 0.0f
+00d4: 41 00 21 0b                                                          ; ic = 0
+00d8: 02 40                                                                ; block $ic_done
+00da: 03 40                                                                ; loop $ic_lp
+00dc: 20 0b 20 07 4f 0d 01                                                 ; ic >= ich -> break
+00e3: 20 02 20 09 20 07 6c 20 0b 6a 41 02 74 6a 22 0c 41 fc ff 03 4b 0d 06 ; p1 = src+(f*ich+ic)*4
+00fa: 20 04 20 0a 20 07 6c 20 0b 6a 41 02 74 6a 22 0d 41 fc ff 03 4b 0d 06 ; p2 = mat+(oc*ich+ic)*4
+0111: 20 0e 20 0c 2a 00 00 20 0d 2a 00 00 94 92 21 0e                      ; acc += src[]*mat[]
+0121: 20 0b 41 01 6a 21 0b 0c 00                                           ; ic++; br $ic_lp
+012a: 0b 0b                                                                ; end ic
+012c: 20 00 20 09 20 06 6c 20 0a 6a 41 02 74 6a 22 0c 41 fc ff 03 4b 0d 04 ; p1 = dst+(f*och+oc)*4
+0143: 20 0c 20 0e 38 00 00                                                 ; dst[] = acc
+014a: 20 0a 41 01 6a 21 0a 0c 00                                           ; oc++; br $oc_lp
+0153: 0b 0b                                                                ; end oc
+0155: 20 09 41 01 6a 21 09 0c 00                                           ; f++; br $f_lp
+015e: 0b 0b                                                                ; end f
+0160: 20 08 0f                                                             ; return frames
+0163: 0b                                                                   ; end $fail
+0164: 41 7f                                                                ; -1
+0166: 0b                                                                   ; end

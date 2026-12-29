@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 0a                                                          ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                  ; (i32, i32, i32, i32, i32) -> i32
+0014: 03 02                                                          ; function section
+0016: 01 00                                                          ; 1 func: type 0
+0018: 05 04                                                          ; memory section
+001a: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001e: 07 1b                                                          ; export section
+0020: 02                                                             ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+002a: 0e 71 75 61 6e 74 69 7a 65 5f 74 69 63 6b 73 00 00             ; export "quantize_ticks" func 0
+003b: 0a c1 01                                                       ; code section
+003e: 01                                                             ; 1 body
+003f: be 01                                                          ; body size
+0041: 02 02 7f 05 7e                                                 ; 2 i32 locals (5=i, 6=p) + 5 i64 locals (7=grid64, 8=swing_off, 9=half_grid, 10=t, 11=step)
+0046: 02 40                                                          ; block $fail
+0048: 20 01 41 80 10 4b 0d 00                                        ; count > 2048
+0050: 20 02 45 20 02 41 80 80 04 4b 72 0d 00                         ; grid==0 || grid>65536
+005d: 20 03 41 32 49 20 03 41 cb 00 4b 72 0d 00                      ; swing<50 || swing>75 (0x4b = cb 00)
+006b: 20 04 41 80 02 4b 0d 00                                        ; strength > 256
+0073: 20 00 41 80 80 04 20 01 41 02 74 6b 4b 0d 00                   ; ticks OOB
+0082: 20 02 ad 22 07 42 01 88 21 09                                  ; grid64 = u64(grid); half_grid = grid64>>1
+008c: 20 03 41 32 6b ad 20 07 7e 42 32 80 21 08                      ; swing_off = ((swing-50)*grid64)/50
+009a: 02 40                                                          ; block $done
+009c: 03 40                                                          ; loop $lp
+009e: 20 05 20 01 4f 0d 01                                           ; i >= count -> break
+00a5: 20 00 20 05 41 02 74 6a 22 06 41 fc ff 03 4b 0d 02             ; p = ticks + i*4
+00b6: 20 06 20 06 28 00 00 ad 22 0a 20 09 7c 20 07 80 22 0b          ; push p; t=u64(ticks[i]); step=(t+half_grid)/grid64
+00c8: 20 07 7e 20 0b 42 01 83 42 00 52 04 7e 20 08 05 42 00 0b 7c    ; target = step*grid64 + ((step&1)?swing_off:0)
+00dc: 20 0a 7d 20 04 ad 7e 42 08 87 20 0a 7c a7 36 00 00             ; ticks[i] = u32(t + (((target-t)*strength)>>8))
+00ed: 20 05 41 01 6a 21 05 0c 00                                     ; i++; br $lp
+00f6: 0b 0b                                                          ; end loop, end block
+00f8: 20 01 0f                                                       ; return count
+00fb: 0b                                                             ; end $fail
+00fc: 41 7f                                                          ; -1
+00fe: 0b                                                             ; end

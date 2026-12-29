@@ -1,0 +1,52 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 0b                                                                ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                     ; (i32 x 6) -> i32
+0015: 03 02                                                                ; function section
+0017: 01 00                                                                ; 1 func: type 0
+0019: 05 04                                                                ; memory section
+001b: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001f: 07 21                                                                ; export section
+0021: 02                                                                   ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+002b: 14 67 6c 74 66 5f 61 63 63 65 73 73 6f 72 5f 73 74 72 69 64 65 00 00 ; export "gltf_accessor_stride" func 0
+0042: 0a 9b 02                                                             ; code section
+0045: 01                                                                   ; 1 body
+0046: 98 02                                                                ; body size (placeholder -> verify/fix)
+0048: 01 03 7f                                                             ; 3 i32 locals: 6=cs, 7=elem, 8=stride
+004b: 20 00 41 80 28 6b 22 06                                              ; cs = comp_type - 5120
+0053: 20 06 41 06 4b 04 40 41 7f 0f 0b                                     ; if cs >u 6 return -1
+005e: 20 06 41 04 46 04 40 41 7f 0f 0b                                     ; if cs == 4 return -1
+0069: 41 04 41 02 41 01 20 06 41 02 4f 1b 20 06 41 05 4f 1b 21 06          ; cs = (cs>=5)?4:((cs>=2)?2:1)
+007d: 20 01 41 06 4b 04 40 41 7f 0f 0b                                     ; if type_code >u 6 return -1
+0088: 20 01 41 03 4d                                                       ; if type_code <=u 3
+008d: 04 40                                                                ; then
+008f: 20 01 41 01 6a 20 06 6c 21 07                                        ; elem = (type_code + 1) * cs
+0099: 05                                                                   ; else
+009a: 20 01 41 04 46                                                       ; if type_code == 4 (MAT2)
+009f: 04 40                                                                ; then
+00a1: 20 06 41 01 74 41 03 6a 41 7c 71 41 01 74 21 07                      ; elem = ((cs*2 + 3) & -4) << 1
+00b1: 05                                                                   ; else
+00b2: 20 01 41 05 46                                                       ; if type_code == 5 (MAT3)
+00b7: 04 40                                                                ; then
+00b9: 20 06 41 03 6c 41 03 6a 41 7c 71 41 03 6c 21 07                      ; elem = ((cs*3 + 3) & -4) * 3
+00c9: 05                                                                   ; else (MAT4)
+00ca: 20 06 41 04 74 21 07                                                 ; elem = cs << 4
+00d1: 0b 0b 0b                                                             ; end if x3
+00d4: 20 02 45 04 40 41 7f 0f 0b                                           ; if count == 0 return -1
+00dd: 20 02 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; if count >u 65536 return -1
+00ea: 20 03 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                            ; if byte_offset >u 1048576 return -1
+00f8: 20 03 20 06 41 01 6b 71 04 40 41 7f 0f 0b                            ; if (byte_offset & (cs - 1)) != 0 return -1
+0106: 20 04 45                                                             ; if byte_stride == 0
+0109: 04 40                                                                ; then
+010b: 20 07 21 08                                                          ; stride = elem
+010f: 05                                                                   ; else
+0110: 20 04 41 fc 01 4b 04 40 41 7f 0f 0b                                  ; if byte_stride >u 252 return -1
+011c: 20 04 41 03 71 04 40 41 7f 0f 0b                                     ; if (byte_stride & 3) != 0 return -1
+0127: 20 04 20 07 49 04 40 41 7f 0f 0b                                     ; if byte_stride <u elem return -1
+0132: 20 04 21 08                                                          ; stride = byte_stride
+0136: 0b                                                                   ; end if
+0137: 20 05 41 80 80 80 08 4b 04 40 41 7f 0f 0b                            ; if view_len >u 16777216 return -1
+0145: 20 02 41 01 6b 20 08 6c 20 07 6a 20 03 6a 20 05 4b 04 40 41 7f 0f 0b ; if (count-1)*stride+elem+off >u view_len return -1
+015c: 20 08 0f                                                             ; return stride
+015f: 0b                                                                   ; end

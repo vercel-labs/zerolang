@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "four_samples",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "103070f0"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n_in": 4
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "1020305070b0f0f0" }
+    },
+    {
+      "name": "single_sample",
+      "buffers": {
+        "dst": "0000",
+        "src": "81"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 2 },
+        "src": { "buffer": "src", "offset": 0, "len": 1 },
+        "n_in": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "8181" }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "n_in": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}

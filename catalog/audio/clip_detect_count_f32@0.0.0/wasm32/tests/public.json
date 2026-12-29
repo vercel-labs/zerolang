@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "detect_run_of_3",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000003f0000803f9a9999bf8fc2753fcdcc4c3e333373bfcdcccc3d"
+        },
+        {
+          "offset": 64,
+          "hex": "3333733f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:7"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "04000000030000009a99993f"
+        }
+      ]
+    }
+  ]
+}
