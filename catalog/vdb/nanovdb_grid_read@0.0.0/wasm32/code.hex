@@ -1,0 +1,42 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 09                                                       ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                  ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                       ; function section
+0015: 01 00                                                       ; 1 func: type 0
+0017: 05 04                                                       ; memory section
+0019: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001d: 07 1e                                                       ; export section
+001f: 02                                                          ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0029: 11 6e 61 6e 6f 76 64 62 5f 67 72 69 64 5f 72 65 61 64 00 00 ; export "nanovdb_grid_read" func 0
+003d: 0a a5 02                                                    ; code section (fix-sizes)
+0040: 01                                                          ; 1 body
+0041: a2 02                                                       ; body size (fix-sizes)
+0043: 01 06 7f                                                    ; locals: 4=ver, 5=gidx, 6=gcnt, 7=gsz, 8=gtype, 9=gcls
+0046: 20 01 41 a0 05 49 04 40 41 7f 0f 0b                         ; if len <u 672 return -1
+0052: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                         ; if len >u 4096 return -1
+005e: 20 02 41 a0 05 49 04 40 41 7f 0f 0b                         ; if file_len <u 672 return -1
+006a: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                      ; if buf >u 61440 return -1
+0077: 20 03 41 e4 ff 03 4b 04 40 41 7f 0f 0b                      ; if out >u 65508 return -1
+0084: 20 00 28 00 00 41 ce c2 b9 fb 06 47 04 40 41 7f 0f 0b       ; if u32(buf) != 0x6f6e614e ("Nano") return -1
+0096: 20 00 28 00 04 41 d6 88 89 82 03 47 04 40 41 7f 0f 0b       ; if u32(buf+4) != 0x30424456 ("VDB0") return -1
+00a8: 20 00 28 00 10 22 04 41 15 76 41 20 47 04 40 41 7f 0f 0b    ; ver = u32(buf+16); if (ver >>> 21) != 32 return -1
+00bb: 20 00 28 00 18 21 05                                        ; gidx = u32(buf+24)
+00c2: 20 00 28 00 1c 22 06 45 04 40 41 7f 0f 0b                   ; gcnt = u32(buf+28); if gcnt == 0 return -1
+00d0: 20 05 20 06 4f 04 40 41 7f 0f 0b                            ; if gidx >=u gcnt return -1
+00db: 20 00 28 00 24 04 40 41 7f 0f 0b                            ; if u32(buf+36) != 0 return -1
+00e6: 20 00 28 00 20 22 07 41 a0 05 49 04 40 41 7f 0f 0b          ; gsz = u32(buf+32); if gsz <u 672 return -1
+00f7: 20 07 20 02 4b 04 40 41 7f 0f 0b                            ; if gsz >u file_len return -1
+0102: 20 00 28 00 a8 04 22 08 45 04 40 41 7e 0f 0b                ; gtype = u32(buf+552); if gtype == 0 return -2
+0111: 20 08 41 0d 4b 04 40 41 7e 0f 0b                            ; if gtype >u 13 return -2
+011c: 20 00 28 00 ac 04 22 09 41 05 4b 04 40 41 7e 0f 0b          ; gcls = u32(buf+556); if gcls >u 5 return -2
+012d: 20 03 20 04 36 00 00                                        ; out[0] = ver
+0134: 20 03 20 00 28 00 14 36 00 04                               ; out[4] = u32(buf+20) (flags)
+013e: 20 03 20 05 36 00 08                                        ; out[8] = gidx
+0145: 20 03 20 06 36 00 0c                                        ; out[12] = gcnt
+014c: 20 03 20 07 36 00 10                                        ; out[16] = gsz
+0153: 20 03 20 08 36 00 14                                        ; out[20] = gtype
+015a: 20 03 20 09 36 00 18                                        ; out[24] = gcls
+0161: 20 08 0f                                                    ; return gtype
+0164: 0b                                                          ; end

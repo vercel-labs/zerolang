@@ -1,0 +1,50 @@
+0000: 3f 04 40 f1 ; cmp x1, #4096
+0004: e8 05 00 54 ; b.hi fail (0x00c0: +47 insns)
+0008: 3f 50 01 f1 ; cmp x1, #84
+000c: e3 01 00 54 ; b.lo check_ascii (0x0048: +15 insns)
+0010: 5f 50 01 f1 ; cmp x2, #84
+0014: a3 01 00 54 ; b.lo check_ascii (0x0048: +13 insns)
+0018: 03 50 40 b9 ; ldr w3, [x0, #80] (tri_count)
+001c: 04 a0 85 52 ; movz w4, #0x2d00
+0020: 24 62 a0 72 ; movk w4, #0x0131, lsl #16 (20000000)
+0024: 7f 00 04 6b ; cmp w3, w4
+0028: 08 01 00 54 ; b.hi check_ascii (0x0048: +8 insns)
+002c: 44 06 80 d2 ; movz x4, #50
+0030: 64 7c 04 9b ; mul x4, x3, x4
+0034: 84 50 01 91 ; add x4, x4, #84
+0038: 9f 00 02 eb ; cmp x4, x2
+003c: 61 00 00 54 ; b.ne check_ascii (0x0048: +3 insns)
+0040: e0 03 03 aa ; mov x0, x3
+0044: c0 03 5f d6 ; ret
+0048: 3f 18 00 f1 ; check_ascii: cmp x1, #6
+004c: a3 03 00 54 ; b.lo fail (0x00c0: +29 insns)
+0050: 03 00 40 b9 ; ldr w3, [x0, #0]
+0054: 64 ee 8d 52 ; movz w4, #0x6f73
+0058: 84 2d ad 72 ; movk w4, #0x696c, lsl #16 ("soli")
+005c: 7f 00 04 6b ; cmp w3, w4
+0060: 01 03 00 54 ; b.ne fail (0x00c0: +24 insns)
+0064: 03 10 40 39 ; ldrb w3, [x0, #4]
+0068: 7f 90 01 71 ; cmp w3, #0x64 ('d')
+006c: a1 02 00 54 ; b.ne fail (0x00c0: +21 insns)
+0070: 03 14 40 39 ; ldrb w3, [x0, #5]
+0074: 7f 80 00 71 ; cmp w3, #0x20 (' ')
+0078: e0 00 00 54 ; b.eq delim_ok (0x0094: +7 insns)
+007c: 7f 24 00 71 ; cmp w3, #0x09 ('\t')
+0080: a0 00 00 54 ; b.eq delim_ok (0x0094: +5 insns)
+0084: 7f 28 00 71 ; cmp w3, #0x0a ('\n')
+0088: 60 00 00 54 ; b.eq delim_ok (0x0094: +3 insns)
+008c: 7f 34 00 71 ; cmp w3, #0x0d ('\r')
+0090: 81 01 00 54 ; b.ne fail (0x00c0: +12 insns)
+0094: 03 00 80 d2 ; delim_ok: movz x3, #0
+0098: 7f 00 01 eb ; scan_loop: cmp x3, x1
+009c: e2 00 00 54 ; b.hs ok_ascii (0x00b8: +7 insns)
+00a0: 7f 40 01 f1 ; cmp x3, #80
+00a4: a2 00 00 54 ; b.hs ok_ascii (0x00b8: +5 insns)
+00a8: 05 68 63 38 ; ldrb w5, [x0, x3]
+00ac: a5 00 00 34 ; cbz w5, fail (0x00c0: +5 insns)
+00b0: 63 04 00 91 ; add x3, x3, #1
+00b4: f9 ff ff 17 ; b scan_loop (0x0098: -7 insns)
+00b8: 20 00 80 92 ; ok_ascii: movn x0, #1 (-2)
+00bc: c0 03 5f d6 ; ret
+00c0: 00 00 80 92 ; fail: movn x0, #0 (-1)
+00c4: c0 03 5f d6 ; ret

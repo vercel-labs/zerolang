@@ -1,0 +1,313 @@
+0000: 53                       ; push rbx
+0001: 55                       ; push rbp
+0002: 41 54                    ; push r12
+0004: 41 55                    ; push r13
+0006: 41 56                    ; push r14
+0008: 41 57                    ; push r15
+000a: 48 83 ec 40              ; sub rsp, 64
+000e: 48 81 fe 00 10 00 00     ; cmp rsi, 4096 (tex_len)
+0015: 0f 87 6e 04 00 00        ; ja fail (0x0489)
+001b: 48 83 fe 04              ; cmp rsi, 4
+001f: 0f 82 64 04 00 00        ; jb fail (0x0489)
+0025: 49 89 fc                 ; mov r12, rdi (tex)
+0028: 49 89 f5                 ; mov r13, rsi (tex_len)
+002b: 49 89 d6                 ; mov r14, rdx (desc)
+002e: 41 8b 06                 ; mov eax, [r14+0] (w0)
+0031: 85 c0                    ; test eax, eax
+0033: 0f 84 50 04 00 00        ; jz fail (0x0489)
+0039: 83 f8 40                 ; cmp eax, 64
+003c: 0f 87 47 04 00 00        ; ja fail (0x0489)
+0042: 41 8b 4e 04              ; mov ecx, [r14+4] (h0)
+0046: 85 c9                    ; test ecx, ecx
+0048: 0f 84 3b 04 00 00        ; jz fail (0x0489)
+004e: 83 f9 40                 ; cmp ecx, 64
+0051: 0f 87 32 04 00 00        ; ja fail (0x0489)
+0057: 41 8b 56 08              ; mov edx, [r14+8] (off0)
+005b: 4c 39 ea                 ; cmp rdx, r13
+005e: 0f 87 25 04 00 00        ; ja fail (0x0489)
+0064: 0f af c1                 ; imul eax, ecx
+0067: c1 e0 02                 ; shl eax, 2
+006a: 48 01 d0                 ; add rax, rdx
+006d: 4c 39 e8                 ; cmp rax, r13
+0070: 0f 87 13 04 00 00        ; ja fail (0x0489)
+0076: 41 8b 46 0c              ; mov eax, [r14+12] (w1)
+007a: 85 c0                    ; test eax, eax
+007c: 0f 84 07 04 00 00        ; jz fail (0x0489)
+0082: 83 f8 40                 ; cmp eax, 64
+0085: 0f 87 fe 03 00 00        ; ja fail (0x0489)
+008b: 41 8b 4e 10              ; mov ecx, [r14+16] (h1)
+008f: 85 c9                    ; test ecx, ecx
+0091: 0f 84 f2 03 00 00        ; jz fail (0x0489)
+0097: 83 f9 40                 ; cmp ecx, 64
+009a: 0f 87 e9 03 00 00        ; ja fail (0x0489)
+00a0: 41 8b 56 14              ; mov edx, [r14+20] (off1)
+00a4: 4c 39 ea                 ; cmp rdx, r13
+00a7: 0f 87 dc 03 00 00        ; ja fail (0x0489)
+00ad: 0f af c1                 ; imul eax, ecx
+00b0: c1 e0 02                 ; shl eax, 2
+00b3: 48 01 d0                 ; add rax, rdx
+00b6: 4c 39 e8                 ; cmp rax, r13
+00b9: 0f 87 ca 03 00 00        ; ja fail (0x0489)
+00bf: 41 8b 46 18              ; mov eax, [r14+24] (uq8)
+00c3: 05 00 80 00 00           ; add eax, 32768
+00c8: 3d ff ff 00 00           ; cmp eax, 65535
+00cd: 0f 87 b6 03 00 00        ; ja fail (0x0489)
+00d3: 41 8b 46 1c              ; mov eax, [r14+28] (vq8)
+00d7: 05 00 80 00 00           ; add eax, 32768
+00dc: 3d ff ff 00 00           ; cmp eax, 65535
+00e1: 0f 87 a2 03 00 00        ; ja fail (0x0489)
+00e7: 41 81 7e 20 00 01 00 00  ; cmp dword [r14+32], 256 (lod)
+00ef: 0f 87 94 03 00 00        ; ja fail (0x0489)
+00f5: 41 8b 46 24              ; mov eax, [r14+36] (du)
+00f9: 05 00 10 00 00           ; add eax, 4096
+00fe: 3d 00 20 00 00           ; cmp eax, 8192
+0103: 0f 87 80 03 00 00        ; ja fail (0x0489)
+0109: 41 8b 46 28              ; mov eax, [r14+40] (dv)
+010d: 05 00 10 00 00           ; add eax, 4096
+0112: 3d 00 20 00 00           ; cmp eax, 8192
+0117: 0f 87 6c 03 00 00        ; ja fail (0x0489)
+011d: 41 8b 46 2c              ; mov eax, [r14+44] (taps)
+0121: 85 c0                    ; test eax, eax
+0123: 0f 84 60 03 00 00        ; jz fail (0x0489)
+0129: 83 f8 10                 ; cmp eax, 16
+012c: 0f 87 57 03 00 00        ; ja fail (0x0489)
+0132: 01 c0                    ; add eax, eax (nsteps = taps*2)
+0134: 89 44 24 34              ; mov [rsp+52], eax (nsteps)
+0138: c7 44 24 08 00 00 00 00  ; mov dword [rsp+8], 0 (acc_rb)
+0140: c7 44 24 0c 00 00 00 00  ; mov dword [rsp+12], 0 (acc_ga)
+0148: 45 31 ff                 ; xor r15d, r15d (step = 0)
+014b: 49 8d 6d fc              ; lea rbp, [r13-4] (tex_len - 4)
+014f: 44 3b 7c 24 34           ; loop: cmp r15d, [rsp+52]
+0154: 0f 83 c9 02 00 00        ; jae done (0x0423)
+015a: 49 83 ff 20              ; cmp r15, 32
+015e: 0f 83 bf 02 00 00        ; jae done (0x0423)
+0164: 44 89 f8                 ; mov eax, r15d
+0167: 83 e0 fe                 ; and eax, -2
+016a: 41 2b 46 2c              ; sub eax, [r14+44]
+016e: ff c0                    ; inc eax (s)
+0170: 89 c1                    ; mov ecx, eax
+0172: 41 0f af 46 24           ; imul eax, [r14+36] (du*s)
+0177: c1 f8 04                 ; sar eax, 4
+017a: 41 03 46 18              ; add eax, [r14+24] (su)
+017e: 41 0f af 4e 28           ; imul ecx, [r14+40] (dv*s)
+0183: c1 f9 04                 ; sar ecx, 4
+0186: 41 03 4e 1c              ; add ecx, [r14+28] (sv)
+018a: 41 f6 c7 01              ; test r15b, 1
+018e: 75 0d                    ; jnz use_m1 (0x019d)
+0190: 45 8b 06                 ; mov r8d, [r14+0] (w0)
+0193: 45 8b 4e 04              ; mov r9d, [r14+4] (h0)
+0197: 45 8b 56 08              ; mov r10d, [r14+8] (off0)
+019b: eb 10                    ; jmp got_mip (0x01ad)
+019d: 45 8b 46 0c              ; use_m1: mov r8d, [r14+12] (w1)
+01a1: 45 8b 4e 10              ; mov r9d, [r14+16] (h1)
+01a5: 45 8b 56 14              ; mov r10d, [r14+20] (off1)
+01a9: d1 f8                    ; sar eax, 1 (su>>1)
+01ab: d1 f9                    ; sar ecx, 1 (sv>>1)
+01ad: 89 c2                    ; got_mip: mov edx, eax
+01af: 81 e2 ff 00 00 00        ; and edx, 255 (fx)
+01b5: 89 54 24 1c              ; mov [rsp+28], edx
+01b9: 89 ce                    ; mov esi, ecx
+01bb: 81 e6 ff 00 00 00        ; and esi, 255 (fy)
+01c1: 89 74 24 20              ; mov [rsp+32], esi
+01c5: c1 f8 08                 ; sar eax, 8 (x0)
+01c8: 8d 50 01                 ; lea edx, [rax+1] (x1)
+01cb: c1 f9 08                 ; sar ecx, 8 (y0)
+01ce: 8d 71 01                 ; lea esi, [rcx+1] (y1)
+01d1: 85 c0                    ; test eax, eax
+01d3: 79 02                    ; jns x0h
+01d5: 31 c0                    ; xor eax, eax
+01d7: 44 39 c0                 ; x0h: cmp eax, r8d
+01da: 7c 04                    ; jl x1l
+01dc: 41 8d 40 ff              ; lea eax, [r8-1]
+01e0: 85 d2                    ; x1l: test edx, edx
+01e2: 79 02                    ; jns x1h
+01e4: 31 d2                    ; xor edx, edx
+01e6: 44 39 c2                 ; x1h: cmp edx, r8d
+01e9: 7c 04                    ; jl y0l
+01eb: 41 8d 50 ff              ; lea edx, [r8-1]
+01ef: 85 c9                    ; y0l: test ecx, ecx
+01f1: 79 02                    ; jns y0h
+01f3: 31 c9                    ; xor ecx, ecx
+01f5: 44 39 c9                 ; y0h: cmp ecx, r9d
+01f8: 7c 04                    ; jl y1l
+01fa: 41 8d 49 ff              ; lea ecx, [r9-1]
+01fe: 85 f6                    ; y1l: test esi, esi
+0200: 79 02                    ; jns y1h
+0202: 31 f6                    ; xor esi, esi
+0204: 44 39 ce                 ; y1h: cmp esi, r9d
+0207: 7c 04                    ; jl ld_pix
+0209: 41 8d 71 ff              ; lea esi, [r9-1]
+020d: 41 0f af c8              ; ld_pix: imul ecx, r8d (y0*W)
+0211: 41 0f af f0              ; imul esi, r8d (y1*W)
+0215: 44 8d 1c 01              ; lea r11d, [rcx+rax]
+0219: 41 c1 e3 02              ; shl r11d, 2
+021d: 45 01 d3                 ; add r11d, r10d
+0220: 49 81 fb fc 0f 00 00     ; cmp r11, 4092
+0227: 0f 87 5c 02 00 00        ; ja fail (0x0489)
+022d: 49 39 eb                 ; cmp r11, rbp
+0230: 0f 87 53 02 00 00        ; ja fail (0x0489)
+0236: 43 8b 1c 1c              ; mov ebx, [r12+r11]
+023a: 89 5c 24 24              ; mov [rsp+36], ebx (p00)
+023e: 44 8d 1c 11              ; lea r11d, [rcx+rdx]
+0242: 41 c1 e3 02              ; shl r11d, 2
+0246: 45 01 d3                 ; add r11d, r10d
+0249: 49 81 fb fc 0f 00 00     ; cmp r11, 4092
+0250: 0f 87 33 02 00 00        ; ja fail (0x0489)
+0256: 49 39 eb                 ; cmp r11, rbp
+0259: 0f 87 2a 02 00 00        ; ja fail (0x0489)
+025f: 43 8b 1c 1c              ; mov ebx, [r12+r11]
+0263: 89 5c 24 28              ; mov [rsp+40], ebx (p10)
+0267: 44 8d 1c 06              ; lea r11d, [rsi+rax]
+026b: 41 c1 e3 02              ; shl r11d, 2
+026f: 45 01 d3                 ; add r11d, r10d
+0272: 49 81 fb fc 0f 00 00     ; cmp r11, 4092
+0279: 0f 87 0a 02 00 00        ; ja fail (0x0489)
+027f: 49 39 eb                 ; cmp r11, rbp
+0282: 0f 87 01 02 00 00        ; ja fail (0x0489)
+0288: 43 8b 1c 1c              ; mov ebx, [r12+r11]
+028c: 89 5c 24 2c              ; mov [rsp+44], ebx (p01)
+0290: 44 8d 1c 16              ; lea r11d, [rsi+rdx]
+0294: 41 c1 e3 02              ; shl r11d, 2
+0298: 45 01 d3                 ; add r11d, r10d
+029b: 49 81 fb fc 0f 00 00     ; cmp r11, 4092
+02a2: 0f 87 e1 01 00 00        ; ja fail (0x0489)
+02a8: 49 39 eb                 ; cmp r11, rbp
+02ab: 0f 87 d8 01 00 00        ; ja fail (0x0489)
+02b1: 43 8b 1c 1c              ; mov ebx, [r12+r11]
+02b5: 89 5c 24 30              ; mov [rsp+48], ebx (p11)
+02b9: 44 8b 54 24 1c           ; mov r10d, [rsp+28] (fx)
+02be: 41 bb 00 01 00 00        ; mov r11d, 256
+02c4: 45 29 d3                 ; sub r11d, r10d (256-fx)
+02c7: 8b 4c 24 20              ; mov ecx, [rsp+32] (fy)
+02cb: ba 00 01 00 00           ; mov edx, 256
+02d0: 29 ca                    ; sub edx, ecx (256-fy)
+02d2: 8b 44 24 24              ; mov eax, [rsp+36] (p00)
+02d6: 25 ff 00 ff 00           ; and eax, 0x00ff00ff
+02db: 41 0f af c3              ; imul eax, r11d
+02df: 8b 5c 24 28              ; mov ebx, [rsp+40] (p10)
+02e3: 81 e3 ff 00 ff 00        ; and ebx, 0x00ff00ff
+02e9: 41 0f af da              ; imul ebx, r10d
+02ed: 01 d8                    ; add eax, ebx (hrb0)
+02ef: 8b 74 24 2c              ; mov esi, [rsp+44] (p01)
+02f3: 81 e6 ff 00 ff 00        ; and esi, 0x00ff00ff
+02f9: 41 0f af f3              ; imul esi, r11d
+02fd: 8b 5c 24 30              ; mov ebx, [rsp+48] (p11)
+0301: 81 e3 ff 00 ff 00        ; and ebx, 0x00ff00ff
+0307: 41 0f af da              ; imul ebx, r10d
+030b: 01 de                    ; add esi, ebx (hrb1)
+030d: 44 0f b7 c0              ; movzx r8d, ax
+0311: 44 0f af c2              ; imul r8d, edx
+0315: 0f b7 de                 ; movzx ebx, si
+0318: 0f af d9                 ; imul ebx, ecx
+031b: 41 01 d8                 ; add r8d, ebx
+031e: 41 81 c0 00 80 00 00     ; add r8d, 32768
+0325: 41 c1 e8 10              ; shr r8d, 16 (r)
+0329: c1 e8 10                 ; shr eax, 16
+032c: 0f af c2                 ; imul eax, edx
+032f: c1 ee 10                 ; shr esi, 16
+0332: 0f af f1                 ; imul esi, ecx
+0335: 01 f0                    ; add eax, esi
+0337: 05 00 80 00 00           ; add eax, 32768
+033c: 25 00 00 ff 00           ; and eax, 0x00ff0000
+0341: 41 09 c0                 ; or r8d, eax (rb)
+0344: 8b 44 24 24              ; mov eax, [rsp+36]
+0348: c1 e8 08                 ; shr eax, 8
+034b: 25 ff 00 ff 00           ; and eax, 0x00ff00ff
+0350: 41 0f af c3              ; imul eax, r11d
+0354: 8b 5c 24 28              ; mov ebx, [rsp+40]
+0358: c1 eb 08                 ; shr ebx, 8
+035b: 81 e3 ff 00 ff 00        ; and ebx, 0x00ff00ff
+0361: 41 0f af da              ; imul ebx, r10d
+0365: 01 d8                    ; add eax, ebx (hga0)
+0367: 8b 74 24 2c              ; mov esi, [rsp+44]
+036b: c1 ee 08                 ; shr esi, 8
+036e: 81 e6 ff 00 ff 00        ; and esi, 0x00ff00ff
+0374: 41 0f af f3              ; imul esi, r11d
+0378: 8b 5c 24 30              ; mov ebx, [rsp+48]
+037c: c1 eb 08                 ; shr ebx, 8
+037f: 81 e3 ff 00 ff 00        ; and ebx, 0x00ff00ff
+0385: 41 0f af da              ; imul ebx, r10d
+0389: 01 de                    ; add esi, ebx (hga1)
+038b: 44 0f b7 c8              ; movzx r9d, ax
+038f: 44 0f af ca              ; imul r9d, edx
+0393: 0f b7 de                 ; movzx ebx, si
+0396: 0f af d9                 ; imul ebx, ecx
+0399: 41 01 d9                 ; add r9d, ebx
+039c: 41 81 c1 00 80 00 00     ; add r9d, 32768
+03a3: 41 c1 e9 10              ; shr r9d, 16 (g)
+03a7: c1 e8 10                 ; shr eax, 16
+03aa: 0f af c2                 ; imul eax, edx
+03ad: c1 ee 10                 ; shr esi, 16
+03b0: 0f af f1                 ; imul esi, ecx
+03b3: 01 f0                    ; add eax, esi
+03b5: 05 00 80 00 00           ; add eax, 32768
+03ba: 25 00 00 ff 00           ; and eax, 0x00ff0000
+03bf: 41 09 c1                 ; or r9d, eax (ga)
+03c2: 41 f6 c7 01              ; test r15b, 1
+03c6: 75 0b                    ; jnz do_trilin (0x03d3)
+03c8: 44 89 04 24              ; mov [rsp+0], r8d (prev_rb)
+03cc: 44 89 4c 24 04           ; mov [rsp+4], r9d (prev_ga)
+03d1: eb 48                    ; jmp next_step (0x041b)
+03d3: 41 8b 4e 20              ; do_trilin: mov ecx, [r14+32] (lod)
+03d7: ba 00 01 00 00           ; mov edx, 256
+03dc: 29 ca                    ; sub edx, ecx (256-lod)
+03de: 8b 04 24                 ; mov eax, [rsp+0] (prev_rb)
+03e1: 0f af c2                 ; imul eax, edx
+03e4: 44 0f af c1              ; imul r8d, ecx
+03e8: 44 01 c0                 ; add eax, r8d
+03eb: 05 80 00 80 00           ; add eax, 0x00800080
+03f0: c1 e8 08                 ; shr eax, 8
+03f3: 25 ff 00 ff 00           ; and eax, 0x00ff00ff
+03f8: 01 44 24 08              ; add [rsp+8], eax (acc_rb)
+03fc: 8b 44 24 04              ; mov eax, [rsp+4] (prev_ga)
+0400: 0f af c2                 ; imul eax, edx
+0403: 44 0f af c9              ; imul r9d, ecx
+0407: 44 01 c8                 ; add eax, r9d
+040a: 05 80 00 80 00           ; add eax, 0x00800080
+040f: c1 e8 08                 ; shr eax, 8
+0412: 25 ff 00 ff 00           ; and eax, 0x00ff00ff
+0417: 01 44 24 0c              ; add [rsp+12], eax (acc_ga)
+041b: 49 ff c7                 ; next_step: inc r15
+041e: e9 2c fd ff ff           ; jmp loop (0x014f)
+0423: 41 8b 4e 2c              ; done: mov ecx, [r14+44] (taps)
+0427: 85 c9                    ; test ecx, ecx
+0429: 74 5e                    ; jz fail (0x0489)
+042b: 89 ce                    ; mov esi, ecx
+042d: d1 ee                    ; shr esi, 1 (half)
+042f: 44 8b 44 24 08           ; mov r8d, [rsp+8] (acc_rb)
+0434: 44 8b 4c 24 0c           ; mov r9d, [rsp+12] (acc_ga)
+0439: 41 0f b7 c0              ; movzx eax, r8w
+043d: 01 f0                    ; add eax, esi
+043f: 31 d2                    ; xor edx, edx
+0441: f7 f1                    ; div ecx (R)
+0443: 41 89 c2                 ; mov r10d, eax
+0446: 41 0f b7 c1              ; movzx eax, r9w
+044a: 01 f0                    ; add eax, esi
+044c: 31 d2                    ; xor edx, edx
+044e: f7 f1                    ; div ecx (G)
+0450: c1 e0 08                 ; shl eax, 8
+0453: 41 09 c2                 ; or r10d, eax
+0456: 44 89 c0                 ; mov eax, r8d
+0459: c1 e8 10                 ; shr eax, 16
+045c: 01 f0                    ; add eax, esi
+045e: 31 d2                    ; xor edx, edx
+0460: f7 f1                    ; div ecx (B)
+0462: c1 e0 10                 ; shl eax, 16
+0465: 41 09 c2                 ; or r10d, eax
+0468: 44 89 c8                 ; mov eax, r9d
+046b: c1 e8 10                 ; shr eax, 16
+046e: 01 f0                    ; add eax, esi
+0470: 31 d2                    ; xor edx, edx
+0472: f7 f1                    ; div ecx (A)
+0474: c1 e0 18                 ; shl eax, 24
+0477: 44 09 d0                 ; or eax, r10d
+047a: 48 83 c4 40              ; epilogue: add rsp, 64
+047e: 41 5f                    ; pop r15
+0480: 41 5e                    ; pop r14
+0482: 41 5d                    ; pop r13
+0484: 41 5c                    ; pop r12
+0486: 5d                       ; pop rbp
+0487: 5b                       ; pop rbx
+0488: c3                       ; ret
+0489: 48 c7 c0 ff ff ff ff     ; fail: mov rax, -1
+0490: eb e8                    ; jmp epilogue (0x047a)

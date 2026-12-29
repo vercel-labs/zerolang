@@ -1,0 +1,69 @@
+0000: 48 83 fe 68              ; cmp rsi, 104
+0004: 0f 82 08 01 00 00        ; jb fail (0x0112)
+000a: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
+0011: 0f 87 fb 00 00 00        ; ja fail (0x0112)
+0017: 48 83 fa 68              ; cmp rdx, 104 (file_len)
+001b: 0f 82 f1 00 00 00        ; jb fail (0x0112)
+0021: 81 3f ab 4b 54 58        ; cmp dword [rdi], 0x58544bab
+0027: 0f 85 e5 00 00 00        ; jne fail (0x0112)
+002d: 81 7f 04 20 32 30 bb     ; cmp dword [rdi+4], 0xbb303220
+0034: 0f 85 d8 00 00 00        ; jne fail (0x0112)
+003a: 81 7f 08 0d 0a 1a 0a     ; cmp dword [rdi+8], 0x0a1a0a0d
+0041: 0f 85 cb 00 00 00        ; jne fail (0x0112)
+0047: 44 8b 47 14              ; mov r8d, dword [rdi+20] (width)
+004b: 45 85 c0                 ; test r8d, r8d
+004e: 0f 84 be 00 00 00        ; jz fail (0x0112)
+0054: 41 81 f8 00 00 01 00     ; cmp r8d, 65536
+005b: 0f 87 b1 00 00 00        ; ja fail (0x0112)
+0061: 44 8b 4f 18              ; mov r9d, dword [rdi+24] (height)
+0065: 41 81 f9 00 00 01 00     ; cmp r9d, 65536
+006c: 0f 87 a0 00 00 00        ; ja fail (0x0112)
+0072: 44 8b 57 1c              ; mov r10d, dword [rdi+28] (depth)
+0076: 41 81 fa 00 00 01 00     ; cmp r10d, 65536
+007d: 0f 87 8f 00 00 00        ; ja fail (0x0112)
+0083: 44 8b 5f 24              ; mov r11d, dword [rdi+36] (faceCount)
+0087: 41 83 fb 01              ; cmp r11d, 1
+008b: 74 0a                    ; je face_ok (0x0097)
+008d: 41 83 fb 06              ; cmp r11d, 6
+0091: 0f 85 7b 00 00 00        ; jne fail (0x0112)
+0097: 8b 47 28                 ; face_ok: mov eax, dword [rdi+40] (levelCount)
+009a: 85 c0                    ; test eax, eax
+009c: 75 05                    ; jnz lvl_nz (0x00a3)
+009e: b8 01 00 00 00           ; mov eax, 1
+00a3: 83 f8 10                 ; lvl_nz: cmp eax, 16
+00a6: 77 6a                    ; ja fail (0x0112)
+00a8: 44 89 41 04              ; mov [rcx+4], r8d (width)
+00ac: 44 89 49 08              ; mov [rcx+8], r9d (height)
+00b0: 44 89 51 0c              ; mov [rcx+12], r10d (depth)
+00b4: 44 89 59 10              ; mov [rcx+16], r11d (faceCount)
+00b8: 89 41 14                 ; mov [rcx+20], eax (levelCount)
+00bb: 44 8b 47 0c              ; mov r8d, dword [rdi+12] (vkFormat)
+00bf: 44 8b 4f 2c              ; mov r9d, dword [rdi+44] (supercompression)
+00c3: 41 83 f9 03              ; cmp r9d, 3
+00c7: 77 49                    ; ja fail (0x0112)
+00c9: 45 85 c0                 ; test r8d, r8d
+00cc: 75 05                    ; jnz fmt_ok (0x00d3)
+00ce: 45 85 c9                 ; test r9d, r9d
+00d1: 74 3f                    ; jz fail (0x0112)
+00d3: 83 7f 54 00              ; fmt_ok: cmp dword [rdi+84], 0 (off_hi)
+00d7: 75 39                    ; jne fail (0x0112)
+00d9: 83 7f 5c 00              ; cmp dword [rdi+92], 0 (len_hi)
+00dd: 75 33                    ; jne fail (0x0112)
+00df: 44 89 01                 ; mov [rcx], r8d (vkFormat)
+00e2: 44 89 49 18              ; mov [rcx+24], r9d (supercompression)
+00e6: 44 8b 57 50              ; mov r10d, dword [rdi+80] (lvl0_off)
+00ea: 44 8b 5f 58              ; mov r11d, dword [rdi+88] (lvl0_len)
+00ee: 45 85 db                 ; test r11d, r11d
+00f1: 74 1f                    ; jz fail (0x0112)
+00f3: 4c 6b c0 18              ; imul r8, rax, 24
+00f7: 49 83 c0 50              ; add r8, 80
+00fb: 4d 39 c2                 ; cmp r10, r8
+00fe: 72 12                    ; jb fail (0x0112)
+0100: 4f 8d 0c 1a              ; lea r9, [r10+r11]
+0104: 49 39 d1                 ; cmp r9, rdx
+0107: 77 09                    ; ja fail (0x0112)
+0109: 44 89 51 1c              ; mov [rcx+28], r10d
+010d: 44 89 59 20              ; mov [rcx+32], r11d
+0111: c3                       ; ret
+0112: 48 c7 c0 ff ff ff ff     ; fail: mov rax, -1
+0119: c3                       ; ret

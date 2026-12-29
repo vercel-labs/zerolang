@@ -1,0 +1,315 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "mesh3d",
+  "name": "mikktspace_tri_tangent",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "mesh3d/mikktspace_tri_tangent",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "mesh3d/mikktspace_tri_tangent",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "tri",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 72
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rsi",
+            "rdi",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 144,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 128
+          }
+        },
+        "code_sha256": "sha256:0af4933b41960b99959fa00f8d1c3435b2a1cb056dcd93b02679256621f633e8",
+        "code_bytes": 875
+      },
+      "files": {
+        "intent.md": "sha256:8d3986d45ce047daef5cd88816378ffde8a550dec5e7b3a065e52bfb35ce8794",
+        "tests/public.json": "sha256:f390167b221b48d93ec4bb5962fadd61ec061088d72d3cb776a741d8bcbc7a59",
+        "x86_64/code.hex": "sha256:04f0bb36d20d940ec68ed4860499c8c440ecf6e0b33892bdd2baa70c91a7d299"
+      },
+      "bundle_digest": "sha256:693231d294d7d0b863ab99c9445a93814bfa327ef9377d6f44150542936e10d3",
+      "tests_digest": "sha256:8a6826d8e94cfc10c2e95fd7648193c9efbc4a34dcfa915392280a6deab429fc"
+    },
+    "arm64": {
+      "id": "mesh3d-arm64/mikktspace_tri_tangent",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "mesh3d-arm64/mikktspace_tri_tangent",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "tri",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 72
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 128
+          }
+        },
+        "code_sha256": "sha256:e87d7ec3f3a237e91ac306bfaf16a72e9038e82d0b6f81e19521185c388b356a",
+        "code_bytes": 752
+      },
+      "files": {
+        "arm64/code.hex": "sha256:056d798fab51fddfb7fcc6065b45e9531d9580b09f328631cd27ea25886f9e81",
+        "intent.md": "sha256:8d3986d45ce047daef5cd88816378ffde8a550dec5e7b3a065e52bfb35ce8794",
+        "tests/public.json": "sha256:f390167b221b48d93ec4bb5962fadd61ec061088d72d3cb776a741d8bcbc7a59"
+      },
+      "bundle_digest": "sha256:f4a7ad613d1878c59cfa36a735661636e4e212de7d316c4d6b6680b01149aa40",
+      "tests_digest": "sha256:8a6826d8e94cfc10c2e95fd7648193c9efbc4a34dcfa915392280a6deab429fc"
+    },
+    "wasm32": {
+      "id": "mesh3d-wasm/mikktspace_tri_tangent",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "mesh3d-wasm/mikktspace_tri_tangent",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c855db8a11373f2ba28a640981b81f1677c1b3efa7cd5c6ae84d8d54794e7933",
+        "code_bytes": 992,
+        "export": "mikktspace_tri_tangent",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "out",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "tri",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 128
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8d3986d45ce047daef5cd88816378ffde8a550dec5e7b3a065e52bfb35ce8794",
+        "wasm32/code.hex": "sha256:0efb732bf5782c29239ca2cc74f60387082a644cce001ed976f23c20e2b11900",
+        "wasm32/tests/public.json": "sha256:bb05b12c04603983d1e10ba601b9f4dbe658e37a16da5b72e3849c99dad86aa4"
+      },
+      "bundle_digest": "sha256:ecf9162ed1ccd68e235f80eae846b00d57a6990fef0ad96d2d127944d11a5f70",
+      "tests_digest": "sha256:bef50d0449bf9c6128c357458ef8b34543aedda1b7a7738a2073a9484b6be05f"
+    }
+  }
+}

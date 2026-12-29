@@ -1,0 +1,152 @@
+; Zero-stack ARM64 2D Perlin gradient noise + multi-octave fBm (Q12 -> UNORM12 [0..4096])
+; params: x0=x_q12, x1=y_q12, x2=octaves, x3=seed
+; Persistent across octave loop: w0=fx, w1=fy, x2=octaves, w3=seed, x4=o, x5=sum, x6=amp, x7=amp_sum
+; Inside octave loop: x8=u, x9=v, x10=n00, x11=n10, x12=n01, x13=n11, x14..x17=scratch! (18 regs = ZERO STACK!!)
+0000: e2 10 00 b4 ; cbz x2, fail (0x021c: +135)
+0004: 5f 20 00 f1 ; cmp x2, #8
+0008: a8 10 00 54 ; b.hi fail (0x021c: +133)
+000c: 04 00 80 d2 ; movz x4, #0 (o = 0)
+0010: 05 00 80 d2 ; movz x5, #0 (sum = 0)
+0014: 06 00 81 d2 ; movz x6, #2048 (amp)
+0018: 07 00 80 d2 ; movz x7, #0 (amp_sum = 0)
+001c: 9f 00 02 eb ; olp: cmp x4, x2
+0020: 62 0d 00 54 ; b.hs odone (0x01cc: +107)
+0024: 9f 20 00 f1 ; cmp x4, #8
+0028: 22 0d 00 54 ; b.hs odone (0x01cc: +105)
+; tx = fx & 4095 -> x14, fade(tx) -> x8:
+002c: 0e 2c 00 12 ; and w14, w0, #4095 (imms=11=0xb -> 0x2c00 -> 0x12002c0e!)
+0030: cf 00 80 d2 ; movz x15, #6
+0034: cf 7d 0f 9b ; mul x15, x14, x15 (6*t)
+0038: 10 00 9e d2 ; movz x16, #61440 (0xf000: <<5 = 0x1e0000 -> 0xd29e0010!)
+003c: ef 01 10 cb ; sub x15, x15, x16 (6*t - 61440)
+0040: ef 7d 0e 9b ; mul x15, x15, x14
+0044: ef fd 4c 93 ; asr x15, x15, #12
+0048: 10 00 94 d2 ; movz x16, #40960 (0xa000: <<5 = 0x140000 -> 0xd2940010!)
+004c: ef 01 10 8b ; add x15, x15, x16 (p2)
+0050: d0 7d 0e 9b ; mul x16, x14, x14
+0054: 10 fe 4c 93 ; asr x16, x16, #12 (t2)
+0058: 10 7e 0e 9b ; mul x16, x16, x14
+005c: 10 fe 4c 93 ; asr x16, x16, #12 (t3)
+0060: e8 7d 10 9b ; mul x8, x15, x16
+0064: 08 fd 4c 93 ; asr x8, x8, #12 (u -> x8!)
+; ty = fy & 4095 -> x14, fade(ty) -> x9:
+0068: 2e 2c 00 12 ; and w14, w1, #4095
+006c: cf 00 80 d2 ; movz x15, #6
+0070: cf 7d 0f 9b ; mul x15, x14, x15
+0074: 10 00 9e d2 ; movz x16, #61440
+0078: ef 01 10 cb ; sub x15, x15, x16
+007c: ef 7d 0e 9b ; mul x15, x15, x14
+0080: ef fd 4c 93 ; asr x15, x15, #12
+0084: 10 00 94 d2 ; movz x16, #40960
+0088: ef 01 10 8b ; add x15, x15, x16
+008c: d0 7d 0e 9b ; mul x16, x14, x14
+0090: 10 fe 4c 93 ; asr x16, x16, #12
+0094: 10 7e 0e 9b ; mul x16, x16, x14
+0098: 10 fe 4c 93 ; asr x16, x16, #12
+009c: e9 7d 10 9b ; mul x9, x15, x16
+00a0: 29 fd 4c 93 ; asr x9, x9, #12 (v -> x9!)
+; 4-corner loop: x14 = c = 0..3; compute g -> w15, dx -> w16, dy -> w17, dot -> x16 -> x10..x13!
+00a4: 0e 00 80 d2 ; movz x14, #0 (c = 0)
+00a8: df 11 00 f1 ; clp: cmp x14, #4
+00ac: a2 06 00 54 ; b.hs cdone (0x0180: +53)
+; Hash: ix=(w0>>s 12)+(c&1) -> w15; iy=(w1>>s 12)+(c>>1) -> w16:
+00b0: 0f 7c 0c 13 ; asr w15, w0, #12 (ix)
+00b4: d0 01 00 12 ; and w16, w14, #1 (cx)
+00b8: ef 01 10 0b ; add w15, w15, w16 (ix+cx)
+00bc: b0 65 9d 52 ; movz w16, #0xeb2d (<<5 = 0x1d65a0 -> 0x529d65b0!)
+00c0: 90 fa a4 72 ; movk w16, #0x27d4, lsl #16 (<<5 = 0x4fa80 -> 0x72a4fa90!)
+00c4: ef 7d 10 1b ; mul w15, w15, w16
+00c8: 30 7c 0c 13 ; asr w16, w1, #12 (iy)
+00cc: d1 7d 01 53 ; lsr w17, w14, #1 (cy)
+00d0: 10 02 11 0b ; add w16, w16, w17 (iy+cy)
+00d4: 31 f6 8c 52 ; movz w17, #0x67b1 (<<5 = 0xcf620 -> 0x528cf631!)
+00d8: d1 ca a2 72 ; movk w17, #0x1656, lsl #16 (<<5 = 0x2cac0 -> 0x72a2cad1!)
+00dc: 10 7e 11 1b ; mul w16, w16, w17
+00e0: ef 01 10 4a ; eor w15, w15, w16
+00e4: ef 01 03 4a ; eor w15, w15, w3 (^ seed)
+00e8: 70 4d 99 52 ; movz w16, #0xca6b (<<5 = 0x194d60 -> 0x52994d70!)
+00ec: 70 bd b0 72 ; movk w16, #0x85eb, lsl #16 (<<5 = 0x10bd60 -> 0x72b0bd70!)
+00f0: ef 7d 10 1b ; mul w15, w15, w16
+00f4: ef 3d 4f 4a ; eor w15, w15, w15, lsr #15 (h ^ (h>>>15))
+00f8: ef 09 00 12 ; and w15, w15, #7 (g -> w15!)
+; dx = (w0&4095) - ((c&1)<<12) -> w16; dy = (w1&4095) - ((c>>1)<<12) -> w17:
+00fc: 10 2c 00 12 ; and w16, w0, #4095 (tx)
+0100: d1 01 00 12 ; and w17, w14, #1 (cx)
+0104: 10 32 11 4b ; sub w16, w16, w17, lsl #12 (dx -> w16!)
+0108: 31 2c 00 12 ; and w17, w1, #4095 (ty)
+010c: 4e 00 08 36 ; tbz w14, #1, dy_ok (+2 -> 0x0114)
+0110: 31 06 40 51 ; sub w17, w17, #4096 (0x1000 = imm12=1, shift=1(0x40) -> 0x51400631!)
+; grad8(g=w15, dx=w16, dy=w17) -> x16 (sign-extended i64!):
+0114: 0f 01 10 37 ; dy_ok: tbnz w15, #2, g_axis (Rt=15, b40=2 -> 0x3710000f; +8 -> 0x0134!)
+0118: 4f 00 00 36 ; tbz w15, #0, g_dxp (+2 -> 0x0120)
+011c: f0 03 10 4b ; neg w16, w16
+0120: 4f 00 08 36 ; g_dxp: tbz w15, #1, g_dyp (+2 -> 0x0128)
+0124: f1 03 11 4b ; neg w17, w17
+0128: 10 02 11 0b ; g_dyp: add w16, w16, w17
+012c: 10 7e 40 93 ; sxtw x16, w16 (sbfm x16, x16, #0, #31 -> 0x93407e10!)
+0130: 06 00 00 14 ; b g_st (0x0148: +6)
+0134: 4f 00 08 36 ; g_axis: tbz w15, #1, g_axx (+2 -> 0x013c)
+0138: f0 03 11 2a ; mov w16, w17
+013c: 4f 00 00 36 ; g_axx: tbz w15, #0, g_axp (+2 -> 0x0144)
+0140: f0 03 10 4b ; neg w16, w16
+0144: 10 7e 40 93 ; g_axp: sxtw x16, w16
+; Store x16 into x10(n00)/x11(n10)/x12(n01)/x13(n11):
+0148: 6e 00 00 b5 ; g_st: cbnz x14, st1 (+3 -> 0x0154)
+014c: ea 03 10 aa ; mov x10, x16
+0150: 0a 00 00 14 ; b c_nxt (0x0178: +10)
+0154: df 05 00 f1 ; st1: cmp x14, #1
+0158: 61 00 00 54 ; b.ne st2 (+3 -> 0x0164)
+015c: eb 03 10 aa ; mov x11, x16
+0160: 06 00 00 14 ; b c_nxt (0x0178: +6)
+0164: df 09 00 f1 ; st2: cmp x14, #2
+0168: 61 00 00 54 ; b.ne st3 (+3 -> 0x0174)
+016c: ec 03 10 aa ; mov x12, x16
+0170: 02 00 00 14 ; b c_nxt (0x0178: +2)
+0174: ed 03 10 aa ; st3: mov x13, x16
+0178: ce 05 00 91 ; c_nxt: add x14, x14, #1
+017c: cb ff ff 17 ; b clp (0x00a8: -53)
+; cdone at 0x0180: bilinear interpolate with u(x8), v(x9):
+0180: 6e 01 0a cb ; cdone: sub x14, x11, x10 (n10 - n00)
+0184: ce 7d 08 9b ; mul x14, x14, x8 (*u)
+0188: ce fd 4c 93 ; asr x14, x14, #12
+018c: ce 01 0a 8b ; add x14, x14, x10 (nx0 -> x14)
+0190: af 01 0c cb ; sub x15, x13, x12 (n11 - n01)
+0194: ef 7d 08 9b ; mul x15, x15, x8 (*u)
+0198: ef fd 4c 93 ; asr x15, x15, #12
+019c: ef 01 0c 8b ; add x15, x15, x12 (nx1 -> x15)
+01a0: ef 01 0e cb ; sub x15, x15, x14 (nx1 - nx0)
+01a4: ef 7d 09 9b ; mul x15, x15, x9 (*v)
+01a8: ef fd 4c 93 ; asr x15, x15, #12
+01ac: ce 01 0f 8b ; add x14, x14, x15 (val -> x14)
+; fBm accumulate:
+01b0: c5 15 06 9b ; madd x5, x14, x6, x5 (sum += val * amp: Ra=5=0x1400 -> 0x9b0615c5!)
+01b4: e7 00 06 8b ; add x7, x7, x6 (amp_sum += amp)
+01b8: c6 fc 41 d3 ; lsr x6, x6, #1 (amp >>= 1)
+01bc: 00 78 1f 53 ; lsl w0, w0, #1 (fx <<= 1)
+01c0: 21 78 1f 53 ; lsl w1, w1, #1 (fy <<= 1)
+01c4: 84 04 00 91 ; add x4, x4, #1 (o++)
+01c8: 95 ff ff 17 ; b olp (0x001c: -107)
+; odone at 0x01cc:
+01cc: e7 f8 7f d3 ; odone: lsl x7, x7, #1 (denom = amp_sum * 2)
+01d0: 47 00 00 b5 ; cbnz x7, d_nz (+2 -> 0x01d8)
+01d4: 27 00 80 d2 ; movz x7, #1
+01d8: 08 00 81 d2 ; d_nz: movz x8, #2048
+01dc: bf 00 00 f1 ; cmp x5, #0
+01e0: aa 00 00 54 ; b.ge sum_pos (+5 -> 0x01f4)
+01e4: e5 03 05 cb ; neg x5, x5
+01e8: a5 08 c7 9a ; udiv x5, x5, x7
+01ec: 00 01 05 cb ; sub x0, x8, x5
+01f0: 03 00 00 14 ; b clamp (+3 -> 0x01fc)
+01f4: a5 08 c7 9a ; sum_pos: udiv x5, x5, x7
+01f8: 00 01 05 8b ; add x0, x8, x5
+01fc: 1f 00 00 f1 ; clamp: cmp x0, #0
+0200: 6a 00 00 54 ; b.ge c_hi (+3 -> 0x020c)
+0204: 00 00 80 d2 ; movz x0, #0
+0208: c0 03 5f d6 ; ret
+020c: 1f 04 40 f1 ; c_hi: cmp x0, #4096
+0210: 4d 00 00 54 ; b.le ok_ret (+2 -> 0x0218)
+0214: 00 00 82 d2 ; movz x0, #4096
+0218: c0 03 5f d6 ; ok_ret: ret
+; fail at 0x021c:
+021c: 00 00 80 92 ; fail: movn x0, #0
+0220: c0 03 5f d6 ; ret

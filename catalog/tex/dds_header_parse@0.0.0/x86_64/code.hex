@@ -1,0 +1,121 @@
+0000: 48 81 fe 80 00 00 00     ; cmp rsi, 128
+0007: 0f 82 0a 02 00 00        ; jb fail (0x0217)
+000d: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
+0014: 0f 87 fd 01 00 00        ; ja fail (0x0217)
+001a: 81 3f 44 44 53 20        ; cmp dword [rdi], 0x20534444 ("DDS ")
+0020: 0f 85 f1 01 00 00        ; jne fail (0x0217)
+0026: 83 7f 04 7c              ; cmp dword [rdi+4], 124
+002a: 0f 85 e7 01 00 00        ; jne fail (0x0217)
+0030: 83 7f 4c 20              ; cmp dword [rdi+76], 32 (ddspf.dwSize)
+0034: 0f 85 dd 01 00 00        ; jne fail (0x0217)
+003a: 44 8b 47 10              ; mov r8d, dword [rdi+16] (width)
+003e: 45 85 c0                 ; test r8d, r8d
+0041: 0f 84 d0 01 00 00        ; jz fail (0x0217)
+0047: 41 81 f8 00 00 01 00     ; cmp r8d, 65536
+004e: 0f 87 c3 01 00 00        ; ja fail (0x0217)
+0054: 44 8b 4f 0c              ; mov r9d, dword [rdi+12] (height)
+0058: 45 85 c9                 ; test r9d, r9d
+005b: 0f 84 b6 01 00 00        ; jz fail (0x0217)
+0061: 41 81 f9 00 00 01 00     ; cmp r9d, 65536
+0068: 0f 87 a9 01 00 00        ; ja fail (0x0217)
+006e: 44 8b 57 1c              ; mov r10d, dword [rdi+28] (mips)
+0072: 45 85 d2                 ; test r10d, r10d
+0075: 75 06                    ; jnz mip_nz (0x007d)
+0077: 41 ba 01 00 00 00        ; mov r10d, 1
+007d: 41 83 fa 10              ; mip_nz: cmp r10d, 16
+0081: 0f 87 90 01 00 00        ; ja fail (0x0217)
+0087: b8 80 00 00 00           ; mov eax, 128 (hdr_bytes)
+008c: f6 47 50 04              ; test byte [rdi+80], 4 (DDPF_FOURCC)
+0090: 0f 84 ec 00 00 00        ; jz chk_rgb (0x0182)
+0096: 8b 4f 54                 ; mov ecx, dword [rdi+84] (fourcc)
+0099: 81 f9 44 58 54 31        ; cmp ecx, "DXT1"
+009f: 0f 84 f3 00 00 00        ; je set_bc1 (0x0198)
+00a5: 81 f9 44 58 54 33        ; cmp ecx, "DXT3"
+00ab: 0f 84 f4 00 00 00        ; je set_bc2 (0x01a5)
+00b1: 81 f9 44 58 54 35        ; cmp ecx, "DXT5"
+00b7: 0f 84 f5 00 00 00        ; je set_bc3 (0x01b2)
+00bd: 81 f9 41 54 49 31        ; cmp ecx, "ATI1"
+00c3: 0f 84 f6 00 00 00        ; je set_bc4 (0x01bf)
+00c9: 81 f9 42 43 34 55        ; cmp ecx, "BC4U"
+00cf: 0f 84 ea 00 00 00        ; je set_bc4 (0x01bf)
+00d5: 81 f9 41 54 49 32        ; cmp ecx, "ATI2"
+00db: 0f 84 eb 00 00 00        ; je set_bc5 (0x01cc)
+00e1: 81 f9 42 43 35 55        ; cmp ecx, "BC5U"
+00e7: 0f 84 df 00 00 00        ; je set_bc5 (0x01cc)
+00ed: 81 f9 44 58 31 30        ; cmp ecx, "DX10"
+00f3: 0f 85 1e 01 00 00        ; jne fail (0x0217)
+00f9: 48 81 fe 94 00 00 00     ; cmp rsi, 148
+0100: 0f 82 11 01 00 00        ; jb fail (0x0217)
+0106: b8 94 00 00 00           ; mov eax, 148
+010b: 8b 8f 80 00 00 00        ; mov ecx, dword [rdi+128] (dxgiFormat)
+0111: 83 f9 47                 ; cmp ecx, 71
+0114: 0f 84 7e 00 00 00        ; je set_bc1 (0x0198)
+011a: 83 f9 48                 ; cmp ecx, 72
+011d: 74 79                    ; je set_bc1 (0x0198)
+011f: 83 f9 4a                 ; cmp ecx, 74
+0122: 0f 84 7d 00 00 00        ; je set_bc2 (0x01a5)
+0128: 83 f9 4b                 ; cmp ecx, 75
+012b: 74 78                    ; je set_bc2 (0x01a5)
+012d: 83 f9 4d                 ; cmp ecx, 77
+0130: 0f 84 7c 00 00 00        ; je set_bc3 (0x01b2)
+0136: 83 f9 4e                 ; cmp ecx, 78
+0139: 74 77                    ; je set_bc3 (0x01b2)
+013b: 83 f9 50                 ; cmp ecx, 80
+013e: 0f 84 7b 00 00 00        ; je set_bc4 (0x01bf)
+0144: 83 f9 51                 ; cmp ecx, 81
+0147: 74 76                    ; je set_bc4 (0x01bf)
+0149: 83 f9 53                 ; cmp ecx, 83
+014c: 0f 84 7a 00 00 00        ; je set_bc5 (0x01cc)
+0152: 83 f9 54                 ; cmp ecx, 84
+0155: 74 75                    ; je set_bc5 (0x01cc)
+0157: 83 f9 5f                 ; cmp ecx, 95
+015a: 0f 84 79 00 00 00        ; je set_bc6 (0x01d9)
+0160: 83 f9 60                 ; cmp ecx, 96
+0163: 74 74                    ; je set_bc6 (0x01d9)
+0165: 83 f9 62                 ; cmp ecx, 98
+0168: 0f 84 78 00 00 00        ; je set_bc7 (0x01e6)
+016e: 83 f9 63                 ; cmp ecx, 99
+0171: 74 73                    ; je set_bc7 (0x01e6)
+0173: 83 f9 1c                 ; cmp ecx, 28
+0176: 74 7b                    ; je set_rgba (0x01f3)
+0178: 83 f9 1d                 ; cmp ecx, 29
+017b: 74 76                    ; je set_rgba (0x01f3)
+017d: e9 95 00 00 00           ; jmp fail (0x0217)
+0182: f6 47 50 40              ; chk_rgb: test byte [rdi+80], 0x40 (DDPF_RGB)
+0186: 0f 84 8b 00 00 00        ; jz fail (0x0217)
+018c: 83 7f 58 20              ; cmp dword [rdi+88], 32
+0190: 0f 85 81 00 00 00        ; jne fail (0x0217)
+0196: eb 5b                    ; jmp set_rgba (0x01f3)
+0198: 41 bb 01 00 00 00        ; set_bc1: mov r11d, 1
+019e: b9 08 00 00 00           ; mov ecx, 8
+01a3: eb 59                    ; jmp store (0x01fe)
+01a5: 41 bb 02 00 00 00        ; set_bc2: mov r11d, 2
+01ab: b9 10 00 00 00           ; mov ecx, 16
+01b0: eb 4c                    ; jmp store (0x01fe)
+01b2: 41 bb 03 00 00 00        ; set_bc3: mov r11d, 3
+01b8: b9 10 00 00 00           ; mov ecx, 16
+01bd: eb 3f                    ; jmp store (0x01fe)
+01bf: 41 bb 04 00 00 00        ; set_bc4: mov r11d, 4
+01c5: b9 08 00 00 00           ; mov ecx, 8
+01ca: eb 32                    ; jmp store (0x01fe)
+01cc: 41 bb 05 00 00 00        ; set_bc5: mov r11d, 5
+01d2: b9 10 00 00 00           ; mov ecx, 16
+01d7: eb 25                    ; jmp store (0x01fe)
+01d9: 41 bb 06 00 00 00        ; set_bc6: mov r11d, 6
+01df: b9 10 00 00 00           ; mov ecx, 16
+01e4: eb 18                    ; jmp store (0x01fe)
+01e6: 41 bb 07 00 00 00        ; set_bc7: mov r11d, 7
+01ec: b9 10 00 00 00           ; mov ecx, 16
+01f1: eb 0b                    ; jmp store (0x01fe)
+01f3: 41 bb 08 00 00 00        ; set_rgba: mov r11d, 8
+01f9: b9 04 00 00 00           ; mov ecx, 4
+01fe: 44 89 02                 ; store: mov [rdx], r8d (w)
+0201: 44 89 4a 04              ; mov [rdx+4], r9d (h)
+0205: 44 89 52 08              ; mov [rdx+8], r10d (mips)
+0209: 44 89 5a 0c              ; mov [rdx+12], r11d (fmt)
+020d: 89 42 10                 ; mov [rdx+16], eax (hdr)
+0210: 89 4a 14                 ; mov [rdx+20], ecx (blk)
+0213: 48 89 c0                 ; mov rax, rax
+0216: c3                       ; ret
+0217: 48 c7 c0 ff ff ff ff     ; fail: mov rax, -1
+021e: c3                       ; ret

@@ -1,0 +1,74 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "trilinear_lod_half",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "00000000040000000400000040000000020000000200000000010000000100000000000000000000800000000100000000000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 52
+        }
+      },
+      "returns": {
+        "rgba8": -1
+      }
+    },
+    {
+      "name": "aniso_4tap_repeat",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "00000000040000000400000040000000020000000200000080010000800100004000000020000000600000000400000001000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 52
+        }
+      },
+      "returns": {
+        "rgba8": -1
+      }
+    },
+    {
+      "name": "reject_taps_gt_8",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de03280d32577ca1c6eb10355a7fa4c9ee1338",
+        "desc": "00000000040000000400000040000000020000000200000000010000000100002000000000000000400000000900000000000000"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 80
+        },
+        "tex_len": 80,
+        "desc": {
+          "buffer": "desc",
+          "offset": 0,
+          "len": 52
+        }
+      },
+      "returns": {
+        "rgba8": -1
+      }
+    }
+  ]
+}

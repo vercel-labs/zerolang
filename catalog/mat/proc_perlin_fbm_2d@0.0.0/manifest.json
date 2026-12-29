@@ -1,0 +1,307 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "mat",
+  "name": "proc_perlin_fbm_2d",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "mat/proc_perlin_fbm_2d",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "mat/proc_perlin_fbm_2d",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "x_q12",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rsi",
+              "name": "y_q12",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rdx",
+              "name": "octaves",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 16
+            },
+            {
+              "reg": "rcx",
+              "name": "seed",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "noise_q12",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4096
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rdi",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 128,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 64
+          }
+        },
+        "code_sha256": "sha256:4cc96d77d2ae02a27584d1d834690c7289f36cfe0281590aa39237f65fed2710",
+        "code_bytes": 634
+      },
+      "files": {
+        "intent.md": "sha256:eced90ca1834472ed61a1fe6d7700f160a479195ab8de1269f595010c1b1f159",
+        "tests/public.json": "sha256:020c7eb779e055bfc1ebffd6fc8ab5f9a63c9239c8368069e1b9b015604c3497",
+        "x86_64/code.hex": "sha256:c5474adffb794053a071b9eabef95aedb5a0e5938900115464236b2e256f4666"
+      },
+      "bundle_digest": "sha256:76225a1ae9cbcdaa6448c3163cc3ff098d17c27d1f726d222090c515e408514b",
+      "tests_digest": "sha256:741160ad6c222511155ccec313c863898822e06bc407a7cfdf8296aed5cdb4fd"
+    },
+    "arm64": {
+      "id": "mat-arm64/proc_perlin_fbm_2d",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "mat-arm64/proc_perlin_fbm_2d",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "x_q12",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x1",
+              "name": "y_q12",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x2",
+              "name": "octaves",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 16
+            },
+            {
+              "reg": "x3",
+              "name": "seed",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "noise_q12",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4096
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 64
+          }
+        },
+        "code_sha256": "sha256:78a72384c68f066d8d579008612927028b326f1553d00053217ec32a102ac9d7",
+        "code_bytes": 548
+      },
+      "files": {
+        "arm64/code.hex": "sha256:69a80a9e31952aeb7dd13745110ed6e7a9512e47edf12d17e380e63a692ced89",
+        "intent.md": "sha256:eced90ca1834472ed61a1fe6d7700f160a479195ab8de1269f595010c1b1f159",
+        "tests/public.json": "sha256:020c7eb779e055bfc1ebffd6fc8ab5f9a63c9239c8368069e1b9b015604c3497"
+      },
+      "bundle_digest": "sha256:864d4ea4e3550c72d5360fc14e2e6a701297872456769bdd4770d870482e7f67",
+      "tests_digest": "sha256:741160ad6c222511155ccec313c863898822e06bc407a7cfdf8296aed5cdb4fd"
+    },
+    "wasm32": {
+      "id": "mat-wasm/proc_perlin_fbm_2d",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "mat-wasm/proc_perlin_fbm_2d",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:091effe6b83e0d026fe74312f13755eef2af73f26319f866647b233310a439c4",
+        "code_bytes": 643,
+        "export": "proc_perlin_fbm_2d",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "x_q12",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "y_q12",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "octaves",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "seed",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "noise_q12",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "files": {
+        "intent.md": "sha256:eced90ca1834472ed61a1fe6d7700f160a479195ab8de1269f595010c1b1f159",
+        "wasm32/code.hex": "sha256:9f6b93cce433cb7923c3f178e456942aefdda6a172e96c128aba8741daa0f694",
+        "wasm32/tests/public.json": "sha256:7a5ea319abe4706ae5478f72cbfdbd1c0de56ed0c5a40282241d401289400f8b"
+      },
+      "bundle_digest": "sha256:fd697d60dbcf762202dbb67579bdae35edc2d20eeba36cdf455ca9e5ecb445c2",
+      "tests_digest": "sha256:62556120b3b5dff168a91176cbf7ee0a4ae66d205310f69c889dd84c8e6ad2c6"
+    }
+  }
+}

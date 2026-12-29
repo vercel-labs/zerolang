@@ -1,0 +1,361 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "tex",
+  "name": "bake_uv_tri_raster",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "tex/bake_uv_tri_raster",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "tex/bake_uv_tri_raster",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "dst_cap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            },
+            {
+              "reg": "rdx",
+              "name": "wh_packed",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rcx",
+              "name": "desc",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "baked_texels",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 1024
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rsi",
+            "rdi",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 160,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rcx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4096
+          }
+        },
+        "code_sha256": "sha256:68c5728e8a2b7be0bdede8a61debb1ce69f99f13677caddd998a5677c2ddfedf",
+        "code_bytes": 803
+      },
+      "files": {
+        "intent.md": "sha256:c493d815b1e2816d15094050e51079007f15e8d2bb183e45b805ab7b1d4b6ff5",
+        "tests/public.json": "sha256:77d444e43c7952e20b466c9ee85280eff0dd7c6320e9ff90323dd811689783ca",
+        "x86_64/code.hex": "sha256:f1e2d7332a7c34b9d72f062eb8639a8cf9b0f773150fae7622c29160a360ce14"
+      },
+      "bundle_digest": "sha256:8f0cc3cca76a34153bfc00fe399a2718be2c91ae05ac4744f895b7aee6778e94",
+      "tests_digest": "sha256:a18276ef2433d7f6bbd0e381f4cfe43406ec2d2acf6bc71aa6e918cefef587fc"
+    },
+    "arm64": {
+      "id": "tex-arm64/bake_uv_tri_raster",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "tex-arm64/bake_uv_tri_raster",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "dst_cap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            },
+            {
+              "reg": "x2",
+              "name": "wh_packed",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x3",
+              "name": "desc",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "baked_texels",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 1024
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x3"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 4096
+          }
+        },
+        "code_sha256": "sha256:d12c45d8e37f5e2d86c68908a09a5d19967ea3dfb0a53bdf7d5813b5be2d3f1c",
+        "code_bytes": 596
+      },
+      "files": {
+        "arm64/code.hex": "sha256:ad7cbf8d19d62e2653f8b00f177e7d93a46f9faa10882d30bc21ca2c1e92d914",
+        "intent.md": "sha256:c493d815b1e2816d15094050e51079007f15e8d2bb183e45b805ab7b1d4b6ff5",
+        "tests/public.json": "sha256:77d444e43c7952e20b466c9ee85280eff0dd7c6320e9ff90323dd811689783ca"
+      },
+      "bundle_digest": "sha256:aaf97cfffc77b9bb78acf012cc305705221ca338b7de9036e4881ac24c020b1c",
+      "tests_digest": "sha256:a18276ef2433d7f6bbd0e381f4cfe43406ec2d2acf6bc71aa6e918cefef587fc"
+    },
+    "wasm32": {
+      "id": "tex-wasm/bake_uv_tri_raster",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "tex-wasm/bake_uv_tri_raster",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2615ae330c9102508ff26005bf22ab27b52d1495a945705d2d921e3c29a287b2",
+        "code_bytes": 745,
+        "export": "bake_uv_tri_raster",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "dst_cap",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "wh_packed",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "desc",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "baked_texels",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c493d815b1e2816d15094050e51079007f15e8d2bb183e45b805ab7b1d4b6ff5",
+        "wasm32/code.hex": "sha256:0c3c4f24d761493600bb5d1b0b6e39e2c4c11b29361fa19a733f37b57dc7e45e",
+        "wasm32/tests/public.json": "sha256:abb55663b48b1878303319f82c5dccb0bebfd7f77f630ca69314cd272660c707"
+      },
+      "bundle_digest": "sha256:f3c6d92d7cad07c0e8287954980591be40aec193903d026889bd4ddbe92a8c5b",
+      "tests_digest": "sha256:7608638ca0e15eaab9e4c47e39b3dfbd2d6d579976d2a0f50d0c6d6bcbbb4f3c"
+    }
+  }
+}
