@@ -1,30 +1,28 @@
-0000: e2 03 02 2a ; mov w2, w2                 ; width
-0004: 04 00 80 d2 ; movz x4, #0                ; x = 0
-0008: 05 00 80 d2 ; movz x5, #0                ; acc = 0
-000c: 28 00 a0 d2 ; movz x8, #1, lsl #16       ; 65536
-0010: 49 00 a0 d2 ; movz x9, #2, lsl #16       ; 131072
-0014: ea 1f 80 d2 ; movz x10, #255             ; 255
-0018: 0b 00 90 d2 ; movz x11, #0x8000          ; 32768
-001c: 9f 00 02 eb ; loop: cmp x4, x2
-0020: 82 02 00 54 ; b.hs done                  ; +20 insns -> 0x70
-0024: 2c 08 04 8b ; add x12, x1, x4, lsl #2    ; &cov_deltas[x]
-0028: 86 01 80 b9 ; ldrsw x6, [x12, #0]        ; delta
-002c: a5 00 06 8b ; add x5, x5, x6             ; acc += delta
-0030: bf 00 00 f1 ; cmp x5, #0
-0034: a6 a4 85 da ; csneg x6, x5, x5, ge       ; x6 = |acc|
-0038: 83 00 00 35 ; cbnz w3, evenodd           ; +4 insns -> 0x48
-003c: df 00 08 eb ; cmp x6, x8                 ; |acc| <=> 65536
-0040: 06 81 86 9a ; csel x6, x8, x6, hi        ; min(65536, |acc|)
-0044: 05 00 00 14 ; b quant                    ; +5 insns -> 0x58
-0048: c6 40 40 92 ; evenodd: and x6, x6, #0x1ffff ; 17 ones
-004c: df 00 08 eb ; cmp x6, x8                 ; v <=> 65536
-0050: 49 00 00 54 ; b.ls quant                 ; +2 insns -> 0x58
-0054: 26 01 06 cb ; sub x6, x9, x6             ; 131072 - v
-0058: c6 7c 0a 9b ; quant: mul x6, x6, x10
-005c: c6 00 0b 8b ; add x6, x6, x11            ; + 32768
-0060: c6 fc 50 d3 ; lsr x6, x6, #16            ; UBFM X6, X6, #16, #63
-0064: 06 68 24 38 ; strb w6, [x0, x4]          ; out_cov[x]
-0068: 84 04 00 91 ; add x4, x4, #1
-006c: ec ff ff 17 ; b loop                     ; -20 insns -> 0x1c
-0070: 00 00 80 d2 ; done: movz x0, #0          ; (at 0x70! fix b.hs +20!)
-0074: c0 03 5f d6 ; ret
+0000: 05 00 80 d2 ; movz x5, #0                ; acc = 0
+0004: 28 00 a0 d2 ; movz x8, #1, lsl #16       ; 65536
+0008: 49 00 a0 d2 ; movz x9, #2, lsl #16       ; 131072
+000c: ea 1f 80 d2 ; movz x10, #255             ; 255
+0010: 0b 00 90 d2 ; movz x11, #0x8000          ; 32768
+0014: a2 02 00 b4 ; loop: cbz x2, done         ; +21 insns -> 0x68
+0018: 26 00 80 b9 ; ldrsw x6, [x1, #0]         ; delta
+001c: 21 10 00 91 ; add x1, x1, #4             ; cov_deltas += 4
+0020: a5 00 06 8b ; add x5, x5, x6             ; acc += delta
+0024: bf 00 00 f1 ; cmp x5, #0
+0028: a6 a4 85 da ; csneg x6, x5, x5, ge       ; x6 = |acc|
+002c: 83 00 00 35 ; cbnz w3, evenodd           ; +4 insns -> 0x3c
+0030: df 00 08 eb ; cmp x6, x8                 ; |acc| <=> 65536
+0034: 06 81 86 9a ; csel x6, x8, x6, hi        ; min(65536, |acc|)
+0038: 05 00 00 14 ; b quant                    ; +5 insns -> 0x4c
+003c: c6 40 40 92 ; evenodd: and x6, x6, #0x1ffff ; 17 ones
+0040: df 00 08 eb ; cmp x6, x8                 ; v <=> 65536
+0044: 49 00 00 54 ; b.ls quant                 ; +2 insns -> 0x4c
+0048: 26 01 06 cb ; sub x6, x9, x6             ; 131072 - v
+004c: c6 7c 0a 9b ; quant: mul x6, x6, x10
+0050: c6 00 0b 8b ; add x6, x6, x11            ; + 32768
+0054: c6 fc 50 d3 ; lsr x6, x6, #16
+0058: 06 00 00 39 ; strb w6, [x0, #0]          ; out_cov[x]
+005c: 00 04 00 91 ; add x0, x0, #1             ; out_cov += 1
+0060: 42 04 00 d1 ; sub x2, x2, #1             ; width -= 1
+0064: ec ff ff 17 ; b loop                     ; -20 insns -> 0x14
+0068: 00 00 80 d2 ; done: movz x0, #0
+006c: c0 03 5f d6 ; ret

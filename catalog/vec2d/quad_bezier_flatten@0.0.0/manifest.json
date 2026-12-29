@@ -34,21 +34,21 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
+                "op": "add",
                 "a": {
-                  "op": "const",
-                  "value": 8
-                },
-                "b": {
-                  "op": "add",
+                  "op": "mul",
                   "a": {
                     "op": "param",
                     "reg": "rdx"
                   },
                   "b": {
                     "op": "const",
-                    "value": 1
+                    "value": 8
                   }
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
                 }
               },
               "align": 4,
@@ -78,7 +78,7 @@
               "reg": "rdx",
               "name": "n_segs",
               "kind": "int",
-              "width": 32,
+              "width": 64,
               "signed": false,
               "min": 1,
               "max": 128
@@ -112,11 +112,11 @@
             "r9",
             "r10",
             "r11",
-            "flags"
+            "flags",
+            "rdi"
           ],
           "preserves": [
             "rsi",
-            "rdi",
             "rbx",
             "rbp",
             "rsp",
@@ -151,7 +151,7 @@
         "tests/public.json": "sha256:ab117d1786c4284d332d1e4b211beff1764f8c8a5f80934cf11e6267e679fb2f",
         "x86_64/code.hex": "sha256:9f9d7912e08f8d2980dffb200989a455eadeeffa02294a752ff8c9a34a02bd66"
       },
-      "bundle_digest": "sha256:843c9fbe1eeaf563e398c0c669c90519c18792dff1f6763fefa4a618a16707d0",
+      "bundle_digest": "sha256:da0f625f0ac6bd2b334c8fd5ec6dc2dede6e8b40dac8bfc367dffef3a8669a82",
       "tests_digest": "sha256:09521c1b9204a13281a231847da174785a25de4b749302093012b9de540226d4"
     },
     "arm64": {
@@ -163,8 +163,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-leaf-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:3cd2320bc805099f63e621cba11ce2129cdb0326eeff206f5fd54e2b3ed7a414",
-        "code_bytes": 172,
+        "code_sha256": "sha256:9e411e4dce44c04041ed77d8952f344674d683ce9499be371f3b97339d899e86",
+        "code_bytes": 168,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -183,21 +183,21 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
+                "op": "add",
                 "a": {
-                  "op": "const",
-                  "value": 8
-                },
-                "b": {
-                  "op": "add",
+                  "op": "mul",
                   "a": {
                     "op": "param",
                     "reg": "x2"
                   },
                   "b": {
                     "op": "const",
-                    "value": 1
+                    "value": 8
                   }
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
                 }
               },
               "align": 4,
@@ -227,7 +227,7 @@
               "reg": "x2",
               "name": "n_segs",
               "kind": "int",
-              "width": 32,
+              "width": 64,
               "signed": false,
               "min": 1,
               "max": 128
@@ -312,11 +312,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:21238943386c080ca827be6fac827e1f222e90da3bb99ce43ffaff3b8a10b1d1",
+        "arm64/code.hex": "sha256:8d16891ec5a5d5c59e8989db697b464e6315be26619f3a5684d78875fc05893f",
         "intent.md": "sha256:95a88e0d5f186b7b9ab25ed069bae3f97fd9845c8e5dd576173a8ed03e97e874",
         "tests/public.json": "sha256:ab117d1786c4284d332d1e4b211beff1764f8c8a5f80934cf11e6267e679fb2f"
       },
-      "bundle_digest": "sha256:4ea3b228cff5b5e0b0b464a492a949f5bfbb2fa25556adf41f6da70a49602786",
+      "bundle_digest": "sha256:288cc18354d74f1d9f9c662c9906057e8484c316d1e1a3760c64ed9f8787b61c",
       "tests_digest": "sha256:09521c1b9204a13281a231847da174785a25de4b749302093012b9de540226d4"
     },
     "wasm32": {

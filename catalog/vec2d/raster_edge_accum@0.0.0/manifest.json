@@ -14,8 +14,8 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:578c96d0e8cf7c969fc25a452ad257e1c2ef1b0429698878752b2d261c49aa92",
-        "code_bytes": 395,
+        "code_sha256": "sha256:b531e354bea241e5b689376bcafd01cef39c18f8e23432f7b50429933a887905",
+        "code_bytes": 420,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -34,21 +34,21 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
+                "op": "add",
                 "a": {
-                  "op": "const",
-                  "value": 4
-                },
-                "b": {
-                  "op": "add",
+                  "op": "mul",
                   "a": {
                     "op": "param",
                     "reg": "r8"
                   },
                   "b": {
                     "op": "const",
-                    "value": 1
+                    "value": 4
                   }
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
                 }
               },
               "align": 4,
@@ -59,33 +59,33 @@
               "name": "x0_q8",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -524288,
-              "max": 1048576
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "rdx",
               "name": "x1_q8",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -524288,
-              "max": 1048576
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "rcx",
               "name": "dy_q8",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -256,
-              "max": 256
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "r8",
               "name": "width",
               "kind": "int",
-              "width": 32,
+              "width": 64,
               "signed": false,
               "min": 1,
               "max": 2048
@@ -123,7 +123,7 @@
             "r14",
             "r15"
           ],
-          "stack_bytes": 48,
+          "stack_bytes": 56,
           "stack_align": 8
         },
         "memory": {
@@ -141,11 +141,11 @@
       },
       "files": {
         "intent.md": "sha256:d8c0e388f4864749baa9a8d1a4097f554cfb6b077db026d96a7ee8bc553a7f15",
-        "tests/public.json": "sha256:6f598737ad39cf0dabb7b6dafa76aae141e06c43321e6797e8e80873272692ca",
-        "x86_64/code.hex": "sha256:f5c7b6cf1e2a78b7d74f79804519d34531ea60969cd948d82013c98d3ae2216b"
+        "tests/public.json": "sha256:0dedf3e7ad0a2a136b3122b1fbf7a3d14ebecac17e6e124e5062cb1226fb9b99",
+        "x86_64/code.hex": "sha256:85cb6699710a0f1f4dadded91a326b19f9a04846fb9956a6b76dfed55e998d71"
       },
-      "bundle_digest": "sha256:207eef4a1f0cefa5b18efd465a3f36e1bbdf18f9d0979519bb8eddf2f1b6f5b0",
-      "tests_digest": "sha256:08d5fffeb1d592068579914bfdbb1aaf4dc8ff86c89e725b4a90361aed602e7e"
+      "bundle_digest": "sha256:a77a8697d3043512e2f455109a8d4514aa5ba90759f960e351a8a5d3c33a1a72",
+      "tests_digest": "sha256:1457169c4f9de69e5ba81eee18b85cc1e770069272078bcb7233bea279c16509"
     },
     "arm64": {
       "id": "vec2d-arm64/raster_edge_accum",
@@ -156,8 +156,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:2baaa06fdb28400e2181ed9ad78e3d120947558e81e0690f8edee8d799301c60",
-        "code_bytes": 404,
+        "code_sha256": "sha256:5d88026283c98744650fa08ba2b2ef542ad0f634ea2490fb690b2ca300abdefd",
+        "code_bytes": 416,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -176,21 +176,21 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
+                "op": "add",
                 "a": {
-                  "op": "const",
-                  "value": 4
-                },
-                "b": {
-                  "op": "add",
+                  "op": "mul",
                   "a": {
                     "op": "param",
                     "reg": "x4"
                   },
                   "b": {
                     "op": "const",
-                    "value": 1
+                    "value": 4
                   }
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
                 }
               },
               "align": 4,
@@ -201,33 +201,33 @@
               "name": "x0_q8",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -524288,
-              "max": 1048576
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x2",
               "name": "x1_q8",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -524288,
-              "max": 1048576
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x3",
               "name": "dy_q8",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -256,
-              "max": 256
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x4",
               "name": "width",
               "kind": "int",
-              "width": 32,
+              "width": 64,
               "signed": false,
               "min": 1,
               "max": 2048
@@ -298,12 +298,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:070628d6bf1c5056b074a9a43d57ba1b6c93afdfe5e1b49aab53fc7f05a43203",
+        "arm64/code.hex": "sha256:9edc9f9624ee10912baa783e539d20cfb6d618394d26bd31af3f5cf553bad0f3",
         "intent.md": "sha256:d8c0e388f4864749baa9a8d1a4097f554cfb6b077db026d96a7ee8bc553a7f15",
-        "tests/public.json": "sha256:6f598737ad39cf0dabb7b6dafa76aae141e06c43321e6797e8e80873272692ca"
+        "tests/public.json": "sha256:0dedf3e7ad0a2a136b3122b1fbf7a3d14ebecac17e6e124e5062cb1226fb9b99"
       },
-      "bundle_digest": "sha256:f35a9e31b9dbd85d2153c758750ea1e33a4875f1c97f8f2b1abcb886451268fc",
-      "tests_digest": "sha256:08d5fffeb1d592068579914bfdbb1aaf4dc8ff86c89e725b4a90361aed602e7e"
+      "bundle_digest": "sha256:8c44e5b4bceadf55d790b87ab64d9aaf02ff310214170a096bc6d26b18ed9aba",
+      "tests_digest": "sha256:1457169c4f9de69e5ba81eee18b85cc1e770069272078bcb7233bea279c16509"
     },
     "wasm32": {
       "id": "vec2d-wasm/raster_edge_accum",

@@ -63,18 +63,18 @@
               "name": "px",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -16777216,
-              "max": 16777216
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "rcx",
               "name": "py",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -16777216,
-              "max": 16777216
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             }
           ],
           "returns": [
@@ -127,11 +127,11 @@
       },
       "files": {
         "intent.md": "sha256:294c935f42b548d932b565df0aa8c78a5510248ed4e6c68f0031aa77dbf8ebca",
-        "tests/public.json": "sha256:7f3be08baaaf3a957296a1a95222eca79438f9e53c79609afa2bc6b31030f813",
+        "tests/public.json": "sha256:1735997cad47ce9b2be7bec1fe4d00438bccc7791c8783631af50e4aa1b5b1bd",
         "x86_64/code.hex": "sha256:6cc9f44b5824d5075dd1d7115161d6f6fc3cb0107171f5e2f63b803395bdd18c"
       },
-      "bundle_digest": "sha256:cdfab451b8db9b7d21353a741b4c8ddb2a12b23d91844089a3a9c1d1c64facfc",
-      "tests_digest": "sha256:c5af1260ab86134049eb134cb7d2ff32b8f7c71fcb63af61c316ad6d673bff6a"
+      "bundle_digest": "sha256:631a472beef1665551b07799f0435bda045e630c5fdf4520d74d8c08f7664385",
+      "tests_digest": "sha256:a7a957cb4a778358e18b8ce7548d6f21a6fcc5e2f457320f190619ea332cfaa0"
     },
     "arm64": {
       "id": "vec2d-arm64/point_in_poly_winding",
@@ -140,10 +140,10 @@
         "id": "vec2d-arm64/point_in_poly_winding",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:33a7c3d78f73da4cd120212f28525620e54f05ad615b6fe744265f4961b6392f",
-        "code_bytes": 176,
+        "code_sha256": "sha256:5362acceb5f53208b476ae085811fb6877457d749c630d6d4eda56e55eea3513",
+        "code_bytes": 276,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -181,7 +181,7 @@
               "reg": "x1",
               "name": "n",
               "kind": "int",
-              "width": 32,
+              "width": 64,
               "signed": false,
               "min": 3,
               "max": 512
@@ -191,18 +191,18 @@
               "name": "px",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -16777216,
-              "max": 16777216
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x3",
               "name": "py",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -16777216,
-              "max": 16777216
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             }
           ],
           "returns": [
@@ -232,11 +232,11 @@
             "x12",
             "x13",
             "x14",
-            "flags"
+            "flags",
+            "x15",
+            "x16"
           ],
           "preserves": [
-            "x15",
-            "x16",
             "x17",
             "x18",
             "x19",
@@ -270,12 +270,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:7b1fc5bb6bf8594187898f03f6b6e3ddf1d74ceff84e402c06ed1832d6690942",
+        "arm64/code.hex": "sha256:30bae5b4538d412b69558ed1dbd73c17ff0a81690d53ec898c25ea5b066192a3",
         "intent.md": "sha256:294c935f42b548d932b565df0aa8c78a5510248ed4e6c68f0031aa77dbf8ebca",
-        "tests/public.json": "sha256:7f3be08baaaf3a957296a1a95222eca79438f9e53c79609afa2bc6b31030f813"
+        "tests/public.json": "sha256:1735997cad47ce9b2be7bec1fe4d00438bccc7791c8783631af50e4aa1b5b1bd"
       },
-      "bundle_digest": "sha256:4c6365a509fb9035214a61eaf2e0722eaa9bf997d6e3a7b25cb2c8787d2e6b32",
-      "tests_digest": "sha256:c5af1260ab86134049eb134cb7d2ff32b8f7c71fcb63af61c316ad6d673bff6a"
+      "bundle_digest": "sha256:63efa0d0f5d7936f7367ddd37714727f9e59a5be64cabc9da62d1ea7596c4441",
+      "tests_digest": "sha256:a7a957cb4a778358e18b8ce7548d6f21a6fcc5e2f457320f190619ea332cfaa0"
     },
     "wasm32": {
       "id": "vec2d-wasm/point_in_poly_winding",

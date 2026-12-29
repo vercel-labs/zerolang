@@ -1,44 +1,69 @@
-0000: e1 03 01 2a ; mov w1, w1                 ; n
-0004: 42 7c 40 93 ; sxtw x2, w2                ; px
-0008: 63 7c 40 93 ; sxtw x3, w3                ; py
-000c: 24 04 00 d1 ; sub x4, x1, #1             ; n - 1
-0010: 05 0c 04 8b ; add x5, x0, x4, lsl #3     ; &pts[n-1]
-0014: a6 00 80 b9 ; ldrsw x6, [x5, #0]         ; ax
-0018: a7 04 80 b9 ; ldrsw x7, [x5, #4]         ; ay
-001c: 08 00 80 d2 ; movz x8, #0                ; wn = 0
-0020: 04 00 80 d2 ; movz x4, #0                ; i = 0
-0024: 9f 00 01 eb ; loop: cmp x4, x1
-0028: 02 04 00 54 ; b.hs done                  ; +32 insns -> 0xa8
-002c: 05 0c 04 8b ; add x5, x0, x4, lsl #3     ; &pts[i]
-0030: a9 00 80 b9 ; ldrsw x9, [x5, #0]         ; bx
-0034: aa 04 80 b9 ; ldrsw x10, [x5, #4]        ; by
-0038: ff 00 03 eb ; cmp x7, x3                 ; ay <=> py
-003c: ac 00 00 54 ; b.gt check_down            ; +5 insns -> 0x50
-0040: 5f 01 03 eb ; cmp x10, x3                ; by <=> py
-0044: ad 02 00 54 ; b.le next                  ; +21 insns -> 0x98
-0048: 2b 00 80 d2 ; movz x11, #1               ; dir = +1
-004c: 04 00 00 14 ; b eval_cross               ; +4 insns -> 0x5c
-0050: 5f 01 03 eb ; check_down: cmp x10, x3    ; by <=> py
-0054: 2c 02 00 54 ; b.gt next                  ; +17 insns -> 0x98
-0058: 0b 00 80 92 ; movn x11, #0               ; dir = -1
-005c: 2c 01 06 cb ; eval_cross: sub x12, x9, x6 ; bx - ax
-0060: 6d 00 07 cb ; sub x13, x3, x7            ; py - ay
-0064: 8c 7d 0d 9b ; mul x12, x12, x13          ; (bx-ax)*(py-ay)
-0068: 4d 00 06 cb ; sub x13, x2, x6            ; px - ax
-006c: 4e 01 07 cb ; sub x14, x10, x7           ; by - ay
-0070: ac b1 0e 9b ; msub x12, x13, x14, x12    ; cross = x12 - x13*x14
-0074: 7f 01 00 f1 ; cmp x11, #0
-0078: ab 00 00 54 ; b.lt is_down               ; +5 insns -> 0x8c
-007c: 9f 01 00 f1 ; cmp x12, #0
-0080: cd 00 00 54 ; b.le next                  ; +6 insns -> 0x98
-0084: 08 05 00 91 ; add x8, x8, #1
-0088: 04 00 00 14 ; b next                     ; +4 insns -> 0x98
-008c: 9f 01 00 f1 ; is_down: cmp x12, #0
-0090: 4a 00 00 54 ; b.ge next                  ; +2 insns -> 0x98
-0094: 08 05 00 d1 ; sub x8, x8, #1
-0098: e6 03 09 aa ; next: mov x6, x9           ; ax = bx
-009c: e7 03 0a aa ; mov x7, x10                ; ay = by
-00a0: 84 04 00 91 ; add x4, x4, #1
-00a4: e0 ff ff 17 ; b loop                     ; -32 insns -> 0x24
-00a8: e0 03 08 aa ; done: mov x0, x8
-00ac: c0 03 5f d6 ; ret
+0000: 42 7c 40 93 ; sxtw x2, w2                ; px
+0004: 63 7c 40 93 ; sxtw x3, w3                ; py
+0008: 06 00 80 b9 ; ldrsw x6, [x0, #0]         ; ax = first_x = pts[0].x
+000c: 07 04 80 b9 ; ldrsw x7, [x0, #4]         ; ay = first_y = pts[0].y
+0010: ef 03 06 aa ; mov x15, x6                ; first_x
+0014: f0 03 07 aa ; mov x16, x7                ; first_y
+0018: 00 20 00 91 ; add x0, x0, #8             ; pts += 8
+001c: 21 04 00 d1 ; sub x1, x1, #1             ; rem = n - 1
+0020: 08 00 80 d2 ; movz x8, #0                ; wn = 0
+0024: 01 04 00 b4 ; loop: cbz x1, closing      ; +32 insns -> 0xa4
+0028: 09 00 80 b9 ; ldrsw x9, [x0, #0]         ; bx
+002c: 0a 04 80 b9 ; ldrsw x10, [x0, #4]        ; by
+0030: 00 20 00 91 ; add x0, x0, #8             ; pts += 8
+0034: ff 00 03 eb ; cmp x7, x3                 ; ay <=> py
+0038: ac 00 00 54 ; b.gt check_down            ; +5 insns -> 0x4c
+003c: 5f 01 03 eb ; cmp x10, x3                ; by <=> py
+0040: ad 02 00 54 ; b.le next                  ; +21 insns -> 0x94
+0044: 2b 00 80 d2 ; movz x11, #1               ; dir = +1
+0048: 04 00 00 14 ; b eval_cross               ; +4 insns -> 0x58
+004c: 5f 01 03 eb ; check_down: cmp x10, x3    ; by <=> py
+0050: 2c 02 00 54 ; b.gt next                  ; +17 insns -> 0x94
+0054: 0b 00 80 92 ; movn x11, #0               ; dir = -1
+0058: 2c 01 06 cb ; eval_cross: sub x12, x9, x6 ; bx - ax
+005c: 6d 00 07 cb ; sub x13, x3, x7            ; py - ay
+0060: 8c 7d 0d 9b ; mul x12, x12, x13          ; (bx-ax)*(py-ay)
+0064: 4d 00 06 cb ; sub x13, x2, x6            ; px - ax
+0068: 4e 01 07 cb ; sub x14, x10, x7           ; by - ay
+006c: ac b1 0e 9b ; msub x12, x13, x14, x12    ; cross = x12 - x13*x14
+0070: 7f 01 00 f1 ; cmp x11, #0
+0074: ab 00 00 54 ; b.lt is_down               ; +5 insns -> 0x88
+0078: 9f 01 00 f1 ; cmp x12, #0
+007c: cd 00 00 54 ; b.le next                  ; +6 insns -> 0x94
+0080: 08 05 00 91 ; add x8, x8, #1
+0084: 04 00 00 14 ; b next                     ; +4 insns -> 0x94
+0088: 9f 01 00 f1 ; is_down: cmp x12, #0
+008c: 4a 00 00 54 ; b.ge next                  ; +2 insns -> 0x94
+0090: 08 05 00 d1 ; sub x8, x8, #1
+0094: e6 03 09 aa ; next: mov x6, x9           ; ax = bx
+0098: e7 03 0a aa ; mov x7, x10                ; ay = by
+009c: 21 04 00 d1 ; sub x1, x1, #1             ; rem -= 1
+00a0: e1 ff ff 17 ; b loop                     ; -31 insns -> 0x24
+00a4: e9 03 0f aa ; closing: mov x9, x15       ; bx = first_x
+00a8: ea 03 10 aa ; mov x10, x16               ; by = first_y
+00ac: ff 00 03 eb ; cmp x7, x3                 ; ay <=> py
+00b0: ac 00 00 54 ; b.gt c_down                ; +5 insns -> 0xc4
+00b4: 5f 01 03 eb ; cmp x10, x3                ; by <=> py
+00b8: ad 02 00 54 ; b.le done                  ; +21 insns -> 0x10c
+00bc: 2b 00 80 d2 ; movz x11, #1               ; dir = +1
+00c0: 04 00 00 14 ; b c_cross                  ; +4 insns -> 0xd0
+00c4: 5f 01 03 eb ; c_down: cmp x10, x3        ; by <=> py
+00c8: 2c 02 00 54 ; b.gt done                  ; +17 insns -> 0x10c
+00cc: 0b 00 80 92 ; movn x11, #0               ; dir = -1
+00d0: 2c 01 06 cb ; c_cross: sub x12, x9, x6   ; bx - ax
+00d4: 6d 00 07 cb ; sub x13, x3, x7            ; py - ay
+00d8: 8c 7d 0d 9b ; mul x12, x12, x13
+00dc: 4d 00 06 cb ; sub x13, x2, x6            ; px - ax
+00e0: 4e 01 07 cb ; sub x14, x10, x7           ; by - ay
+00e4: ac b1 0e 9b ; msub x12, x13, x14, x12
+00e8: 7f 01 00 f1 ; cmp x11, #0
+00ec: ab 00 00 54 ; b.lt c_is_down             ; +5 insns -> 0x100
+00f0: 9f 01 00 f1 ; cmp x12, #0
+00f4: cd 00 00 54 ; b.le done                  ; +6 insns -> 0x10c
+00f8: 08 05 00 91 ; add x8, x8, #1
+00fc: 04 00 00 14 ; b done                     ; +4 insns -> 0x10c
+0100: 9f 01 00 f1 ; c_is_down: cmp x12, #0
+0104: 4a 00 00 54 ; b.ge done                  ; +2 insns -> 0x10c
+0108: 08 05 00 d1 ; sub x8, x8, #1
+010c: e0 03 08 aa ; done: mov x0, x8
+0110: c0 03 5f d6 ; ret

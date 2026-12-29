@@ -81,18 +81,18 @@
               "name": "t0_q16",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -16777216,
-              "max": 16777216
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "r8",
               "name": "dt_q16",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -1048576,
-              "max": 1048576
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "r9",
@@ -159,11 +159,11 @@
       },
       "files": {
         "intent.md": "sha256:663bcf55406235f6ebeee0695c0b78b9d45fca7b47f060bd6222b23f7240281b",
-        "tests/public.json": "sha256:1c7b1e9512c8dca9fdcf2a0908a5d0a3e6d6a108bfd42cdd172091ee85868a46",
+        "tests/public.json": "sha256:046935a3ceb17b17352d3d4db07297e48c873fcee7aa34235078caa89b0dd4e1",
         "x86_64/code.hex": "sha256:21c1aeaf47a01d4a484c6facfebf1e7e6b33c3f3752e2d07ae0d937c941231f2"
       },
-      "bundle_digest": "sha256:81ae922f84bc13a33dafef499f239168b14dd33ffaf4252f4fe65dc6555f58a2",
-      "tests_digest": "sha256:52df9795a9f6966a387bd19d26c703263f16043c43d1da4069bdc9c7ab4a3ad1"
+      "bundle_digest": "sha256:2287883fb463e60349795ddb116fdec9d65e3c7132f7f600d8ed2bd405932072",
+      "tests_digest": "sha256:0006089fc1badb690fa377504dd742811a3d69635c8be29ce325e7da255fde9e"
     },
     "arm64": {
       "id": "vec2d-arm64/grad_linear_span",
@@ -174,8 +174,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:d6211d88da3b1fec8dd7cd7e8d0e4fec4e404e65e525de9a9047346ff38ec805",
-        "code_bytes": 268,
+        "code_sha256": "sha256:da7a33b15a2595b70ef28d8a7959a5f3ebdfb60497a01d3be1eec13bcaa88336",
+        "code_bytes": 260,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -231,7 +231,7 @@
               "reg": "x2",
               "name": "n",
               "kind": "int",
-              "width": 32,
+              "width": 64,
               "signed": false,
               "min": 0,
               "max": 1024
@@ -241,18 +241,18 @@
               "name": "t0_q16",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -16777216,
-              "max": 16777216
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x4",
               "name": "dt_q16",
               "kind": "int",
               "width": 32,
-              "signed": true,
-              "min": -1048576,
-              "max": 1048576
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x5",
@@ -289,11 +289,11 @@
             "x15",
             "x16",
             "x17",
-            "flags"
+            "flags",
+            "x2"
           ],
           "preserves": [
             "x1",
-            "x2",
             "x3",
             "x4",
             "x5",
@@ -334,12 +334,12 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:a27c035dbf4acd6524bdf06212c5aa625b690ed621cb46a02d9c0d56a21aa67b",
+        "arm64/code.hex": "sha256:aed91b19e127c1ac3273ba56b0adf69decd6cf7f774755ab5481ffd9c1de4faf",
         "intent.md": "sha256:663bcf55406235f6ebeee0695c0b78b9d45fca7b47f060bd6222b23f7240281b",
-        "tests/public.json": "sha256:1c7b1e9512c8dca9fdcf2a0908a5d0a3e6d6a108bfd42cdd172091ee85868a46"
+        "tests/public.json": "sha256:046935a3ceb17b17352d3d4db07297e48c873fcee7aa34235078caa89b0dd4e1"
       },
-      "bundle_digest": "sha256:3f9b5735ceb0523b65bc75ca59200f155f21f32dbcaef7236df0e359d900b6d3",
-      "tests_digest": "sha256:52df9795a9f6966a387bd19d26c703263f16043c43d1da4069bdc9c7ab4a3ad1"
+      "bundle_digest": "sha256:e981085857c9b973da36af6880c4aa067d4d80c5f00ca84b479a6bb639328fc4",
+      "tests_digest": "sha256:0006089fc1badb690fa377504dd742811a3d69635c8be29ce325e7da255fde9e"
     },
     "wasm32": {
       "id": "vec2d-wasm/grad_linear_span",

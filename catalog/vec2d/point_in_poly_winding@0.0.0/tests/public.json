@@ -7,12 +7,18 @@
         "pts": "0000000000000000640000000000000064000000640000000000000064000000"
       },
       "params": {
-        "pts": { "buffer": "pts", "offset": 0, "len": 32 },
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 32
+        },
         "n": 4,
         "px": 50,
         "py": 50
       },
-      "returns": { "wn": 1 }
+      "returns": {
+        "wn": 1
+      }
     },
     {
       "name": "cw_square_inside",
@@ -20,12 +26,18 @@
         "pts": "0000000000000000000000006400000064000000640000006400000000000000"
       },
       "params": {
-        "pts": { "buffer": "pts", "offset": 0, "len": 32 },
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 32
+        },
         "n": 4,
         "px": 50,
         "py": 50
       },
-      "returns": { "wn": -1 }
+      "returns": {
+        "wn": -1
+      }
     },
     {
       "name": "square_outside",
@@ -33,12 +45,18 @@
         "pts": "0000000000000000640000000000000064000000640000000000000064000000"
       },
       "params": {
-        "pts": { "buffer": "pts", "offset": 0, "len": 32 },
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 32
+        },
         "n": 4,
         "px": 150,
         "py": 50
       },
-      "returns": { "wn": 0 }
+      "returns": {
+        "wn": 0
+      }
     },
     {
       "name": "concave_c_shape_notch_outside",
@@ -46,12 +64,18 @@
         "pts": "00000000000000006400000000000000640000001e0000001e0000001e0000001e00000046000000640000004600000064000000640000000000000064000000"
       },
       "params": {
-        "pts": { "buffer": "pts", "offset": 0, "len": 64 },
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 64
+        },
         "n": 8,
         "px": 50,
         "py": 50
       },
-      "returns": { "wn": 0 }
+      "returns": {
+        "wn": 0
+      }
     },
     {
       "name": "signed_triangle_inside",
@@ -59,12 +83,18 @@
         "pts": "9cffffff9cffffff640000009cffffff0000000064000000"
       },
       "params": {
-        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 24
+        },
         "n": 3,
         "px": 0,
         "py": 0
       },
-      "returns": { "wn": 1 }
+      "returns": {
+        "wn": 1
+      }
     }
   ]
 }

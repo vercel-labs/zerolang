@@ -3,42 +3,72 @@
   "cases": [
     {
       "name": "vertical_half_pixel_edge",
-      "buffers": { "cov_deltas": "00000000000000000000000000000000" },
+      "buffers": {
+        "cov_deltas": "00000000000000000000000000000000"
+      },
       "params": {
-        "cov_deltas": { "buffer": "cov_deltas", "offset": 0, "len": 16 },
+        "cov_deltas": {
+          "buffer": "cov_deltas",
+          "offset": 0,
+          "len": 16
+        },
         "x0_q8": 384,
         "x1_q8": 384,
         "dy_q8": 256,
         "width": 3
       },
-      "returns": { "rc": 0 },
-      "post": { "cov_deltas": "00000000008000000080000000000000" }
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "cov_deltas": "00000000008000000080000000000000"
+      }
     },
     {
       "name": "diagonal_across_two_pixels",
-      "buffers": { "cov_deltas": "00000000000000000000000000000000" },
+      "buffers": {
+        "cov_deltas": "00000000000000000000000000000000"
+      },
       "params": {
-        "cov_deltas": { "buffer": "cov_deltas", "offset": 0, "len": 16 },
+        "cov_deltas": {
+          "buffer": "cov_deltas",
+          "offset": 0,
+          "len": 16
+        },
         "x0_q8": 0,
         "x1_q8": 512,
         "dy_q8": 256,
         "width": 3
       },
-      "returns": { "rc": 0 },
-      "post": { "cov_deltas": "00400000008000000040000000000000" }
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "cov_deltas": "00400000008000000040000000000000"
+      }
     },
     {
       "name": "left_clipped_upward_edge",
-      "buffers": { "cov_deltas": "000000000000000000000000" },
+      "buffers": {
+        "cov_deltas": "000000000000000000000000"
+      },
       "params": {
-        "cov_deltas": { "buffer": "cov_deltas", "offset": 0, "len": 12 },
-        "x0_q8": { "u64": "0xffffffffffffff00" },
+        "cov_deltas": {
+          "buffer": "cov_deltas",
+          "offset": 0,
+          "len": 12
+        },
+        "x0_q8": 4294967040,
         "x1_q8": 256,
-        "dy_q8": { "u64": "0xffffffffffffff00" },
+        "dy_q8": 4294967040,
         "width": 2
       },
-      "returns": { "rc": 0 },
-      "post": { "cov_deltas": "0040ffff00c0ffff00000000" }
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "cov_deltas": "0040ffff00c0ffff00000000"
+      }
     }
   ]
 }

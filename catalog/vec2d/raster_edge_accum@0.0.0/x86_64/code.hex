@@ -4,121 +4,127 @@
 0004: 41 55                   ; push r13
 0006: 41 56                   ; push r14
 0008: 41 57                   ; push r15
-000a: 48 63 f6                ; movsxd rsi, esi             ; x0
-000d: 48 63 d2                ; movsxd rdx, edx             ; x1
-0010: 48 63 c9                ; movsxd rcx, ecx             ; dy
-0013: 48 85 c9                ; test rcx, rcx
-0016: 0f 84 62 01 00 00       ; jz done                     ; -> 0x18d (exact below)
-001c: 49 89 f1                ; mov r9, rsi                 ; xa = x0
-001f: 49 89 d2                ; mov r10, rdx                ; xb = x1
-0022: 4d 39 d1                ; cmp r9, r10
-0025: 7e 06                   ; jle ordered
-0027: 49 89 d1                ; mov r9, rdx                 ; xa = x1
-002a: 49 89 f2                ; mov r10, rsi                ; xb = x0
-002d: bd 01 00 00 00          ; ordered: mov ebp, 1         ; sign = +1
-0032: 48 89 cb                ; mov rbx, rcx                ; h_abs = dy
-0035: 48 85 db                ; test rbx, rbx
-0038: 79 0a                   ; jns pos_dy
-003a: 48 f7 db                ; neg rbx                     ; h_abs = -dy
-003d: 48 c7 c5 ff ff ff ff    ; mov rbp, -1                 ; sign = -1
-0044: 4d 89 d3                ; pos_dy: mov r11, r10        ; span = xb - xa
-0047: 4d 29 cb                ; sub r11, r9
-004a: 4d 85 d2                ; test r10, r10               ; xb <= 0?
-004d: 7f 0b                   ; jg not_all_left             ; -> 0x5d
-004f: 48 c1 e1 08             ; shl rcx, 8                  ; dy << 8
-0053: 01 0f                   ; add dword [rdi], ecx        ; cov_deltas[0] += dy << 8
-0055: e9 24 01 00 00          ; jmp done                    ; -> 0x18d
-005a: 4c 89 c0                ; not_all_left: mov rax, r8   ; width
-005d: 48 c1 e0 08             ; shl rax, 8                  ; width << 8
-0061: 49 39 c1                ; cmp r9, rax                 ; xa >= width << 8?
-0064: 0f 8d 14 01 00 00       ; jge done                    ; -> 0x18d
-006a: 45 31 e4                ; xor r12d, r12d              ; y_prev = 0
-006d: 4d 85 c9                ; test r9, r9                 ; xa < 0?
-0070: 79 41                   ; jns xa_nonneg               ; -> 0xb5
-0072: 4c 89 c8                ; mov rax, r9
-0075: 48 f7 d8                ; neg rax                     ; -xa (> 0)
-0078: 48 0f af c3             ; imul rax, rbx               ; rem = h_abs * (-xa)
-007c: 4c 89 da                ; mov rdx, r11                ; span (> 0)
-007f: 48 c1 e2 08             ; shl rdx, 8                  ; d = span << 8
-0083: b9 09 00 00 00          ; mov ecx, 9                  ; k = 9
-0088: 45 31 e4                ; xor r12d, r12d              ; q = 0
-008b: 4d 01 e4                ; ldiv: add r12, r12          ; q <<= 1
-008e: 48 39 d0                ; cmp rax, rdx
-0091: 72 07                   ; jb ldiv_skip                ; -> 0x9d (0x96+3+4=0x9d -> 7!)
-0093: 48 29 d0                ; sub rax, rdx
-0096: 49 83 cc 01             ; or r12, 1
-009a: 48 d1 ea                ; ldiv_skip: shr rdx, 1
-009d: ff c9                   ; dec ecx
-009f: 75 ea                   ; jnz ldiv                    ; -> 0x8e
-00a1: 4c 89 e0                ; mov rax, r12                ; y_prev
-00a4: 48 0f af c5             ; imul rax, rbp               ; sign * y_prev
-00a8: 48 c1 e0 08             ; shl rax, 8
-00ac: 01 07                   ; add dword [rdi], eax        ; cov_deltas[0] += (sign*y_prev)<<8
-00ae: 45 31 ed                ; xor r13d, r13d              ; ix = 0
-00b1: eb 07                   ; jmp calc_end                ; -> 0xbc
-00b3: 4d 89 cd                ; xa_nonneg: mov r13, r9
-00b6: 49 c1 ed 08             ; shr r13, 8                  ; ix = xa >> 8 (xa >= 0)
-00ba: 4d 89 ee                ; calc_end: mov r14, r13      ; default ix_end = ix
-00bd: 4d 85 db                ; test r11, r11
-00c0: 74 08                   ; jz clamp_end                ; -> 0xcc
-00c2: 4d 8d 72 ff             ; lea r14, [r10-1]            ; xb - 1
-00c6: 49 c1 fe 08             ; sar r14, 8                  ; (xb - 1) >> 8
-00ca: 49 8d 40 ff             ; clamp_end: lea rax, [r8-1]
-00ce: 49 39 c6                ; cmp r14, rax
-00d1: 4c 0f 4f f0             ; cmovg r14, rax              ; ix_end = min(width-1, ix_end)
-00d5: 4d 39 c5                ; loop: cmp r13, r8           ; ix < width
-00d8: 0f 83 a0 00 00 00       ; jae done                    ; -> 0x18d
-00de: 4d 39 f5                ; cmp r13, r14                ; ix <= ix_end
-00e1: 0f 87 97 00 00 00       ; ja done                     ; -> 0x18d
-00e7: 4c 89 ee                ; mov rsi, r13
-00ea: 48 c1 e6 08             ; shl rsi, 8                  ; col_l = ix << 8
-00ee: 48 8d 96 00 01 00 00    ; lea rdx, [rsi+256]          ; col_r = col_l + 256
-00f5: 49 89 f7                ; mov r15, rsi                ; xl = col_l
-00f8: 4d 39 cf                ; cmp r15, r9
-00fb: 4d 0f 4c f9             ; cmovl r15, r9               ; xl = max(xa, col_l)
-00ff: 4c 39 d2                ; cmp rdx, r10                ; col_r <=> xb
-0102: 49 0f 4f d2             ; cmovg rdx, r10              ; xr = min(xb, col_r)
-0106: 48 8d 84 36 00 02 00 00 ; lea rax, [rsi+rsi+512]    ; 2*col_l + 512
-010e: 4c 29 f8                ; sub rax, r15                ; - xl
-0111: 48 29 d0                ; sub rax, rdx                ; - xr
-0114: 49 89 c7                ; mov r15, rax                ; r15 = 512 - fx0 - fx1
-0117: 4c 39 d2                ; cmp rdx, r10                ; xr <=> xb
-011a: 7c 05                   ; jl need_div                 ; -> 0x123
-011c: 48 89 da                ; mov rdx, rbx                ; y_cur = h_abs
-011f: eb 2e                   ; jmp have_y                  ; -> 0x14c
-0121: 48 89 d0                ; need_div: mov rax, rdx      ; xr
-0124: 4c 29 c8                ; sub rax, r9                 ; xr - xa
-0127: 48 0f af c3             ; imul rax, rbx               ; rem = h_abs * (xr - xa)
-012b: 4c 89 de                ; mov rsi, r11                ; span
-012e: 48 c1 e6 08             ; shl rsi, 8                  ; d = span << 8
-0132: b9 09 00 00 00          ; mov ecx, 9                  ; k = 9
-0137: 31 d2                   ; xor edx, edx                ; q = 0
-0139: 48 01 d2                ; pdiv: add rdx, rdx          ; q <<= 1
-013c: 48 39 f0                ; cmp rax, rsi
-013f: 72 07                   ; jb pdiv_skip                ; -> 0x14a
-0141: 48 29 f0                ; sub rax, rsi
-0144: 48 83 ca 01             ; or rdx, 1
-0148: 48 d1 ee                ; pdiv_skip: shr rsi, 1
-014b: ff c9                   ; dec ecx
-014d: 75 ea                   ; jnz pdiv                    ; 0x13b - 0x151 = -0x16 = 0xea
-014f: 48 89 d0                ; have_y: mov rax, rdx        ; y_cur (at 0x151! fix jmp 0121 -> 0x2e!)
-0152: 4c 29 e0                ; sub rax, r12                ; h_pix = y_cur - y_prev
-0155: 49 89 d4                ; mov r12, rdx                ; y_prev = y_cur
-0158: 48 0f af c5             ; imul rax, rbp               ; sh = sign * h_pix
-015c: 48 89 c1                ; mov rcx, rax
-015f: 48 c1 e1 08             ; shl rcx, 8                  ; total = sh << 8
-0163: 49 0f af c7             ; imul rax, r15               ; sh * (512 - fx0 - fx1)
-0167: 48 d1 f8                ; sar rax, 1                  ; area
-016a: 48 29 c1                ; sub rcx, rax                ; rem = total - area
-016d: 42 01 04 af             ; add dword [rdi+r13*4], eax  ; REX.X=42, 01 /r, ModRM 04, SIB 10 101 111 = af
-0171: 42 01 4c af 04          ; add dword [rdi+r13*4+4], ecx ; ModRM 4c, SIB af, disp8 04
-0176: 49 ff c5                ; inc r13
-0179: e9 57 ff ff ff          ; jmp loop                    ; 0xd7 - 0x180 = -0xa9 = 0xffffff57
-017e: 31 c0                   ; done: xor eax, eax          ; (at 0x180! fix all jumps to done!)
-0180: 41 5f                   ; pop r15
-0182: 41 5e                   ; pop r14
-0184: 41 5d                   ; pop r13
-0186: 41 5c                   ; pop r12
-0188: 5d                      ; pop rbp
-0189: 5b                      ; pop rbx
-018a: c3                      ; ret
+000a: 48 83 ec 08             ; sub rsp, 8                  ; [rsp] = ix_start
+000e: 48 63 f6                ; movsxd rsi, esi             ; x0
+0011: 48 63 d2                ; movsxd rdx, edx             ; x1
+0014: 48 63 c9                ; movsxd rcx, ecx             ; dy
+0017: 48 85 c9                ; test rcx, rcx
+001a: 0f 84 73 01 00 00       ; jz done                     ; -> 0x193
+0020: 49 89 f1                ; mov r9, rsi                 ; xa = x0
+0023: 49 89 d2                ; mov r10, rdx                ; xb = x1
+0026: 4d 39 d1                ; cmp r9, r10
+0029: 7e 06                   ; jle ordered
+002b: 49 89 d1                ; mov r9, rdx                 ; xa = x1
+002e: 49 89 f2                ; mov r10, rsi                ; xb = x0
+0031: bd 01 00 00 00          ; ordered: mov ebp, 1         ; sign = +1
+0036: 48 89 cb                ; mov rbx, rcx                ; h_abs = dy
+0039: 48 85 db                ; test rbx, rbx
+003c: 79 0a                   ; jns pos_dy
+003e: 48 f7 db                ; neg rbx                     ; h_abs = -dy
+0041: 48 c7 c5 ff ff ff ff    ; mov rbp, -1                 ; sign = -1
+0048: 4d 89 d3                ; pos_dy: mov r11, r10        ; span = xb - xa
+004b: 4d 29 cb                ; sub r11, r9
+004e: 4d 85 d2                ; test r10, r10               ; xb <= 0?
+0051: 7f 0b                   ; jg not_all_left             ; -> 0x5d
+0053: 48 c1 e1 08             ; shl rcx, 8                  ; dy << 8
+0057: 01 0f                   ; add dword [rdi], ecx        ; cov_deltas[0] += dy << 8
+0059: e9 35 01 00 00          ; jmp done                    ; -> 0x193
+005e: 4c 89 c0                ; not_all_left: mov rax, r8   ; width
+0061: 48 c1 e0 08             ; shl rax, 8                  ; width << 8
+0065: 49 39 c1                ; cmp r9, rax                 ; xa >= width << 8?
+0068: 0f 8d 25 01 00 00       ; jge done                    ; -> 0x193
+006e: 45 31 e4                ; xor r12d, r12d              ; y_prev = 0
+0071: 4d 85 c9                ; test r9, r9                 ; xa < 0?
+0074: 79 41                   ; jns xa_nonneg               ; -> 0xb5
+0076: 4c 89 c8                ; mov rax, r9
+0079: 48 f7 d8                ; neg rax                     ; -xa (> 0)
+007c: 48 0f af c3             ; imul rax, rbx               ; rem = h_abs * (-xa)
+0080: 4c 89 da                ; mov rdx, r11                ; span (> 0)
+0083: 48 c1 e2 08             ; shl rdx, 8                  ; d = span << 8
+0087: b9 09 00 00 00          ; mov ecx, 9                  ; k = 9
+008c: 45 31 e4                ; xor r12d, r12d              ; q = 0
+008f: 4d 01 e4                ; ldiv: add r12, r12          ; q <<= 1
+0092: 48 39 d0                ; cmp rax, rdx
+0095: 72 07                   ; jb ldiv_skip                ; -> 0x9d (0x96+3+4=0x9d -> 7!)
+0097: 48 29 d0                ; sub rax, rdx
+009a: 49 83 cc 01             ; or r12, 1
+009e: 48 d1 ea                ; ldiv_skip: shr rdx, 1
+00a1: ff c9                   ; dec ecx
+00a3: 75 ea                   ; jnz ldiv                    ; -> 0x8e
+00a5: 4c 89 e0                ; mov rax, r12                ; y_prev
+00a8: 48 0f af c5             ; imul rax, rbp               ; sign * y_prev
+00ac: 48 c1 e0 08             ; shl rax, 8
+00b0: 01 07                   ; add dword [rdi], eax        ; cov_deltas[0] += (sign*y_prev)<<8
+00b2: 45 31 ed                ; xor r13d, r13d              ; ix_start = 0
+00b5: eb 07                   ; jmp calc_end                ; -> 0xbe
+00b7: 4d 89 cd                ; xa_nonneg: mov r13, r9
+00ba: 49 c1 ed 08             ; shr r13, 8                  ; ix_start = xa >> 8 (xa >= 0)
+00be: 4c 89 2c 24             ; calc_end: mov [rsp], r13    ; save ix_start
+00c2: 4d 89 ee                ; mov r14, r13                ; default ix_end = ix_start
+00c5: 4d 85 db                ; test r11, r11
+00c8: 74 08                   ; jz clamp_end                ; -> 0xd2
+00ca: 4d 8d 72 ff             ; lea r14, [r10-1]            ; xb - 1
+00ce: 49 c1 fe 08             ; sar r14, 8                  ; (xb - 1) >> 8
+00d2: 49 8d 40 ff             ; clamp_end: lea rax, [r8-1]
+00d6: 49 39 c6                ; cmp r14, rax
+00d9: 4c 0f 4f f0             ; cmovg r14, rax              ; ix_end = min(width-1, ix_end)
+00dd: 45 31 ed                ; xor r13d, r13d              ; ix = 0
+00e0: 4d 39 c5                ; loop: cmp r13, r8           ; ix < width
+00e3: 0f 83 aa 00 00 00       ; jae done                    ; -> 0x193
+00e9: 4d 39 f5                ; cmp r13, r14                ; ix <= ix_end
+00ec: 0f 87 a1 00 00 00       ; ja done                     ; -> 0x193
+00f2: 4c 3b 2c 24             ; cmp r13, [rsp]              ; ix < ix_start?
+00f6: 0f 82 8f 00 00 00       ; jb next_col                 ; -> 0x18b
+00fc: 4c 89 ee                ; mov rsi, r13
+00ff: 48 c1 e6 08             ; shl rsi, 8                  ; col_l = ix << 8
+0103: 48 8d 96 00 01 00 00    ; lea rdx, [rsi+256]          ; col_r = col_l + 256
+010a: 49 89 f7                ; mov r15, rsi                ; xl = col_l
+010d: 4d 39 cf                ; cmp r15, r9
+0110: 4d 0f 4c f9             ; cmovl r15, r9               ; xl = max(xa, col_l)
+0114: 4c 39 d2                ; cmp rdx, r10                ; col_r <=> xb
+0117: 49 0f 4f d2             ; cmovg rdx, r10              ; xr = min(xb, col_r)
+011b: 48 8d 84 36 00 02 00 00 ; lea rax, [rsi+rsi+512]    ; 2*col_l + 512
+0123: 4c 29 f8                ; sub rax, r15                ; - xl
+0126: 48 29 d0                ; sub rax, rdx                ; - xr
+0129: 49 89 c7                ; mov r15, rax                ; r15 = 512 - fx0 - fx1
+012c: 4c 39 d2                ; cmp rdx, r10                ; xr <=> xb
+012f: 7c 05                   ; jl need_div                 ; -> 0x123
+0131: 48 89 da                ; mov rdx, rbx                ; y_cur = h_abs
+0134: eb 2e                   ; jmp have_y                  ; -> 0x14c
+0136: 48 89 d0                ; need_div: mov rax, rdx      ; xr
+0139: 4c 29 c8                ; sub rax, r9                 ; xr - xa
+013c: 48 0f af c3             ; imul rax, rbx               ; rem = h_abs * (xr - xa)
+0140: 4c 89 de                ; mov rsi, r11                ; span
+0143: 48 c1 e6 08             ; shl rsi, 8                  ; d = span << 8
+0147: b9 09 00 00 00          ; mov ecx, 9                  ; k = 9
+014c: 31 d2                   ; xor edx, edx                ; q = 0
+014e: 48 01 d2                ; pdiv: add rdx, rdx          ; q <<= 1
+0151: 48 39 f0                ; cmp rax, rsi
+0154: 72 07                   ; jb pdiv_skip                ; -> 0x14a
+0156: 48 29 f0                ; sub rax, rsi
+0159: 48 83 ca 01             ; or rdx, 1
+015d: 48 d1 ee                ; pdiv_skip: shr rsi, 1
+0160: ff c9                   ; dec ecx
+0162: 75 ea                   ; jnz pdiv                    ; 0x13b - 0x151 = -0x16 = 0xea
+0164: 48 89 d0                ; have_y: mov rax, rdx        ; y_cur (at 0x151! fix jmp 0121 -> 0x2e!)
+0167: 4c 29 e0                ; sub rax, r12                ; h_pix = y_cur - y_prev
+016a: 49 89 d4                ; mov r12, rdx                ; y_prev = y_cur
+016d: 48 0f af c5             ; imul rax, rbp               ; sh = sign * h_pix
+0171: 48 89 c1                ; mov rcx, rax
+0174: 48 c1 e1 08             ; shl rcx, 8                  ; total = sh << 8
+0178: 49 0f af c7             ; imul rax, r15               ; sh * (512 - fx0 - fx1)
+017c: 48 d1 f8                ; sar rax, 1                  ; area
+017f: 48 29 c1                ; sub rcx, rax                ; rem = total - area
+0182: 42 01 04 af             ; add dword [rdi+r13*4], eax  ; REX.X=42, 01 /r, ModRM 04, SIB 10 101 111 = af
+0186: 42 01 4c af 04          ; add dword [rdi+r13*4+4], ecx ; ModRM 4c, SIB af, disp8 04
+018b: 49 ff c5                ; next_col: inc r13
+018e: e9 4d ff ff ff          ; jmp loop                    ; 0xe0 - 0x193 = -0xb3 = 0xffffff4d
+0193: 31 c0                   ; done: xor eax, eax
+0195: 48 83 c4 08             ; add rsp, 8
+0199: 41 5f                   ; pop r15
+019b: 41 5e                   ; pop r14
+019d: 41 5d                   ; pop r13
+019f: 41 5c                   ; pop r12
+01a1: 5d                      ; pop rbp
+01a2: 5b                      ; pop rbx
+01a3: c3                      ; ret

@@ -21,7 +21,7 @@
 0032: 2c 30                 ; check_flag: sub al, 0x30    ; '0' -> 0, '1' -> 1 (at 0x32!)
 0034: 3c 01                 ; cmp al, 1
 0036: 77 0e                 ; ja fail                     ; -> 0x45
-0038: 0f b6 c0              ; movzx eax, al               ; flag (0 or 1)
+0038: 83 e0 01              ; and eax, 1                  ; flag (0 or 1)
 003b: c1 e0 10              ; shl eax, 16                 ; flag << 16
 003e: 48 8d 4a 01           ; lea rcx, [rdx+1]            ; next_pos
 0042: 48 09 c8              ; or rax, rcx                 ; (flag << 16) | next_pos

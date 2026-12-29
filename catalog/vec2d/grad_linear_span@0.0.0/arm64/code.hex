@@ -1,67 +1,65 @@
-0000: 06 00 80 d2 ; movz x6, #0                 ; i = 0
-0004: ef 03 03 2a ; mov w15, w3                 ; t = t0_q16
-0008: e7 1f 80 52 ; movz w7, #255               ; 255
-000c: 08 20 80 52 ; movz w8, #256               ; 256
-0010: df 00 02 eb ; ploop: cmp x6, x2
-0014: 82 07 00 54 ; b.hs done                   ; -> done (fixed below)
-0018: e9 03 0f 2a ; mov w9, w15                 ; cur_t
-001c: e5 00 00 35 ; cbnz w5, not_pad            ; +7 insns -> 0x38
-0020: 3f 01 00 71 ; cmp w9, #0                  ; pad
-0024: 29 a1 9f 1a ; csel w9, w9, wzr, ge
-0028: ea ff 9f 52 ; movz w10, #0xffff           ; 65535
-002c: 3f 01 0a 6b ; cmp w9, w10
-0030: 49 81 89 1a ; csel w9, w10, w9, hi
-0034: 0a 00 00 14 ; b have_t                    ; -> 0x58
-0038: bf 04 00 71 ; not_pad: cmp w5, #1
-003c: 61 00 00 54 ; b.ne is_reflect             ; +3 insns -> 0x48
-0040: 29 3d 00 12 ; and w9, w9, #0xffff         ; repeat (16 ones: immr=0, imms=15 -> 0x12003d29)
-0044: 06 00 00 14 ; b have_t                    ; -> 0x58
-0048: 29 41 00 12 ; is_reflect: and w9, w9, #0x1ffff ; reflect (17 ones: imms=16 -> 0x12004129)
-004c: 3f 41 40 71 ; cmp w9, #0x10000            ; 16 << 12 = 65536 (shift=1, imm12=16 -> 0x7140413f!)
-0050: 63 00 00 54 ; b.lo have_t                 ; +2 insns -> 0x58
-0054: ea 43 00 32 ; movz w10, #0xffff           ; wait: 131071 = 0x1ffff -> orr w10, wzr, #0x1ffff = 0x320043ea!
-0058: 49 01 09 4b ; sub w9, w10, w9             ; (have_t at 0x5c!)
-005c: 2a 7d 08 53 ; have_t: lsr w10, w9, #8     ; idx0
-0060: 4a 1d 00 12 ; and w10, w10, #255          ; idx0 in [0..255]
-0064: 4b 05 00 11 ; add w11, w10, #1            ; idx0 + 1
-0068: 7f 01 07 6b ; cmp w11, w7
-006c: 49 00 00 54 ; b.ls idx1_ok
-0070: eb 03 07 2a ; mov w11, w7                 ; idx1 = min(255, idx0+1)
-0074: 2c 1d 00 12 ; idx1_ok: and w12, w9, #255  ; frac
-0078: 0d 01 0c 4b ; sub w13, w8, w12            ; inv_frac = 256 - frac
-007c: 2e 08 0a 8b ; add x14, x1, x10, lsl #2    ; &ramp[idx0]
-0080: 30 08 0b 8b ; add x16, x1, x11, lsl #2    ; &ramp[idx1]
-0084: 11 08 06 8b ; add x17, x0, x6, lsl #2     ; &dst[i]
-0088: c9 01 40 39 ; ldrb w9, [x14, #0]          ; ch 0
-008c: 0a 02 40 39 ; ldrb w10, [x16, #0]
-0090: 29 7d 0d 1b ; mul w9, w9, w13
-0094: 49 25 0c 1b ; madd w9, w10, w12, w9
-0098: 29 01 02 11 ; add w9, w9, #128
-009c: 29 7d 08 53 ; lsr w9, w9, #8
-00a0: 29 02 00 39 ; strb w9, [x17, #0]
-00a4: c9 05 40 39 ; ldrb w9, [x14, #1]          ; ch 1
-00a8: 0a 06 40 39 ; ldrb w10, [x16, #1]
-00ac: 29 7d 0d 1b ; mul w9, w9, w13
-00b0: 49 25 0c 1b ; madd w9, w10, w12, w9
-00b4: 29 01 02 11 ; add w9, w9, #128
-00b8: 29 7d 08 53 ; lsr w9, w9, #8
-00bc: 29 06 00 39 ; strb w9, [x17, #1]
-00c0: c9 09 40 39 ; ldrb w9, [x14, #2]          ; ch 2
-00c4: 0a 0a 40 39 ; ldrb w10, [x16, #2]
-00c8: 29 7d 0d 1b ; mul w9, w9, w13
-00cc: 49 25 0c 1b ; madd w9, w10, w12, w9
-00d0: 29 01 02 11 ; add w9, w9, #128
-00d4: 29 7d 08 53 ; lsr w9, w9, #8
-00d8: 29 0a 00 39 ; strb w9, [x17, #2]
-00dc: c9 0d 40 39 ; ldrb w9, [x14, #3]          ; ch 3
-00e0: 0a 0e 40 39 ; ldrb w10, [x16, #3]
-00e4: 29 7d 0d 1b ; mul w9, w9, w13
-00e8: 49 25 0c 1b ; madd w9, w10, w12, w9
-00ec: 29 01 02 11 ; add w9, w9, #128
-00f0: 29 7d 08 53 ; lsr w9, w9, #8
-00f4: 29 0e 00 39 ; strb w9, [x17, #3]
-00f8: ef 01 04 0b ; add w15, w15, w4            ; t += dt
-00fc: c6 04 00 91 ; add x6, x6, #1
-0100: c4 ff ff 17 ; b ploop                     ; -59 insns -> 0x10
-0104: 00 00 80 d2 ; done: movz x0, #0
-0108: c0 03 5f d6 ; ret
+0000: ef 03 03 2a ; mov w15, w3                 ; t = t0_q16
+0004: e7 1f 80 52 ; movz w7, #255               ; 255
+0008: 08 20 80 52 ; movz w8, #256               ; 256
+000c: 82 07 00 b4 ; ploop: cbz x2, done         ; +60 insns -> 0xfc
+0010: e9 03 0f 2a ; mov w9, w15                 ; cur_t
+0014: e5 00 00 35 ; cbnz w5, not_pad            ; +7 insns -> 0x30
+0018: 3f 01 00 71 ; cmp w9, #0                  ; pad
+001c: 29 a1 9f 1a ; csel w9, w9, wzr, ge
+0020: ea ff 9f 52 ; movz w10, #0xffff           ; 65535
+0024: 3f 01 0a 6b ; cmp w9, w10
+0028: 49 81 89 1a ; csel w9, w10, w9, hi
+002c: 0a 00 00 14 ; b have_t                    ; +10 insns -> 0x54
+0030: bf 04 00 71 ; not_pad: cmp w5, #1
+0034: 61 00 00 54 ; b.ne is_reflect             ; +3 insns -> 0x40
+0038: 29 3d 00 12 ; and w9, w9, #0xffff         ; repeat
+003c: 06 00 00 14 ; b have_t                    ; +6 insns -> 0x54
+0040: 29 41 00 12 ; is_reflect: and w9, w9, #0x1ffff ; reflect
+0044: 3f 41 40 71 ; cmp w9, #0x10000
+0048: 63 00 00 54 ; b.lo have_t                 ; +3 insns -> 0x54
+004c: ea 43 00 32 ; mov w10, #0x1ffff
+0050: 49 01 09 4b ; sub w9, w10, w9
+0054: 2a 7d 08 53 ; have_t: lsr w10, w9, #8     ; idx0
+0058: 4a 1d 00 12 ; and w10, w10, #255          ; idx0 in [0..255]
+005c: 4b 05 00 11 ; add w11, w10, #1            ; idx0 + 1
+0060: 7f 01 07 6b ; cmp w11, w7
+0064: 49 00 00 54 ; b.ls idx1_ok
+0068: eb 03 07 2a ; mov w11, w7                 ; idx1 = min(255, idx0+1)
+006c: 2c 1d 00 12 ; idx1_ok: and w12, w9, #255  ; frac
+0070: 0d 01 0c 4b ; sub w13, w8, w12            ; inv_frac = 256 - frac
+0074: 2e 08 0a 8b ; add x14, x1, x10, lsl #2    ; &ramp[idx0]
+0078: 30 08 0b 8b ; add x16, x1, x11, lsl #2    ; &ramp[idx1]
+007c: c9 01 40 39 ; ldrb w9, [x14, #0]          ; ch 0
+0080: 0a 02 40 39 ; ldrb w10, [x16, #0]
+0084: 29 7d 0d 1b ; mul w9, w9, w13
+0088: 49 25 0c 1b ; madd w9, w10, w12, w9
+008c: 29 01 02 11 ; add w9, w9, #128
+0090: 29 7d 08 53 ; lsr w9, w9, #8
+0094: 09 00 00 39 ; strb w9, [x0, #0]
+0098: c9 05 40 39 ; ldrb w9, [x14, #1]          ; ch 1
+009c: 0a 06 40 39 ; ldrb w10, [x16, #1]
+00a0: 29 7d 0d 1b ; mul w9, w9, w13
+00a4: 49 25 0c 1b ; madd w9, w10, w12, w9
+00a8: 29 01 02 11 ; add w9, w9, #128
+00ac: 29 7d 08 53 ; lsr w9, w9, #8
+00b0: 09 04 00 39 ; strb w9, [x0, #1]
+00b4: c9 09 40 39 ; ldrb w9, [x14, #2]          ; ch 2
+00b8: 0a 0a 40 39 ; ldrb w10, [x16, #2]
+00bc: 29 7d 0d 1b ; mul w9, w9, w13
+00c0: 49 25 0c 1b ; madd w9, w10, w12, w9
+00c4: 29 01 02 11 ; add w9, w9, #128
+00c8: 29 7d 08 53 ; lsr w9, w9, #8
+00cc: 09 08 00 39 ; strb w9, [x0, #2]
+00d0: c9 0d 40 39 ; ldrb w9, [x14, #3]          ; ch 3
+00d4: 0a 0e 40 39 ; ldrb w10, [x16, #3]
+00d8: 29 7d 0d 1b ; mul w9, w9, w13
+00dc: 49 25 0c 1b ; madd w9, w10, w12, w9
+00e0: 29 01 02 11 ; add w9, w9, #128
+00e4: 29 7d 08 53 ; lsr w9, w9, #8
+00e8: 09 0c 00 39 ; strb w9, [x0, #3]
+00ec: 00 10 00 91 ; add x0, x0, #4              ; dst += 4
+00f0: ef 01 04 0b ; add w15, w15, w4            ; t += dt
+00f4: 42 04 00 d1 ; sub x2, x2, #1              ; n -= 1
+00f8: c5 ff ff 17 ; b ploop                     ; -59 insns -> 0x0c
+00fc: 00 00 80 d2 ; done: movz x0, #0
+0100: c0 03 5f d6 ; ret
