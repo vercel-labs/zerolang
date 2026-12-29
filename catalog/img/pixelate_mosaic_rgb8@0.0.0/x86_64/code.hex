@@ -48,7 +48,7 @@
 00b9: 7c 04                 ; jl sy_ok
 00bb: 4d 8d 4d ff           ; lea r9, [r13-1]
 00bf: 4d 0f af cc           ; sy_ok: imul r9, r12
-00c3: 48 8b 04 24           ; mov rax, [rsp] (bx)
+00c3: 48 8b 04 24           ; mov rax, [rsp]
 00c7: 48 01 d8              ; add rax, rbx (bx + half)
 00ca: 4c 39 e0              ; cmp rax, r12
 00cd: 7c 05                 ; jl sx_ok

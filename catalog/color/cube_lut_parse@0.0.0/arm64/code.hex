@@ -14,7 +14,7 @@
 0034: 9f 08 00 f1 ; not_skip: cmp x4, #2
 0038: 81 03 00 54 ; b.ne line_start
 003c: ff 80 00 f1 ; cmp x7, #32
-0040: 40 00 00 54 ; b.eq dig_ws
+0040: 60 00 00 54 ; b.eq dig_ws
 0044: ff 24 00 f1 ; cmp x7, #9
 0048: 81 00 00 54 ; b.ne dig_chk_nl
 004c: 06 0d 00 b4 ; dig_ws: cbz x6, next

@@ -54,6 +54,40 @@
           "expected": "i32:0"
         }
       ]
+    },
+    {
+      "name": "qualify_green_rejects_lower_hue_red",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "780000001900000064000000ff00000028000000dc000000800000000f000000"
+        },
+        {
+          "offset": 64,
+          "hex": "dc281e28c8321e3cdc"
+        },
+        {
+          "offset": 16,
+          "hex": "000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:3",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "dc281e5faf641e3cdc"
+        }
+      ]
     }
   ]
 }

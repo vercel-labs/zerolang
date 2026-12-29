@@ -96,6 +96,38 @@
       "post": {
         "dst": ""
       }
+    },
+    {
+      "name": "shift_exceeds_1023_clamps_to_edge",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000",
+        "src": "0a141e28323c46505a646e78828c96c8d2dc",
+        "params": "0000000000c01200"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 18
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 18
+        },
+        "width": 6,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0a141ec8321ec8501ec86e1ec88c1ec8d21e"
+      }
     }
   ]
 }

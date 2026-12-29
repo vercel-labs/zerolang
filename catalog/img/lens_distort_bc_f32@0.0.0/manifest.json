@@ -453,10 +453,10 @@
       },
       "files": {
         "intent.md": "sha256:0b0978e56d6cbfb956378b0937efd3a54c83f70e5a4e13c4e778e96b8666ad75",
-        "wasm32/code.hex": "sha256:d000ec82d1069d238f05fbc4f87bfc50a2a76729d709fc5f37ef76f6e6ffdccb",
+        "wasm32/code.hex": "sha256:7d23176fe376e2eb32135cef8607916fab205e271e84dfda1381c41a033bbd37",
         "wasm32/tests/public.json": "sha256:931f1e86cbe284e6a5381be3c28eaa983335fa41fb8a64e9f8419ae8e5be0424"
       },
-      "bundle_digest": "sha256:143baae82f5c36b6db3a5c7937a46813c2597bc160612166a91392b660be8898",
+      "bundle_digest": "sha256:57145cae89190e2f7432688710c535790315519694d63ac977dd7797c52bb06f",
       "tests_digest": "sha256:be34ab69ec73f2facebca45131cd9dca5e16d0417f6a201c8f3dbaf03ff07f32"
     }
   }

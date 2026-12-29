@@ -64,6 +64,38 @@
       "post": {
         "dst": ""
       }
+    },
+    {
+      "name": "qualify_green_rejects_lower_hue_red",
+      "buffers": {
+        "dst": "000000000000000000",
+        "src": "dc281e28c8321e3cdc",
+        "params": "780000001900000064000000ff00000028000000dc000000800000000f000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 9
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 9
+        },
+        "npixels": 3,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "dc281e5faf641e3cdc"
+      }
     }
   ]
 }

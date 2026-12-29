@@ -96,6 +96,38 @@
       "post": {
         "dst": ""
       }
+    },
+    {
+      "name": "small_radius_no_i32_overflow",
+      "buffers": {
+        "dst": "000000000000000000",
+        "src": "c89664ffffff50a0f0",
+        "params": "c80000000000000000000000a086010000100000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 9
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 9
+        },
+        "width": 3,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "000000000000000000"
+      }
     }
   ]
 }

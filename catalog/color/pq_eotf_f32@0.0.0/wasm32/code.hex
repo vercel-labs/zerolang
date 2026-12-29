@@ -1,47 +1,47 @@
-0000: 00 61 73 6d                                           ; magic \0asm
-0004: 01 00 00 00                                           ; version 1
-0008: 01 08                                                 ; type section (8 bytes)
-000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
-0012: 03 02                                                 ; function section
-0014: 01 00                                                 ; 1 func: type 0
-0016: 05 04                                                 ; memory section
-0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
-001c: 07 18                                                 ; export section (24 bytes)
-001e: 02                                                    ; 2 exports
-001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
-0028: 0b 70 71 5f 65 6f 74 66 5f 66 33 32 00 00             ; export "pq_eotf_f32" func 0
-0036: 0a 8c 03                                              ; code section (396 bytes = 0x18c)
-0039: 01                                                    ; 1 body
-003a: 89 03                                                 ; body size (393 bytes = 0x189)
-003c: 02 05 7f 05 7d                                        ; 5 i32 (3=i,4=ps,5=pd,6=st,7=bits) + 5 f32 (8=v,9=exp,10=d,11=ys,12=sc)
-0041: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                   ; if (n >u 1024) return -1
-004d: 02 40                                                 ; block $done
-004f: 03 40                                                 ; loop $loop
-0051: 20 03 20 02 4f 0d 01                                  ; if (i >=u n) br $done
-0058: 20 01 20 03 41 02 74 6a 22 04 41 fc ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 4*i; guard
-006d: 20 00 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b ; pd = dst + 4*i; guard
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 08                                                                            ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                                          ; (i32, i32, i32) -> i32
+0012: 03 02                                                                            ; function section
+0014: 01 00                                                                            ; 1 func: type 0
+0016: 05 04                                                                            ; memory section
+0018: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001c: 07 18                                                                            ; export section (24 bytes)
+001e: 02                                                                               ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0028: 0b 70 71 5f 65 6f 74 66 5f 66 33 32 00 00                                        ; export "pq_eotf_f32" func 0
+0036: 0a 8c 03                                                                         ; code section (396 bytes = 0x18c)
+0039: 01                                                                               ; 1 body
+003a: 89 03                                                                            ; body size (393 bytes = 0x189)
+003c: 02 05 7f 05 7d                                                                   ; 5 i32 (3=i,4=ps,5=pd,6=st,7=bits) + 5 f32 (8=v,9=exp,10=d,11=ys,12=sc)
+0041: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                              ; if (n >u 1024) return -1
+004d: 02 40                                                                            ; block $done
+004f: 03 40                                                                            ; loop $loop
+0051: 20 03 20 02 4f 0d 01                                                             ; if (i >=u n) br $done
+0058: 20 01 20 03 41 02 74 6a 22 04 41 fc ff 03 4b 04 40 41 7f 0f 0b                   ; ps = src + 4*i; guard
+006d: 20 00 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                   ; pd = dst + 4*i; guard
 0082: 20 04 2a 02 00 43 00 00 80 3f 96 43 00 00 00 00 97 22 08 43 00 00 00 00 5e 04 40 ; v=clamp(src,0,1); if (v>0)
-009d: 43 ac cd 4f 3c 21 09 41 00 21 06                      ;   exp = inv_m2; st = 0
-00a8: 02 40                                                 ;   block $pdone
-00aa: 03 40                                                 ;   loop $ploop
-00ac: 20 06 41 02 4f 0d 01                                  ;     if (st >=u 2) br $pdone
-00b3: 20 08 bc 22 07 41 17 75 41 ff 00 6b b2                ;     f32(e)
-00c0: 20 07 41 ff ff ff 03 71 41 80 80 80 fc 03 72 be 43 00 00 80 3f 93 22 0a ; d
+009d: 43 ac cd 4f 3c 21 09 41 00 21 06                                                 ; exp = inv_m2; st = 0
+00a8: 02 40                                                                            ; block $pdone
+00aa: 03 40                                                                            ; loop $ploop
+00ac: 20 06 41 02 4f 0d 01                                                             ; if (st >=u 2) br $pdone
+00b3: 20 08 bc 22 07 41 17 75 41 ff 00 6b b2                                           ; f32(e)
+00c0: 20 07 41 ff ff ff 03 71 41 80 80 80 fc 03 72 be 43 00 00 80 3f 93 22 0a          ; d
 00d8: 43 30 26 a7 bd 94 43 24 18 a4 3e 92 20 0a 94 43 d2 84 2d bf 92 20 0a 94 43 c3 2e b8 3f 92 20 0a 94 92 20 09 94 43 00 00 fc c2 97 43 00 00 fe 42 96 43 00 00 fc 42 92 22 0b a8 21 07 ; ys, ki
-0113: 20 0b 20 07 b2 93 21 0b                               ;     frac
-011b: 20 07 41 01 6a 41 17 74 be 21 0c                      ;     scale
-0126: 20 0b 43 ed 18 5e 3c 94 43 e5 1f 55 3d 92 20 0b 94 43 41 2c 77 3e 92 20 0b 94 43 8e 6a 31 3f 92 20 0b 94 43 00 00 80 3f 92 20 0c 94 21 08 ; v = exp2(y)
-0156: 20 06 45 04 40                                        ;     if (st == 0)
-015b: 20 08 43 00 00 56 3f 93 22 0a 43 00 00 00 00 5e 04 40 ;       num = Ep - c1; if (num > 0)
-016d: 20 0a 43 00 d0 96 41 43 00 80 95 41 20 08 94 93 95 21 08 43 6b e0 c8 40 21 09 ; v=num/(c2-c3*Ep); exp=inv_m1
-0187: 05 43 00 00 00 00 21 08 0c 03 0b                      ;       else { v=0; br $pdone }
-0192: 05 20 08 43 00 00 80 3f 96 43 00 00 00 00 97 21 08 0b ;     else v = clamp(v, 0, 1)
-01a4: 20 06 41 01 6a 21 06                                  ;     st += 1
-01ab: 0c 00                                                 ;     br $ploop
-01ad: 0b 0b 0b                                              ;   end loop, block, if
-01b0: 20 05 20 08 38 02 00                                  ; f32[pd] = v
-01b7: 20 03 41 01 6a 21 03                                  ; i += 1
-01be: 0c 00                                                 ; br $loop
-01c0: 0b 0b                                                 ; end loop, block
-01c2: 41 00 0f                                              ; return 0
-01c5: 0b                                                    ; end
+0114: 20 0b 20 07 b2 93 21 0b                                                          ; frac
+011c: 20 07 41 01 6a 41 17 74 be 21 0c                                                 ; scale
+0127: 20 0b 43 ed 18 5e 3c 94 43 e5 1f 55 3d 92 20 0b 94 43 41 2c 77 3e 92 20 0b 94 43 8e 6a 31 3f 92 20 0b 94 43 00 00 80 3f 92 20 0c 94 21 08 ; v = exp2(y)
+0155: 20 06 45 04 40                                                                   ; if (st == 0)
+015a: 20 08 43 00 00 56 3f 93 22 0a 43 00 00 00 00 5e 04 40                            ; num = Ep - c1; if (num > 0)
+016c: 20 0a 43 00 d0 96 41 43 00 80 95 41 20 08 94 93 95 21 08 43 6b e0 c8 40 21 09    ; v=num/(c2-c3*Ep); exp=inv_m1
+0186: 05 43 00 00 00 00 21 08 0c 03 0b                                                 ; else { v=0; br $pdone }
+0191: 05 20 08 43 00 00 80 3f 96 43 00 00 00 00 97 21 08 0b                            ; else v = clamp(v, 0, 1)
+01a3: 20 06 41 01 6a 21 06                                                             ; st += 1
+01aa: 0c 00                                                                            ; br $ploop
+01ac: 0b 0b 0b                                                                         ; end loop, block, if
+01af: 20 05 20 08 38 02 00                                                             ; f32[pd] = v
+01b6: 20 03 41 01 6a 21 03                                                             ; i += 1
+01bd: 0c 00                                                                            ; br $loop
+01bf: 0b 0b                                                                            ; end loop, block
+01c1: 41 00 0f                                                                         ; return 0
+01c4: 0b                                                                               ; end

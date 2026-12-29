@@ -110,6 +110,37 @@
           "expected": "i32:0"
         }
       ]
+    },
+    {
+      "name": "step_exceeds_4096_clamps_to_edge",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0a50a0f0"
+        },
+        {
+          "offset": 16,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:4",
+            "i32:4",
+            "i32:134250496"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0af0f0f0"
+        }
+      ]
     }
   ]
 }

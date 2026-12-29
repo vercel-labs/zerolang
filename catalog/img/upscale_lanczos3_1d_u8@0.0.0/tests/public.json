@@ -112,6 +112,34 @@
       "post": {
         "dst": ""
       }
+    },
+    {
+      "name": "step_exceeds_4096_clamps_to_edge",
+      "buffers": {
+        "dst": "00000000",
+        "src": "0a50a0f0"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        },
+        "dst_len": 4,
+        "src_len": 4,
+        "step_q16": 134250496
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0af0f0f0"
+      }
     }
   ]
 }

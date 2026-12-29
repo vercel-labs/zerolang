@@ -391,10 +391,10 @@
       },
       "files": {
         "intent.md": "sha256:887da365b99cdeb0d749ed7c5fa99ee52cce2a956065ada57464bf51afe3fe8b",
-        "wasm32/code.hex": "sha256:238c2aad97a6f44133fb35bc6ed3f949f942c6d01f3c7eb4107297e0fa6e1e19",
+        "wasm32/code.hex": "sha256:8866af9ba2bd6352fc3f2afbfa32bbbf12959583a630b1f75c1c7597056061ad",
         "wasm32/tests/public.json": "sha256:37cd67130b4f6c6dfaae6feed390b4512c8aac501d75190d117bd465949fafae"
       },
-      "bundle_digest": "sha256:78ab1f4761e86ca74ff758522c001cb4222e04f0103f73e05d24a8188780681e",
+      "bundle_digest": "sha256:cd76a69f1ba26cc0519a421c28289101777acc1195498f0282553d4b71f2f9ed",
       "tests_digest": "sha256:9cea8065afc470285994493b6423290b9678263f96af5cc5a766149ce8427dea"
     }
   }

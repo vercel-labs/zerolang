@@ -1,33 +1,33 @@
-0000: 00 61 73 6d                                                       ; magic \0asm
-0004: 01 00 00 00                                                       ; version 1
-0008: 01 08                                                             ; type section (8 bytes)
-000a: 01 60 03 7f 7f 7f 01 7f                                           ; (i32, i32, i32) -> i32
-0012: 03 02                                                             ; function section
-0014: 01 00                                                             ; 1 func: type 0
-0016: 05 04                                                             ; memory section
-0018: 01 01 01 01                                                       ; 1 mem: min=1 max=1
-001c: 07 22                                                             ; export section (34 bytes)
-001e: 02                                                                ; 2 exports
-001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
-0028: 15 76 65 63 74 6f 72 73 63 6f 70 65 5f 63 62 63 72 5f 72 67 62 38 00 00 ; export "vectorscope_cbcr_rgb8" func 0
-0040: 0a 83 02                                                          ; code section (259 bytes = 0x103)
-0043: 01                                                                ; 1 body
-0044: 80 02                                                             ; body size (256 bytes = 0x100)
-0046: 01 09 7f                                                          ; 9 i32 locals: 3=i,4=ps,5=r,6=g,7=b,8=cb,9=cr,10=pa,11=v
-0049: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                               ; if (npixels >u 1024) return -1
-0055: 02 40                                                             ; block $done
-0057: 03 40                                                             ; loop $loop
-0059: 20 03 20 02 4f 0d 01                                              ; if (i >=u npixels) br $done
-0060: 20 01 20 03 41 03 6c 6a 22 04 41 fd ff 03 4b 04 40 41 7f 0f 0b    ; ps = src + 3*i; guard
-0075: 20 04 2d 00 00 21 05 20 04 2d 00 01 21 06 20 04 2d 00 02 21 07    ; r, g, b
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 08                                                                            ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                                          ; (i32, i32, i32) -> i32
+0012: 03 02                                                                            ; function section
+0014: 01 00                                                                            ; 1 func: type 0
+0016: 05 04                                                                            ; memory section
+0018: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001c: 07 22                                                                            ; export section (34 bytes)
+001e: 02                                                                               ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0028: 15 76 65 63 74 6f 72 73 63 6f 70 65 5f 63 62 63 72 5f 72 67 62 38 00 00          ; export "vectorscope_cbcr_rgb8" func 0
+0040: 0a 83 02                                                                         ; code section (259 bytes = 0x103)
+0043: 01                                                                               ; 1 body
+0044: 80 02                                                                            ; body size (256 bytes = 0x100)
+0046: 01 09 7f                                                                         ; 9 i32 locals: 3=i,4=ps,5=r,6=g,7=b,8=cb,9=cr,10=pa,11=v
+0049: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                              ; if (npixels >u 1024) return -1
+0055: 02 40                                                                            ; block $done
+0057: 03 40                                                                            ; loop $loop
+0059: 20 03 20 02 4f 0d 01                                                             ; if (i >=u npixels) br $done
+0060: 20 01 20 03 41 03 6c 6a 22 04 41 fd ff 03 4b 04 40 41 7f 0f 0b                   ; ps = src + 3*i; guard
+0075: 20 04 2d 00 00 21 05 20 04 2d 00 01 21 06 20 04 2d 00 02 21 07                   ; r, g, b
 008a: 20 05 41 63 6c 20 06 41 9d 7f 6c 6a 20 07 41 07 74 6a 41 08 75 41 80 01 6a 21 08 ; cb = ((-29*r-99*g+128*b)>>8)+128 (-29=0x63 SLEB, -99=0x9d 0x7f SLEB!)
-00a5: 41 00 20 08 20 08 41 00 48 1b 21 08 41 ff 01 20 08 20 08 41 ff 01 4a 1b 21 08 ; clamp cb [0, 255]
-00be: 20 05 41 07 74 20 06 41 8c 7f 6c 6a 20 07 41 74 6c 6a 41 08 75 41 80 01 6a 21 09 ; cr = ((128*r-116*g-12*b)>>8)+128 (-116=0x8c 0x7f, -12=0x74 SLEB!)
-00d9: 41 00 20 09 20 09 41 00 48 1b 21 09 41 ff 01 20 09 20 09 41 ff 01 4a 1b 21 09 ; clamp cr [0, 255]
-00f2: 20 00 41 3f 20 09 41 02 76 6b 41 3f 71 41 06 74 20 08 41 02 76 41 3f 71 72 41 ff 1f 71 6a 22 0a 41 ff ff 03 4b 04 40 41 7f 0f 0b ; pa = scope + idx; guard
-011d: 20 0a 2d 00 00 22 0b 41 ff 01 49 04 40 20 0a 20 0b 41 01 6a 3a 00 00 0b ; sat inc
-0135: 20 03 41 01 6a 21 03                                              ; i += 1
-013c: 0c 00                                                             ; br $loop
-013e: 0b 0b                                                             ; end loop, block
-0140: 41 00 0f                                                          ; return 0
-0143: 0b                                                                ; end
+00a5: 41 00 20 08 20 08 41 00 48 1b 21 08 41 ff 01 20 08 20 08 41 ff 01 4a 1b 21 08    ; clamp cb [0, 255]
+00bf: 20 05 41 07 74 20 06 41 8c 7f 6c 6a 20 07 41 74 6c 6a 41 08 75 41 80 01 6a 21 09 ; cr = ((128*r-116*g-12*b)>>8)+128 (-116=0x8c 0x7f, -12=0x74 SLEB!)
+00da: 41 00 20 09 20 09 41 00 48 1b 21 09 41 ff 01 20 09 20 09 41 ff 01 4a 1b 21 09    ; clamp cr [0, 255]
+00f4: 20 00 41 3f 20 09 41 02 76 6b 41 3f 71 41 06 74 20 08 41 02 76 41 3f 71 72 41 ff 1f 71 6a 22 0a 41 ff ff 03 4b 04 40 41 7f 0f 0b ; pa = scope + idx; guard
+011f: 20 0a 2d 00 00 22 0b 41 ff 01 49 04 40 20 0a 20 0b 41 01 6a 3a 00 00 0b          ; sat inc
+0137: 20 03 41 01 6a 21 03                                                             ; i += 1
+013e: 0c 00                                                                            ; br $loop
+0140: 0b 0b                                                                            ; end loop, block
+0142: 41 00 0f                                                                         ; return 0
+0145: 0b                                                                               ; end

@@ -1,47 +1,47 @@
-0000: 00 61 73 6d                                           ; magic \0asm
-0004: 01 00 00 00                                           ; version 1
-0008: 01 09                                                 ; type section (9 bytes)
-000a: 01 60 04 7f 7f 7f 7f 01 7f                            ; (i32, i32, i32, i32) -> i32
-0013: 03 02                                                 ; function section
-0015: 01 00                                                 ; 1 func: type 0
-0017: 05 04                                                 ; memory section
-0019: 01 01 01 01                                           ; 1 mem: min=1 max=1
-001d: 07 1c                                                 ; export section (28 bytes)
-001f: 02                                                    ; 2 exports
-0020: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
-0029: 0f 66 69 6c 6d 5f 67 72 61 69 6e 5f 72 67 62 38 00 00 ; export "film_grain_rgb8" func 0
-003b: 0a fd 02                                              ; code section (381 bytes = 0x17d)
-003e: 01                                                    ; 1 body
-003f: fa 02                                                 ; body size (378 bytes = 0x17a)
-0041: 01 0b 7f                                              ; 11 i32 locals: 4=i,5=seed,6=str,7=h,8=r,9=g,10=b,11=d,12=mw,13=ps,14=pd
-0044: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                   ; if (npixels >u 1024) return -1
-0050: 20 03 41 f8 ff 03 4b 04 40 41 7f 0f 0b                ; if (params >u 65528) return -1
-005d: 20 03 28 02 00 21 05                                  ; seed = i32[params+0]
-0064: 20 03 28 02 04 21 06                                  ; str = i32[params+4]
-006b: 02 40                                                 ; block $done
-006d: 03 40                                                 ; loop $loop
-006f: 20 04 20 02 4f 0d 01                                  ; if (i >=u npixels) br $done
-0076: 20 04 41 b1 f3 dd f1 79 6c 20 05 73 21 07             ; h = (i * 0x9e3779b1) ^ seed (SLEB128 of -1640531535 = 0x9e3779b1: b1 f3 dd f1 79!)
-0084: 20 07 20 07 41 10 76 73 41 bb be f6 22 6c 21 07       ; h = (h ^ (h >>> 16)) * 0x045d9f3b (SLEB128: bb be f6 22)
-0094: 20 07 20 07 41 10 76 73 21 07                         ; h = h ^ (h >>> 16)
-009e: 20 07 41 ff 01 71 20 07 41 08 76 41 ff 01 71 6a 41 ff 01 6b 20 06 6c 41 08 75 21 0b ; d = (((h&255)+((h>>>8)&255)-255)*str)>>8
-00ba: 20 01 20 04 41 03 6c 6a 22 0d 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*i; guard
-00cf: 20 00 20 04 41 03 6c 6a 22 0e 41 fd ff 03 4b 04 40 41 7f 0f 0b ; pd = dst + 3*i; guard
-00e4: 20 0d 2d 00 00 21 08                                  ; r = u8[ps+0]
-00eb: 20 0d 2d 00 01 21 09                                  ; g = u8[ps+1]
-00f2: 20 0d 2d 00 02 21 0a                                  ; b = u8[ps+2]
-00f9: 20 08 41 36 6c 20 09 41 b7 01 6c 6a 20 0a 41 13 6c 6a 41 08 75 41 01 74 41 ff 01 6b 21 0c ; mw = 2*Y - 255
-0117: 41 ff 01 41 00 20 0c 6b 20 0c 20 0c 41 00 48 1b 6b 21 0c ; mw = 255 - abs(mw)
-012a: 20 0b 20 0c 6c 41 08 75 21 0b                         ; d = (d * mw) >>s 8
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 09                                                                                              ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                         ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                              ; function section
+0015: 01 00                                                                                              ; 1 func: type 0
+0017: 05 04                                                                                              ; memory section
+0019: 01 01 01 01                                                                                        ; 1 mem: min=1 max=1
+001d: 07 1c                                                                                              ; export section (28 bytes)
+001f: 02                                                                                                 ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0029: 0f 66 69 6c 6d 5f 67 72 61 69 6e 5f 72 67 62 38 00 00                                              ; export "film_grain_rgb8" func 0
+003b: 0a fd 02                                                                                           ; code section (381 bytes = 0x17d)
+003e: 01                                                                                                 ; 1 body
+003f: fa 02                                                                                              ; body size (378 bytes = 0x17a)
+0041: 01 0b 7f                                                                                           ; 11 i32 locals: 4=i,5=seed,6=str,7=h,8=r,9=g,10=b,11=d,12=mw,13=ps,14=pd
+0044: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                                                ; if (npixels >u 1024) return -1
+0050: 20 03 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                                             ; if (params >u 65528) return -1
+005d: 20 03 28 02 00 21 05                                                                               ; seed = i32[params+0]
+0064: 20 03 28 02 04 21 06                                                                               ; str = i32[params+4]
+006b: 02 40                                                                                              ; block $done
+006d: 03 40                                                                                              ; loop $loop
+006f: 20 04 20 02 4f 0d 01                                                                               ; if (i >=u npixels) br $done
+0076: 20 04 41 b1 f3 dd f1 79 6c 20 05 73 21 07                                                          ; h = (i * 0x9e3779b1) ^ seed (SLEB128 of -1640531535 = 0x9e3779b1: b1 f3 dd f1 79!)
+0084: 20 07 20 07 41 10 76 73 41 bb be f6 22 6c 21 07                                                    ; h = (h ^ (h >>> 16)) * 0x045d9f3b (SLEB128: bb be f6 22)
+0094: 20 07 20 07 41 10 76 73 21 07                                                                      ; h = h ^ (h >>> 16)
+009e: 20 07 41 ff 01 71 20 07 41 08 76 41 ff 01 71 6a 41 ff 01 6b 20 06 6c 41 08 75 21 0b                ; d = (((h&255)+((h>>>8)&255)-255)*str)>>8
+00ba: 20 01 20 04 41 03 6c 6a 22 0d 41 fd ff 03 4b 04 40 41 7f 0f 0b                                     ; ps = src + 3*i; guard
+00cf: 20 00 20 04 41 03 6c 6a 22 0e 41 fd ff 03 4b 04 40 41 7f 0f 0b                                     ; pd = dst + 3*i; guard
+00e4: 20 0d 2d 00 00 21 08                                                                               ; r = u8[ps+0]
+00eb: 20 0d 2d 00 01 21 09                                                                               ; g = u8[ps+1]
+00f2: 20 0d 2d 00 02 21 0a                                                                               ; b = u8[ps+2]
+00f9: 20 08 41 36 6c 20 09 41 b7 01 6c 6a 20 0a 41 13 6c 6a 41 08 75 41 01 74 41 ff 01 6b 21 0c          ; mw = 2*Y - 255
+0117: 41 ff 01 41 00 20 0c 6b 20 0c 20 0c 41 00 48 1b 6b 21 0c                                           ; mw = 255 - abs(mw)
+012a: 20 0b 20 0c 6c 41 08 75 21 0b                                                                      ; d = (d * mw) >>s 8
 0134: 20 08 20 0b 6a 21 08 41 00 20 08 20 08 41 00 48 1b 21 08 41 ff 01 20 08 20 08 41 ff 01 4a 1b 21 08 ; r = clamp(r+d, 0, 255)
 0155: 20 09 20 0b 6a 21 09 41 00 20 09 20 09 41 00 48 1b 21 09 41 ff 01 20 09 20 09 41 ff 01 4a 1b 21 09 ; g = clamp(g+d, 0, 255)
 0176: 20 0a 20 0b 6a 21 0a 41 00 20 0a 20 0a 41 00 48 1b 21 0a 41 ff 01 20 0a 20 0a 41 ff 01 4a 1b 21 0a ; b = clamp(b+d, 0, 255)
-0197: 20 0e 20 08 3a 00 00                                  ; u8[pd+0] = r
-019e: 20 0e 20 09 3a 00 01                                  ; u8[pd+1] = g
-01a5: 20 0e 20 0a 3a 00 02                                  ; u8[pd+2] = b
-01ac: 20 04 41 01 6a 21 04                                  ; i += 1
-01b3: 0c 00                                                 ; br $loop
-01b5: 0b                                                    ; end loop
-01b6: 0b                                                    ; end block
-01b7: 41 00 0f                                              ; return 0
-01ba: 0b                                                    ; end
+0197: 20 0e 20 08 3a 00 00                                                                               ; u8[pd+0] = r
+019e: 20 0e 20 09 3a 00 01                                                                               ; u8[pd+1] = g
+01a5: 20 0e 20 0a 3a 00 02                                                                               ; u8[pd+2] = b
+01ac: 20 04 41 01 6a 21 04                                                                               ; i += 1
+01b3: 0c 00                                                                                              ; br $loop
+01b5: 0b                                                                                                 ; end loop
+01b6: 0b                                                                                                 ; end block
+01b7: 41 00 0f                                                                                           ; return 0
+01ba: 0b                                                                                                 ; end

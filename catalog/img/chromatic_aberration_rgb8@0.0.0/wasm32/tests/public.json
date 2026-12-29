@@ -88,6 +88,40 @@
           "expected": "i32:0"
         }
       ]
+    },
+    {
+      "name": "shift_exceeds_1023_clamps_to_edge",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000000000c01200"
+        },
+        {
+          "offset": 64,
+          "hex": "0a141e28323c46505a646e78828c96c8d2dc"
+        },
+        {
+          "offset": 16,
+          "hex": "000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:6",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0a141ec8321ec8501ec86e1ec88c1ec8d21e"
+        }
+      ]
     }
   ]
 }

@@ -1,60 +1,60 @@
-0000: 00 61 73 6d                                           ; magic \0asm
-0004: 01 00 00 00                                           ; version 1
-0008: 01 08                                                 ; type section (8 bytes)
-000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
-0012: 03 02                                                 ; function section
-0014: 01 00                                                 ; 1 func: type 0
-0016: 05 04                                                 ; memory section
-0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
-001c: 07 1b                                                 ; export section (27 bytes)
-001e: 02                                                    ; 2 exports
-001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
-0028: 0e 63 75 62 65 5f 6c 75 74 5f 70 61 72 73 65 00 00    ; export "cube_lut_parse" func 0
-0039: 0a df 03                                              ; code section (479 bytes = 0x1df)
-003c: 01                                                    ; 1 body
-003d: dc 03                                                 ; body size (476 bytes = 0x1dc)
-003f: 01 06 7f                                              ; 6 i32 locals: 3=pos,4=mode,5=sz,6=seen,7=c,8=p
-0042: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                   ; if (len >u 4096) return -1
-004e: 20 02 41 f8 ff 03 4b 04 40 41 7f 0f 0b                ; if (out >u 65528) return -1
-005b: 02 40                                                 ; block $done
-005d: 03 40                                                 ; loop $loop
-005f: 20 03 20 01 4f 0d 01                                  ; if (pos >=u len) br $done
-0066: 20 00 20 03 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = buf + pos; guard
-0078: 20 08 2d 00 00 21 07                                  ; c = u8[p]
-007f: 20 04 41 01 46 04 40                                  ; if (mode == 1)
-0086: 20 07 41 0a 46 04 40 41 00 21 04 0b                   ;   if (c == 10) mode = 0
-0092: 05                                                    ; else
-0093: 20 04 41 02 46 04 40                                  ;   if (mode == 2)
-009a: 20 07 41 20 46 20 07 41 09 46 72 04 40                ;     if (c == 32 || c == 9)
-00a7: 20 06 04 40 41 01 21 04 0b                            ;       if (seen) mode = 1
-00b0: 05                                                    ;     else
-00b1: 20 07 41 0a 46 04 40 41 00 21 04                      ;       if (c == 10) mode = 0
-00bc: 05                                                    ;       else
-00bd: 20 07 41 0d 46 04 40 41 01 21 04                      ;         if (c == 13) mode = 1
-00c8: 05                                                    ;         else
-00c9: 20 07 41 30 49 20 07 41 39 4b 72 04 40 41 7f 0f 0b    ;           if (c <u 48 || c >u 57) return -1
-00da: 41 01 21 06                                           ;           seen = 1
-00de: 20 05 41 e4 00 4d 04 40 20 05 41 0a 6c 20 07 41 30 6b 6a 21 05 0b ; if (sz <=u 100) sz = sz*10 + (c-48)
-00f4: 0b 0b 0b                                              ;       end ifs
-00f7: 05                                                    ;   else (mode == 0)
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 1b                                                                      ; export section (27 bytes)
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 0e 63 75 62 65 5f 6c 75 74 5f 70 61 72 73 65 00 00                         ; export "cube_lut_parse" func 0
+0039: 0a df 03                                                                   ; code section (479 bytes = 0x1df)
+003c: 01                                                                         ; 1 body
+003d: dc 03                                                                      ; body size (476 bytes = 0x1dc)
+003f: 01 06 7f                                                                   ; 6 i32 locals: 3=pos,4=mode,5=sz,6=seen,7=c,8=p
+0042: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                        ; if (len >u 4096) return -1
+004e: 20 02 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                     ; if (out >u 65528) return -1
+005b: 02 40                                                                      ; block $done
+005d: 03 40                                                                      ; loop $loop
+005f: 20 03 20 01 4f 0d 01                                                       ; if (pos >=u len) br $done
+0066: 20 00 20 03 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = buf + pos; guard
+0078: 20 08 2d 00 00 21 07                                                       ; c = u8[p]
+007f: 20 04 41 01 46 04 40                                                       ; if (mode == 1)
+0086: 20 07 41 0a 46 04 40 41 00 21 04 0b                                        ; if (c == 10) mode = 0
+0092: 05                                                                         ; else
+0093: 20 04 41 02 46 04 40                                                       ; if (mode == 2)
+009a: 20 07 41 20 46 20 07 41 09 46 72 04 40                                     ; if (c == 32 || c == 9)
+00a7: 20 06 04 40 41 01 21 04 0b                                                 ; if (seen) mode = 1
+00b0: 05                                                                         ; else
+00b1: 20 07 41 0a 46 04 40 41 00 21 04                                           ; if (c == 10) mode = 0
+00bc: 05                                                                         ; else
+00bd: 20 07 41 0d 46 04 40 41 01 21 04                                           ; if (c == 13) mode = 1
+00c8: 05                                                                         ; else
+00c9: 20 07 41 30 49 20 07 41 39 4b 72 04 40 41 7f 0f 0b                         ; if (c <u 48 || c >u 57) return -1
+00da: 41 01 21 06                                                                ; seen = 1
+00de: 20 05 41 e4 00 4d 04 40 20 05 41 0a 6c 20 07 41 30 6b 6a 21 05 0b          ; if (sz <=u 100) sz = sz*10 + (c-48)
+00f4: 0b 0b 0b                                                                   ; end ifs
+00f7: 05                                                                         ; else (mode == 0)
 00f8: 20 07 41 20 46 20 07 41 09 46 72 20 07 41 0d 46 72 20 07 41 0a 46 72 04 40 ; if ws -> noop
-0111: 05                                                    ;     else
-0112: 20 07 41 23 46 04 40 41 01 21 04                      ;       if (c == '#') mode = 1
-011d: 05                                                    ;       else
+0111: 05                                                                         ; else
+0112: 20 07 41 23 46 04 40 41 01 21 04                                           ; if (c == '#') mode = 1
+011d: 05                                                                         ; else
 011e: 20 07 41 2d 46 20 07 41 2e 46 72 20 07 41 30 4f 20 07 41 39 4d 71 72 04 40 ; if data char
-0137: 20 05 41 02 49 20 05 41 c1 00 4b 72 04 40 41 7f 0f 0b ;         if (sz <u 2 || sz >u 65) return -1
-0149: 20 02 20 05 36 02 00 20 02 20 03 36 02 04 41 00 0f    ;         out[0]=sz; out[1]=pos; return 0
-015a: 05                                                    ;       else (keyword)
-015b: 20 03 41 0c 6a 20 01 4d 04 40 20 08 41 f4 ff 03 4d 04 40 ; if (pos+12 <=u len) { if (p <=u 65524) {
+0137: 20 05 41 02 49 20 05 41 c1 00 4b 72 04 40 41 7f 0f 0b                      ; if (sz <u 2 || sz >u 65) return -1
+0149: 20 02 20 05 36 02 00 20 02 20 03 36 02 04 41 00 0f                         ; out[0]=sz; out[1]=pos; return 0
+015a: 05                                                                         ; else (keyword)
+015b: 20 03 41 0c 6a 20 01 4d 04 40 20 08 41 f4 ff 03 4d 04 40                   ; if (pos+12 <=u len) { if (p <=u 65524) {
 016e: 20 07 41 cc 00 46 20 08 2d 00 01 41 d5 00 46 71 20 08 2d 00 02 41 d4 00 46 71 20 08 2d 00 03 41 df 00 46 71 20 08 2d 00 04 41 33 46 71 20 08 2d 00 05 41 c4 00 46 71 20 08 2d 00 06 41 df 00 46 71 20 08 2d 00 07 41 d3 00 46 71 20 08 2d 00 08 41 c9 00 46 71 20 08 2d 00 09 41 da 00 46 71 20 08 2d 00 0a 41 c5 00 46 71 20 08 2d 00 0b 41 20 46 71 04 40 ; match "LUT_3D_SIZE "
-01e2: 41 02 21 04 41 00 21 05 41 00 21 06 20 03 41 0b 6a 21 03 ; mode=2; sz=0; seen=0; pos+=11
-01f5: 05 41 01 21 04 0b                                     ;           else mode = 1
-01fb: 05 41 01 21 04 0b                                     ;         else mode = 1
-0201: 05 41 01 21 04 0b                                     ;       else mode = 1
-0202: 0b 0b 0b 0b 0b                                        ;     end ifs
-0207: 20 03 41 01 6a 21 03                                  ; pos += 1
-020e: 0c 00                                                 ; br $loop
-0210: 0b                                                    ; end loop
-0211: 0b                                                    ; end block
-0212: 41 7f 0f                                              ; return -1
-0215: 0b                                                    ; end
+01e2: 41 02 21 04 41 00 21 05 41 00 21 06 20 03 41 0b 6a 21 03                   ; mode=2; sz=0; seen=0; pos+=11
+01f5: 05 41 01 21 04 0b                                                          ; else mode = 1
+01fb: 05 41 01 21 04 0b                                                          ; else mode = 1
+0201: 05 41 01 21 04 0b                                                          ; else mode = 1
+0207: 0b 0b 0b 0b 0b                                                             ; end ifs
+020c: 20 03 41 01 6a 21 03                                                       ; pos += 1
+0213: 0c 00                                                                      ; br $loop
+0215: 0b                                                                         ; end loop
+0216: 0b                                                                         ; end block
+0217: 41 7f 0f                                                                   ; return -1
+021a: 0b                                                                         ; end
