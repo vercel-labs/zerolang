@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ndf_24fps_1h", "mem_writes": [], "steps": [{ "args": ["i32:16777216", "i32:24", "i32:0"], "expected": "i32:86400" }] },
+    { "name": "df_30fps_1h", "mem_writes": [], "steps": [{ "args": ["i32:16777216", "i32:30", "i32:1"], "expected": "i32:107892" }] },
+    { "name": "df_30fps_1m_02f", "mem_writes": [], "steps": [{ "args": ["i32:65538", "i32:30", "i32:1"], "expected": "i32:1800" }] },
+    { "name": "df_30fps_dropped_invalid", "mem_writes": [], "steps": [{ "args": ["i32:65536", "i32:30", "i32:1"], "expected": "i32:-1" }] },
+    { "name": "df_60fps_10m", "mem_writes": [], "steps": [{ "args": ["i32:655360", "i32:60", "i32:1"], "expected": "i32:35964" }] },
+    { "name": "df_24fps_invalid", "mem_writes": [], "steps": [{ "args": ["i32:0", "i32:24", "i32:1"], "expected": "i32:-1" }] }
+  ]
+}

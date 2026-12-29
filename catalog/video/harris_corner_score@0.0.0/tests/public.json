@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "strong_L_corner",
+      "buffers": { "patch": "c8c8c81414c8c8c81414c8c8c8141414141414141414141414" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 25 } },
+      "returns": { "score": 326475360000 }
+    },
+    {
+      "name": "vertical_edge_negative",
+      "buffers": { "patch": "c8c8c81414c8c8c81414c8c8c81414c8c8c81414c8c8c81414" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 25 } },
+      "returns": { "score": -37791360000 }
+    },
+    {
+      "name": "flat_patch_zero",
+      "buffers": { "patch": "80808080808080808080808080808080808080808080808080" },
+      "params": { "patch": { "buffer": "patch", "offset": 0, "len": 25 } },
+      "returns": { "score": 0 }
+    }
+  ]
+}

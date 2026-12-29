@@ -1,0 +1,147 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 48 83 f9 06           ; cmp rcx, 6
+000a: 0f 87 b1 01 00 00     ; ja fail
+0010: 45 31 c0              ; xor r8d, r8d
+0013: 49 39 d0              ; px_loop: cmp r8, rdx
+0016: 0f 83 9c 01 00 00     ; jae ok
+001c: 44 0f b6 66 03        ; movzx r12d, byte [rsi+3]
+0021: 41 bd ff 00 00 00     ; mov r13d, 255
+0027: 45 29 e5              ; sub r13d, r12d
+002a: 45 31 c9              ; xor r9d, r9d
+002d: 49 83 f9 03           ; ch_loop: cmp r9, 3
+0031: 0f 83 54 01 00 00     ; jae alpha_done
+0037: 4d 85 c9              ; test r9, r9
+003a: 75 0a                 ; jnz ld1
+003c: 44 0f b6 16           ; movzx r10d, byte [rsi]
+0040: 44 0f b6 1f           ; movzx r11d, byte [rdi]
+0044: eb 1c                 ; jmp ld_done
+0046: 49 83 f9 01           ; ld1: cmp r9, 1
+004a: 75 0c                 ; jne ld2
+004c: 44 0f b6 56 01        ; movzx r10d, byte [rsi+1]
+0051: 44 0f b6 5f 01        ; movzx r11d, byte [rdi+1]
+0056: eb 0a                 ; jmp ld_done
+0058: 44 0f b6 56 02        ; ld2: movzx r10d, byte [rsi+2]
+005d: 44 0f b6 5f 02        ; movzx r11d, byte [rdi+2]
+0062: 48 85 c9              ; ld_done: test rcx, rcx
+0065: 75 1b                 ; jnz m1
+0067: 44 89 d0              ; mov eax, r10d
+006a: 41 0f af c3           ; imul eax, r11d
+006e: 05 80 00 00 00        ; add eax, 128
+0073: 89 c3                 ; mov ebx, eax
+0075: c1 eb 08              ; shr ebx, 8
+0078: 01 d8                 ; add eax, ebx
+007a: c1 e8 08              ; shr eax, 8
+007d: e9 ce 00 00 00        ; jmp mix
+0082: 48 83 f9 01           ; m1: cmp rcx, 1
+0086: 75 2e                 ; jnz m2
+0088: b8 ff 00 00 00        ; mov eax, 255
+008d: 44 29 d0              ; sub eax, r10d
+0090: bb ff 00 00 00        ; mov ebx, 255
+0095: 44 29 db              ; sub ebx, r11d
+0098: 0f af c3              ; imul eax, ebx
+009b: 05 80 00 00 00        ; add eax, 128
+00a0: 89 c3                 ; mov ebx, eax
+00a2: c1 eb 08              ; shr ebx, 8
+00a5: 01 d8                 ; add eax, ebx
+00a7: c1 e8 08              ; shr eax, 8
+00aa: f7 d8                 ; neg eax
+00ac: 05 ff 00 00 00        ; add eax, 255
+00b1: e9 9a 00 00 00        ; jmp mix
+00b6: 48 83 f9 02           ; m2: cmp rcx, 2
+00ba: 75 50                 ; jnz m3
+00bc: 41 81 fb 80 00 00 00  ; cmp r11d, 128
+00c3: 73 1a                 ; jae ov_hi
+00c5: 44 89 d0              ; mov eax, r10d
+00c8: 41 0f af c3           ; imul eax, r11d
+00cc: 01 c0                 ; add eax, eax
+00ce: 05 80 00 00 00        ; add eax, 128
+00d3: 89 c3                 ; mov ebx, eax
+00d5: c1 eb 08              ; shr ebx, 8
+00d8: 01 d8                 ; add eax, ebx
+00da: c1 e8 08              ; shr eax, 8
+00dd: eb 71                 ; jmp mix
+00df: b8 ff 00 00 00        ; ov_hi: mov eax, 255
+00e4: 44 29 d0              ; sub eax, r10d
+00e7: bb ff 00 00 00        ; mov ebx, 255
+00ec: 44 29 db              ; sub ebx, r11d
+00ef: 0f af c3              ; imul eax, ebx
+00f2: 01 c0                 ; add eax, eax
+00f4: 05 80 00 00 00        ; add eax, 128
+00f9: 89 c3                 ; mov ebx, eax
+00fb: c1 eb 08              ; shr ebx, 8
+00fe: 01 d8                 ; add eax, ebx
+0100: c1 e8 08              ; shr eax, 8
+0103: f7 d8                 ; neg eax
+0105: 05 ff 00 00 00        ; add eax, 255
+010a: eb 44                 ; jmp mix
+010c: 48 83 f9 03           ; m3: cmp rcx, 3
+0110: 75 0c                 ; jnz m4
+0112: 44 89 d0              ; mov eax, r10d
+0115: 44 39 d8              ; cmp eax, r11d
+0118: 41 0f 47 c3           ; cmova eax, r11d
+011c: eb 32                 ; jmp mix
+011e: 48 83 f9 04           ; m4: cmp rcx, 4
+0122: 75 0c                 ; jnz m5
+0124: 44 89 d0              ; mov eax, r10d
+0127: 44 39 d8              ; cmp eax, r11d
+012a: 41 0f 42 c3           ; cmovb eax, r11d
+012e: eb 20                 ; jmp mix
+0130: 48 83 f9 05           ; m5: cmp rcx, 5
+0134: 75 10                 ; jnz m6
+0136: 43 8d 04 1a           ; lea eax, [r10+r11]
+013a: bb ff 00 00 00        ; mov ebx, 255
+013f: 39 d8                 ; cmp eax, ebx
+0141: 0f 47 c3              ; cmova eax, ebx
+0144: eb 0a                 ; jmp mix
+0146: 44 89 d0              ; m6: mov eax, r10d
+0149: 44 29 d8              ; sub eax, r11d
+014c: 79 02                 ; jns mix
+014e: f7 d8                 ; neg eax
+0150: 41 0f af c4           ; mix: imul eax, r12d
+0154: 44 89 db              ; mov ebx, r11d
+0157: 41 0f af dd           ; imul ebx, r13d
+015b: 01 d8                 ; add eax, ebx
+015d: 05 80 00 00 00        ; add eax, 128
+0162: 89 c3                 ; mov ebx, eax
+0164: c1 eb 08              ; shr ebx, 8
+0167: 01 d8                 ; add eax, ebx
+0169: c1 e8 08              ; shr eax, 8
+016c: 4d 85 c9              ; test r9, r9
+016f: 75 04                 ; jnz st1
+0171: 88 07                 ; mov byte [rdi], al
+0173: eb 0e                 ; jmp st_done
+0175: 49 83 f9 01           ; st1: cmp r9, 1
+0179: 75 05                 ; jne st2
+017b: 88 47 01              ; mov byte [rdi+1], al
+017e: eb 03                 ; jmp st_done
+0180: 88 47 02              ; st2: mov byte [rdi+2], al
+0183: 49 ff c1              ; st_done: inc r9
+0186: e9 a2 fe ff ff        ; jmp ch_loop
+018b: 0f b6 47 03           ; alpha_done: movzx eax, byte [rdi+3]
+018f: 41 0f af c5           ; imul eax, r13d
+0193: 05 80 00 00 00        ; add eax, 128
+0198: 89 c3                 ; mov ebx, eax
+019a: c1 eb 08              ; shr ebx, 8
+019d: 01 d8                 ; add eax, ebx
+019f: c1 e8 08              ; shr eax, 8
+01a2: 44 01 e0              ; add eax, r12d
+01a5: 88 47 03              ; mov byte [rdi+3], al
+01a8: 48 83 c6 04           ; add rsi, 4
+01ac: 48 83 c7 04           ; add rdi, 4
+01b0: 49 ff c0              ; inc r8
+01b3: e9 5b fe ff ff        ; jmp px_loop
+01b8: 31 c0                 ; ok: xor eax, eax
+01ba: 41 5d                 ; pop r13
+01bc: 41 5c                 ; pop r12
+01be: 5d                    ; pop rbp
+01bf: 5b                    ; pop rbx
+01c0: c3                    ; ret
+01c1: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+01c8: 41 5d                 ; pop r13
+01ca: 41 5c                 ; pop r12
+01cc: 5d                    ; pop rbp
+01cd: 5b                    ; pop rbx
+01ce: c3                    ; ret

@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 08                                                             ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                           ; (i32, i32, i32) -> i32
+0012: 03 02                                                             ; function section
+0014: 01 00                                                             ; 1 func: type 0
+0016: 05 04                                                             ; memory section
+0018: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001c: 07 20                                                             ; export section
+001e: 02                                                                ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0028: 13 69 76 66 5f 66 72 61 6d 65 5f 68 64 72 5f 70 61 72 73 65 00 00 ; export "ivf_frame_hdr_parse" func 0
+003e: 0a 60                                                             ; code section
+0040: 01                                                                ; 1 body
+0041: 5e                                                                ; body size
+0042: 01 01 7e                                                          ; local: 3=fsz64 (i64)
+0045: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                            ; if out >u 32768 return -1
+0052: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                            ; if src >u 32768 return -1
+005f: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                               ; if len >u 4096 return -1
+006b: 20 02 41 0c 49 04 40 41 7f 0f 0b                                  ; if len <u 12 return -1
+0076: 20 01 28 00 00 ad 22 03                                           ; fsz64 = zext64(u32[src])
+007e: 42 0c 7c 20 02 ad 56 04 40 41 7f 0f 0b                            ; if fsz64 + 12 >u zext64(len) return -1
+008b: 20 00 20 03 37 00 00                                              ; out[0..8) = fsz64
+0092: 20 00 20 01 29 00 04 37 00 08                                     ; out[8..16) = i64[src+4]
+009c: 41 00 0f                                                          ; return 0
+009f: 0b                                                                ; end

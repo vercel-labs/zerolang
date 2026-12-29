@@ -1,0 +1,71 @@
+0000: 48 83 fa 08           ; cmp rdx, 8
+0004: 0f 82 f3 00 00 00     ; jb fail
+000a: 0f b6 06              ; movzx eax, byte [rsi]
+000d: c1 e0 08              ; shl eax, 8
+0010: 44 0f b6 4e 01        ; movzx r9d, byte [rsi+1]
+0015: 44 09 c8              ; or eax, r9d
+0018: c1 e0 08              ; shl eax, 8
+001b: 44 0f b6 4e 02        ; movzx r9d, byte [rsi+2]
+0020: 44 09 c8              ; or eax, r9d
+0023: c1 e0 08              ; shl eax, 8
+0026: 44 0f b6 4e 03        ; movzx r9d, byte [rsi+3]
+002b: 44 09 c8              ; or eax, r9d
+002e: 0f b6 4e 04           ; movzx ecx, byte [rsi+4]
+0032: c1 e1 08              ; shl ecx, 8
+0035: 44 0f b6 4e 05        ; movzx r9d, byte [rsi+5]
+003a: 44 09 c9              ; or ecx, r9d
+003d: c1 e1 08              ; shl ecx, 8
+0040: 44 0f b6 4e 06        ; movzx r9d, byte [rsi+6]
+0045: 44 09 c9              ; or ecx, r9d
+0048: c1 e1 08              ; shl ecx, 8
+004b: 44 0f b6 4e 07        ; movzx r9d, byte [rsi+7]
+0050: 44 09 c9              ; or ecx, r9d
+0053: 85 c0                 ; test eax, eax
+0055: 75 0e                 ; jnz check_ext
+0057: 41 b8 08 00 00 00     ; mov r8d, 8
+005d: 48 89 d0              ; mov rax, rdx
+0060: e9 8b 00 00 00        ; jmp store
+0065: 83 f8 01              ; check_ext: cmp eax, 1
+0068: 75 75                 ; jnz normal
+006a: 48 83 fa 10           ; cmp rdx, 16
+006e: 0f 82 89 00 00 00     ; jb fail
+0074: 0f b6 46 08           ; movzx eax, byte [rsi+8]
+0078: 48 c1 e0 08           ; shl rax, 8
+007c: 44 0f b6 4e 09        ; movzx r9d, byte [rsi+9]
+0081: 4c 09 c8              ; or rax, r9
+0084: 48 c1 e0 08           ; shl rax, 8
+0088: 44 0f b6 4e 0a        ; movzx r9d, byte [rsi+10]
+008d: 4c 09 c8              ; or rax, r9
+0090: 48 c1 e0 08           ; shl rax, 8
+0094: 44 0f b6 4e 0b        ; movzx r9d, byte [rsi+11]
+0099: 4c 09 c8              ; or rax, r9
+009c: 48 c1 e0 08           ; shl rax, 8
+00a0: 44 0f b6 4e 0c        ; movzx r9d, byte [rsi+12]
+00a5: 4c 09 c8              ; or rax, r9
+00a8: 48 c1 e0 08           ; shl rax, 8
+00ac: 44 0f b6 4e 0d        ; movzx r9d, byte [rsi+13]
+00b1: 4c 09 c8              ; or rax, r9
+00b4: 48 c1 e0 08           ; shl rax, 8
+00b8: 44 0f b6 4e 0e        ; movzx r9d, byte [rsi+14]
+00bd: 4c 09 c8              ; or rax, r9
+00c0: 48 c1 e0 08           ; shl rax, 8
+00c4: 44 0f b6 4e 0f        ; movzx r9d, byte [rsi+15]
+00c9: 4c 09 c8              ; or rax, r9
+00cc: 48 83 f8 10           ; cmp rax, 16
+00d0: 72 2b                 ; jb fail
+00d2: 48 39 d0              ; cmp rax, rdx
+00d5: 77 26                 ; ja fail
+00d7: 41 b8 10 00 00 00     ; mov r8d, 16
+00dd: eb 11                 ; jmp store
+00df: 48 83 f8 08           ; normal: cmp rax, 8
+00e3: 72 18                 ; jb fail
+00e5: 48 39 d0              ; cmp rax, rdx
+00e8: 77 13                 ; ja fail
+00ea: 41 b8 08 00 00 00     ; mov r8d, 8
+00f0: 89 0f                 ; store: mov dword [rdi], ecx
+00f2: 44 89 47 04           ; mov dword [rdi+4], r8d
+00f6: 48 89 47 08           ; mov qword [rdi+8], rax
+00fa: 31 c0                 ; xor eax, eax
+00fc: c3                    ; ret
+00fd: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+0104: c3                    ; ret

@@ -1,0 +1,3 @@
+# isobmff_box_hdr_parse@0.0.0
+
+Parse an ISO-BMFF (MP4/MOV) box header from `src[0..len)` (`len` in `0..4096`). Reads 32-bit big-endian `size` and 4-byte FourCC `type`. Handles `size == 0` (box extends to end of buffer, `hdr_len = 8`, `total_size = len`), `size == 1` (64-bit big-endian extended `largesize` at `src[8..16)`, requiring `len >= 16` and `16 <= largesize <= len`), and standard `size >= 8` (`size <= len`). Rejects `len < 8`, `2 <= size < 8`, truncated extended headers, or `total_size > len` with `-1`. On success writes `[fourcc_be_u32, hdr_len_u32, total_size_u64]` (16 bytes LE) to `out[0..16)` and returns `0`.
