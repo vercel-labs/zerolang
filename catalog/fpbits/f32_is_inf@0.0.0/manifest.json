@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "fpbits/f32_is_inf",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7adc56510da6367d342aebffb1fe2bb8784c453a08ab010146c48d72145d0c8e",
+    "intent.md": "sha256:f7af6193d41a384dc96c596cea76e024d575019453994b89e52f9c24790819a0",
+    "tests/public.json": "sha256:c3fbd5ea29ab6443a2d1ad45e744e12e3baae09e9e0085cf6954ceae452a7280",
+    "x86_64/code.hex": "sha256:ed3164edb783a2f857cbd9ecb585eeb69ef0a6febdff82a49f529d3f6002c526",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:0bdf1d92d04fa0bd26b39c25374b7b7e432d6dd95b157a3d77b82d3b927f45c7"
+  },
+  "bundle_digest": "sha256:4a773bf2520ee1990fec1338cef2a2082a1534667fe7d56ecdc3254606e6143b",
+  "tests_digest": "sha256:ec687d860b70fb2bb62cfc12ad5a28a889da7d08e02e67701c0103870c49b5d3"
+}

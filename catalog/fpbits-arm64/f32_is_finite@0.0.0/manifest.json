@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "fpbits-arm64/f32_is_finite",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:f5093ad7626c6fec05c1ec419fd21b4ff542b53d7ea1b6a36265cd695c1d46a9",
+    "contract.json": "sha256:93efe31cd41bdd6a879ff365d4f24f84483b6fd8a5ca6fc8ccc768454af19ff7",
+    "intent.md": "sha256:c21e584306ef6768b6531dcb7030f94d8dd7c9115bc3b34242dd6c7e51e35b2c",
+    "src/aarch64/f32_is_finite.hex": "sha256:f7e851afe7de196d8884670c4bf12fa43341e72200326abc752cd9018256ee9e",
+    "tests/public.json": "sha256:836dd0f6ecf42e25b3c7ec173448ed81fbc8986c3e2c3b34385d7ae37df67683"
+  },
+  "bundle_digest": "sha256:e428b0ce97391141a7a2a61ceac57433b9f8fb3b6fb6f6ee4b93c15d7854b321",
+  "tests_digest": "sha256:b0edaa9de5509de053b05ce72b567501e089af91d996ac0455c54f4d3275075a"
+}

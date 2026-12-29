@@ -1,0 +1,14 @@
+; fpbits/f64_is_nan (linux-x86_64, zerolang-leaf-v1)
+; rdi = bits (u64) -> rax = 1 if IEEE 754 binary64 bits represent NaN (exp == 0x7ff && frac != 0), else 0
+0000: 48 89 f8       ; mov rax, rdi
+0003: 48 c1 e8 34    ; shr rax, 52
+0007: 25 ff 07 00 00 ; and eax, 0x7ff
+000c: 3d ff 07 00 00 ; cmp eax, 0x7ff
+0011: 75 0f          ; jne ret0
+0013: 48 c1 e7 0c    ; shl rdi, 12
+0017: 48 85 ff       ; test rdi, rdi
+001a: 74 06          ; je ret0
+001c: b8 01 00 00 00 ; mov eax, 1
+0021: c3             ; ret
+0022: 31 c0          ; ret0: xor eax, eax
+0024: c3             ; ret

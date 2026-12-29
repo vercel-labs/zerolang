@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "fpbits-arm64/f32_is_nan",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:55c3cebfeb9669480345b44424996540c10bf4dce2d240f66cd2725428d0b015",
+    "contract.json": "sha256:181841c76c508bf52a78ca434f2556482e72dc8c09ffc5e08604bf551cbfc81b",
+    "intent.md": "sha256:52e10080d3704fcb757f36dfc0df10c216c12ef2caa8e408040a7405553b7d5e",
+    "src/aarch64/f32_is_nan.hex": "sha256:08b37f767730430490c71088ece27feb307d76f6680a55af712fcb9805868218",
+    "tests/public.json": "sha256:3609a33f7a881b5a701bad7ab89c0ddbb4727ff9167e4859afef323c3b205347"
+  },
+  "bundle_digest": "sha256:272866edd4c5804b58bdc7b43704468e2d2b3fc1de4da66550d123b72dcc7883",
+  "tests_digest": "sha256:f9e2802a7129447ff919b206fa558b659900d95f2fa0537afd24db9c0c860b78"
+}
