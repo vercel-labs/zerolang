@@ -1,0 +1,221 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "net",
+  "name": "ipv4_in_cidr",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "net/ipv4_in_cidr",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "net/ipv4_in_cidr",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c4909c85a6f51c9d99743abdb05d8185f840ed09a9efe1c75bccfec874c9ed6a",
+        "code_bytes": 30,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "addr",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rsi",
+              "name": "net",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rdx",
+              "name": "prefix_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 32
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "in_cidr",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c898f39804552be0a0596e2f33eeb3722a14260228b975d34dacbe17713ba4aa",
+        "tests/public.json": "sha256:faad0ba38f757f25f32206869dee2e749de0cc8d0280c35045c5e8afa3bedf97",
+        "x86_64/code.hex": "sha256:c04fb20eecefccf2eb84eb733c6c5b421c2ae72cf53691ee56d7706eb09da1ae"
+      },
+      "bundle_digest": "sha256:7bef9a5ac383888be19488f669568f3ec72a91c1f27c01ba5c95a23203afa3e0",
+      "tests_digest": "sha256:706bbf301128d4f23fb59bbc15c536f642c7a9c690d038e301d16a18f2732d1f"
+    },
+    "arm64": {
+      "id": "net-arm64/ipv4_in_cidr",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "net-arm64/ipv4_in_cidr",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:adef7521e46aae6fe56f6059f2e391bba65f93004bcb57b448cb2be09bc37c05",
+        "code_bytes": 40,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "addr",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x1",
+              "name": "net",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x2",
+              "name": "prefix_len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 32
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "in_cidr",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:7d3422c670595bf779c845582d95354ab136663a0ed94a93ffaeaecb618d61ad",
+        "intent.md": "sha256:c898f39804552be0a0596e2f33eeb3722a14260228b975d34dacbe17713ba4aa",
+        "tests/public.json": "sha256:faad0ba38f757f25f32206869dee2e749de0cc8d0280c35045c5e8afa3bedf97"
+      },
+      "bundle_digest": "sha256:c98b4f673506736baa1b1dad30b1d27fcc450e5441d29afc539eaed150719c3b",
+      "tests_digest": "sha256:706bbf301128d4f23fb59bbc15c536f642c7a9c690d038e301d16a18f2732d1f"
+    }
+  }
+}

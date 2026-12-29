@@ -1,0 +1,185 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "net",
+  "name": "ipv4_is_loopback",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "net/ipv4_is_loopback",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "net/ipv4_is_loopback",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6fa8fd9798fa165733a765ac54cfa17f3be36a415503f56a927deb78c02d85b4",
+        "code_bytes": 18,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ipv4_be32",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "is_loopback",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8131b9708d02fba84e4b64652e701781ad3f0aa175111c269eb8907b29c06692",
+        "tests/public.json": "sha256:4afe51d8a6314f888f1d26f81cc14746918a238d7261555265c07842e07ec84c",
+        "x86_64/code.hex": "sha256:b3cdd2d07d5559334fcdb74532f121b769e10aff50f86797a8a806b6d57e2c53"
+      },
+      "bundle_digest": "sha256:da736a58fb93665092085c34f2893021a69b7b198278d2a11e0942e3543e34f5",
+      "tests_digest": "sha256:3559370372987bf369c2372f94944622f2dac9ac7db0d8ebf312de33a2a3d95b"
+    },
+    "arm64": {
+      "id": "net-arm64/ipv4_is_loopback",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "net-arm64/ipv4_is_loopback",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6fdf2e27dde114e7a34da2b7e60b9c2286a2dc256eac1f8929c6c47b555fb4d6",
+        "code_bytes": 28,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "ipv4_be32",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "is_loopback",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:618700acc8a13aa95a76b8973d1cb3ef83b0dfbcde28e39207dbd45aac09b2b5",
+        "intent.md": "sha256:8131b9708d02fba84e4b64652e701781ad3f0aa175111c269eb8907b29c06692",
+        "tests/public.json": "sha256:4afe51d8a6314f888f1d26f81cc14746918a238d7261555265c07842e07ec84c"
+      },
+      "bundle_digest": "sha256:1bef27fe2528cb83483a4e634685e37ef284e936c027bf358b805a0b03163085",
+      "tests_digest": "sha256:3559370372987bf369c2372f94944622f2dac9ac7db0d8ebf312de33a2a3d95b"
+    }
+  }
+}
