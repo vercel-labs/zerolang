@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ndf_24fps_1h",
+      "buffers": {},
+      "params": { "packed_tc": 16777216, "fps": 24, "drop_frame": 0 },
+      "returns": { "frames": 86400 }
+    },
+    {
+      "name": "df_30fps_1h",
+      "buffers": {},
+      "params": { "packed_tc": 16777216, "fps": 30, "drop_frame": 1 },
+      "returns": { "frames": 107892 }
+    },
+    {
+      "name": "df_30fps_1m_02f",
+      "buffers": {},
+      "params": { "packed_tc": 65538, "fps": 30, "drop_frame": 1 },
+      "returns": { "frames": 1800 }
+    },
+    {
+      "name": "df_30fps_dropped_invalid",
+      "buffers": {},
+      "params": { "packed_tc": 65536, "fps": 30, "drop_frame": 1 },
+      "returns": { "frames": -1 }
+    },
+    {
+      "name": "df_60fps_10m",
+      "buffers": {},
+      "params": { "packed_tc": 655360, "fps": 60, "drop_frame": 1 },
+      "returns": { "frames": 35964 }
+    },
+    {
+      "name": "df_24fps_invalid",
+      "buffers": {},
+      "params": { "packed_tc": 0, "fps": 24, "drop_frame": 1 },
+      "returns": { "frames": -1 }
+    }
+  ]
+}

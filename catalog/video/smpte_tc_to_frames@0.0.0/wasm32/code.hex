@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 08                                                                                  ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                  ; function section
+0014: 01 00                                                                                  ; 1 func: type 0
+0016: 05 04                                                                                  ; memory section
+0018: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001c: 07 1f                                                                                  ; export section
+001e: 02                                                                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0028: 12 73 6d 70 74 65 5f 74 63 5f 74 6f 5f 66 72 61 6d 65 73 00 00                         ; export "smpte_tc_to_frames" func 0
+003d: 0a ee 01                                                                               ; code section
+0040: 01                                                                                     ; 1 body
+0041: eb 01                                                                                  ; body size
+0043: 01 07 7f                                                                               ; locals: 3=hh,4=mm,5=ss,6=ff,7=tm,8=ndf,9=drop
+0046: 20 02 41 01 4b 04 40 41 7f 0f 0b                                                       ; if df >u 1 return -1
+0051: 20 01 41 18 46 20 01 41 19 46 72 20 01 41 1e 46 72 20 01 41 30 46 72 20 01 41 32 46 72 20 01 41 3c 46 72 45 04 40 41 7f 0f 0b ; fps allowlist
+007b: 20 00 41 18 76 41 ff 01 71 22 03 41 18 4f 04 40 41 7f 0f 0b                            ; hh < 24
+008f: 20 00 41 10 76 41 ff 01 71 22 04 41 3c 4f 04 40 41 7f 0f 0b                            ; mm < 60
+00a3: 20 00 41 08 76 41 ff 01 71 22 05 41 3c 4f 04 40 41 7f 0f 0b                            ; ss < 60
+00b7: 20 00 41 ff 01 71 22 06 20 01 4f 04 40 41 7f 0f 0b                                     ; ff < fps
+00c8: 20 03 41 3c 6c 20 04 6a 22 07 41 3c 6c 20 05 6a 20 01 6c 20 06 6a 21 08                ; tm, ndf
+00e0: 20 02 45 04 40 20 08 0f 0b                                                             ; if df == 0 return ndf
+00e9: 20 01 41 1e 46 04 40 41 02 21 09 05 20 01 41 3c 46 04 40 41 04 21 09 05 41 7f 0f 0b 0b ; drop = 2|4 else -1
+0106: 20 05 45 20 06 20 09 49 71 20 04 41 0a 70 41 00 47 71 04 40 41 7f 0f 0b                ; reject dropped tc
+011e: 20 08 20 09 20 07 20 07 41 0a 6e 6b 6c 6b 0f                                           ; return ndf - drop*(tm - tm/10)
+012d: 0b                                                                                     ; end
