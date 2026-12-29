@@ -72,7 +72,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 1024
+              "max": 65535
             }
           ],
           "returns": [
@@ -132,10 +132,10 @@
       },
       "files": {
         "intent.md": "sha256:40cc32aaac1fe279d6ee74db5861a352fe45dedd6aef258bed06db8cd91d11f7",
-        "tests/public.json": "sha256:ae9c5a72250995f71d342e174781bac4ac436ff7637836b8bd3d37500d8f948e",
-        "x86_64/code.hex": "sha256:5f49fa7438637409f806dfd71db10447c6e0aede870de04c9239b65d61ab4d19"
+        "x86_64/code.hex": "sha256:5f49fa7438637409f806dfd71db10447c6e0aede870de04c9239b65d61ab4d19",
+        "tests/public.json": "sha256:ae9c5a72250995f71d342e174781bac4ac436ff7637836b8bd3d37500d8f948e"
       },
-      "bundle_digest": "sha256:5e3d73b7005e5f228258afac5dd1de3ccea9625d4e035a68d4a4bb7ea164d837",
+      "bundle_digest": "sha256:1b73b07c6073d4460098a1d1388dc090d315a6ca3206c97bcdf5f6e45899886f",
       "tests_digest": "sha256:76a884ab97937d324d9fed40ddb1491c951e3ad235189182ae42ef27f38d1fb3"
     },
     "arm64": {
@@ -205,7 +205,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 1024
+              "max": 65535
             }
           ],
           "returns": [
@@ -280,11 +280,11 @@
         "code_bytes": 92
       },
       "files": {
-        "arm64/code.hex": "sha256:4f4acc2530588a57ea0dfbbdceda15eaf395052dc1d2fbb789fbf272fb541a2f",
         "intent.md": "sha256:40cc32aaac1fe279d6ee74db5861a352fe45dedd6aef258bed06db8cd91d11f7",
+        "arm64/code.hex": "sha256:4f4acc2530588a57ea0dfbbdceda15eaf395052dc1d2fbb789fbf272fb541a2f",
         "tests/public.json": "sha256:ae9c5a72250995f71d342e174781bac4ac436ff7637836b8bd3d37500d8f948e"
       },
-      "bundle_digest": "sha256:0f141eb1d85f328af6f9100e1a7b1a72c994b17fade0c81bf2ddf3bddc68411c",
+      "bundle_digest": "sha256:0bf313cca3b8c46c098f7ad3c03b71c8baad5f42343e713012bd643fa321ab4b",
       "tests_digest": "sha256:76a884ab97937d324d9fed40ddb1491c951e3ad235189182ae42ef27f38d1fb3"
     },
     "wasm32": {

@@ -25,7 +25,7 @@
 004d: 44 0f b6 46 0c          ; movzx r8d, byte [rsi+12]
 0052: 41 c1 e0 08             ; shl r8d, 8
 0056: 0f b6 4e 0d             ; movzx ecx, byte [rsi+13]
-005a: 41 09 c8                ; or r8d, ecx
+005a: 41 01 c8                ; add r8d, ecx
 005d: 45 85 c0                ; test r8d, r8d
 0060: 0f 84 2c 01 00 00       ; jz fail
 0066: 66 83 7e 0e 00          ; cmp word [rsi+14], 0 ; reserved == 0

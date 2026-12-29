@@ -32,15 +32,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rcx"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -59,15 +52,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rcx"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -86,15 +72,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rcx"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -106,7 +85,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "r8",
@@ -135,7 +114,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 65535
             }
           ],
           "returns": [
@@ -203,11 +182,11 @@
       },
       "files": {
         "intent.md": "sha256:f692d6730a6bf5f11e916d6bc61985f5b715ea9fb75f11c0829c7727db96fe8e",
-        "tests/public.json": "sha256:bcef469728ce3e6f55da126ebdff280fea0bae9f0687e898d003d5882b59e3ed",
-        "x86_64/code.hex": "sha256:030213671b36fbd36815793f30e4534d04eb68a8103daafe45531f483c42f598"
+        "x86_64/code.hex": "sha256:030213671b36fbd36815793f30e4534d04eb68a8103daafe45531f483c42f598",
+        "tests/public.json": "sha256:d214f3ec5fdac509eadff00c3476cf210b9660b6c41ceef8c67a143a7ce09b30"
       },
-      "bundle_digest": "sha256:26b016e01a9db400521fa1c4dcfe257d9d491be101178df8d0a981e8c76bdf9a",
-      "tests_digest": "sha256:edba716b67d0d715e1c54892a677ade40bd36660aa9fc36466362681d5be407d"
+      "bundle_digest": "sha256:3937954a966f37ac4e497dfeda32737db49fdc4bc5d7f0c5c9e3e470c59c18f5",
+      "tests_digest": "sha256:77ab31e6450bb87675ac99c970b75f139c5c05d2474dd19bc7ad64f7110a1c45"
     },
     "arm64": {
       "id": "font-arm64/latin_shape_positions",
@@ -236,15 +215,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x3"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -263,15 +235,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x3"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -290,15 +255,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x3"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -310,7 +268,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "x4",
@@ -339,7 +297,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 65535
             }
           ],
           "returns": [
@@ -422,12 +380,12 @@
         "code_bytes": 312
       },
       "files": {
-        "arm64/code.hex": "sha256:9f90e0fa8571072e08202a497533e2c8ed0d42ebe767abf877784354da6b0dde",
         "intent.md": "sha256:f692d6730a6bf5f11e916d6bc61985f5b715ea9fb75f11c0829c7727db96fe8e",
-        "tests/public.json": "sha256:bcef469728ce3e6f55da126ebdff280fea0bae9f0687e898d003d5882b59e3ed"
+        "arm64/code.hex": "sha256:9f90e0fa8571072e08202a497533e2c8ed0d42ebe767abf877784354da6b0dde",
+        "tests/public.json": "sha256:d214f3ec5fdac509eadff00c3476cf210b9660b6c41ceef8c67a143a7ce09b30"
       },
-      "bundle_digest": "sha256:441ecfd9c7ce8e629001e8bde2cddbac918b2fcc0f4f1c70e6632b8769bf3e7e",
-      "tests_digest": "sha256:edba716b67d0d715e1c54892a677ade40bd36660aa9fc36466362681d5be407d"
+      "bundle_digest": "sha256:dcacbb25ffab2abcbcafe8ce9e7b742367a48441bab2ffc1b9ab9ac186bf0fb8",
+      "tests_digest": "sha256:77ab31e6450bb87675ac99c970b75f139c5c05d2474dd19bc7ad64f7110a1c45"
     },
     "wasm32": {
       "id": "font-wasm/latin_shape_positions",

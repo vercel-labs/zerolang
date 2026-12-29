@@ -52,7 +52,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 1024
+              "max": 65535
             },
             {
               "reg": "rdx",
@@ -78,10 +78,10 @@
               "reg": "rcx",
               "name": "y_px",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -32768,
-              "max": 32767
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             }
           ],
           "returns": [
@@ -138,11 +138,11 @@
       },
       "files": {
         "intent.md": "sha256:74ac76723ea1d69e2fc8471649d36bf2a114724c06a3e3bc9c0dfdd06dd2a45a",
-        "tests/public.json": "sha256:de71093bcc405901d87591f89a764034c7135a714c620b8c9e8afb21c90baa7d",
-        "x86_64/code.hex": "sha256:5670b9d38eddd6409816151d8fa26ea0863552d6c8e489c10603b9772a5f6fad"
+        "x86_64/code.hex": "sha256:5670b9d38eddd6409816151d8fa26ea0863552d6c8e489c10603b9772a5f6fad",
+        "tests/public.json": "sha256:852c81bb6805ab57af604b0eef1bbaae4a50ca28ddfa4b5be60560cc604c4b84"
       },
-      "bundle_digest": "sha256:1cd30e2e7b28b127185128c7052b0d45abf45668799d0f73cf33e8fbb70f3a89",
-      "tests_digest": "sha256:c0bd422f0685f1c87cf5ac5e53b91976aef2918c4ad3b88c654a672fcf079184"
+      "bundle_digest": "sha256:37b1face9b5b963bd7312a29e34859d1d1c02e4fdf8659787a410ddd9c5c672d",
+      "tests_digest": "sha256:e253595a6f97467adf7d83a252dcb8921f365df10cfbeb800b336540cdc8abc0"
     },
     "arm64": {
       "id": "font-arm64/glyph_edge_coverage_row",
@@ -191,7 +191,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 1024
+              "max": 65535
             },
             {
               "reg": "x2",
@@ -217,10 +217,10 @@
               "reg": "x3",
               "name": "y_px",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -32768,
-              "max": 32767
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             }
           ],
           "returns": [
@@ -292,12 +292,12 @@
         "code_bytes": 272
       },
       "files": {
-        "arm64/code.hex": "sha256:09b6a27198c93be39d079494075f0aeb5c41544e57112f01929d8f24159107ae",
         "intent.md": "sha256:74ac76723ea1d69e2fc8471649d36bf2a114724c06a3e3bc9c0dfdd06dd2a45a",
-        "tests/public.json": "sha256:de71093bcc405901d87591f89a764034c7135a714c620b8c9e8afb21c90baa7d"
+        "arm64/code.hex": "sha256:09b6a27198c93be39d079494075f0aeb5c41544e57112f01929d8f24159107ae",
+        "tests/public.json": "sha256:852c81bb6805ab57af604b0eef1bbaae4a50ca28ddfa4b5be60560cc604c4b84"
       },
-      "bundle_digest": "sha256:3c5e0836369369004bc0994f847f25ff2ec5121781342928437a7a8faeac5199",
-      "tests_digest": "sha256:c0bd422f0685f1c87cf5ac5e53b91976aef2918c4ad3b88c654a672fcf079184"
+      "bundle_digest": "sha256:1ec5d2b6a8560023db8f2a8ddf6b1fcf1eca197be3b8cb0c24aceb020e55fae5",
+      "tests_digest": "sha256:e253595a6f97467adf7d83a252dcb8921f365df10cfbeb800b336540cdc8abc0"
     },
     "wasm32": {
       "id": "font-wasm/glyph_edge_coverage_row",

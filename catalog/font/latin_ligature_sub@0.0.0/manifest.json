@@ -32,15 +32,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rsi"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -52,7 +45,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "rdx",
@@ -68,15 +61,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rcx"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -88,7 +74,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "r8",
@@ -104,15 +90,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "r9"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 16
-                }
+                "op": "const",
+                "value": 512
               },
               "align": 4,
               "nullable": false
@@ -124,7 +103,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 32
+              "max": 65535
             }
           ],
           "returns": [
@@ -183,16 +162,16 @@
             "value": 8192
           }
         },
-        "code_sha256": "sha256:66901ad12e21ca27c02b0ea38c2ee38d75fb6f2ac082b121f83b7c9648cc1f8f",
-        "code_bytes": 206
+        "code_sha256": "sha256:ce3094c7694021e719a110879a6cbf3048405dafdd8e2ad0460b445eb6c39298",
+        "code_bytes": 203
       },
       "files": {
         "intent.md": "sha256:00013302bede525fac5c57d50878c7d8a4de8594cde1b3a46f4bb927717c80a1",
-        "tests/public.json": "sha256:a2fea201852169f4d0501a98773be8963f9c1cfcb19bce35000698551bc0576b",
-        "x86_64/code.hex": "sha256:303e69ac4c41ed313e54dbe267dbd63707146c822615c140a077c74fd73c523b"
+        "x86_64/code.hex": "sha256:27fb3a0a839aa1e6867801848c9201c0e95236be64b9aaf5978034367b51283d",
+        "tests/public.json": "sha256:e21f42bd9fa421d944ff9d65ef47bfd6f7ab87b907d40072f3ad0293a695e681"
       },
-      "bundle_digest": "sha256:91db4d4d5a764da6896f76654cdc97e74b86610e3ad6fe4fc35662ee95624242",
-      "tests_digest": "sha256:790dcff56fd1d139447f0b868258ce583405b1952573eefb32d1674bd7e2f58e"
+      "bundle_digest": "sha256:fb8a0ca5f0c0abd23d15adbf2552f0449afa622a516a932e09f801b60b2216a6",
+      "tests_digest": "sha256:eb6bb3a50ff1d99d1ee40af72ee770ba931024dee0505e0a323eb20694c22304"
     },
     "arm64": {
       "id": "font-arm64/latin_ligature_sub",
@@ -221,15 +200,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x1"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -241,7 +213,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "x2",
@@ -257,15 +229,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x3"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 4
-                }
+                "op": "const",
+                "value": 1024
               },
               "align": 4,
               "nullable": false
@@ -277,7 +242,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "x4",
@@ -293,15 +258,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x5"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 16
-                }
+                "op": "const",
+                "value": 512
               },
               "align": 4,
               "nullable": false
@@ -313,7 +271,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 32
+              "max": 65535
             }
           ],
           "returns": [
@@ -388,16 +346,16 @@
             "value": 8192
           }
         },
-        "code_sha256": "sha256:2b781ca69003fe1ff9b59febb756dd1c2993dc1b016984165e2fecba824c1ac4",
-        "code_bytes": 236
+        "code_sha256": "sha256:02e70593774222e258713fab150d62c6b10acdab053e9ad3bb650f7c7beb7972",
+        "code_bytes": 232
       },
       "files": {
-        "arm64/code.hex": "sha256:1ab16404216459305ddd81c3ad7b9d5ff6623a30e0f25d2ebc2f4b6d1254ec0a",
         "intent.md": "sha256:00013302bede525fac5c57d50878c7d8a4de8594cde1b3a46f4bb927717c80a1",
-        "tests/public.json": "sha256:a2fea201852169f4d0501a98773be8963f9c1cfcb19bce35000698551bc0576b"
+        "arm64/code.hex": "sha256:ccf86bbbe8fb2c90f727f1d89efda310eae6070cc277785dd394a35183e1023e",
+        "tests/public.json": "sha256:e21f42bd9fa421d944ff9d65ef47bfd6f7ab87b907d40072f3ad0293a695e681"
       },
-      "bundle_digest": "sha256:0794b3301585232c56230ca94b7c6a3cdfc04d0c260fcad1095662bc8f97fcdd",
-      "tests_digest": "sha256:790dcff56fd1d139447f0b868258ce583405b1952573eefb32d1674bd7e2f58e"
+      "bundle_digest": "sha256:7caec742674a825c2c6834e3714751e5ce742ce567378506f6e0af64f769a2fd",
+      "tests_digest": "sha256:eb6bb3a50ff1d99d1ee40af72ee770ba931024dee0505e0a323eb20694c22304"
     },
     "wasm32": {
       "id": "font-wasm/latin_ligature_sub",

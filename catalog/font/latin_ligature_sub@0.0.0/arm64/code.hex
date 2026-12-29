@@ -1,61 +1,60 @@
 ; font-arm64/latin_ligature_sub (linux-aarch64, zerolang-func-arm64-v2)
 ; x0=out, x1=out_cap(<=256), x2=inp, x3=in_len(<=256), x4=rules(u32[4]*), x5=num_rules(<=32) -> x0=out_len or -1
 0000: 3f 00 04 f1  ; cmp x1, #256
-0004: 08 07 00 54  ; b.hi fail
+0004: e8 06 00 54  ; b.hi fail
 0008: 7f 00 04 f1  ; cmp x3, #256
-000c: c8 06 00 54  ; b.hi fail
+000c: a8 06 00 54  ; b.hi fail
 0010: bf 80 00 f1  ; cmp x5, #32
-0014: 88 06 00 54  ; b.hi fail
+0014: 68 06 00 54  ; b.hi fail
 0018: a5 f4 7e d3  ; lsl x5, x5, #2
 001c: 06 00 80 d2  ; movz x6, #0
 0020: 07 00 80 d2  ; movz x7, #0
 0024: df 00 03 eb  ; outer: cmp x6, x3
-0028: a2 05 00 54  ; b.hs done
+0028: 82 05 00 54  ; b.hs done
 002c: ff 00 01 eb  ; cmp x7, x1
-0030: a2 05 00 54  ; b.hs fail
-0034: 49 78 66 b8  ; ldr w9, [x2, x6, lsl #2]
-0038: 08 00 80 d2  ; movz x8, #0
-003c: 1f 01 05 eb  ; inner: cmp x8, x5
-0040: 62 04 00 54  ; b.hs no_match
+0030: 82 05 00 54  ; b.hs fail
+0034: 08 00 80 d2  ; movz x8, #0
+0038: 1f 01 05 eb  ; inner: cmp x8, x5
+003c: 42 04 00 54  ; b.hs no_match
+0040: 49 78 66 b8  ; ldr w9, [x2, x6, lsl #2]
 0044: 8a 78 68 b8  ; ldr w10, [x4, x8, lsl #2]
 0048: 5f 01 09 6b  ; cmp w10, w9
-004c: c1 03 00 54  ; b.ne next_rule
+004c: 81 03 00 54  ; b.ne next_rule
 0050: cc 04 00 91  ; add x12, x6, #1
 0054: 9f 01 03 eb  ; cmp x12, x3
-0058: 62 03 00 54  ; b.hs next_rule
+0058: 22 03 00 54  ; b.hs next_rule
 005c: 0d 05 00 91  ; add x13, x8, #1
 0060: 8a 78 6d b8  ; ldr w10, [x4, x13, lsl #2]
 0064: 4b 78 6c b8  ; ldr w11, [x2, x12, lsl #2]
 0068: 5f 01 0b 6b  ; cmp w10, w11
-006c: c1 02 00 54  ; b.ne next_rule
+006c: 81 02 00 54  ; b.ne next_rule
 0070: 0d 09 00 91  ; add x13, x8, #2
 0074: 8a 78 6d b8  ; ldr w10, [x4, x13, lsl #2]
-0078: aa 01 00 34  ; cbz w10, match2
+0078: 8a 01 00 34  ; cbz w10, match2
 007c: cc 08 00 91  ; add x12, x6, #2
 0080: 9f 01 03 eb  ; cmp x12, x3
-0084: 02 02 00 54  ; b.hs next_rule
+0084: c2 01 00 54  ; b.hs next_rule
 0088: 4b 78 6c b8  ; ldr w11, [x2, x12, lsl #2]
 008c: 5f 01 0b 6b  ; cmp w10, w11
-0090: a1 01 00 54  ; b.ne next_rule
+0090: 61 01 00 54  ; b.ne next_rule
 0094: 0d 0d 00 91  ; match3: add x13, x8, #3
 0098: 8a 78 6d b8  ; ldr w10, [x4, x13, lsl #2]
 009c: 0a 78 27 b8  ; str w10, [x0, x7, lsl #2]
-00a0: e7 04 00 91  ; add x7, x7, #1
-00a4: c6 0c 00 91  ; add x6, x6, #3
-00a8: df ff ff 17  ; b outer
-00ac: 0d 0d 00 91  ; match2: add x13, x8, #3
-00b0: 8a 78 6d b8  ; ldr w10, [x4, x13, lsl #2]
-00b4: 0a 78 27 b8  ; str w10, [x0, x7, lsl #2]
-00b8: e7 04 00 91  ; add x7, x7, #1
-00bc: c6 08 00 91  ; add x6, x6, #2
-00c0: d9 ff ff 17  ; b outer
-00c4: 08 11 00 91  ; next_rule: add x8, x8, #4
-00c8: dd ff ff 17  ; b inner
-00cc: 09 78 27 b8  ; no_match: str w9, [x0, x7, lsl #2]
-00d0: e7 04 00 91  ; add x7, x7, #1
-00d4: c6 04 00 91  ; add x6, x6, #1
-00d8: d3 ff ff 17  ; b outer
-00dc: e0 03 07 aa  ; done: mov x0, x7
-00e0: c0 03 5f d6  ; ret
-00e4: 00 00 80 92  ; fail: movn x0, #0
-00e8: c0 03 5f d6  ; ret
+00a0: c6 08 00 91  ; add x6, x6, #2
+00a4: 0a 00 00 14  ; b step1
+00a8: 0d 0d 00 91  ; match2: add x13, x8, #3
+00ac: 8a 78 6d b8  ; ldr w10, [x4, x13, lsl #2]
+00b0: 0a 78 27 b8  ; str w10, [x0, x7, lsl #2]
+00b4: c6 04 00 91  ; add x6, x6, #1
+00b8: 05 00 00 14  ; b step1
+00bc: 08 11 00 91  ; next_rule: add x8, x8, #4
+00c0: de ff ff 17  ; b inner
+00c4: 49 78 66 b8  ; no_match: ldr w9, [x2, x6, lsl #2]
+00c8: 09 78 27 b8  ; str w9, [x0, x7, lsl #2]
+00cc: e7 04 00 91  ; step1: add x7, x7, #1
+00d0: c6 04 00 91  ; add x6, x6, #1
+00d4: d4 ff ff 17  ; b outer
+00d8: e0 03 07 aa  ; done: mov x0, x7
+00dc: c0 03 5f d6  ; ret
+00e0: 00 00 80 92  ; fail: movn x0, #0
+00e4: c0 03 5f d6  ; ret

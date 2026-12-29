@@ -24,37 +24,37 @@
               "reg": "rdi",
               "name": "coord",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "rsi",
               "name": "peak",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "rdx",
               "name": "start",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "rcx",
               "name": "end",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             }
           ],
           "returns": [
@@ -106,11 +106,11 @@
       },
       "files": {
         "intent.md": "sha256:56e2de53074b8a4bbbc9224544c61779d9963eca7dab1b96b5ddc7c9f9545f79",
-        "tests/public.json": "sha256:36c69d71b160e3a1beb746b11d9ca84b27fbf51c36c41a64512740a8136cf643",
-        "x86_64/code.hex": "sha256:a5d5caaca7925fd17b2af16a3ede961b7e1b4b8472ad0dd404db1a148d0a3168"
+        "x86_64/code.hex": "sha256:a5d5caaca7925fd17b2af16a3ede961b7e1b4b8472ad0dd404db1a148d0a3168",
+        "tests/public.json": "sha256:22b340e197e11b1b826f33353d7e46fd25416ac4a1bb442204dc1faa88870de2"
       },
-      "bundle_digest": "sha256:e82ff23b2d587f9e4dbc7f3e93c7bf785c2ad5ef9b6c3ea2f8d1551401d3ec14",
-      "tests_digest": "sha256:60f299a9c87bdd47bdbe33995285b4cfb655819b4d02e79dcde5fb4bd39a2b3d"
+      "bundle_digest": "sha256:7b9505e940f49095ab8dd23ecbd1da21115f0602a77d6c61d63e022fdf4bf407",
+      "tests_digest": "sha256:9e3e161a2da2edc2f25919015d7231b68cf878343ba081c72f01de68c0f3e014"
     },
     "arm64": {
       "id": "font-arm64/gvar_tuple_scalar",
@@ -131,37 +131,37 @@
               "reg": "x0",
               "name": "coord",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x1",
               "name": "peak",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x2",
               "name": "start",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             },
             {
               "reg": "x3",
               "name": "end",
               "kind": "int",
-              "width": 64,
-              "signed": true,
-              "min": -2147483648,
-              "max": 2147483647
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
             }
           ],
           "returns": [
@@ -228,12 +228,12 @@
         "code_bytes": 172
       },
       "files": {
-        "arm64/code.hex": "sha256:982e50f2957468103662f340da25aea85fc5444122cd3ad03c51d42ec76f9489",
         "intent.md": "sha256:56e2de53074b8a4bbbc9224544c61779d9963eca7dab1b96b5ddc7c9f9545f79",
-        "tests/public.json": "sha256:36c69d71b160e3a1beb746b11d9ca84b27fbf51c36c41a64512740a8136cf643"
+        "arm64/code.hex": "sha256:982e50f2957468103662f340da25aea85fc5444122cd3ad03c51d42ec76f9489",
+        "tests/public.json": "sha256:22b340e197e11b1b826f33353d7e46fd25416ac4a1bb442204dc1faa88870de2"
       },
-      "bundle_digest": "sha256:5033132218e282a799a798c7813da516881b90e1c958c4118ae2d24449a0e2f2",
-      "tests_digest": "sha256:60f299a9c87bdd47bdbe33995285b4cfb655819b4d02e79dcde5fb4bd39a2b3d"
+      "bundle_digest": "sha256:2093c92c7fbabf47e05826c47400bb533bc93a5df8b5c26783682e3801d85993",
+      "tests_digest": "sha256:9e3e161a2da2edc2f25919015d7231b68cf878343ba081c72f01de68c0f3e014"
     },
     "wasm32": {
       "id": "font-wasm/gvar_tuple_scalar",

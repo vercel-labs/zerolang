@@ -5,7 +5,7 @@
 000a: 44 0f b6 07             ; movzx r8d, byte [rdi]
 000e: 41 c1 e0 08             ; shl r8d, 8
 0012: 0f b6 47 01             ; movzx eax, byte [rdi+1]
-0016: 41 09 c0                ; or r8d, eax
+0016: 41 01 c0                ; add r8d, eax
 0019: 4d 85 c0                ; test r8, r8
 001c: 0f 84 b7 00 00 00       ; jz fail
 0022: 4c 39 c2                ; cmp rdx, r8

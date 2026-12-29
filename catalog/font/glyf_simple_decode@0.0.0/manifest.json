@@ -32,15 +32,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "rsi"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 8
-                }
+                "op": "const",
+                "value": 2048
               },
               "align": 4,
               "nullable": false
@@ -52,7 +45,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "rdx",
@@ -81,7 +74,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 65535
             }
           ],
           "returns": [
@@ -136,16 +129,16 @@
             "value": 768
           }
         },
-        "code_sha256": "sha256:84bfc10f6133586ded9aae7d437d6dd3eeb4cf4b9b52ae3cb3b3c8c13d54ea12",
+        "code_sha256": "sha256:223ad1f2a37479af5caaf5effcbd63d319fc57f387b103912b8714dda8691453",
         "code_bytes": 544
       },
       "files": {
         "intent.md": "sha256:dc4e72e8f9771dba135467bab0b882157a869d2327a9eff8f1d0ce848e1f382b",
-        "tests/public.json": "sha256:cb219636c810495e72c5245a65d2fbc5c1afb3962988951371615afa2849724e",
-        "x86_64/code.hex": "sha256:503bf69fdbeeccf8cd144be02e9531f3569806d088cd4664a0c81b6798833850"
+        "x86_64/code.hex": "sha256:008d59b7983818763e5bd9d37f4e6731be387f3c428c4a4cb843b851184a6c5a",
+        "tests/public.json": "sha256:828ce4f9b4bdae5b594772cc95b05a1442470430d353322cc292c7858cfa4e46"
       },
-      "bundle_digest": "sha256:5e1ec2040f97202a970def8e05d41ad8869d6b1d2e0aa63178c18c63fd8ef621",
-      "tests_digest": "sha256:eb6744ec10eedf6f3df056703a6d9db62af48c94d546afd2195c4a61a897e9c3"
+      "bundle_digest": "sha256:0c44e6652627cfb99e127bca4e395dc88b76bc470ffa06d4dd766da48eb06c8d",
+      "tests_digest": "sha256:985163aaba1419bf81f130e7a16dd5d2c2ee9ccf3df80e62018e454d32bfc9e4"
     },
     "arm64": {
       "id": "font-arm64/glyf_simple_decode",
@@ -174,15 +167,8 @@
                 "stack"
               ],
               "span_bytes": {
-                "op": "mul",
-                "a": {
-                  "op": "param",
-                  "reg": "x1"
-                },
-                "b": {
-                  "op": "const",
-                  "value": 8
-                }
+                "op": "const",
+                "value": 2048
               },
               "align": 4,
               "nullable": false
@@ -194,7 +180,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 256
+              "max": 65535
             },
             {
               "reg": "x2",
@@ -223,7 +209,7 @@
               "width": 64,
               "signed": false,
               "min": 0,
-              "max": 4096
+              "max": 65535
             }
           ],
           "returns": [
@@ -298,12 +284,12 @@
         "code_bytes": 560
       },
       "files": {
-        "arm64/code.hex": "sha256:9684b755e0388c1f8cc444ae0b4db5f6606ffd2776884a8339f8e793925dd4aa",
         "intent.md": "sha256:dc4e72e8f9771dba135467bab0b882157a869d2327a9eff8f1d0ce848e1f382b",
-        "tests/public.json": "sha256:cb219636c810495e72c5245a65d2fbc5c1afb3962988951371615afa2849724e"
+        "arm64/code.hex": "sha256:9684b755e0388c1f8cc444ae0b4db5f6606ffd2776884a8339f8e793925dd4aa",
+        "tests/public.json": "sha256:828ce4f9b4bdae5b594772cc95b05a1442470430d353322cc292c7858cfa4e46"
       },
-      "bundle_digest": "sha256:a7399ba37924afa5a0b52457df95d2e3418b3de50eb2a437bf5e53bde0391c3a",
-      "tests_digest": "sha256:eb6744ec10eedf6f3df056703a6d9db62af48c94d546afd2195c4a61a897e9c3"
+      "bundle_digest": "sha256:ee7a9779d20a2fd1274f45e6f5893e3eecd5feb4e512f3f6409ec6a49d5a80f3",
+      "tests_digest": "sha256:985163aaba1419bf81f130e7a16dd5d2c2ee9ccf3df80e62018e454d32bfc9e4"
     },
     "wasm32": {
       "id": "font-wasm/glyf_simple_decode",

@@ -11,13 +11,13 @@
 0027: 0f b6 02                ; movzx eax, byte [rdx]
 002a: c1 e0 08                ; shl eax, 8
 002d: 0f b6 5a 01             ; movzx ebx, byte [rdx+1]
-0031: 09 d8                   ; or eax, ebx
-0033: 0f bf c0                ; movsx eax, ax
-0036: 83 f8 01                ; cmp eax, 1
-0039: 0f 8c d6 01 00 00       ; jl fail
-003f: 83 f8 40                ; cmp eax, 64
-0042: 0f 8f cd 01 00 00       ; jg fail
-0048: 4c 8d 44 00 08          ; lea r8, [rax + rax + 8]
+0031: 01 d8                   ; add eax, ebx
+0033: 48 83 f8 01             ; cmp rax, 1
+0037: 0f 82 d8 01 00 00       ; jb fail
+003d: 83 f8 40                ; cmp eax, 64
+0040: 0f 87 cf 01 00 00       ; ja fail
+0046: 48 d1 e0                ; shl rax, 1
+0049: 4c 8d 40 08             ; lea r8, [rax + 8]
 004d: 49 39 c8                ; cmp r8, rcx
 0050: 0f 83 bf 01 00 00       ; jae fail
 0056: 46 0f b6 0c 02          ; movzx r9d, byte [rdx + r8]
