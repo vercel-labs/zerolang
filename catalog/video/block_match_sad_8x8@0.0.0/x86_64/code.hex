@@ -28,8 +28,8 @@
 0051: 4c 01 c0              ; add rax, r8 (y0 + by)
 0054: 48 6b c0 18           ; imul rax, rax, 24
 0058: 4d 89 d7              ; mov r15, r10
-005b: 41 83 e7 07           ; and r15d, 7 (bx)
-005f: 4d 01 cf              ; add r15, r9 (x0 + bx)
+005b: 41 83 e7 07           ; and r15d, 7 (blk_x)
+005f: 4d 01 cf              ; add r15, r9 (x_off + blk_x)
 0062: 49 01 c7              ; add r15, rax (ref_idx)
 0065: 49 81 ff 40 02 00 00  ; cmp r15, 576
 006c: 73 19                 ; jae chk_best

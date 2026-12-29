@@ -44,6 +44,33 @@
       "post": { "out": "0000000000000000dbf9170000000000" }
     },
     {
+      "name": "escaped_quotes_in_unknown_and_metadata",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "7b224f54494f5f534348454d41223a22526174696f6e616c54696d652e31222c226e6f7465223a2261205c2271756f7465645c2220737472222c226d65746164617461223a7b226b223a2278205c227d5c222079227d2c2276616c7565223a3132302c2272617465223a32347d"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 109 },
+        "len": 109
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "00007800000000000000180000000000" }
+    },
+    {
+      "name": "short_input_rejected",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "7b2276616c7565223a312c2272617465223a32347d"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 21 },
+        "len": 21
+      },
+      "returns": { "rc": -1 }
+    },
+    {
       "name": "missing_schema_rejected",
       "buffers": {
         "out": "00000000000000000000000000000000",

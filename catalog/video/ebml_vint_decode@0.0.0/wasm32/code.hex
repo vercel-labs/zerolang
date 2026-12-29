@@ -33,7 +33,7 @@
 00ce: 20 07 41 08 4f 0d 01                                           ; if i >=u 8 br $done
 00d5: 20 08 42 08 86 20 01 20 07 6a 2d 00 00 ad 84 21 08             ; val = (val << 8) | src[i]
 00e6: 20 07 41 01 6a 21 07                                           ; i += 1
-00ed: 0c 00 0b 0b                                                    ; br $acc; end loop; end block
+00ed: 0c 00 0b 0b                                                    ; br 0; end loop; end block
 00f1: 20 00 20 08 37 00 00                                           ; out[0..8) = val
 00f8: 20 00 20 05 ad 37 00 08                                        ; out[8..16) = zext64(vlen)
 0100: 41 00 0f                                                       ; return 0

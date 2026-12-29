@@ -253,6 +253,24 @@ test("Wave 5b cross-arch pipeline parity: YUV round-trip, SMPTE DF bijection + E
     const rgbRt = rgbRes.imageAfter.slice(rgbRes.offsets[0]!, rgbRes.offsets[0]! + 12);
     assert.deepEqual(Array.from(rgbRt.slice(0, 6)), [0, 0, 0, 255, 255, 255]);
 
+    // 1b. BT.601 green-channel regression check (y=128, u=18, v=128 -> g=173 for -6418 coeff)
+    const bt601In = Uint8Array.from([128, 18, 128]);
+    const bt601Res = callCatalog(
+      arch,
+      loadCatalogCode(`catalog/video/yuv444_to_rgb8@0.0.0/${archDir}/code.hex`),
+      [new Uint8Array(3), bt601In],
+      ([dOff, sOff]) => ({
+        [r0]: `input+0x${dOff!.toString(16)}`,
+        [r1]: `input+0x${sOff!.toString(16)}`,
+        [r2]: u64Hex(1),
+        [r3]: u64Hex(0), // BT.601
+      }),
+      true,
+    );
+    assert.equal(bt601Res.result, 0n);
+    const bt601Out = bt601Res.imageAfter.slice(bt601Res.offsets[0]!, bt601Res.offsets[0]! + 3);
+    assert.equal(bt601Out[1], 173);
+
     // 2. EDL CMX 3600 -> SMPTE DF tc_to_frames -> frames_to_tc exact round-trip
     const edlRes = callCatalog(
       arch,

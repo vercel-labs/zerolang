@@ -6,7 +6,7 @@
 0014: 65 43 c4 f2 ; movk x5, #0x221b, lsl #32
 0018: 05 c5 e5 f2 ; movk x5, #0x2e28, lsl #48
 001c: a6 85 85 d2 ; movz x6, #0x2c2d
-0020: 86 83 a3 f2 ; movk x6, #0x1c24, lsl #16
+0020: 86 84 a3 f2 ; movk x6, #0x1c24, lsl #16
 0024: a6 c2 c1 f2 ; movk x6, #0x0e15, lsl #32
 0028: 06 41 e0 f2 ; movk x6, #0x0208, lsl #48
 002c: 07 00 80 d2 ; movz x7, #0 (k)

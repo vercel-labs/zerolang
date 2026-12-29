@@ -65,6 +65,6 @@
 0261: 41 07 21 04                                                                               ; st = 7
 0265: 0b 0b 0b 0b 0b                                                                            ; end ifs
 026a: 20 03 41 01 6a 21 03                                                                      ; pos += 1
-0271: 0c 00 0b 0b                                                                               ; br $scan; end loop; end block
+0271: 0c 00 0b 0b                                                                               ; br 0; end loop; end block
 0275: 41 7f 0f                                                                                  ; return -1
 0278: 0b                                                                                        ; end

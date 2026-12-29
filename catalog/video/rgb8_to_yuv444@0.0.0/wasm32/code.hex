@@ -42,6 +42,6 @@
 01a4: 41 10 48 04 40 41 10 21 0d 0b 20 0d 41 f0 01 4a 04 40 41 f0 01 21 0d 0b                                           ; clamp [16, 240]
 01bc: 20 0e 20 0d 3a 00 02                                                                                              ; dp[2] = V
 01c3: 20 08 41 01 6a 21 08                                                                                              ; i += 1
-01ca: 0c 00 0b 0b                                                                                                       ; br $px; end loop; end block
+01ca: 0c 00 0b 0b                                                                                                       ; br 0; end loop; end block
 01ce: 41 00 0f                                                                                                          ; return 0
 01d1: 0b                                                                                                                ; end

@@ -43,8 +43,8 @@
 0188: 20 10 20 0c 6a 41 0e 75 22 11 41 00 48 04 40 41 00 21 11 0b 20 11 41 ff 01 4a 04 40 41 ff 01 21 11 0b 20 0a 20 12 41 03 6c 6a 20 11 3a 00 01 ; G
 01b7: 20 10 20 0d 6a 41 0e 75 22 11 41 00 48 04 40 41 00 21 11 0b 20 11 41 ff 01 4a 04 40 41 ff 01 21 11 0b 20 0a 20 12 41 03 6c 6a 20 11 3a 00 02 ; B
 01e6: 20 12 41 01 6a 21 12                                              ; k += 1
-01ed: 0c 00 0b 0b                                                       ; br $k; end loop; end block
+01ed: 0c 00 0b 0b                                                       ; br 0; end loop; end block
 01f1: 20 08 41 01 6a 21 08                                              ; i += 1
-01f8: 0c 00 0b 0b                                                       ; br $quad; end loop; end block
+01f8: 0c 00 0b 0b                                                       ; br 0; end loop; end block
 01fc: 41 00 0f                                                          ; return 0
 01ff: 0b                                                                ; end

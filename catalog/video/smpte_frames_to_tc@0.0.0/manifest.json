@@ -210,11 +210,11 @@
         }
       },
       "files": {
-        "arm64/code.hex": "sha256:1c21ce8eea6230588a2954ffb0934e7711884d2d8b33c3e3036aa2fd83409f2b",
+        "arm64/code.hex": "sha256:a7cfe5d3834640e2690ecb84c1968722e12e06d504f33e6da2ae9ade5ead64ea",
         "intent.md": "sha256:c2e24fde1232f71580a1747e87a37a0e2f71424ec5cd871e66b52a9bbab9efee",
         "tests/public.json": "sha256:e1862254cf5e485e4d338ff619acfb10f49d331a972d964b242870a61d2fdc76"
       },
-      "bundle_digest": "sha256:4a61c108dceea76831327279bd4937c794cdeb264a833546b19fdaf004eead89",
+      "bundle_digest": "sha256:908e35a7d6132dc3b3a1e9e32fb46bbe4885c831a62c3cafa460b54ba798cf39",
       "tests_digest": "sha256:9df81c0601c5654cf695ec29327c5af3abc147a1575edcf769ed28e57ba9182d"
     },
     "wasm32": {

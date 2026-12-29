@@ -27,6 +27,6 @@
 00ba: 41 02 6a 41 02 76 21 06                                                 ; sum = (sum + 2) >>u 2
 00c2: 20 00 20 04 6a 20 06 3a 00 00                                           ; dst[i] = sum
 00cc: 20 04 41 01 6a 21 04                                                    ; i += 1
-00d3: 0c 00 0b 0b                                                             ; br $px; end loop; end block
+00d3: 0c 00 0b 0b                                                             ; br 0; end loop; end block
 00d7: 41 00 0f                                                                ; return 0
 00da: 0b                                                                      ; end

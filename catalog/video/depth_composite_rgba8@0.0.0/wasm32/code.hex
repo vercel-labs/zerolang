@@ -39,6 +39,6 @@
 0138: 20 05 20 07 36 00 04                                                    ; u32[dp+4] = sz
 013f: 0b 0b 0b                                                                ; end ifs
 0142: 20 03 41 01 6a 21 03                                                    ; i += 1
-0149: 0c 00 0b 0b                                                             ; br $px; end loop; end block
+0149: 0c 00 0b 0b                                                             ; br 0; end loop; end block
 014d: 41 00 0f                                                                ; return 0
 0150: 0b                                                                      ; end

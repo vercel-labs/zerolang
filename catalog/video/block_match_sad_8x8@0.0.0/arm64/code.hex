@@ -9,7 +9,7 @@
 0020: e9 03 07 aa ; mov x9, x7 (y0 = lo)
 0024: 3f 01 08 eb ; y_loop: cmp x9, x8
 0028: 88 04 00 54 ; b.hi done
-002c: ea 03 07 aa ; mov x10, x7 (x0 = lo)
+002c: ea 03 07 aa ; mov x10, x7 (x_off = lo)
 0030: 5f 01 08 eb ; x_loop: cmp x10, x8
 0034: e8 03 00 54 ; b.hi y_next
 0038: 0b 00 80 52 ; movz w11, #0 (sad = 0)
@@ -21,7 +21,7 @@
 0050: 0e 03 80 d2 ; movz x14, #24
 0054: ad 7d 0e 9b ; mul x13, x13, x14
 0058: 8e 09 40 92 ; and x14, x12, #7 (bx)
-005c: ce 01 0a 8b ; add x14, x14, x10 (x0 + bx)
+005c: ce 01 0a 8b ; add x14, x14, x10 (x_off + blk_x)
 0060: ad 01 0e 8b ; add x13, x13, x14 (ref_idx)
 0064: ad 25 40 92 ; and x13, x13, #0x3ff
 0068: bf 01 09 f1 ; cmp x13, #576

@@ -12,7 +12,7 @@
         "dst": { "buffer": "dst", "offset": 0, "len": 16 },
         "src": { "buffer": "src", "offset": 0, "len": 16 },
         "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
-        "w": 4, "h": 4
+        "w": 4, "h": 4, "nbytes": 16
       },
       "returns": { "rc": 0 },
       "post": { "dst": "060708000a0b0c000e0f100000000000" }
@@ -28,7 +28,7 @@
         "dst": { "buffer": "dst", "offset": 0, "len": 4 },
         "src": { "buffer": "src", "offset": 0, "len": 4 },
         "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
-        "w": 2, "h": 2
+        "w": 2, "h": 2, "nbytes": 4
       },
       "returns": { "rc": 0 },
       "post": { "dst": "aabbccdd" }
@@ -43,10 +43,24 @@
         "dst": { "buffer": "dst", "offset": 0, "len": 0 },
         "src": { "buffer": "src", "offset": 0, "len": 0 },
         "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
-        "w": 0, "h": 4
+        "w": 0, "h": 4, "nbytes": 0
       },
       "returns": { "rc": 0 },
       "post": { "dst": "" }
+    },
+    {
+      "name": "buffer_too_small_rejected",
+      "buffers": {
+        "dst": "00000000", "src": "01020304",
+        "mat_h": "000001000000000000000000000000000000010000000000000000000000000000000100"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "mat_h": { "buffer": "mat_h", "offset": 0, "len": 36 },
+        "w": 4, "h": 4, "nbytes": 4
+      },
+      "returns": { "rc": -1 }
     }
   ]
 }

@@ -28,6 +28,6 @@
 00ad: 20 04 3a 00 00                                                          ; dp[0] = a
 00b2: 20 06 20 04 20 05 6a 41 01 6a 41 01 76 3a 00 01                         ; dp[1] = (a + b + 1) >>u 1
 00c2: 20 03 41 01 6a 21 03                                                    ; i += 1
-00c9: 0c 00 0b 0b                                                             ; br $px; end loop; end block
+00c9: 0c 00 0b 0b                                                             ; br 0; end loop; end block
 00cd: 41 00 0f                                                                ; return 0
 00d0: 0b                                                                      ; end
