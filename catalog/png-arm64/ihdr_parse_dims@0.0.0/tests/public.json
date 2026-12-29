@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rgb8_1200x800",
+      "buffers": {
+        "buf": "89504e470d0a1a0a0000000d49484452000004b000000320080200000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "packed": 2233435423920
+      }
+    },
+    {
+      "name": "rgba16_64x32",
+      "buffers": {
+        "buf": "89504e470d0a1a0a0000000d494844520000004000000020100600000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "packed": 6665791340608
+      }
+    },
+    {
+      "name": "palette8_16x16",
+      "buffers": {
+        "buf": "89504e470d0a1a0a0000000d494844520000001000000010080300000100000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "packed": 3332895670288
+      }
+    },
+    {
+      "name": "palette16_err",
+      "buffers": {
+        "buf": "89504e470d0a1a0a0000000d494844520000001000000010100300000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "zero_width_err",
+      "buffers": {
+        "buf": "89504e470d0a1a0a0000000d494844520000000000000010080200000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_sig_err",
+      "buffers": {
+        "buf": "00504e470d0a1a0a0000000d494844520000001000000010080200000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "short_32_err",
+      "buffers": {
+        "buf": "89504e470d0a1a0a0000000d4948445200000010000000100802000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "packed": -1
+      }
+    }
+  ]
+}

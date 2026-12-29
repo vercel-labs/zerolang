@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-deps-v1",
+  "deps": [
+    {
+      "id": "png/has_signature",
+      "version": "0.0.0",
+      "bundle_digest": "sha256:adce8f8d75f642e0448c6326cfb6c7cb139764778bce56157c383488d916d0a2",
+      "slot_index": 0
+    },
+    {
+      "id": "png/color_depth_valid",
+      "version": "0.0.0",
+      "bundle_digest": "sha256:2c7c35aaab124a57a57285a941a635e16368114aad2edd4203a0b241f1b6bd7d",
+      "slot_index": 1
+    }
+  ]
+}
