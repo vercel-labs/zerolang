@@ -1,0 +1,62 @@
+0000: 64 00 80 b9 ; ldrsw x4, [x3, #0] (width)
+0004: 65 04 80 b9 ; ldrsw x5, [x3, #4] (col_scale_q16)
+0008: 9f 00 00 f1 ; cmp x4, #0
+000c: 2d 07 00 54 ; b.le err
+0010: ec 07 80 d2 ; movz x12, #63
+0014: 06 00 80 d2 ; movz x6, #0 (col = 0)
+0018: 82 06 00 b4 ; loop: cbz x2, ok
+001c: c9 7c 05 9b ; mul x9, x6, x5 (col * col_scale_q16)
+0020: 29 fd 50 d3 ; lsr x9, x9, #16
+0024: 3f 01 0c eb ; cmp x9, x12
+0028: 49 00 00 54 ; b.ls sx_ok
+002c: e9 03 0c aa ; mov x9, x12
+0030: 29 15 40 92 ; sx_ok: and x9, x9, #63 (sx)
+0034: 27 00 40 39 ; ldrb w7, [x1, #0] (r)
+0038: e7 fc 42 d3 ; lsr x7, x7, #2
+003c: 87 01 07 cb ; sub x7, x12, x7
+0040: e7 14 40 92 ; and x7, x7, #63
+0044: e7 e4 7a d3 ; lsl x7, x7, #6
+0048: e7 00 09 aa ; orr x7, x7, x9
+004c: e7 2c 40 92 ; and x7, x7, #4095
+0050: 08 68 67 38 ; ldrb w8, [x0, x7]
+0054: 1f fd 03 f1 ; cmp x8, #255
+0058: 62 00 00 54 ; b.hs r_done
+005c: 08 05 00 11 ; add w8, w8, #1
+0060: 08 68 27 38 ; strb w8, [x0, x7]
+0064: 27 04 40 39 ; r_done: ldrb w7, [x1, #1] (g)
+0068: e7 fc 42 d3 ; lsr x7, x7, #2
+006c: 87 01 07 cb ; sub x7, x12, x7
+0070: e7 14 40 92 ; and x7, x7, #63
+0074: e7 e4 7a d3 ; lsl x7, x7, #6
+0078: e7 00 09 aa ; orr x7, x7, x9
+007c: e7 2c 40 92 ; and x7, x7, #4095
+0080: e7 04 40 91 ; add x7, x7, #4096 (add #1, lsl #12 -> 0x914004e7!)
+0084: 08 68 67 38 ; ldrb w8, [x0, x7]
+0088: 1f fd 03 f1 ; cmp x8, #255
+008c: 62 00 00 54 ; b.hs g_done
+0090: 08 05 00 11 ; add w8, w8, #1
+0094: 08 68 27 38 ; strb w8, [x0, x7]
+0098: 27 08 40 39 ; g_done: ldrb w7, [x1, #2] (b)
+009c: e7 fc 42 d3 ; lsr x7, x7, #2
+00a0: 87 01 07 cb ; sub x7, x12, x7
+00a4: e7 14 40 92 ; and x7, x7, #63
+00a8: e7 e4 7a d3 ; lsl x7, x7, #6
+00ac: e7 00 09 aa ; orr x7, x7, x9
+00b0: e7 2c 40 92 ; and x7, x7, #4095
+00b4: e7 08 40 91 ; add x7, x7, #8192 (add #2, lsl #12 -> 0x914008e7!)
+00b8: 08 68 67 38 ; ldrb w8, [x0, x7]
+00bc: 1f fd 03 f1 ; cmp x8, #255
+00c0: 62 00 00 54 ; b.hs b_done
+00c4: 08 05 00 11 ; add w8, w8, #1
+00c8: 08 68 27 38 ; strb w8, [x0, x7]
+00cc: c6 04 00 91 ; b_done: add x6, x6, #1
+00d0: df 00 04 eb ; cmp x6, x4
+00d4: 43 00 00 54 ; b.lo col_ok
+00d8: 06 00 80 d2 ; movz x6, #0
+00dc: 21 0c 00 91 ; col_ok: add x1, x1, #3
+00e0: 42 04 00 d1 ; sub x2, x2, #1
+00e4: cd ff ff 17 ; b loop
+00e8: 00 00 80 d2 ; ok: movz x0, #0
+00ec: c0 03 5f d6 ; ret
+00f0: 00 00 80 92 ; err: movn x0, #0
+00f4: c0 03 5f d6 ; ret

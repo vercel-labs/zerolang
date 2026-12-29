@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "radius1_step_edge",
+      "buffers": {
+        "dst": "000000000000",
+        "src": "000000ffffff",
+        "params": "0100000055550000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "n": 6,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "000055aaffff"
+      }
+    },
+    {
+      "name": "radius2_impulse",
+      "buffers": {
+        "dst": "00000000000000",
+        "src": "0000ff00008040",
+        "params": "0200000033330000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 7
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 7
+        },
+        "n": 7,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "3333334d593340"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "params": "0100000055550000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

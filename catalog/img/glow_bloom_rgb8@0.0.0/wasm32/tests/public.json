@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "highlight_glow_3px",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "9600000000020000"
+        },
+        {
+          "offset": 64,
+          "hex": "141e28c8b4a0faf0e6"
+        },
+        {
+          "offset": 128,
+          "hex": "0a141edcd2c8fffaf0"
+        },
+        {
+          "offset": 16,
+          "hex": "000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128",
+            "i32:3",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "141e28dfd1c3fefbf8"
+        }
+      ]
+    },
+    {
+      "name": "below_threshold_noop",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "c800000000020000"
+        },
+        {
+          "offset": 64,
+          "hex": "28323c505a64"
+        },
+        {
+          "offset": 128,
+          "hex": "323c465a646e"
+        },
+        {
+          "offset": 16,
+          "hex": "000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128",
+            "i32:2",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "28323c505a64"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "9600000000010000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128",
+            "i32:0",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

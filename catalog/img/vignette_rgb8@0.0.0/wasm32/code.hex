@@ -1,0 +1,43 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 09                                                 ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                            ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                 ; function section
+0015: 01 00                                                 ; 1 func: type 0
+0017: 05 04                                                 ; memory section
+0019: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001d: 07 1a                                                 ; export section (26 bytes)
+001f: 02                                                    ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0029: 0d 76 69 67 6e 65 74 74 65 5f 72 67 62 38 00 00       ; export "vignette_rgb8" func 0
+0039: 0a ad 02                                              ; code section (301 bytes = 0x12d)
+003c: 01                                                    ; 1 body
+003d: aa 02                                                 ; body size (298 bytes = 0x12a)
+003f: 01 0a 7f                                              ; 10 i32 locals: 4=x,5=cx,6=dy2,7=invr2,8=str,9=r2,10=att,11=v,12=ps,13=pd
+0042: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                   ; if (width >u 1024) return -1
+004e: 20 03 41 ec ff 03 4b 04 40 41 7f 0f 0b                ; if (params >u 65516) return -1
+005b: 20 03 28 02 00 20 03 28 02 08 6b 22 06 20 06 6c 21 06 ; dy2 = (y - cy)^2
+006d: 20 03 28 02 04 21 05                                  ; cx
+0074: 20 03 28 02 0c 21 07                                  ; invr2
+007b: 20 03 28 02 10 21 08                                  ; str
+0082: 02 40                                                 ; block $done
+0084: 03 40                                                 ; loop $loop
+0086: 20 04 20 02 4f 0d 01                                  ; if (x >=u width) br $done
+008d: 20 04 20 05 6b 22 09 20 09 6c 20 06 6a 20 07 6c 41 08 75 21 09 ; r2 = (((x-cx)^2 + dy2) * invr2) >>s 8
+00a2: 41 80 20 20 09 20 09 41 80 20 4a 1b 21 09             ; r2 = min(4096, r2)
+00b0: 41 80 20 20 09 20 08 6c 41 0c 75 6b 21 0a             ; att = 4096 - ((r2 * str) >>s 12)
+00be: 41 00 20 0a 20 0a 41 00 48 1b 21 0a                   ; att = max(0, att)
+00ca: 20 01 20 04 41 03 6c 6a 22 0c 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*x; guard
+00df: 20 00 20 04 41 03 6c 6a 22 0d 41 fd ff 03 4b 04 40 41 7f 0f 0b ; pd = dst + 3*x; guard
+00f4: 20 0c 2d 00 00 20 0a 6c 41 80 10 6a 41 0c 75 21 0b    ; v = (src[0]*att + 2048) >> 12
+0105: 20 0d 41 ff 01 20 0b 20 0b 41 ff 01 4a 1b 3a 00 00    ; dst[0] = min(255, v)
+0116: 20 0c 2d 00 01 20 0a 6c 41 80 10 6a 41 0c 75 21 0b    ; v = (src[1]*att + 2048) >> 12
+0127: 20 0d 41 ff 01 20 0b 20 0b 41 ff 01 4a 1b 3a 00 01    ; dst[1] = min(255, v)
+0138: 20 0c 2d 00 02 20 0a 6c 41 80 10 6a 41 0c 75 21 0b    ; v = (src[2]*att + 2048) >> 12
+0149: 20 0d 41 ff 01 20 0b 20 0b 41 ff 01 4a 1b 3a 00 02    ; dst[2] = min(255, v)
+015a: 20 04 41 01 6a 21 04                                  ; x += 1
+0161: 0c 00                                                 ; br $loop
+0163: 0b                                                    ; end loop
+0164: 0b                                                    ; end block
+0165: 41 00 0f                                              ; return 0
+0168: 0b                                                    ; end

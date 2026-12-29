@@ -1,0 +1,60 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 09                                                 ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                            ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                 ; function section
+0015: 01 00                                                 ; 1 func: type 0
+0017: 05 04                                                 ; memory section
+0019: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001d: 07 1b                                                 ; export section (27 bytes)
+001f: 02                                                    ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0029: 0e 62 6c 75 72 5f 62 6f 78 5f 31 64 5f 75 38 00 00    ; export "blur_box_1d_u8" func 0
+003a: 0a f2 02                                              ; code section (373 bytes = 0x175)
+003d: 01                                                    ; 1 body
+003e: ef 02                                                 ; body size (370 bytes = 0x172)
+0040: 01 08 7f                                              ; 8 i32 locals: 4=r, 5=inv, 6=last, 7=sum, 8=i, 9=idx, 10=v/r1, 11=p
+0043: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                   ; if (n >u 4096) return -1
+004f: 20 02 45 04 40 41 00 0f 0b                            ; if (n == 0) return 0
+0058: 20 03 41 f8 ff 03 4b 04 40 41 7f 0f 0b                ; if (params >u 65528) return -1
+0065: 20 03 28 02 00 21 04                                  ; r = i32[params+0]
+006c: 20 04 41 00 48 04 40 41 00 21 04 0b                   ; if (r <s 0) r = 0
+0078: 20 04 41 10 4b 04 40 41 10 21 04 0b                   ; if (r >u 16) r = 16
+0084: 20 03 28 02 04 21 05                                  ; inv = i32[params+4]
+008b: 20 02 41 01 6b 21 06                                  ; last = n - 1
+0092: 20 01 41 80 80 04 4f 04 40 41 7f 0f 0b                ; if (src >=u 65536) return -1
+009f: 20 04 41 01 6a 21 0a                                  ; r1 = r + 1
+00a6: 20 01 2d 00 00 20 0a 6c 21 07                         ; sum = src[0] * r1
+00b0: 41 01 21 08                                           ; i = 1
+00b4: 02 40                                                 ; block $init_done
+00b6: 03 40                                                 ; loop $init
+00b8: 20 08 20 0a 4f 0d 01                                  ; if (i >=u r1) br $init_done
+00bf: 20 06 20 08 20 08 20 02 4f 1b 21 09                   ; idx = select(last, i, i >=u n)
+00cb: 20 01 20 09 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = src + idx; guard
+00dd: 20 07 20 0b 2d 00 00 6a 21 07                         ; sum += u8[p]
+00e7: 20 08 41 01 6a 21 08                                  ; i += 1
+00ee: 0c 00                                                 ; br $init
+00f0: 0b                                                    ; end loop
+00f1: 0b                                                    ; end block
+00f2: 41 00 21 08                                           ; i = 0
+00f6: 02 40                                                 ; block $done
+00f8: 03 40                                                 ; loop $main
+00fa: 20 08 20 02 4f 0d 01                                  ; if (i >=u n) br $done
+0101: 20 07 20 05 6c 41 80 80 02 6a 41 10 75 21 0a          ; v = (sum * inv + 32768) >>s 16
+0110: 41 00 20 0a 20 0a 41 00 48 1b 21 0a                   ; v = max(v, 0)
+011c: 41 ff 01 20 0a 20 0a 41 ff 01 4a 1b 21 0a             ; v = min(v, 255)
+012a: 20 00 20 08 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = dst + i; guard
+013c: 20 0b 20 0a 3a 00 00                                  ; u8[p] = v
+0143: 20 08 20 04 6a 41 01 6a 21 09                         ; idx = i + r + 1
+014d: 20 06 20 09 20 09 20 02 4f 1b 21 09                   ; idx = select(last, idx, idx >=u n)
+0159: 20 01 20 09 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = src + idx; guard
+016b: 20 07 20 0b 2d 00 00 6a 21 07                         ; sum += u8[p]
+0175: 20 08 20 04 6b 41 00 20 08 20 04 4f 1b 21 09          ; idx = select(i - r, 0, i >=u r)
+0184: 20 01 20 09 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = src + idx; guard
+0196: 20 07 20 0b 2d 00 00 6b 21 07                         ; sum -= u8[p]
+01a0: 20 08 41 01 6a 21 08                                  ; i += 1
+01a7: 0c 00                                                 ; br $main
+01a9: 0b                                                    ; end loop
+01aa: 0b                                                    ; end block
+01ab: 41 00 0f                                              ; return 0
+01ae: 0b                                                    ; end

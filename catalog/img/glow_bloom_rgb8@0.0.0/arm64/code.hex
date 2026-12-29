@@ -1,0 +1,66 @@
+0000: 85 00 80 b9 ; ldrsw x5, [x4, #0]
+0004: 86 04 80 b9 ; ldrsw x6, [x4, #4]
+0008: ee 1f 80 d2 ; movz x14, #255
+000c: cf 06 80 d2 ; movz x15, #54
+0010: f0 16 80 d2 ; movz x16, #183
+0014: 71 02 80 d2 ; movz x17, #19
+0018: 43 07 00 b4 ; loop: cbz x3, ok
+001c: 47 00 40 39 ; ldrb w7, [x2, #0]
+0020: 48 04 40 39 ; ldrb w8, [x2, #1]
+0024: 49 08 40 39 ; ldrb w9, [x2, #2]
+0028: ea 7c 0f 9b ; mul x10, x7, x15
+002c: 0a 29 10 9b ; madd x10, x8, x16, x10
+0030: 2a 29 11 9b ; madd x10, x9, x17, x10
+0034: 4a fd 48 93 ; asr x10, x10, #8
+0038: 4a 01 05 cb ; sub x10, x10, x5
+003c: 5f 01 00 f1 ; cmp x10, #0
+0040: 6c 00 00 54 ; b.gt w_pos
+0044: 0a 00 80 d2 ; movz x10, #0
+0048: 05 00 00 14 ; b w_ok
+004c: 4a 7d 06 9b ; w_pos: mul x10, x10, x6
+0050: 4a fd 48 93 ; asr x10, x10, #8
+0054: 5f 01 0e eb ; cmp x10, x14
+0058: ca c1 8a 9a ; csel x10, x14, x10, gt
+005c: eb 7c 0a 9b ; w_ok: mul x11, x7, x10
+0060: 6b 01 02 91 ; add x11, x11, #128
+0064: 6b fd 48 93 ; asr x11, x11, #8
+0068: 2c 00 40 39 ; ldrb w12, [x1, #0]
+006c: cd 01 0c cb ; sub x13, x14, x12
+0070: 6b 7d 0d 9b ; mul x11, x11, x13
+0074: 6b 01 02 91 ; add x11, x11, #128
+0078: 6b fd 48 93 ; asr x11, x11, #8
+007c: 6b 01 0c 8b ; add x11, x11, x12
+0080: 7f 01 0e eb ; cmp x11, x14
+0084: cb c1 8b 9a ; csel x11, x14, x11, gt
+0088: 0b 00 00 39 ; strb w11, [x0, #0]
+008c: 0b 7d 0a 9b ; mul x11, x8, x10
+0090: 6b 01 02 91 ; add x11, x11, #128
+0094: 6b fd 48 93 ; asr x11, x11, #8
+0098: 2c 04 40 39 ; ldrb w12, [x1, #1]
+009c: cd 01 0c cb ; sub x13, x14, x12
+00a0: 6b 7d 0d 9b ; mul x11, x11, x13
+00a4: 6b 01 02 91 ; add x11, x11, #128
+00a8: 6b fd 48 93 ; asr x11, x11, #8
+00ac: 6b 01 0c 8b ; add x11, x11, x12
+00b0: 7f 01 0e eb ; cmp x11, x14
+00b4: cb c1 8b 9a ; csel x11, x14, x11, gt
+00b8: 0b 04 00 39 ; strb w11, [x0, #1]
+00bc: 2b 7d 0a 9b ; mul x11, x9, x10
+00c0: 6b 01 02 91 ; add x11, x11, #128
+00c4: 6b fd 48 93 ; asr x11, x11, #8
+00c8: 2c 08 40 39 ; ldrb w12, [x1, #2]
+00cc: cd 01 0c cb ; sub x13, x14, x12
+00d0: 6b 7d 0d 9b ; mul x11, x11, x13
+00d4: 6b 01 02 91 ; add x11, x11, #128
+00d8: 6b fd 48 93 ; asr x11, x11, #8
+00dc: 6b 01 0c 8b ; add x11, x11, x12
+00e0: 7f 01 0e eb ; cmp x11, x14
+00e4: cb c1 8b 9a ; csel x11, x14, x11, gt
+00e8: 0b 08 00 39 ; strb w11, [x0, #2]
+00ec: 21 0c 00 91 ; add x1, x1, #3
+00f0: 42 0c 00 91 ; add x2, x2, #3
+00f4: 00 0c 00 91 ; add x0, x0, #3
+00f8: 63 04 00 d1 ; sub x3, x3, #1
+00fc: c7 ff ff 17 ; b loop
+0100: 00 00 80 d2 ; ok: movz x0, #0
+0104: c0 03 5f d6 ; ret

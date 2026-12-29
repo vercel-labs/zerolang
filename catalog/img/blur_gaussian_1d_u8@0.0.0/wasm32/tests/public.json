@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "binomial_5tap_impulse_and_edges",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "001800000010000000040000"
+        },
+        {
+          "offset": 64,
+          "hex": "0000ff000080ff"
+        },
+        {
+          "offset": 16,
+          "hex": "55555555555555"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:7",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "104060484080cf"
+        }
+      ]
+    },
+    {
+      "name": "single_pixel_constant",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "001800000010000000040000"
+        },
+        {
+          "offset": 64,
+          "hex": "c8"
+        },
+        {
+          "offset": 16,
+          "hex": "55"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:1",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "c8"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "001800000010000000040000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:0",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

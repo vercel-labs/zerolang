@@ -1,0 +1,46 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 0a                                                       ; type section (10 bytes)
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                               ; (i32, i32, i32, i32, i32) -> i32
+0014: 03 02                                                       ; function section
+0016: 01 00                                                       ; 1 func: type 0
+0018: 05 04                                                       ; memory section
+001a: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001e: 07 1e                                                       ; export section (30 bytes)
+0020: 02                                                          ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+002a: 11 64 69 73 70 6c 61 63 65 5f 6d 61 70 5f 72 67 62 38 00 00 ; export "displace_map_rgb8" func 0
+003e: 0a dd 02                                                    ; code section (349 bytes = 0x15d)
+0041: 01                                                          ; 1 body
+0042: da 02                                                       ; body size (346 bytes = 0x15a)
+0044: 01 0c 7f                                                    ; 12 i32 locals: 5=w,6=h,7=sc,8=tot,9=p,10=x,11=y,12=sx,13=sy,14=pd,15=ps,16=pm
+0047: 20 03 41 80 08 4b 04 40 41 7f 0f 0b                         ; if (npixels >u 1024) return -1
+0053: 20 03 45 04 40 41 00 0f 0b                                  ; if (npixels == 0) return 0
+005c: 20 04 41 f4 ff 03 4b 04 40 41 7f 0f 0b                      ; if (params >u 65524) return -1
+0069: 20 04 28 02 00 21 05                                        ; w
+0070: 20 04 28 02 04 21 06                                        ; h
+0077: 20 04 28 02 08 21 07                                        ; sc
+007e: 20 05 41 00 4c 20 06 41 00 4c 72 20 05 41 80 08 4a 72 20 06 41 80 08 4a 72 04 40 41 7f 0f 0b ; validate
+009d: 20 05 20 06 6c 22 08 20 03 4b 04 40 41 7f 0f 0b             ; tot = w*h; guard <= npixels
+00ad: 02 40                                                       ; block $done
+00af: 03 40                                                       ; loop $loop
+00b1: 20 09 20 08 4f 0d 01                                        ; if (p >=u tot) br $done
+00b8: 20 02 20 09 41 01 74 6a 22 10 41 fe ff 03 4b 04 40 41 7f 0f 0b ; pm = disp + 2*p; guard <= 65534
+00cd: 20 0a 20 10 2c 00 00 20 07 6c 41 08 6a 41 04 75 6a 21 0c    ; sx = x + ((i8[pm]*sc + 8) >> 4)
+00e0: 41 00 20 0c 20 0c 41 00 48 1b 21 0c                         ; sx = max(0, sx)
+00ec: 20 05 41 01 6b 20 0c 20 0c 20 05 4e 1b 21 0c                ; sx = min(w-1, sx)
+00fb: 20 0b 20 10 2c 00 01 20 07 6c 41 08 6a 41 04 75 6a 21 0d    ; sy = y + ((i8[pm+1]*sc + 8) >> 4)
+010e: 41 00 20 0d 20 0d 41 00 48 1b 21 0d                         ; sy = max(0, sy)
+011a: 20 06 41 01 6b 20 0d 20 0d 20 06 4e 1b 21 0d                ; sy = min(h-1, sy)
+0129: 20 01 20 0d 20 05 6c 20 0c 6a 41 03 6c 6a 22 0f 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*(sy*w+sx); guard
+0144: 20 00 20 09 41 03 6c 6a 22 0e 41 fd ff 03 4b 04 40 41 7f 0f 0b ; pd = dst + 3*p; guard
+0159: 20 0e 20 0f 2d 00 00 3a 00 00                               ; dst[0] = src[0]
+0163: 20 0e 20 0f 2d 00 01 3a 00 01                               ; dst[1] = src[1]
+016d: 20 0e 20 0f 2d 00 02 3a 00 02                               ; dst[2] = src[2]
+0177: 20 0a 41 01 6a 22 0a 20 05 46 04 40 41 00 21 0a 20 0b 41 01 6a 21 0b 0b ; x+=1; if (x==w){x=0;y+=1}
+018f: 20 09 41 01 6a 21 09                                        ; p += 1
+0196: 0c 00                                                       ; br $loop
+0198: 0b                                                          ; end loop
+0199: 0b                                                          ; end block
+019a: 41 00 0f                                                    ; return 0
+019d: 0b                                                          ; end

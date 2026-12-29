@@ -1,0 +1,51 @@
+0000: 53                    ; push rbx
+0001: 41 54                 ; push r12
+0003: 41 55                 ; push r13
+0005: 4c 63 21              ; movsxd r12, dword [rcx] (width)
+0008: 4c 63 69 04           ; movsxd r13, dword [rcx+4] (col_scale_q16)
+000c: 4d 85 e4              ; test r12, r12
+000f: 0f 8e 92 00 00 00     ; jle err
+0015: 45 31 db              ; xor r11d, r11d (col = 0)
+0018: 48 85 d2              ; loop: test rdx, rdx
+001b: 0f 84 82 00 00 00     ; jz ok
+0019: 44 0f b6 06           ; movzx r8d, byte [rsi] (r)
+001d: 44 0f b6 4e 01        ; movzx r9d, byte [rsi+1] (g)
+0022: 44 0f b6 56 02        ; movzx r10d, byte [rsi+2] (b)
+0027: 49 6b c0 36           ; imul rax, r8, 54
+002b: 49 69 d9 b7 00 00 00  ; imul rbx, r9, 183
+0032: 48 01 d8              ; add rax, rbx
+0035: 49 6b da 13           ; imul rbx, r10, 19
+0039: 48 01 d8              ; add rax, rbx
+003c: 48 c1 e8 0a           ; shr rax, 10 (y >> 2 in 0..63)
+0040: bb 3f 00 00 00        ; mov ebx, 63
+0045: 48 29 c3              ; sub rbx, rax (sy)
+0048: 48 83 e3 3f           ; and rbx, 63
+004c: 48 c1 e3 06           ; shl rbx, 6 (sy << 6)
+0050: 4c 89 d8              ; mov rax, r11 (col)
+0053: 49 0f af c5           ; imul rax, r13 (col * col_scale_q16)
+0057: 48 c1 e8 10           ; shr rax, 16
+005b: 48 83 f8 3f           ; cmp rax, 63
+005f: 76 05                 ; jbe sx_ok
+0061: b8 3f 00 00 00        ; mov eax, 63
+0066: 48 83 e0 3f           ; sx_ok: and rax, 63
+006a: 48 09 c3              ; or rbx, rax (idx in 0..4095)
+006d: 48 81 e3 ff 0f 00 00  ; and rbx, 4095
+0074: 0f b6 04 1f           ; movzx eax, byte [rdi+rbx]
+0078: 3d ff 00 00 00        ; cmp eax, 255
+007d: 73 05                 ; jae sat_skip
+007f: ff c0                 ; inc eax
+0081: 88 04 1f              ; mov byte [rdi+rbx], al
+0084: 49 ff c3              ; sat_skip: inc r11 (col++)
+0087: 4d 39 e3              ; cmp r11, r12
+008a: 72 03                 ; jb col_ok
+008c: 45 31 db              ; xor r11d, r11d
+008f: 48 83 c6 03           ; col_ok: add rsi, 3
+0093: 48 ff ca              ; dec rdx
+0096: e9 75 ff ff ff        ; jmp loop
+009b: 31 c0                 ; ok: xor eax, eax
+009d: eb 07                 ; jmp done
+009f: 48 c7 c0 ff ff ff ff  ; err: mov rax, -1
+00a6: 41 5d                 ; done: pop r13
+00a8: 41 5c                 ; pop r12
+00aa: 5b                    ; pop rbx
+00ab: c3                    ; ret

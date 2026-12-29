@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 09                                                       ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                  ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                       ; function section
+0015: 01 00                                                       ; 1 func: type 0
+0017: 05 04                                                       ; memory section
+0019: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001d: 07 21                                                       ; export section (33 bytes)
+001f: 02                                                          ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0029: 14 67 6c 69 74 63 68 5f 73 63 61 6e 6c 69 6e 65 5f 72 67 62 38 00 00 ; export "glitch_scanline_rgb8" func 0
+0040: 0a ef 02                                                    ; code section (367 bytes = 0x16f)
+0043: 01                                                          ; 1 body
+0044: ec 02                                                       ; body size (364 bytes = 0x16c)
+0046: 01 0a 7f                                                    ; 10 i32 locals: 4=x,5=h,6=sh,7=sp,8=last,9=xg,10=xr,11=xb,12=ps,13=pd
+0049: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                         ; if (width >u 1024) return -1
+0055: 20 02 45 04 40 41 00 0f 0b                                  ; if (width == 0) return 0
+005e: 20 03 41 f0 ff 03 4b 04 40 41 7f 0f 0b                      ; if (params >u 65520) return -1
+006b: 20 03 28 02 04 41 b1 f3 dd f1 79 6c 20 03 28 02 00 73 21 05 ; h = (row * 0x9e3779b1) ^ seed
+007f: 20 05 20 05 41 10 76 73 41 bb be f6 22 6c 21 05             ; h = (h ^ (h>>>16)) * 0x045d9f3b
+008f: 20 05 20 05 41 10 76 73 21 05                               ; h = h ^ (h>>>16)
+0099: 20 05 41 ff 01 71 41 80 01 6b 20 03 28 02 08 6c 41 07 75 21 06 ; sh = (((h&255)-128)*max_shift) >>s 7
+00ae: 20 05 41 08 76 41 ff 01 71 20 03 28 02 0c 6c 41 08 75 21 07 ; sp = (((h>>>8)&255)*rgb_split) >>s 8
+00c2: 20 02 41 01 6b 21 08                                        ; last = width - 1
+00c9: 02 40                                                       ; block $done
+00cb: 03 40                                                       ; loop $loop
+00cd: 20 04 20 02 4f 0d 01                                        ; if (x >=u width) br $done
+00d4: 20 04 20 06 6a 21 09 41 00 20 09 20 09 41 00 48 1b 21 09 20 08 20 09 20 09 20 02 4e 1b 21 09 ; xg = clamp(x+sh, 0, last)
+00f3: 20 09 20 07 6a 21 0a 41 00 20 0a 20 0a 41 00 48 1b 21 0a 20 08 20 0a 20 0a 20 02 4e 1b 21 0a ; xr = clamp(xg+sp, 0, last)
+0112: 20 09 20 07 6b 21 0b 41 00 20 0b 20 0b 41 00 48 1b 21 0b 20 08 20 0b 20 0b 20 02 4e 1b 21 0b ; xb = clamp(xg-sp, 0, last)
+0131: 20 00 20 04 41 03 6c 6a 22 0d 41 fd ff 03 4b 04 40 41 7f 0f 0b ; pd = dst + 3*x; guard
+0146: 20 01 20 0a 41 03 6c 6a 22 0c 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*xr; guard
+015b: 20 0d 20 0c 2d 00 00 3a 00 00                               ; dst[0] = src[3*xr+0]
+0165: 20 01 20 09 41 03 6c 6a 22 0c 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*xg; guard
+017a: 20 0d 20 0c 2d 00 01 3a 00 01                               ; dst[1] = src[3*xg+1]
+0184: 20 01 20 0b 41 03 6c 6a 22 0c 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*xb; guard
+0199: 20 0d 20 0c 2d 00 02 3a 00 02                               ; dst[2] = src[3*xb+2]
+01a3: 20 04 41 01 6a 21 04                                        ; x += 1
+01aa: 0c 00                                                       ; br $loop
+01ac: 0b                                                          ; end loop
+01ad: 0b                                                          ; end block
+01ae: 41 00 0f                                                    ; return 0
+01b1: 0b                                                          ; end

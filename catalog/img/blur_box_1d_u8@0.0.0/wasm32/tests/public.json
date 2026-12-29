@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "radius1_step_edge",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000055550000"
+        },
+        {
+          "offset": 64,
+          "hex": "000000ffffff"
+        },
+        {
+          "offset": 16,
+          "hex": "555555555555"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:6",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "000055aaffff"
+        }
+      ]
+    },
+    {
+      "name": "radius2_impulse",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000033330000"
+        },
+        {
+          "offset": 64,
+          "hex": "0000ff00008040"
+        },
+        {
+          "offset": 16,
+          "hex": "55555555555555"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:7",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "3333334d593340"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000055550000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:0",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

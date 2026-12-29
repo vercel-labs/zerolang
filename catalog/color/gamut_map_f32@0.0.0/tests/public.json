@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "oog_neg_and_hdr_plus_in_gamut",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "e17ad43f8fc2f5bd0ad7a3bce17a14bfd7a3903fcdccccbdcdcc4c3e0000003fcdcc4c3f",
+        "luma_w": "d0b3593e5917373f98dd933d"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 36
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 36
+        },
+        "npixels": 3,
+        "luma_w": {
+          "buffer": "luma_w",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0000803ff615803d36f2eb3d00000000e4df6b3fba6b843ececc4c3e0000003fcdcc4c3f"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "luma_w": "d0b3593e5917373f98dd933d"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "luma_w": {
+          "buffer": "luma_w",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,160 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 48 85 d2              ; loop: test rdx, rdx
+000d: 0f 84 2a 02 00 00     ; jz ok
+0013: 44 0f b6 06           ; movzx r8d, byte [rsi] (r)
+0017: 44 0f b6 4e 01        ; movzx r9d, byte [rsi+1] (g)
+001c: 44 0f b6 56 02        ; movzx r10d, byte [rsi+2] (b)
+0021: 4d 89 c3              ; mov r11, r8 (mx = r)
+0024: 4d 39 cb              ; cmp r11, r9
+0027: 4d 0f 4c d9           ; cmovl r11, r9
+002b: 4d 39 d3              ; cmp r11, r10
+002e: 4d 0f 4c da           ; cmovl r11, r10 (mx)
+0032: 4d 89 c4              ; mov r12, r8 (mn = r)
+0035: 4d 39 cc              ; cmp r12, r9
+0038: 4d 0f 4f e1           ; cmovg r12, r9
+003c: 4d 39 d4              ; cmp r12, r10
+003f: 4d 0f 4f e2           ; cmovg r12, r10 (mn)
+0043: 4d 89 dd              ; mov r13, r11
+0046: 4d 01 e5              ; add r13, r12 (mx + mn)
+0049: 4d 89 ee              ; mov r14, r13
+004c: 49 d1 fe              ; sar r14, 1 (L = (mx+mn)>>1)
+004f: 4c 89 db              ; mov rbx, r11
+0052: 4c 29 e3              ; sub rbx, r12 (d = mx - mn)
+0055: 48 85 db              ; test rbx, rbx
+0058: 75 0a                 ; jnz has_chroma
+005a: 31 c0                 ; xor eax, eax (H = 0)
+005c: 45 31 ff              ; xor r15d, r15d (S = 0)
+005f: e9 c4 00 00 00        ; jmp qual_chk
+0061: 49 81 ed ff 00 00 00  ; has_chroma: sub r13, 255 (mx+mn-255)
+0068: 4c 89 ed              ; mov rbp, r13
+006b: 48 f7 dd              ; neg rbp
+006e: 49 0f 48 ed           ; cmovs rbp, r13 (abs(mx+mn-255))
+0072: 41 bd ff 00 00 00     ; mov r13d, 255
+0078: 49 29 ed              ; sub r13, rbp (denom)
+007b: 48 69 c3 ff 00 00 00  ; imul rax, rbx, 255 (d*255)
+0082: f3 0f 2a c0           ; cvtsi2ss xmm0, eax
+0086: f3 41 0f 2a cd        ; cvtsi2ss xmm1, r13d
+008b: f3 0f 5e c1           ; divss xmm0, xmm1
+008f: f3 44 0f 2c f8        ; cvttss2si r15d, xmm0 (S)
+0094: 41 81 ff ff 00 00 00  ; cmp r15d, 255
+009b: 7e 06                 ; jle s_ok
+009d: 41 bf ff 00 00 00     ; mov r15d, 255
+00a3: f3 0f 2a cb           ; s_ok: cvtsi2ss xmm1, ebx (f32(d))
+00a7: 4d 39 c3              ; cmp r11, r8 (mx == r?)
+00aa: 75 14                 ; jne not_r
+00ac: 4c 89 c8              ; mov rax, r9 (g)
+00af: 4c 29 d0              ; sub rax, r10 (g - b)
+00b2: 48 6b c0 3c           ; imul rax, rax, 60
+00b6: f3 0f 2a c0           ; cvtsi2ss xmm0, eax
+00ba: f3 0f 5e c1           ; divss xmm0, xmm1
+00be: eb 45                 ; jmp h_trunc
+00c0: 4d 39 cb              ; not_r: cmp r11, r9 (mx == g?)
+00c3: 75 21                 ; jne is_b
+00c5: 4c 89 d0              ; mov rax, r10 (b)
+00c8: 4c 29 c0              ; sub rax, r8 (b - r)
+00cb: 48 6b c0 3c           ; imul rax, rax, 60
+00cf: f3 0f 2a c0           ; cvtsi2ss xmm0, eax
+00d3: f3 0f 5e c1           ; divss xmm0, xmm1
+00d7: b8 00 00 f0 42        ; mov eax, 0x42f00000 (120.0f)
+00dc: 66 0f 6e d0           ; movd xmm2, eax
+00e0: f3 0f 58 c2           ; addss xmm0, xmm2
+00e4: eb 1f                 ; jmp h_trunc
+00e6: 4c 89 c0              ; is_b: mov rax, r8 (r)
+00e9: 4c 29 c8              ; sub rax, r9 (r - g)
+00ec: 48 6b c0 3c           ; imul rax, rax, 60
+00f0: f3 0f 2a c0           ; cvtsi2ss xmm0, eax
+00f4: f3 0f 5e c1           ; divss xmm0, xmm1
+00f8: b8 00 00 70 43        ; mov eax, 0x43700000 (240.0f)
+00fd: 66 0f 6e d0           ; movd xmm2, eax
+0101: f3 0f 58 c2           ; addss xmm0, xmm2
+0105: f3 0f 2c c0           ; h_trunc: cvttss2si eax, xmm0
+0109: 48 63 c0              ; movsxd rax, eax (H)
+010c: 48 85 c0              ; test rax, rax
+010f: 79 06                 ; jns h_ge0
+0111: 48 05 68 01 00 00     ; add rax, 360
+0117: 48 3d 68 01 00 00     ; h_ge0: cmp rax, 360
+011d: 7c 06                 ; jl qual_chk
+011f: 48 2d 68 01 00 00     ; sub rax, 360
+0125: 48 63 19              ; qual_chk: movsxd rbx, dword [rcx] (h_center)
+0128: 48 29 d8              ; sub rax, rbx (H - h_center)
+012b: 48 89 c5              ; mov rbp, rax
+012e: 48 f7 dd              ; neg rbp
+0131: 48 0f 48 e8           ; cmovs rbp, rax (dh)
+0135: 48 81 fd b4 00 00 00  ; cmp rbp, 180
+013c: 7e 08                 ; jle dh_ok
+013e: b8 68 01 00 00        ; mov eax, 360
+0143: 48 29 e8              ; sub rax, rbp
+0146: 48 89 c5              ; mov rbp, rax
+0149: 48 63 41 04           ; dh_ok: movsxd rax, dword [rcx+4] (h_half_width)
+014d: 48 39 c5              ; cmp rbp, rax
+0150: 0f 8f c9 00 00 00     ; jg copy_orig
+0156: 48 63 41 08           ; movsxd rax, dword [rcx+8] (s_min)
+015a: 49 39 c7              ; cmp r15, rax
+015d: 0f 8c bc 00 00 00     ; jl copy_orig
+0163: 48 63 41 0c           ; movsxd rax, dword [rcx+12] (s_max)
+0167: 49 39 c7              ; cmp r15, rax
+016a: 0f 8f af 00 00 00     ; jg copy_orig
+0170: 48 63 41 10           ; movsxd rax, dword [rcx+16] (l_min)
+0174: 49 39 c6              ; cmp r14, rax
+0177: 0f 8c a2 00 00 00     ; jl copy_orig
+017d: 48 63 41 14           ; movsxd rax, dword [rcx+20] (l_max)
+0181: 49 39 c6              ; cmp r14, rax
+0184: 0f 8f 95 00 00 00     ; jg copy_orig
+0176: 48 63 59 18           ; movsxd rbx, dword [rcx+24] (sat_scale_q8)
+017a: 48 63 69 1c           ; movsxd rbp, dword [rcx+28] (luma_offset)
+017e: 4d 29 f0              ; sub r8, r14 (r - L)
+0181: 4c 0f af c3           ; imul r8, rbx
+0185: 49 81 c0 80 00 00 00  ; add r8, 128
+018c: 49 c1 f8 08           ; sar r8, 8
+0190: 4d 01 f0              ; add r8, r14
+0193: 49 01 e8              ; add r8, rbp
+0196: 4d 85 c0              ; test r8, r8
+0199: 79 03                 ; jns r_ge0
+019b: 45 31 c0              ; xor r8d, r8d
+019e: 49 81 f8 ff 00 00 00  ; r_ge0: cmp r8, 255
+01a5: 7e 06                 ; jle r_ok
+01a7: 41 b8 ff 00 00 00     ; mov r8d, 255
+01ad: 4d 29 f1              ; r_ok: sub r9, r14 (g - L)
+01b0: 4c 0f af cb           ; imul r9, rbx
+01b4: 49 81 c1 80 00 00 00  ; add r9, 128
+01bb: 49 c1 f9 08           ; sar r9, 8
+01bf: 4d 01 f1              ; add r9, r14
+01c2: 49 01 e9              ; add r9, rbp
+01c5: 4d 85 c9              ; test r9, r9
+01c8: 79 03                 ; jns g_ge0
+01ca: 45 31 c9              ; xor r9d, r9d
+01cd: 49 81 f9 ff 00 00 00  ; g_ge0: cmp r9, 255
+01d4: 7e 06                 ; jle g_ok
+01d6: 41 b9 ff 00 00 00     ; mov r9d, 255
+01dc: 4d 29 f2              ; g_ok: sub r10, r14 (b - L)
+01df: 4c 0f af d3           ; imul r10, rbx
+01e3: 49 81 c2 80 00 00 00  ; add r10, 128
+01ea: 49 c1 fa 08           ; sar r10, 8
+01ee: 4d 01 f2              ; add r10, r14
+01f1: 49 01 ea              ; add r10, rbp
+01f4: 4d 85 d2              ; test r10, r10
+01f7: 79 03                 ; jns b_ge0
+01f9: 45 31 d2              ; xor r10d, r10d
+01fc: 49 81 fa ff 00 00 00  ; b_ge0: cmp r10, 255
+0203: 7e 06                 ; jle copy_orig
+0205: 41 ba ff 00 00 00     ; mov r10d, 255
+020b: 44 88 07              ; copy_orig: mov byte [rdi], r8b
+020e: 44 88 4f 01           ; mov byte [rdi+1], r9b
+0212: 44 88 57 02           ; mov byte [rdi+2], r10b
+0216: 48 83 c6 03           ; add rsi, 3
+021a: 48 83 c7 03           ; add rdi, 3
+021e: 48 ff ca              ; dec rdx
+0221: e9 cd fd ff ff        ; jmp loop
+0226: 31 c0                 ; ok: xor eax, eax
+0228: 41 5f                 ; pop r15
+022a: 41 5e                 ; pop r14
+022c: 41 5d                 ; pop r13
+022e: 41 5c                 ; pop r12
+0230: 5d                    ; pop rbp
+0231: 5b                    ; pop rbx
+0232: c3                    ; ret

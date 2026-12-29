@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "hdr_linear_to_pq_and_clamps",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000000000",
+        "src": "cdcc4cbd000000000ad7233ccdcccc3d0000003f0000803f9a99993f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 28
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 28
+        },
+        "n": 7
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0000000000000000aa62023f42ae403f1a456d3f0000803f0000803f"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+0000: 53                    ; push rbx
+0001: 48 85 d2              ; loop: test rdx, rdx
+0004: 0f 84 b9 00 00 00     ; jz ok
+000a: 44 0f b6 06           ; movzx r8d, byte [rsi] (r)
+000e: 44 0f b6 4e 01        ; movzx r9d, byte [rsi+1] (g)
+0013: 44 0f b6 56 02        ; movzx r10d, byte [rsi+2] (b)
+0018: 49 6b c0 e3           ; imul rax, r8, -29 (0xe3)
+001c: 49 6b d9 9d           ; imul rbx, r9, -99 (0x9d)
+0020: 48 01 d8              ; add rax, rbx
+0023: 4c 89 d3              ; mov rbx, r10
+0026: 48 c1 e3 07           ; shl rbx, 7 (128*b)
+002a: 48 01 d8              ; add rax, rbx
+002d: 48 c1 f8 08           ; sar rax, 8
+0031: 48 05 80 00 00 00     ; add rax, 128 (cb)
+0037: 48 85 c0              ; test rax, rax
+003a: 79 02                 ; jns cb_ge0
+003c: 31 c0                 ; xor eax, eax
+003e: 48 3d ff 00 00 00     ; cb_ge0: cmp rax, 255
+0044: 7e 05                 ; jle cb_ok
+0046: b8 ff 00 00 00        ; mov eax, 255
+004b: 48 c1 e8 02           ; cb_ok: shr rax, 2 (sx = cb >> 2)
+004f: 48 83 e0 3f           ; and rax, 63
+0053: 49 89 c3              ; mov r11, rax (sx)
+0056: 4c 89 c0              ; mov rax, r8
+0059: 48 c1 e0 07           ; shl rax, 7 (128*r)
+005d: 49 6b d9 8c           ; imul rbx, r9, -116 (0x8c)
+0061: 48 01 d8              ; add rax, rbx
+0064: 49 6b da f4           ; imul rbx, r10, -12 (0xf4)
+0068: 48 01 d8              ; add rax, rbx
+006b: 48 c1 f8 08           ; sar rax, 8
+006f: 48 05 80 00 00 00     ; add rax, 128 (cr)
+0075: 48 85 c0              ; test rax, rax
+0078: 79 02                 ; jns cr_ge0
+007a: 31 c0                 ; xor eax, eax
+007c: 48 3d ff 00 00 00     ; cr_ge0: cmp rax, 255
+0082: 7e 05                 ; jle cr_ok
+0084: b8 ff 00 00 00        ; mov eax, 255
+0089: 48 c1 e8 02           ; cr_ok: shr rax, 2
+008d: bb 3f 00 00 00        ; mov ebx, 63
+0092: 48 29 c3              ; sub rbx, rax (sy = 63 - (cr >> 2))
+0095: 48 83 e3 3f           ; and rbx, 63
+0099: 48 c1 e3 06           ; shl rbx, 6
+009d: 4c 09 db              ; or rbx, r11 (idx)
+00a0: 48 81 e3 ff 0f 00 00  ; and rbx, 4095
+00a7: 0f b6 04 1f           ; movzx eax, byte [rdi+rbx]
+00ab: 3d ff 00 00 00        ; cmp eax, 255
+00b0: 73 05                 ; jae sat_skip
+00b2: ff c0                 ; inc eax
+00b4: 88 04 1f              ; mov byte [rdi+rbx], al
+00b7: 48 83 c6 03           ; sat_skip: add rsi, 3
+00bb: 48 ff ca              ; dec rdx
+00be: e9 3e ff ff ff        ; jmp loop
+00c3: 31 c0                 ; ok: xor eax, eax
+00c5: 5b                    ; pop rbx
+00c6: c3                    ; ret

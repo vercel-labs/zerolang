@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "binomial_5tap_impulse_and_edges",
+      "buffers": {
+        "dst": "00000000000000",
+        "src": "0000ff000080ff",
+        "weights": "001800000010000000040000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 7
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 7
+        },
+        "n": 7,
+        "weights": {
+          "buffer": "weights",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "104060484080cf"
+      }
+    },
+    {
+      "name": "single_pixel_constant",
+      "buffers": {
+        "dst": "00",
+        "src": "c8",
+        "weights": "001800000010000000040000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 1
+        },
+        "n": 1,
+        "weights": {
+          "buffer": "weights",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "c8"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "weights": "001800000010000000040000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0,
+        "weights": {
+          "buffer": "weights",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

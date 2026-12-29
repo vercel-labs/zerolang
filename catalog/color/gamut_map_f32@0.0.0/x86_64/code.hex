@@ -1,0 +1,66 @@
+0000: b8 00 00 80 3f        ; mov eax, 0x3f800000 (1.0f)
+0005: 66 44 0f 6e c0        ; movd xmm8, eax (1.0f)
+000a: 45 0f 57 c9           ; xorps xmm9, xmm9 (0.0f)
+000e: f3 44 0f 10 11        ; movss xmm10, [rcx] (wr)
+0013: f3 44 0f 10 59 04     ; movss xmm11, [rcx+4] (wg)
+0019: f3 44 0f 10 61 08     ; movss xmm12, [rcx+8] (wb)
+001f: 48 85 d2              ; loop: test rdx, rdx
+0022: 0f 84 e4 00 00 00     ; jz ok
+0028: f3 0f 10 06           ; movss xmm0, [rsi] (r)
+002c: f3 0f 10 4e 04        ; movss xmm1, [rsi+4] (g)
+0031: f3 0f 10 56 08        ; movss xmm2, [rsi+8] (b)
+0036: 41 0f 28 da           ; movaps xmm3, xmm10 (wr)
+003a: f3 0f 59 d8           ; mulss xmm3, xmm0
+003e: 41 0f 28 e3           ; movaps xmm4, xmm11 (wg)
+0042: f3 0f 59 e1           ; mulss xmm4, xmm1
+0046: f3 0f 58 dc           ; addss xmm3, xmm4
+004a: 41 0f 28 e4           ; movaps xmm4, xmm12 (wb)
+004e: f3 0f 59 e2           ; mulss xmm4, xmm2
+0052: f3 0f 58 dc           ; addss xmm3, xmm4 (Y)
+0056: f3 41 0f 5d d8        ; minss xmm3, xmm8 (<= 1.0)
+005b: f3 41 0f 5f d9        ; maxss xmm3, xmm9 (>= 0.0)
+0060: 0f 28 e0              ; movaps xmm4, xmm0
+0063: f3 0f 5d e1           ; minss xmm4, xmm1
+0067: f3 0f 5d e2           ; minss xmm4, xmm2 (mn)
+006b: 0f 28 e8              ; movaps xmm5, xmm0
+006e: f3 0f 5f e9           ; maxss xmm5, xmm1
+0072: f3 0f 5f ea           ; maxss xmm5, xmm2 (mx)
+0076: 41 0f 28 f0           ; movaps xmm6, xmm8 (s = 1.0)
+007a: 41 0f 2e e1           ; ucomiss xmm4, xmm9 (mn < 0?)
+007e: 73 12                 ; jae chk_hi
+0080: 0f 28 fb              ; movaps xmm7, xmm3 (Y)
+0083: f3 0f 5c fc           ; subss xmm7, xmm4 (Y - mn)
+0087: 0f 28 e3              ; movaps xmm4, xmm3 (Y)
+008a: f3 0f 5e e7           ; divss xmm4, xmm7 (Y / (Y - mn))
+008e: f3 0f 5d f4           ; minss xmm6, xmm4 (s = min(s, s_lo))
+0092: 41 0f 2e e8           ; chk_hi: ucomiss xmm5, xmm8 (mx > 1?)
+0096: 76 14                 ; jbe apply_s
+0098: 41 0f 28 f8           ; movaps xmm7, xmm8 (1.0)
+009c: f3 0f 5c fb           ; subss xmm7, xmm3 (1 - Y)
+00a0: f3 0f 5c eb           ; subss xmm5, xmm3 (mx - Y)
+00a4: f3 0f 5e fd           ; divss xmm7, xmm5 ((1-Y)/(mx-Y))
+00a8: f3 0f 5d f7           ; minss xmm6, xmm7 (s = min(s, s_hi))
+00ac: f3 0f 5c c3           ; apply_s: subss xmm0, xmm3 (r - Y)
+00b0: f3 0f 59 c6           ; mulss xmm0, xmm6 (* s)
+00b4: f3 0f 58 c3           ; addss xmm0, xmm3 (+ Y)
+00b8: f3 41 0f 5d c0        ; minss xmm0, xmm8
+00bd: f3 41 0f 5f c1        ; maxss xmm0, xmm9
+00c2: f3 0f 11 07           ; movss [rdi], xmm0
+00c6: f3 0f 5c cb           ; subss xmm1, xmm3 (g - Y)
+00ca: f3 0f 59 ce           ; mulss xmm1, xmm6
+00ce: f3 0f 58 cb           ; addss xmm1, xmm3
+00d2: f3 41 0f 5d c8        ; minss xmm1, xmm8
+00d7: f3 41 0f 5f c9        ; maxss xmm1, xmm9
+00dc: f3 0f 11 4f 04        ; movss [rdi+4], xmm1
+00e1: f3 0f 5c d3           ; subss xmm2, xmm3 (b - Y)
+00e5: f3 0f 59 d6           ; mulss xmm2, xmm6
+00e9: f3 0f 58 d3           ; addss xmm2, xmm3
+00ed: f3 41 0f 5d d0        ; minss xmm2, xmm8
+00f2: f3 41 0f 5f d1        ; maxss xmm2, xmm9
+00f7: f3 0f 11 57 08        ; movss [rdi+8], xmm2
+00fc: 48 83 c6 0c           ; add rsi, 12
+0100: 48 83 c7 0c           ; add rdi, 12
+0104: 48 ff ca              ; dec rdx
+0107: e9 13 ff ff ff        ; jmp loop
+010c: 31 c0                 ; ok: xor eax, eax
+010e: c3                    ; ret
