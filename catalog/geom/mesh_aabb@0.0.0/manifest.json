@@ -1,0 +1,332 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "mesh_aabb",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/mesh_aabb",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/mesh_aabb",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:815a2e25ac81132db9bdf529ef19f92c0b27898f82582939bd0a11701cb0f9bb",
+        "code_bytes": 197,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "positions",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16777216
+            },
+            {
+              "reg": "rdx",
+              "name": "aabb_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "ok",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "proof_notes": "- Oracle verification: matches scalar min/max bounding box bit-for-bit across empty, single-vertex, 5-vertex (4-wide SSE2 + scalar tail), and 65,536-vertex meshes. - Measured speed (Linux x86-64 Xeon, 65,536 vertices, 40 randomized interleaved pairs, A/A calibration `1.0029×`, 95% CI `[0.9915, 1.0145]`): 3.46× faster than `clang -O3 -fno-math-errno` SSE2 C (95% CI `[3.37, 3.55]`) and 8.54× faster than `rustc -C opt-level=3` safe Rust (95% CI `[8.20, 8.89]`).",
+      "files": {
+        "intent.md": "sha256:626832f6a5af20853cf15bd3a3105f82969bccdeb62fd3855428f044819589ad",
+        "x86_64/code.hex": "sha256:f2d42e1865c29957705db5a7422926d15a38864ec64a851aec92e3986e17658f",
+        "x86_64/tests/public.json": "sha256:c100f10f90987c3085cbd3fd7c8fc988c8977727880c07bfb3997911d7b3c393"
+      },
+      "bundle_digest": "sha256:aea6a79d146b6e1e737a56ebba6dbc3fa18f45dae36165dd49ee5197768404e0",
+      "tests_digest": "sha256:d5d36644a8b80e19fa443b52f50227c51b68275f0f9d7505c7936dd8e60e7155"
+    },
+    "arm64": {
+      "id": "geom-arm64/mesh_aabb",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/mesh_aabb",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a5a12454eed8e6751f6a3c5f8982e68cd9b44a8161c92709214521ffbc3f31e0",
+        "code_bytes": 340,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "positions",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_bytes",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 16777216
+            },
+            {
+              "reg": "x2",
+              "name": "aabb_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "ok",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "proof_notes": "- Oracle verification: matches scalar min/max bounding box bit-for-bit across empty, single-vertex, 5-vertex (4-wide NEON + scalar tail), truncated-span refusal, and 65,536-vertex meshes. - Measured speed (Apple Silicon M1 arm64, quiet window, 65,536 vertices, 40 randomized interleaved pairs, A/A calibration `1.0006×`, 95% CI `[0.9918, 1.0095]`): 1.27× faster than `clang -O3 -fno-math-errno` NEON `vld3q_f32` C (95% CI `[1.27, 1.28]`) and 2.50× faster than `rustc -C opt-level=3` safe Rust (95% CI `[2.49, 2.52]`).",
+      "files": {
+        "arm64/code.hex": "sha256:7927d29e40e7d0010fe15e430ac481a9d64dcfa185cc194245f7a1a2f36df4ec",
+        "arm64/tests/public.json": "sha256:7cb4caeee506ad9eb9f8eff6375987969b5ab83026664aeeb25784a059dffe97",
+        "intent.md": "sha256:626832f6a5af20853cf15bd3a3105f82969bccdeb62fd3855428f044819589ad"
+      },
+      "bundle_digest": "sha256:f7b54c8e319f0d03a03f2cfb848b58e025846eda927e92c8ac1e87aebdbc6ea3",
+      "tests_digest": "sha256:6261b10a9309ccaf8be0f766bd56d91825a590d5b599b15a53e1c8c6ae74435d"
+    }
+  }
+}

@@ -1,0 +1,445 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "mesh_smooth_normals",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/mesh_smooth_normals",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/mesh_smooth_normals",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:128812116b91bc06a7b945091ca5d20e86af407a65994f1edf2716ef49f8f154",
+        "code_bytes": 804,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "positions",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "indices",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "normals_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "r8",
+              "name": "n_indices",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 6291456
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "err",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm11"
+          ],
+          "stack_bytes": 16,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ],
+            [
+              "rdx",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "reg": "rcx"
+            },
+            "b": {
+              "op": "param",
+              "reg": "r8"
+            }
+          }
+        }
+      },
+      "proof_notes": "- Oracle verification: matches scalar area-weighted smooth normals across single triangles, shared-edge quads, orphan zero-normal vertices, and 65,536-vertex meshes (max error `2.38e-7`), and refuses truncated or out-of-bounds index buffers by returning `1`. - Measured speed (Linux x86-64 Xeon, 65,536 vertices / 130,050 triangles, 40 randomized interleaved pairs, A/A calibration `1.0029×`, 95% CI `[0.9915, 1.0145]`): 1.12× faster than `clang -O3 -fno-math-errno` C (95% CI `[1.10, 1.13]`) and 1.12× faster than `rustc -C opt-level=3` safe Rust (95% CI `[1.10, 1.13]`).",
+      "files": {
+        "intent.md": "sha256:4e0a3eb851301c1cc6b19e90a6df6665c62e988a8d34bd8b67c2d9f98e1f291b",
+        "tests/public.json": "sha256:d1df6556c46665b923e06ee7c166a78c9b166ad42bb773091d2a18423cdc30cc",
+        "x86_64/code.hex": "sha256:acae6601af9a3f6bed4a3059e1d7fa7dac14b9d72a21ab0738494b5d017fda59"
+      },
+      "bundle_digest": "sha256:ad03e5e57c119631610331578fab50f24ed640c5f79590e96476afc934b6ca75",
+      "tests_digest": "sha256:cfb734ea3ac8e0294f10168f0b7728b09faf4f0cb243ef1c71bb9a2efbe1ad9a"
+    },
+    "arm64": {
+      "id": "geom-arm64/mesh_smooth_normals",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/mesh_smooth_normals",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9c59a5e210d91b152b450c302db174eeef0b017ba1a4b2911b2e6c6981a6ec73",
+        "code_bytes": 1608,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "positions",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "indices",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x4"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "normals_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "x4",
+              "name": "n_indices",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 6291456
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "err",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v30",
+            "v31",
+            "flags",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "x16"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "reg": "x3"
+            },
+            "b": {
+              "op": "param",
+              "reg": "x4"
+            }
+          }
+        }
+      },
+      "proof_notes": "- Oracle verification: matches scalar area-weighted smooth normals across single triangles, shared-edge quads, orphan zero-normal vertices, and randomized meshes (`max_err=1.19e-7`), and refuses truncated or out-of-bounds index buffers. - Latency on Apple M1 (65,536 vertices, 130,050 triangles, 40 randomized interleaved pairs, A/A calibration `1.0006×` CI95 `[0.9910, 1.0103]`): 1.44× faster than safe Rust (`rustc -C opt-level=3`, CI95 `[1.44, 1.44]`) and 1.54× faster than `clang -O3 -fno-math-errno` C (CI95 `[1.53, 1.54]`).",
+      "files": {
+        "arm64/code.hex": "sha256:b2fd8c9ed4c75fe2f9e29fa8598f964a75b7501031df685d5124ea9d795501e1",
+        "intent.md": "sha256:4e0a3eb851301c1cc6b19e90a6df6665c62e988a8d34bd8b67c2d9f98e1f291b",
+        "tests/public.json": "sha256:d1df6556c46665b923e06ee7c166a78c9b166ad42bb773091d2a18423cdc30cc"
+      },
+      "bundle_digest": "sha256:4163f372b7bee6c258a423ac8f545ac4e6666235a93da597eae555e8f891e6f5",
+      "tests_digest": "sha256:cfb734ea3ac8e0294f10168f0b7728b09faf4f0cb243ef1c71bb9a2efbe1ad9a"
+    }
+  }
+}

@@ -1,0 +1,185 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "eth",
+  "name": "vlan_pcp_of",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "eth/vlan_pcp_of",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "eth/vlan_pcp_of",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:94dff004206395fe71b2e86da1003c7babcbe532f4dd017206461a61883aba78",
+        "code_bytes": 9,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "tci",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "pcp",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 7
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:587d68a91322852ee3d2ed70e1306483f0f07cf620c5af6645995c04a502c603",
+        "tests/public.json": "sha256:526d3504e1f2460baa05dc301c062f8b59ed021f3f945e6837ed5df10fc3fcfd",
+        "x86_64/code.hex": "sha256:f8c46b9851e22d4e4706467893ec614abb86140056f5ab0ce987f209266083aa"
+      },
+      "bundle_digest": "sha256:cf0d3e4f4ffe91975b55be08c433497bacfbc7c98ae1d4808222c72350f4de61",
+      "tests_digest": "sha256:810a4568570968a9d676ef212b852326f252bf11485c0763dcbca79359f233a9"
+    },
+    "arm64": {
+      "id": "eth-arm64/vlan_pcp_of",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "eth-arm64/vlan_pcp_of",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1c739cc013a414e78fa4fb9ab923ff7a378f9b25eaca50d9157a2ac36a19c5d6",
+        "code_bytes": 12,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "tci",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "pcp",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 7
+            }
+          ],
+          "clobbers": [
+            "x0"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:3bd1d05437b197d3aae489c7aff77da0687f33e782ffaac2d4d9467c9e1afacb",
+        "intent.md": "sha256:587d68a91322852ee3d2ed70e1306483f0f07cf620c5af6645995c04a502c603",
+        "tests/public.json": "sha256:526d3504e1f2460baa05dc301c062f8b59ed021f3f945e6837ed5df10fc3fcfd"
+      },
+      "bundle_digest": "sha256:caa0cd3979716cbf7d657718670486e50951c60c191a5f16b91ff6a9ac5966f8",
+      "tests_digest": "sha256:810a4568570968a9d676ef212b852326f252bf11485c0763dcbca79359f233a9"
+    }
+  }
+}

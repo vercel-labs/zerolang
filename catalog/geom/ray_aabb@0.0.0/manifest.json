@@ -1,0 +1,148 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "ray_aabb",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/ray_aabb",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/ray_aabb",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d40a41539f674de55ba922ad645486d867d05042b39f6b3317f7d87a4ecc5ce2",
+        "code_bytes": 134,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "aabb",
+              "kind": "struct_ptr",
+              "struct_type": "aabb_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "xmm0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            },
+            {
+              "reg": "xmm0",
+              "name": "tmin",
+              "kind": "f32",
+              "finite_only": false
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:322ab90c93cf966d10c93a3036e142e9df7bd91d82daafae1016ff1d804a20ee",
+        "tests/public.json": "sha256:c2c12ae2cf82f327f188a4988efbefdd6c8bab4df27bcff24b7599ab49683b48",
+        "x86_64/code.hex": "sha256:2f40043c73ecd643f6cd1298d46a58384867aa7360dff1a560630aa95247f6a8"
+      },
+      "bundle_digest": "sha256:ba07349a6b8491ed3527a29edc5b8955272aed0bab94377730b4dd447ef50ddc",
+      "tests_digest": "sha256:686d838aeeb5dbf27350a0580867809a71e39aecc96fa329003d525426eb88f7"
+    }
+  }
+}

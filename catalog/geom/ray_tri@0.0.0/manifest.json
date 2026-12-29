@@ -1,0 +1,148 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "ray_tri",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/ray_tri",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/ray_tri",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0df83fc196f127a87a05793ad853ef0789759968fbf07197092d3e9e9b385955",
+        "code_bytes": 312,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "tri",
+              "kind": "struct_ptr",
+              "struct_type": "tri_edge_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "xmm0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            },
+            {
+              "reg": "xmm0",
+              "name": "tuv",
+              "kind": "vec4f",
+              "finite_only": false
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c948019c555b91b8939e331ef6ba0a473b0f7c72eb88d6149fcbd6d4040b0fee",
+        "tests/public.json": "sha256:d5b08e08f03969749287807f3b91051f2de0105da8cfeae1ffea6e4a69cca96f",
+        "x86_64/code.hex": "sha256:57f1cf72fa79cf22e770d66a72817f04d1c9917a97f354e78ea50cbea4b85aea"
+      },
+      "bundle_digest": "sha256:d35111e28c9dfa8bb63ed18c28e13b0ddd9272956462245c6e17b378248d6ef1",
+      "tests_digest": "sha256:6c3dc9365691207292bac929e2ce38e30cf6d42cdcaaa61cebb6240f682b45b1"
+    }
+  }
+}
