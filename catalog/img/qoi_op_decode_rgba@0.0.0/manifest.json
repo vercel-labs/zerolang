@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/qoi_op_decode_rgba",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:807edd9406dc2a7550ce1ae73c04b0d4005d15384c71c45957ff6a29a0cb8816",
+    "intent.md": "sha256:3418c4c1b9b6b3580630b55e80443a05e236c7a4a6bf7cb692c9acfd555d9eaf",
+    "src/x86_64/qoi_op_decode_rgba.hex": "sha256:d87f831515a9d20d0bc233dbdd2a5242d0457149c998841474153ea61ecc0072",
+    "tests/public.json": "sha256:fd21550a6aac4a7c144af0f2f69db67912567587641b0d7d458740124655e2f7",
+    "x86_64/convention.md": "sha256:f9ed87e7ccb375caf324a27d9ec512e60690dd61e3d6ffc68242eeafc9a72ca3",
+    "x86_64/proof-card.md": "sha256:982c199e0899ac9f59a638c6eae76f5d805dfcc1eaae38ac2ef261bc2d46b076"
+  },
+  "bundle_digest": "sha256:fbb90af1c09d8ff0454ac575211ad01ee611327edae5318709c6bc20f6eb7fa5",
+  "tests_digest": "sha256:959950b621010cfc5db561198f11bb14e4022a7e69c3d237fded12cf8567a7c9"
+}
