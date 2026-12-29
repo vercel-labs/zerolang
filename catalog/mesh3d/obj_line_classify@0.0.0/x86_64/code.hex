@@ -1,0 +1,130 @@
+0000: 48 81 fe 00 10 00 00          ; cmp rsi, 4096
+0007: 0f 87 c8 01 00 00             ; ja fail
+000d: 45 31 c0                      ; xor r8d, r8d (i = 0)
+0010: 49 39 f0                      ; ws_loop: cmp r8, rsi
+0013: 0f 83 b9 01 00 00             ; jae ret_zero
+0019: 46 0f b6 14 07                ; movzx r10d, byte [rdi+r8]
+001e: 41 83 fa 20                   ; cmp r10d, 0x20 (' ')
+0022: 74 06                         ; je ws_next
+0024: 41 83 fa 09                   ; cmp r10d, 0x09 ('\t')
+0028: 75 05                         ; jne tok_chk
+002a: 49 ff c0                      ; ws_next: inc r8
+002d: eb e1                         ; jmp ws_loop
+002f: 41 83 fa 0a                   ; tok_chk: cmp r10d, 0x0a ('\n')
+0033: 0f 84 99 01 00 00             ; je ret_zero
+0039: 41 83 fa 0d                   ; cmp r10d, 0x0d ('\r')
+003d: 0f 84 8f 01 00 00             ; je ret_zero
+0043: 41 83 fa 23                   ; cmp r10d, 0x23 ('#')
+0047: 0f 84 85 01 00 00             ; je ret_zero
+004d: 45 31 c9                      ; xor r9d, r9d (key = 0)
+0050: 31 c9                         ; xor ecx, ecx (shift = 0)
+0052: 49 39 f0                      ; tok_loop: cmp r8, rsi
+0055: 73 3d                         ; jae match_key
+0057: 46 0f b6 14 07                ; movzx r10d, byte [rdi+r8]
+005c: 41 83 fa 20                   ; cmp r10d, 0x20
+0060: 74 32                         ; je match_key
+0062: 41 83 fa 09                   ; cmp r10d, 0x09
+0066: 74 2c                         ; je match_key
+0068: 41 83 fa 0a                   ; cmp r10d, 0x0a
+006c: 74 26                         ; je match_key
+006e: 41 83 fa 0d                   ; cmp r10d, 0x0d
+0072: 74 20                         ; je match_key
+0074: 45 85 d2                      ; test r10d, r10d
+0077: 0f 84 58 01 00 00             ; jz fail
+007d: 83 f9 40                      ; cmp ecx, 64
+0080: 0f 83 4f 01 00 00             ; jae fail
+0086: 49 d3 e2                      ; shl r10, cl
+0089: 4d 09 d1                      ; or r9, r10
+008c: 83 c1 08                      ; add ecx, 8
+008f: 49 ff c0                      ; inc r8
+0092: eb be                         ; jmp tok_loop
+0094: 49 83 f9 76                   ; match_key: cmp r9, 0x76 ("v")
+0098: 75 06                         ; jne m2
+009a: b8 01 00 00 00                ; mov eax, 1
+009f: c3                            ; ret
+00a0: 49 81 f9 76 74 00 00          ; m2: cmp r9, 0x7476 ("vt")
+00a7: 75 06                         ; jne m3
+00a9: b8 02 00 00 00                ; mov eax, 2
+00ae: c3                            ; ret
+00af: 49 81 f9 76 6e 00 00          ; m3: cmp r9, 0x6e76 ("vn")
+00b6: 75 06                         ; jne m4
+00b8: b8 03 00 00 00                ; mov eax, 3
+00bd: c3                            ; ret
+00be: 49 83 f9 66                   ; m4: cmp r9, 0x66 ("f")
+00c2: 75 06                         ; jne m5
+00c4: b8 04 00 00 00                ; mov eax, 4
+00c9: c3                            ; ret
+00ca: 49 83 f9 6f                   ; m5: cmp r9, 0x6f ("o")
+00ce: 75 06                         ; jne m6
+00d0: b8 05 00 00 00                ; mov eax, 5
+00d5: c3                            ; ret
+00d6: 49 83 f9 67                   ; m6: cmp r9, 0x67 ("g")
+00da: 75 06                         ; jne m7
+00dc: b8 06 00 00 00                ; mov eax, 6
+00e1: c3                            ; ret
+00e2: 49 83 f9 73                   ; m7: cmp r9, 0x73 ("s")
+00e6: 75 06                         ; jne m8
+00e8: b8 07 00 00 00                ; mov eax, 7
+00ed: c3                            ; ret
+00ee: 49 bb 6d 74 6c 6c 69 62 00 00 ; m8: mov r11, "mtllib"
+00f8: 4d 39 d9                      ; cmp r9, r11
+00fb: 75 06                         ; jne m9
+00fd: b8 08 00 00 00                ; mov eax, 8
+0102: c3                            ; ret
+0103: 49 bb 75 73 65 6d 74 6c 00 00 ; m9: mov r11, "usemtl"
+010d: 4d 39 d9                      ; cmp r9, r11
+0110: 75 06                         ; jne m10
+0112: b8 09 00 00 00                ; mov eax, 9
+0117: c3                            ; ret
+0118: 49 bb 6e 65 77 6d 74 6c 00 00 ; m10: mov r11, "newmtl"
+0122: 4d 39 d9                      ; cmp r9, r11
+0125: 75 06                         ; jne m11
+0127: b8 0a 00 00 00                ; mov eax, 10
+012c: c3                            ; ret
+012d: 49 81 f9 4b 61 00 00          ; m11: cmp r9, 0x614b ("Ka")
+0134: 75 06                         ; jne m12
+0136: b8 0b 00 00 00                ; mov eax, 11
+013b: c3                            ; ret
+013c: 49 81 f9 4b 64 00 00          ; m12: cmp r9, 0x644b ("Kd")
+0143: 75 06                         ; jne m13
+0145: b8 0c 00 00 00                ; mov eax, 12
+014a: c3                            ; ret
+014b: 49 81 f9 4b 73 00 00          ; m13: cmp r9, 0x734b ("Ks")
+0152: 75 06                         ; jne m14
+0154: b8 0d 00 00 00                ; mov eax, 13
+0159: c3                            ; ret
+015a: 49 81 f9 4b 65 00 00          ; m14: cmp r9, 0x654b ("Ke")
+0161: 75 06                         ; jne m15
+0163: b8 0e 00 00 00                ; mov eax, 14
+0168: c3                            ; ret
+0169: 49 81 f9 4e 73 00 00          ; m15: cmp r9, 0x734e ("Ns")
+0170: 75 06                         ; jne m16
+0172: b8 0f 00 00 00                ; mov eax, 15
+0177: c3                            ; ret
+0178: 49 83 f9 64                   ; m16: cmp r9, 0x64 ("d")
+017c: 75 06                         ; jne m17
+017e: b8 10 00 00 00                ; mov eax, 16
+0183: c3                            ; ret
+0184: 49 81 f9 54 72 00 00          ; m17: cmp r9, 0x7254 ("Tr")
+018b: 75 06                         ; jne m18
+018d: b8 11 00 00 00                ; mov eax, 17
+0192: c3                            ; ret
+0193: 49 bb 69 6c 6c 75 6d 00 00 00 ; m18: mov r11, "illum"
+019d: 4d 39 d9                      ; cmp r9, r11
+01a0: 75 06                         ; jne m19
+01a2: b8 12 00 00 00                ; mov eax, 18
+01a7: c3                            ; ret
+01a8: 49 bb 6d 61 70 5f 4b 64 00 00 ; m19: mov r11, "map_Kd"
+01b2: 4d 39 d9                      ; cmp r9, r11
+01b5: 75 06                         ; jne m20
+01b7: b8 13 00 00 00                ; mov eax, 19
+01bc: c3                            ; ret
+01bd: 49 bb 6d 61 70 5f 42 75 6d 70 ; m20: mov r11, "map_Bump"
+01c7: 4d 39 d9                      ; cmp r9, r11
+01ca: 75 09                         ; jne fail
+01cc: b8 14 00 00 00                ; mov eax, 20
+01d1: c3                            ; ret
+01d2: 31 c0                         ; ret_zero: xor eax, eax
+01d4: c3                            ; ret
+01d5: 48 c7 c0 ff ff ff ff          ; fail: mov rax, -1
+01dc: c3                            ; ret
