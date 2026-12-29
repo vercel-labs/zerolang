@@ -474,9 +474,9 @@ function isNodeHostBinary(execPath: string): boolean {
 export function resolveDarwinGuestExecHelper(
   execPath: string = process.execPath,
   moduleUrl: string = DARWIN_MODULE_URL,
-  hostArch: string = process.arch,
+  hostArch: "arm64" | "x64" = "arm64",
 ): string | null {
-  const archHelper = hostArch === "x64" || hostArch === "x86_64"
+  const archHelper = hostArch === "x64"
     ? "guest-exec-darwin-x64"
     : "guest-exec-darwin-arm64";
   const candidates: string[] = [];

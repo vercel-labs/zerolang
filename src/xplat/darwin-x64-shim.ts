@@ -290,10 +290,10 @@ export const DARWIN_X64_SHIM_CHUNKS: readonly DarwinX64ShimChunk[] = [
     5b c3
   ` },
   { name: "host_tcp_listen", va: 0x1a20, slotIndex: 26, hex: `
-    44 8b 0f 41 89 f0 89 d1 bf 02 00 00 00 be 01 00
-    00 00 31 d2 b8 61 00 00 02 0f 05 e8 70 f6 ff ff
-    48 85 c0 78 0d 89 c7 44 89 ce 44 89 c2 e9 4e ff
-    ff ff c3
+    44 8b 0f 41 89 f0 41 89 d2 bf 02 00 00 00 be 01
+    00 00 00 31 d2 b8 61 00 00 02 0f 05 e8 6f f6 ff
+    ff 48 85 c0 78 10 89 c7 44 89 ce 44 89 c2 44 89
+    d1 e9 4a ff ff ff c3
   ` },
   { name: "host_tcp_accept", va: 0x1a60, slotIndex: 27, hex: `
     53 e8 ca f6 ff ff 48 85 c0 78 2e 89 c7 31 f6 31

@@ -268,12 +268,35 @@ test("xplat-pack and xplat-verify-image support darwin-x86_64 end-to-end", () =>
     assert.equal(cap.unverifiedMode, "unavailable");
     assert.equal(cap.nativeTarget, "darwin-x86_64");
 
-    // 2. Helper resolution prefers guest-exec-darwin-x64 on x64 and guest-exec-macos.c audits CPU_TYPE_X86_64.
+    // 2. Helper resolution defaults to guest-exec-darwin-arm64 (even on x64 test hosts) and resolves guest-exec-darwin-x64 for x64.
     const fakeBin = join(dir, "zero");
+    const arm64Helper = join(dir, "guest-exec-darwin-arm64");
     const x64Helper = join(dir, "guest-exec-darwin-x64");
     writeFileSync(fakeBin, "");
+    writeFileSync(arm64Helper, "");
     writeFileSync(x64Helper, "");
+    assert.equal(resolveDarwinGuestExecHelper(fakeBin, "file:///nonexistent/a/b.ts"), arm64Helper);
     assert.equal(resolveDarwinGuestExecHelper(fakeBin, "file:///nonexistent/a/b.ts", "x64"), x64Helper);
+
+    // 3. Review regression (r5082681096): host_tcp_listen preserves backlog in r10d (never rcx) across syscall.
+    const listenChunk = DARWIN_X64_SHIM_CHUNKS.find((c) => c.name === "host_tcp_listen");
+    assert.ok(listenChunk !== undefined);
+    const listenDec = decodeLeaf(parseDarwinX64ShimChunkBytes(listenChunk));
+    assert.equal(listenDec.ok, true);
+    if (listenDec.ok) {
+      const sysIdx = listenDec.insns.findIndex((i) => i.opName === "syscall");
+      assert.ok(sysIdx > 0);
+      assert.equal(
+        listenDec.insns.slice(0, sysIdx).some((i) => i.writesRegs.some((r) => r === "rcx" || r === "ecx")),
+        false,
+        "host_tcp_listen must not store live arguments in rcx/ecx across syscall",
+      );
+      assert.equal(
+        listenDec.insns.slice(0, sysIdx).some((i) => i.writesRegs.some((r) => r === "r10" || r === "r10d")),
+        true,
+        "host_tcp_listen must preserve backlog in r10d across syscall",
+      );
+    }
 
     const helperSrc = readFileSync(resolve(import.meta.dirname, "..", "native", "guest-exec-macos.c"), "utf8");
     assert.ok(helperSrc.includes("#if defined(__x86_64__)"));
