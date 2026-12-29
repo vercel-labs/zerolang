@@ -1,0 +1,92 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "multiply_mode0",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "598b27ff1ca945ff" }
+    },
+    {
+      "name": "screen_mode1",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "a1d36fff98fbe7ff" }
+    },
+    {
+      "name": "overlay_mode2",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "81c237ff38f6cfff" }
+    },
+    {
+      "name": "darken_mode3",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 3
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "649632ff3cb450ff" }
+    },
+    {
+      "name": "lighten_mode4",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 4
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "96c864ff78f0dcff" }
+    },
+    {
+      "name": "add_mode5",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 5
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "b2e47dffb4ffffff" }
+    },
+    {
+      "name": "diff_mode6",
+      "buffers": { "dst": "64c832ff3cb4dcc8", "src": "c864968078f050ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npixels": 2, "mode": 6
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "64964bff3c3c8cff" }
+    },
+    {
+      "name": "invalid_mode7",
+      "buffers": { "dst": "64c832ff", "src": "c8649680" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "npixels": 1, "mode": 7
+      },
+      "returns": { "rc": -1 }
+    }
+  ]
+}

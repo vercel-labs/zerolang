@@ -1,0 +1,3 @@
+# isobmff_stts_sample_time@0.0.0
+
+Parse an ISO-BMFF `stts` (Time-to-Sample) FullBox payload from `src[0..len)` (`len` in `0..4096`) and compute the decoding timestamp (`dts`) and per-sample duration (`delta`) of `sample_idx` (`0..1000000`). Requires `len >= 8`, `version == 0` (`src[0] == 0`), `entry_count <= 511`, and `8 + entry_count * 8 <= len`. Walks `(sample_count_be32, sample_delta_be32)` pairs accumulating `dts` in 64-bit unsigned arithmetic. On success writes `[dts_u64, delta_u64]` (16 bytes LE) to `out[0..16)` and returns `0`; returns `-1` on malformed/truncated input or `sample_idx` past end of table.

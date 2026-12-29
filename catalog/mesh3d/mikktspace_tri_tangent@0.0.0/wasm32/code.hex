@@ -1,0 +1,101 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 07                                                                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                     ; (i32, i32) -> i32
+0011: 03 02                                                                                                    ; function section
+0013: 01 00                                                                                                    ; 1 func: type 0
+0015: 05 04                                                                                                    ; memory section
+0017: 01 01 01 01                                                                                              ; 1 mem: min=1 max=1
+001b: 07 23                                                                                                    ; export section (1+9+1+22+2=35=0x23)
+001d: 02                                                                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" mem 0
+0027: 16 6d 69 6b 6b 74 73 70 61 63 65 5f 74 72 69 5f 74 61 6e 67 65 6e 74 00 00                               ; "mikktspace_tri_tangent"
+0040: 0a 9d 07                                                                                                 ; code section (fix-sizes)
+0043: 01                                                                                                       ; 1 body
+0044: 9a 07                                                                                                    ; body size (fix-sizes)
+; params: 0=out(16B), 1=tri(72B)
+; i32 locals: 2=i, 3=p, 4=pass, 5=step
+; i64 locals: 6=e1x,7=e1y,8=e1z, 9=e2x,10=e2y,11=e2z, 12=du1,13=dv1,14=du2,15=dv2, 16=det,
+; 17=bx,18=by,19=bz, 20=vx,21=vy,22=vz, 23=t1x,24=t1y,25=t1z, 26=nux,27=nuy,28=nuz,
+; 29=n,30=res,31=bit,32=t,33=dot
+0046: 02 04 7f 1c 7e                                                                                           ; 4 i32 (2..5), 28 i64 (6..33)
+004b: 20 00 41 f0 ff 03 4b 04 40 41 7f 0f 0b 20 00 41 ff ff 03 71 21 00 20 00 41 f0 ff 03 4b 04 40 41 7f 0f 0b ; out<=65520 as int
+006e: 20 01 41 b8 ff 03 4b 04 40 41 7f 0f 0b                                                                   ; if tri >u 65464 (65536-72) return -1
+; Validate inputs: tri[0..14] in [-4096..4096], tri[15..17] in [-16384..16384]:
+007b: 41 00 21 02                                                                                              ; i = 0
+007f: 02 40 03 40                                                                                              ; block; loop
+0083: 20 02 41 12 4f 0d 01                                                                                     ; if i >=u 18 break
+008a: 20 01 20 02 41 02 74 6a 22 03 41 fc ff 03 4b 04 40 41 7f 0f 0b
+009f: 20 03 28 00 00 ac 21 1d                                                                                  ; v = i64(i32(tri[i])) -> local 29
+00a7: 20 02 41 0f 49 04 7e 42 80 20 05 42 80 80 01 0b 21 20                                                    ; lim = (i<15)?4096:16384 -> local 32
+00b9: 20 1d 42 00 20 20 7d 53 20 1d 20 20 55 72 04 40 41 7f 0f 0b                                              ; if v < -lim || v > lim return -1
+00cd: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                         ; i++; br; end
+; Edges e1 = p1-p0, e2 = p2-p0, du1,dv1,du2,dv2:
+00d8: 20 01 28 00 0c ac 20 01 28 00 00 ac 7d 21 06                                                             ; e1x = p1x - p0x
+00e7: 20 01 28 00 10 ac 20 01 28 00 04 ac 7d 21 07                                                             ; e1y
+00f6: 20 01 28 00 14 ac 20 01 28 00 08 ac 7d 21 08                                                             ; e1z
+0105: 20 01 28 00 18 ac 20 01 28 00 00 ac 7d 21 09                                                             ; e2x = p2x - p0x
+0114: 20 01 28 00 1c ac 20 01 28 00 04 ac 7d 21 0a                                                             ; e2y
+0123: 20 01 28 00 20 ac 20 01 28 00 08 ac 7d 21 0b                                                             ; e2z
+0132: 20 01 28 00 2c ac 20 01 28 00 24 ac 7d 21 0c                                                             ; du1 = u1 - u0
+0141: 20 01 28 00 30 ac 20 01 28 00 28 ac 7d 21 0d                                                             ; dv1 = v1 - v0
+0150: 20 01 28 00 34 ac 20 01 28 00 24 ac 7d 21 0e                                                             ; du2 = u2 - u0
+015f: 20 01 28 00 38 ac 20 01 28 00 28 ac 7d 21 0f                                                             ; dv2 = v2 - v0
+016e: 20 0c 20 0f 7e 20 0e 20 0d 7e 7d 22 10 50 04 40 41 7f 0f 0b                                              ; det = du1*dv2 - du2*dv1; if det==0 return -1
+; T0 -> (vx=20,vy=21,vz=22), B0 -> (bx=17,by=18,bz=19):
+0182: 20 0f 20 06 7e 20 0d 20 09 7e 7d 21 14                                                                   ; tx0 = dv2*e1x - dv1*e2x
+018f: 20 0f 20 07 7e 20 0d 20 0a 7e 7d 21 15                                                                   ; ty0
+019c: 20 0f 20 08 7e 20 0d 20 0b 7e 7d 21 16                                                                   ; tz0
+01a9: 20 0c 20 09 7e 20 0e 20 06 7e 7d 21 11                                                                   ; bx0 = du1*e2x - du2*e1x
+01b6: 20 0c 20 0a 7e 20 0e 20 07 7e 7d 21 12                                                                   ; by0
+01c3: 20 0c 20 0b 7e 20 0e 20 08 7e 7d 21 13                                                                   ; bz0
+01d0: 20 10 42 00 53 04 40                                                                                     ; if det < 0: negate T0 and B0
+01d7: 42 00 20 14 7d 21 14 42 00 20 15 7d 21 15 42 00 20 16 7d 21 16
+01ec: 42 00 20 11 7d 21 11 42 00 20 12 7d 21 12 42 00 20 13 7d 21 13
+0201: 0b                                                                                                       ; end if det<0
+; Unified 3-pass normalize_vec3_q14 loop (pass=0: T0->T1, pass=1: N->Nu, pass=2: O->T):
+0202: 41 00 21 04                                                                                              ; pass = 0
+0206: 02 40 03 40                                                                                              ; block $pdone; loop $plp
+020a: 20 04 41 03 4f 0d 01                                                                                     ; if pass >=u 3 break
+; Load vector for pass 1 (N) or pass 2 (O = T1 - Nu * dot(Nu, T1)):
+0211: 20 04 41 01 46 04 40                                                                                     ; if pass == 1: v = N
+0218: 20 01 28 00 3c ac 21 14 20 01 28 00 40 ac 21 15 20 01 28 00 44 ac 21 16
+0230: 05 20 04 41 02 46 04 40                                                                                  ; else if pass == 2: O = T1 - (Nu * ((Nu.T1)>>14))>>14
+0238: 20 1a 20 17 7e 20 1b 20 18 7e 7c 20 1c 20 19 7e 7c 42 0e 87 21 21                                        ; ndot = (Nu . T1) >>s 14
+024e: 20 17 20 1a 20 21 7e 42 0e 87 7d 21 14                                                                   ; ox = t1x - ((nux*ndot)>>s 14)
+025b: 20 18 20 1b 20 21 7e 42 0e 87 7d 21 15                                                                   ; oy
+0268: 20 19 20 1c 20 21 7e 42 0e 87 7d 21 16                                                                   ; oz
+0275: 0b 0b                                                                                                    ; end pass load
+; n = vx*vx + vy*vy + vz*vz; if n == 0 return -1:
+0277: 20 14 20 14 7e 20 15 20 15 7e 7c 20 16 20 16 7e 7c 22 1d 50 04 40 41 7f 0f 0b
+; 29-step 64-bit binary restoring isqrt (bit = 1n << 56n = SLEB128 80 80 80 80 80 80 80 80 01):
+0291: 42 00 21 1e 42 80 80 80 80 80 80 80 80 01 21 1f 41 00 21 05                                              ; res=0; bit=1<<56; step=0
+02a5: 02 40 03 40
+02a9: 20 05 41 1d 4f 0d 01                                                                                     ; if step >=u 29 break
+02b0: 20 1e 20 1f 7c 21 20                                                                                     ; t = res + bit
+02b7: 20 1e 42 01 88 21 1e                                                                                     ; res >>>= 1
+02be: 20 1d 20 20 5a 04 40 20 1d 20 20 7d 21 1d 20 1e 20 1f 7c 21 1e 0b                                        ; if n >=u t: n-=t; res+=bit
+02d4: 20 1f 42 02 88 21 1f                                                                                     ; bit >>>= 2
+02db: 20 05 41 01 6a 21 05 0c 00 0b 0b                                                                         ; step++; br; end
+02e6: 20 1e 50 04 40 41 7f 0f 0b                                                                               ; if res == 0 return -1
+; Scale vx, vy, vz by 16384 / res (exact sign-preserving unsigned div: s ? -(abs*16384/res) : (abs*16384/res)):
+02ef: 20 14 42 00 53 04 7e 42 00 42 00 20 14 7d 42 0e 86 20 1e 80 7d 05 20 14 42 0e 86 20 1e 80 0b 21 14       ; vx
+0310: 20 15 42 00 53 04 7e 42 00 42 00 20 15 7d 42 0e 86 20 1e 80 7d 05 20 15 42 0e 86 20 1e 80 0b 21 15       ; vy
+0331: 20 16 42 00 53 04 7e 42 00 42 00 20 16 7d 42 0e 86 20 1e 80 7d 05 20 16 42 0e 86 20 1e 80 0b 21 16       ; vz
+; Store normalized vector into T1 (pass==0), Nu (pass==1), or out[0..11] (pass==2):
+0352: 20 04 45 04 40 20 14 21 17 20 15 21 18 20 16 21 19 05
+0364: 20 04 41 01 46 04 40 20 14 21 1a 20 15 21 1b 20 16 21 1c 0b 0b
+0379: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                                         ; pass++; br $plp; end
+; After pass 2, (vx=20,vy=21,vz=22) = final orthogonalized unit T!
+; Handedness: c = cross(Nu, T); hdot = dot(c, B0); sign = (hdot < 0) ? -1 : 1:
+0384: 20 1b 20 16 7e 20 1c 20 15 7e 7d 20 11 7e                                                                ; (nuy*tz - nuz*ty) * bx0
+0392: 20 1c 20 14 7e 20 1a 20 16 7e 7d 20 12 7e 7c                                                             ; + (nuz*tx - nux*tz) * by0
+03a1: 20 1a 20 15 7e 20 1b 20 14 7e 7d 20 13 7e 7c                                                             ; + (nux*ty - nuy*tx) * bz0
+03b0: 42 00 53 04 7f 41 7f 05 41 01 0b 21 02                                                                   ; sign -> local 2
+; Write out[0..3] = [tx, ty, tz, sign]:
+03bd: 20 00 20 14 a7 36 00 00
+03c5: 20 00 20 15 a7 36 00 04
+03cd: 20 00 20 16 a7 36 00 08
+03d5: 20 00 20 02 36 00 0c
+03dc: 41 00 0f                                                                                                 ; return 0
+03df: 0b                                                                                                       ; end

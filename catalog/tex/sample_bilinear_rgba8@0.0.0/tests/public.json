@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "clamp_mid_texel",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de0328"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 64
+        },
+        "tex_len": 64,
+        "wh_packed": 262148,
+        "uv_packed": 8388736,
+        "wrap_mode": 0
+      },
+      "returns": {
+        "rgba8": 1854497919
+      }
+    },
+    {
+      "name": "repeat_wrap",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de0328"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 64
+        },
+        "tex_len": 64,
+        "wh_packed": 262148,
+        "uv_packed": 41944000,
+        "wrap_mode": 1
+      },
+      "returns": {
+        "rgba8": 1401850308
+      }
+    },
+    {
+      "name": "mirror_wrap",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de0328"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 64
+        },
+        "tex_len": 64,
+        "wh_packed": 262148,
+        "uv_packed": 58721408,
+        "wrap_mode": 2
+      },
+      "returns": {
+        "rgba8": 1580831855
+      }
+    },
+    {
+      "name": "reject_bad_wrap",
+      "buffers": {
+        "tex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de0328"
+      },
+      "params": {
+        "tex": {
+          "buffer": "tex",
+          "offset": 0,
+          "len": 64
+        },
+        "tex_len": 64,
+        "wh_packed": 262148,
+        "uv_packed": 0,
+        "wrap_mode": 3
+      },
+      "returns": {
+        "rgba8": -1
+      }
+    }
+  ]
+}

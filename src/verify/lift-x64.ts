@@ -3040,6 +3040,10 @@ export const EXACT_X64_FORM_IDS: readonly string[] = [
   "imul/3op_r32_r32_imm",
   "imul/3op_r64_r64_imm",
   "imul/3op_r_m_imm",
+  "div/div_r32",
+  "div/div_r64",
+  "idiv/idiv_r32",
+  "idiv/idiv_r64",
   "cmovcc/r16_r16",
   "cmovcc/r32_r32",
   "cmovcc/r64_r64",
@@ -3509,6 +3513,14 @@ export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): stri
       return hasMem ? "imul/3op_r_m_imm" : `imul/3op_r${String(w)}_r${String(w)}_imm`;
     }
     return hasMem ? "imul/2op_r_m" : `imul/2op_r${String(w)}_r${String(w)}`;
+  }
+  if (
+    ((insn.opClass === "div" && insn.opName === "div") ||
+      (insn.opClass === "idiv" && insn.opName === "idiv")) &&
+    !hasMem &&
+    (w === 32 || w === 64)
+  ) {
+    return `${insn.opClass}/${insn.opName}_r${String(w)}`;
   }
   if (
     insn.opClass === "bitscan" &&
