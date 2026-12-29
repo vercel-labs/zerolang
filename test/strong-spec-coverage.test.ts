@@ -51,7 +51,7 @@ test("measureStrongSpecCatalogCoverage measures live catalog across all 4 arches
 
 test("isNonVacuousStrongSpec and measureStrongSpecCatalogCoverage negative controls reject vacuous specs, empty ensures, and missing catalog dir", () => {
   assert.equal(
-    isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "eq", a: 1, b: 1 }] })),
+    isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "eq", a: { op: "ret" }, b: { op: "lit", v: 0 } }] })),
     true,
   );
   assert.equal(isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [] })), false);
@@ -59,7 +59,24 @@ test("isNonVacuousStrongSpec and measureStrongSpecCatalogCoverage negative contr
     isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "lit", v: true }] })),
     false,
   );
-  assert.equal(isNonVacuousStrongSpec(JSON.stringify({ schema: "wrong-schema", ensures: [{ op: "eq" }] })), false);
+  // Boolean-operator tautologies MUST be refused as vacuous (`#discussion_r5088691436`).
+  assert.equal(
+    isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "and", args: [{ op: "lit", v: true }, { op: "not", a: { op: "lit", v: false } }] }] })),
+    false,
+  );
+  assert.equal(
+    isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "or", args: [{ op: "lit", v: true }, { op: "eq", a: { op: "ret" }, b: { op: "lit", v: 0 } }] }] })),
+    false,
+  );
+  assert.equal(
+    isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "implies", a: { op: "lit", v: false }, b: { op: "eq", a: { op: "ret" }, b: { op: "lit", v: 0 } } }] })),
+    false,
+  );
+  assert.equal(
+    isNonVacuousStrongSpec(JSON.stringify({ schema: "zerolang-spec-v1", ensures: [{ op: "eq", a: { op: "ret" }, b: { op: "ret" } }] })),
+    false,
+  );
+  assert.equal(isNonVacuousStrongSpec(JSON.stringify({ schema: "wrong-schema", ensures: [{ op: "eq", a: { op: "ret" }, b: { op: "lit", v: 1 } }] })), false);
   assert.equal(isNonVacuousStrongSpec("not-json"), false);
 
   const tmp = mkdtempSync(join(tmpdir(), "zerolang-spec-cov-"));
@@ -70,12 +87,23 @@ test("isNonVacuousStrongSpec and measureStrongSpecCatalogCoverage negative contr
     writeFileSync(join(bdir, "spec.json"), '{"schema":"zerolang-spec-v1","ensures":[{"op":"lit","v":true}]}\n', "utf8");
     writeFileSync(join(bdir, "x86_64/code.hex"), "c3\n", "utf8");
 
+    // Non-vacuous spec with wrong-arch proof.json target MUST NOT count toward strong_spec_with_proof!
+    const wdir = join(tmp, "demo/wrong_target@0.0.0");
+    mkdirSync(join(wdir, "x86_64"), { recursive: true });
+    mkdirSync(join(wdir, "proof/x86_64"), { recursive: true });
+    writeFileSync(join(wdir, "contract.json"), '{"id":"demo/wrong_target","version":"0.0.0"}\n', "utf8");
+    writeFileSync(join(wdir, "spec.json"), '{"schema":"zerolang-spec-v1","ensures":[{"op":"eq","a":{"op":"ret"},"b":{"op":"lit","v":0}}]}\n', "utf8");
+    writeFileSync(join(wdir, "x86_64/code.hex"), "c3\n", "utf8");
+    writeFileSync(join(wdir, "proof/x86_64/proof.json"), '{"schema":"zerolang-proof-hints-v1","target":"linux-aarch64"}\n', "utf8");
+
     const syn = measureStrongSpecCatalogCoverage(tmp);
     const x64 = syn.per_arch.find((r) => r.arch === "x86_64")!;
-    assert.equal(x64.total_bundles, 1);
+    assert.equal(x64.total_bundles, 2);
     assert.equal(x64.vacuous_spec_bundles, 1);
-    assert.equal(x64.strong_spec_bundles, 0);
-    assert.equal(x64.strong_spec_bytes, 0);
+    assert.equal(x64.strong_spec_bundles, 1);
+    assert.equal(x64.strong_spec_with_proof_bundles, 0, "mismatched proof target must not count as proof coverage");
+    assert.equal(x64.strong_spec_bytes, 1);
+    assert.equal(x64.strong_spec_with_proof_bytes, 0);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

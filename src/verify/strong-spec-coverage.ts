@@ -52,13 +52,117 @@ export type StrongSpecCatalogReport = {
   readonly report_sha256: string;
 };
 
+function canonicalExprKey(val: JsonValue | null): string {
+  if (val === null || val.kind === "null") return "null";
+  if (val.kind === "bool") return val.value ? "true" : "false";
+  if (val.kind === "num") return String(val.value);
+  if (val.kind === "str") return JSON.stringify(val.value);
+  if (val.kind === "arr") {
+    return "[" + val.items.map((item) => canonicalExprKey(item)).join(",") + "]";
+  }
+  const pairs: { readonly k: string; readonly v: JsonValue }[] = [];
+  for (let i = 0; i < val.keys.length; i++) {
+    pairs.push({ k: val.keys[i]!, v: val.values[i]! });
+  }
+  pairs.sort((a, b) => (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
+  return "{" + pairs.map((p) => `${JSON.stringify(p.k)}:${canonicalExprKey(p.v)}`).join(",") + "}";
+}
+
+function evalConstBool(val: JsonValue, depth: number = 0): boolean | null {
+  if (depth > 32) return null;
+  const obj = asObj(val);
+  if (obj === null) return null;
+  const op = asString(objGet(obj, "op"));
+  if (op === null) return null;
+  if (op === "lit") {
+    return asBool(objGet(obj, "v"));
+  }
+  if (op === "not") {
+    const inner = objGet(obj, "a") ?? objGet(obj, "x") ?? objGet(obj, "arg");
+    if (inner === null) return null;
+    const b = evalConstBool(inner, depth + 1);
+    return b === null ? null : !b;
+  }
+  if (op === "and") {
+    const args = asArr(objGet(obj, "args"));
+    if (args === null) {
+      const a = objGet(obj, "a");
+      const b = objGet(obj, "b");
+      if (a === null || b === null) return null;
+      const ba = evalConstBool(a, depth + 1);
+      const bb = evalConstBool(b, depth + 1);
+      if (ba === false || bb === false) return false;
+      if (ba === true && bb === true) return true;
+      return null;
+    }
+    let allTrue = true;
+    for (let i = 0; i < args.length; i++) {
+      const b = evalConstBool(args[i]!, depth + 1);
+      if (b === false) return false;
+      if (b !== true) allTrue = false;
+    }
+    return allTrue ? true : null;
+  }
+  if (op === "or") {
+    const args = asArr(objGet(obj, "args"));
+    if (args === null) {
+      const a = objGet(obj, "a");
+      const b = objGet(obj, "b");
+      if (a === null || b === null) return null;
+      const ba = evalConstBool(a, depth + 1);
+      const bb = evalConstBool(b, depth + 1);
+      if (ba === true || bb === true) return true;
+      if (ba === false && bb === false) return false;
+      return null;
+    }
+    let allFalse = true;
+    for (let i = 0; i < args.length; i++) {
+      const b = evalConstBool(args[i]!, depth + 1);
+      if (b === true) return true;
+      if (b !== false) allFalse = false;
+    }
+    return allFalse ? false : null;
+  }
+  if (op === "implies") {
+    const a = objGet(obj, "a") ?? objGet(obj, "cond");
+    const b = objGet(obj, "b") ?? objGet(obj, "then");
+    if (a === null || b === null) return null;
+    if (canonicalExprKey(a) === canonicalExprKey(b)) return true;
+    const ba = evalConstBool(a, depth + 1);
+    const bb = evalConstBool(b, depth + 1);
+    if (ba === false || bb === true) return true;
+    if (ba === true && bb === false) return false;
+    return null;
+  }
+  if (op === "ite") {
+    const c = objGet(obj, "cond");
+    const t = objGet(obj, "then");
+    const e = objGet(obj, "else");
+    if (c === null || t === null || e === null) return null;
+    const bc = evalConstBool(c, depth + 1);
+    const bt = evalConstBool(t, depth + 1);
+    const be = evalConstBool(e, depth + 1);
+    if (bc === true) return bt;
+    if (bc === false) return be;
+    if (bt !== null && bt === be) return bt;
+    return null;
+  }
+  if (op === "eq" || op === "le" || op === "ule" || op === "ge" || op === "uge") {
+    const a = objGet(obj, "a");
+    const b = objGet(obj, "b");
+    if (a !== null && b !== null && canonicalExprKey(a) === canonicalExprKey(b)) {
+      return true;
+    }
+  }
+  return null;
+}
+
 function isTriviallyTrueEnsure(val: JsonValue): boolean {
   const obj = asObj(val);
   if (obj === null) return true;
   const op = asString(objGet(obj, "op"));
   if (op === null || op.trim().length === 0) return true;
-  if (op === "lit" && asBool(objGet(obj, "v")) === true) return true;
-  return false;
+  return evalConstBool(val, 0) === true;
 }
 
 export function isNonVacuousStrongSpec(specJsonText: string): boolean {
@@ -77,12 +181,21 @@ export function isNonVacuousStrongSpec(specJsonText: string): boolean {
   return false;
 }
 
-function isValidProofHints(proofJsonText: string): boolean {
+function proofTargetMatchesArch(target: string, arch: CoverageArch): boolean {
+  if (arch === "x86_64") return target === "linux-x86_64";
+  if (arch === "aarch64") return target === "linux-aarch64";
+  if (arch === "wasm32") return target === "wasm32" || target.startsWith("wasm32-");
+  return target === "wasm64" || target.startsWith("wasm64-");
+}
+
+function isValidProofHints(proofJsonText: string, arch: CoverageArch): boolean {
   const jp = parseJson(proofJsonText);
   if (!jp.ok) return false;
   const root = asObj(jp.value);
   if (root === null) return false;
-  return asString(objGet(root, "schema")) === "zerolang-proof-hints-v1";
+  if (asString(objGet(root, "schema")) !== "zerolang-proof-hints-v1") return false;
+  const target = asString(objGet(root, "target"));
+  return target !== null && proofTargetMatchesArch(target, arch);
 }
 
 function findCodeHexForArch(bundleDir: string, arch: CoverageArch): string | null {
@@ -159,7 +272,7 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
             a.strong_spec_bytes += byteLen;
 
             const proofPath = join(full, "proof", arch, "proof.json");
-            if (existsSync(proofPath) && isValidProofHints(readFileSync(proofPath, "utf8"))) {
+            if (existsSync(proofPath) && isValidProofHints(readFileSync(proofPath, "utf8"), arch)) {
               a.strong_spec_with_proof_bundles += 1;
               a.strong_spec_with_proof_bytes += byteLen;
             }
