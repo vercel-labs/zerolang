@@ -117,7 +117,7 @@ const STEPS: Step[] = [
   // A catalog placement: the bundle's bytes go into a range, the project and the receipt
   // record the bundle, and a caller in another range may then call it.
   { args: (dir) => ["create", join(dir, "placed"), "--range", "call:4096:128", "--range", "memchr:4224:128", "--leaf", "31 c0 c3"] },
-  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0", "--range", "memchr"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0/x86_64", "--range", "memchr"] },
   { args: (dir) => ["test", "--project", join(dir, "placed")] },
   { args: (dir) => ["observe", "--project", join(dir, "placed"), "--range", "memchr"] },
   { args: (dir) => ["receipt", "--project", join(dir, "placed")] },
@@ -125,9 +125,9 @@ const STEPS: Step[] = [
   { args: (dir) => ["test", "--project", join(dir, "placed")] },
   { args: (dir) => ["write", "--project", join(dir, "placed"), "--range", "call", "--leaf-hex", TAIL_CALLER] },
   { args: (dir) => ["test", "--project", join(dir, "placed")] },
-  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/strlen@0.0.0", "--range", "memchr"] },
-  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0"] },
-  { args: (dir) => ["catalog", "verify", "--dir", "catalog/core/strlen@0.0.0"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/strlen@0.0.0/x86_64", "--range", "memchr"] },
+  { args: (dir) => ["catalog", "place", "--project", join(dir, "placed"), "--bundle", "catalog/core/memchr@0.0.0/x86_64"] },
+  { args: (dir) => ["catalog", "verify", "--dir", "catalog/core/strlen@0.0.0/x86_64"] },
   { args: () => ["catalog", "verify", "--dir", "catalog/core/nope@0.0.0"] },
   { args: (dir) => ["create", join(dir, "unknown"), "--template", "no-such-image"] },
   { args: (dir) => ["create", join(dir, "mod"), "--abi", "zerolang-module-v1", "--range", "ocean:4096:8192", "--leaf", "0f 28 c0 c3"] },

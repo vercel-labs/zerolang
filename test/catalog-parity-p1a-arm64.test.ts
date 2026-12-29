@@ -6,23 +6,24 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P1A_ARM64_BUNDLES = [
-  { id: "cli-arm64/opt_classify", dir: "catalog/cli-arm64/opt_classify@0.0.0", hex: "src/aarch64/opt_classify.hex", bytes: 72, minCases: 10 },
-  { id: "cli-arm64/opt_split_eq", dir: "catalog/cli-arm64/opt_split_eq@0.0.0", hex: "src/aarch64/opt_split_eq.hex", bytes: 48, minCases: 8 },
-  { id: "cli-arm64/opt_short_has", dir: "catalog/cli-arm64/opt_short_has@0.0.0", hex: "src/aarch64/opt_short_has.hex", bytes: 84, minCases: 11 },
-  { id: "cli-arm64/env_split_eq", dir: "catalog/cli-arm64/env_split_eq@0.0.0", hex: "src/aarch64/env_split_eq.hex", bytes: 120, minCases: 9 },
-  { id: "cli-arm64/exit_status_from_err", dir: "catalog/cli-arm64/exit_status_from_err@0.0.0", hex: "src/aarch64/exit_status_from_err.hex", bytes: 84, minCases: 12 },
-  { id: "str-arm64/ascii_trim_left", dir: "catalog/str-arm64/ascii_trim_left@0.0.0", hex: "src/aarch64/ascii_trim_left.hex", bytes: 52, minCases: 8 },
-  { id: "str-arm64/ascii_trim_right", dir: "catalog/str-arm64/ascii_trim_right@0.0.0", hex: "src/aarch64/ascii_trim_right.hex", bytes: 60, minCases: 7 },
-  { id: "str-arm64/ascii_is_ident", dir: "catalog/str-arm64/ascii_is_ident@0.0.0", hex: "src/aarch64/ascii_is_ident.hex", bytes: 124, minCases: 12 },
-  { id: "path-arm64/basename_off", dir: "catalog/path-arm64/basename_off@0.0.0", hex: "src/aarch64/basename_off.hex", bytes: 76, minCases: 10 },
-  { id: "path-arm64/dirname_len", dir: "catalog/path-arm64/dirname_len@0.0.0", hex: "src/aarch64/dirname_len.hex", bytes: 116, minCases: 10 },
-  { id: "path-arm64/ext_off", dir: "catalog/path-arm64/ext_off@0.0.0", hex: "src/aarch64/ext_off.hex", bytes: 84, minCases: 10 },
-  { id: "path-arm64/has_dotdot", dir: "catalog/path-arm64/has_dotdot@0.0.0", hex: "src/aarch64/has_dotdot.hex", bytes: 104, minCases: 11 },
+  { id: "cli-arm64/opt_classify", dir: "catalog/cli/opt_classify@0.0.0/arm64", hex: "src/aarch64/opt_classify.hex", bytes: 72, minCases: 10 },
+  { id: "cli-arm64/opt_split_eq", dir: "catalog/cli/opt_split_eq@0.0.0/arm64", hex: "src/aarch64/opt_split_eq.hex", bytes: 48, minCases: 8 },
+  { id: "cli-arm64/opt_short_has", dir: "catalog/cli/opt_short_has@0.0.0/arm64", hex: "src/aarch64/opt_short_has.hex", bytes: 84, minCases: 11 },
+  { id: "cli-arm64/env_split_eq", dir: "catalog/cli/env_split_eq@0.0.0/arm64", hex: "src/aarch64/env_split_eq.hex", bytes: 120, minCases: 9 },
+  { id: "cli-arm64/exit_status_from_err", dir: "catalog/cli/exit_status_from_err@0.0.0/arm64", hex: "src/aarch64/exit_status_from_err.hex", bytes: 84, minCases: 12 },
+  { id: "str-arm64/ascii_trim_left", dir: "catalog/str/ascii_trim_left@0.0.0/arm64", hex: "src/aarch64/ascii_trim_left.hex", bytes: 52, minCases: 8 },
+  { id: "str-arm64/ascii_trim_right", dir: "catalog/str/ascii_trim_right@0.0.0/arm64", hex: "src/aarch64/ascii_trim_right.hex", bytes: 60, minCases: 7 },
+  { id: "str-arm64/ascii_is_ident", dir: "catalog/str/ascii_is_ident@0.0.0/arm64", hex: "src/aarch64/ascii_is_ident.hex", bytes: 124, minCases: 12 },
+  { id: "path-arm64/basename_off", dir: "catalog/path/basename_off@0.0.0/arm64", hex: "src/aarch64/basename_off.hex", bytes: 76, minCases: 10 },
+  { id: "path-arm64/dirname_len", dir: "catalog/path/dirname_len@0.0.0/arm64", hex: "src/aarch64/dirname_len.hex", bytes: 116, minCases: 10 },
+  { id: "path-arm64/ext_off", dir: "catalog/path/ext_off@0.0.0/arm64", hex: "src/aarch64/ext_off.hex", bytes: 84, minCases: 10 },
+  { id: "path-arm64/has_dotdot", dir: "catalog/path/has_dotdot@0.0.0/arm64", hex: "src/aarch64/has_dotdot.hex", bytes: 104, minCases: 11 },
 ] as const;
 
 test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, execute all v2 public cases, and fail closed on tamper", () => {
@@ -39,7 +40,7 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, exe
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     const fmt = runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]);
     assert.equal(fmt.status, 0, `${b.id} fmt --check: ${fmt.stdout}${fmt.stderr}`);
 
@@ -51,7 +52,7 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, exe
     assert.equal(parsed.ok, true);
     if (parsed.ok) assert.equal(parsed.bytes.length, b.bytes);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(
       intentText,
       /\b(rdi|rsi|rdx|rcx|rax|edi|esi)\b/,
@@ -63,7 +64,7 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, exe
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p1a-tamper-"));
   try {
     const copyDir = join(tmp, "opt_classify@0.0.0");
-    cpSync(join(ROOT, "catalog/cli-arm64/opt_classify@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/cli/opt_classify@0.0.0/arm64"), copyDir);
     const hexPath = join(copyDir, "src/aarch64/opt_classify.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copyDir, "--json"]);
@@ -84,9 +85,9 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles prove functionally un
       "--profile",
       "zerolang-leaf-arm64-v1",
       "--hex",
-      join(b.dir, b.hex),
+      join(b.dir, "code.hex"),
       "--contract",
-      join(b.dir, "contract.json"),
+      b.dir,
       "--spec",
       join(b.dir, "spec.json"),
       "--hints",

@@ -1,16 +1,126 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "math/sincos_f32",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "math",
+  "name": "sincos_f32",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:ad7b47ff542aa6c8be7de5c606eaf89bb06d7d2d6ef277253246279c26a8dd79",
-    "intent.md": "sha256:3a7c4d577b4e1fef20609f92b9e4a5418b02f0aab8904497cf8c752f7b1eb265",
-    "tests/public.json": "sha256:b24597a34c2e7ee38c1a140328309a15642a62596683a849cd40875f613e0fee",
-    "x86_64/code.hex": "sha256:91ca0b3676c8e6529465172f0b7338d0c89d30a32895e135d2ed572dae7c162a",
-    "x86_64/convention.md": "sha256:d16096273710d28df3778db7caaa7b512d0e8074344dee2fd597d8e6e5a83ded",
-    "x86_64/proof-card.md": "sha256:f1d6d14fce10a568a33c849c4634fcfdf1bd01dc20b250f66569ff96eb146a26",
-    "x86_64/rodata.hex": "sha256:b6595fedf47dcbca5cb69bb5f08d619b6130eb36fe3776ef3413c39a16a72249"
-  },
-  "bundle_digest": "sha256:91124783c6e134d1847d3fbfde34098e5dd0f30315fe9c26e23f7898a1e76ea2",
-  "tests_digest": "sha256:4896fcfbc40f6f614cb39d92dde31458aee4ff5e05d47b3184380a936c257cbc"
+  "arches": {
+    "x86_64": {
+      "id": "math/sincos_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math/sincos_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d6032ad9c4f299327eaec11af0e970b22ea9fa56a1b840e218b4399e4c99013f",
+        "code_bytes": 179,
+        "rodata": {
+          "sha256": "sha256:7108ad840490e937221901c8d2ed6acaa1d8eb006057ad452e1823f1ead833e2",
+          "bytes": 64,
+          "align": 16
+        },
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "consts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false,
+              "exact_rodata_digest": "sha256:7108ad840490e937221901c8d2ed6acaa1d8eb006057ad452e1823f1ead833e2"
+            },
+            {
+              "reg": "xmm0",
+              "name": "rad",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "sin",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm1",
+              "name": "cos",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3a7c4d577b4e1fef20609f92b9e4a5418b02f0aab8904497cf8c752f7b1eb265",
+        "tests/public.json": "sha256:b24597a34c2e7ee38c1a140328309a15642a62596683a849cd40875f613e0fee",
+        "x86_64/code.hex": "sha256:91ca0b3676c8e6529465172f0b7338d0c89d30a32895e135d2ed572dae7c162a",
+        "x86_64/rodata.hex": "sha256:b6595fedf47dcbca5cb69bb5f08d619b6130eb36fe3776ef3413c39a16a72249"
+      },
+      "bundle_digest": "sha256:12ae26ef944bccf03bc1c1b02242d77b8560d077f4b65892d88335ecb90ee661",
+      "tests_digest": "sha256:4896fcfbc40f6f614cb39d92dde31458aee4ff5e05d47b3184380a936c257cbc"
+    }
+  }
 }

@@ -1048,20 +1048,33 @@ The JSON is printed in every case.
 
 ## 12. Verified routine catalog
 
-A catalog entry is an immutable, versioned bundle:
+A catalog entry is an immutable, versioned bundle organized one folder per area under
+`catalog/<area>/<name>@<version>/`, with ONE unified root `manifest.json`
+(`zerolang-manifest-v3`) containing a per-architecture section (`arches.<arch>`) with each
+architecture's full contract, code/file SHA-256 seals, `bundle_digest`, and `tests_digest`.
+Shared arch-neutral files (`intent.md`, `spec.json`, `tests/public.json`) sit at the bundle root,
+while per-architecture folders (`x86_64/`, `arm64/`, `wasm32/`, `wasm64/`) hold only minimal
+per-arch files (`code.hex`, optional `rodata.hex`, optional `proof.json`, and optional
+`tests/public.json` override when test schemas differ):
 
 ```text
-catalog/<group>/<name>@<version>/
-  intent.md
-  tests/public.json
-  contract.json          # the verifier's view: digests, ABI, memory and termination summary
-  manifest.json          # a SHA-256 digest for every other file, the bundle digest, and the tests digest
-  x86_64/
-    code.hex             # instruction-framed hex source of x86-64 machine-code bytes
-    rodata.hex           # optional instruction-framed hex source of read-only constant bytes
-    convention.md        # registers, clobbers, stack bytes, bounds, side-effect class
-    proof-card.md        # correctness, size, latency/throughput vs. clang/rustc -O3
+catalog/<area>/<name>@<version>/
+  manifest.json                   # ONE root manifest (zerolang-manifest-v3) with arches.{x86_64,arm64,wasm32,wasm64}
+  intent.md                       # shared prose intent
+  spec.json                       # optional shared portable functional spec
+  tests/public.json               # shared literal test cases
+  <arch>/                         # x86_64, arm64, wasm32, or wasm64 (flat per-arch files only)
+    code.hex                      # instruction-framed hex source of machine-code bytes
+    rodata.hex                    # optional read-only constant bytes in hex
+    proof.json                    # optional per-architecture proof hints
+    tests/public.json             # optional per-arch override (e.g. zerolang-wasm-cases-v1)
 ```
+
+Top-level architecture-suffixed folders (`catalog/*-arm64`, `catalog/*-wasm`), architecture
+folders directly under an area (`catalog/<area>/{x86_64,arm64,wasm32,wasm64}/`), and `aarch64`
+folder names (use `arm64` uniformly) are forbidden. Existing bundle IDs (`<area>/<name>`,
+`<area>-arm64/<name>`, `<area>-wasm/<name>`) continue to resolve automatically to
+`catalog/<area>/<name>@<version>/<arch>/`.
 
 - Versions start at `0.0.0`. A new version of a routine is a patch bump: `0.0.1`, `0.0.2`, and so on.
 - Three places carry the version, and they hold the same string: the directory name, `version` in

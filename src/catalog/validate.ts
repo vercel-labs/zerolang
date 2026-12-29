@@ -6,7 +6,7 @@
  * lengths and digests against `contract.json`, and the canonical `bundle_digest`.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readSync, realpathSync } from "node:fs";
 import { join, sep } from "node:path";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
@@ -14,14 +14,18 @@ import { parseHexInput } from "../verify/parse-hex.ts";
 import { CLOSURE_FILENAME, MAX_CLOSURE_BYTES, validateClosureManifest, type ClosureManifest } from "./closure-schema.ts";
 import { DATA_PACK_FILENAME, validateDataPack, type DataPackManifest } from "./data-pack.ts";
 import { validateDepsManifest } from "./deps.ts";
-import { asObj, asString, objGet, parseJson, type JsonValue } from "./json.ts";
+import { asObj, asString, canonicalJsonValue, objGet, parseJson, type JsonObject, type JsonValue } from "./json.ts";
+import { bundleSharedDir, isAreaArchDirName, isShareableBundleRelPath, resolveV3BundleContext } from "./layout.ts";
 const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
 import {
   MANIFEST_SCHEMA_V2,
+  MANIFEST_SCHEMA_V3,
+  listV3ManifestArches,
   manifestCodeHexRelPath,
   validateContract,
   validateManifest,
+  validateV3ArchManifest,
   type BundleManifest,
   type CatalogItemKind,
   type ManifestFileEntry,
@@ -92,6 +96,41 @@ export function computeTestsDigest(files: readonly ManifestFileEntry[]): string 
   return sha256Buffer(Buffer.from(canonicalLines(tests, undefined), "utf8"));
 }
 
+export function isV3TestRelPath(path: string): boolean {
+  return path.startsWith(TESTS_PREFIX) || path.indexOf("/tests/") >= 0;
+}
+
+/**
+ * Canonical artifact digest for one architecture section of a `zerolang-manifest-v3` bundle.
+ * Binds `kind`, the canonical JSON of `contract` (and optional `deps`), and every non-test file
+ * in `files`, while excluding `tests/` entries (which are sealed separately by `computeV3TestsDigest`).
+ */
+export function computeV3BundleDigest(
+  kind: CatalogItemKind,
+  contractRaw: JsonObject,
+  depsRaw: JsonObject | null,
+  files: readonly ManifestFileEntry[],
+): string {
+  const headerLines: string[] = [
+    `schema ${MANIFEST_SCHEMA_V3}\n`,
+    `kind ${kind}\n`,
+    `contract ${sha256Buffer(Buffer.from(canonicalJsonValue(contractRaw), "utf8"))}\n`,
+  ];
+  if (depsRaw !== null) {
+    headerLines.push(`deps ${sha256Buffer(Buffer.from(canonicalJsonValue(depsRaw), "utf8"))}\n`);
+  }
+  const sealed = files.filter((entry) => !isV3TestRelPath(entry.path));
+  headerLines.push(canonicalLines(sealed, undefined));
+  return sha256Buffer(Buffer.from(headerLines.join(""), "utf8"));
+}
+
+/** Canonical digest of the test fixtures for one architecture section of a `zerolang-manifest-v3` bundle. */
+export function computeV3TestsDigest(files: readonly ManifestFileEntry[]): string | null {
+  const tests = files.filter((entry) => isV3TestRelPath(entry.path));
+  if (tests.length === 0) return null;
+  return sha256Buffer(Buffer.from(canonicalLines(tests, undefined), "utf8"));
+}
+
 
 /**
  * Reads one file a bundle names, and nothing else.
@@ -100,10 +139,16 @@ export function computeTestsDigest(files: readonly ManifestFileEntry[]): string 
  * oversized file, or a path whose resolution leaves the bundle directory, so the bytes a
  * digest is checked against are the bytes of the file the bundle actually ships.
  */
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const CONTAINED_READ_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+
 export function readContainedRegularFile(
   rootReal: string,
   fullPath: string,
+  maxBytes: number = MAX_BUNDLE_FILE_BYTES,
 ): { ok: true; data: Buffer } | { ok: false; message: string } {
+  const cap = maxBytes < MAX_BUNDLE_FILE_BYTES ? maxBytes : MAX_BUNDLE_FILE_BYTES;
   let st;
   try {
     st = lstatSync(fullPath);
@@ -134,8 +179,8 @@ export function readContainedRegularFile(
       };
     }
   }
-  if (st.size > MAX_BUNDLE_FILE_BYTES) {
-    return { ok: false, message: `bundle file exceeds maximum size (${String(MAX_BUNDLE_FILE_BYTES)} bytes)` };
+  if (st.size > cap) {
+    return { ok: false, message: `bundle file exceeds maximum size (${String(cap)} bytes)` };
   }
   let resolved: string;
   try {
@@ -147,11 +192,160 @@ export function readContainedRegularFile(
   if (!resolved.startsWith(prefix)) {
     return { ok: false, message: "resolved path escapes the catalog bundle directory" };
   }
+  let fd = -1;
   try {
-    return { ok: true, data: readFileSync(resolved) };
+    fd = openSync(resolved, CONTAINED_READ_FLAGS);
+    const fst = fstatSync(fd);
+    if (!fst.isFile()) {
+      return { ok: false, message: "bundle entry must be a regular file" };
+    }
+    if (fst.size > cap) {
+      return { ok: false, message: `bundle file exceeds maximum size (${String(cap)} bytes)` };
+    }
+    const chunks: Buffer[] = [];
+    const scratch = Buffer.allocUnsafe(65536);
+    let total = 0;
+    while (true) {
+      const n = readSync(fd, scratch, 0, scratch.length, null);
+      if (n <= 0) break;
+      total += n;
+      if (total > cap) {
+        return { ok: false, message: `bundle file exceeds maximum size (${String(cap)} bytes)` };
+      }
+      chunks.push(Buffer.from(scratch.subarray(0, n)));
+    }
+    return { ok: true, data: Buffer.concat(chunks, total) };
   } catch (error) {
     return { ok: false, message: (error as Error).message };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close failure
+      }
+    }
   }
+}
+
+function checkTrustedIntermediateDir(dirPath: string): string | null {
+  let st: ReturnType<typeof lstatSync>;
+  try {
+    st = lstatSync(dirPath);
+  } catch (error) {
+    if ((error as Error).message.indexOf("ENOENT") >= 0) {
+      return "ENOENT";
+    }
+    return (error as Error).message;
+  }
+  if (st.isSymbolicLink()) {
+    return "symlinks are not allowed inside a catalog bundle";
+  }
+  if (!st.isDirectory()) {
+    return "bundle parent path must be a directory";
+  }
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    const myUid = process.getuid();
+    if (st.uid !== myUid && st.uid !== 0) {
+      return `bundle directory is owned by uid ${String(st.uid)} (expected current user ${String(myUid)} or root)`;
+    }
+    if ((st.mode & 0o022) !== 0) {
+      return `bundle directory is group- or world-writable (mode 0${(st.mode & 0o7777).toString(8)})`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Reads one sealed relative file for a catalog bundle, checking `dirPath/<relPath>` first
+ * and falling back to the companion area shared directory `catalog/<area>/<name>@<ver>/<relPath>`
+ * only when the local path is ENOENT and `relPath` is an arch-neutral shareable path.
+ * Both local and shared paths enforce symlink refusal, POSIX ownership/mode checks,
+ * size caps, and realpath confinement.
+ */
+export function readBundleSealedFile(
+  dirPath: string,
+  rootReal: string,
+  relPath: string,
+): { ok: true; data: Buffer } | { ok: false; message: string } {
+  const parts = relPath.split("/");
+  let curLocal = dirPath;
+  let localParentMissing = false;
+  for (let i = 0; i < parts.length - 1; i++) {
+    curLocal = join(curLocal, parts[i]!);
+    try {
+      const pst = lstatSync(curLocal);
+      if (pst.isSymbolicLink()) {
+        return { ok: false, message: "symlinks are not allowed inside a catalog bundle" };
+      }
+      if (!pst.isDirectory()) {
+        return { ok: false, message: "bundle parent path must be a directory" };
+      }
+    } catch (error) {
+      if ((error as Error).message.indexOf("ENOENT") >= 0) {
+        localParentMissing = true;
+        break;
+      }
+      return { ok: false, message: (error as Error).message };
+    }
+  }
+
+  const localFull = join(dirPath, relPath);
+  if (!localParentMissing) {
+    let localExists = false;
+    try {
+      lstatSync(localFull);
+      localExists = true;
+    } catch (error) {
+      if ((error as Error).message.indexOf("ENOENT") < 0) {
+        return { ok: false, message: (error as Error).message };
+      }
+    }
+    if (localExists) {
+      return readContainedRegularFile(rootReal, localFull);
+    }
+  }
+
+  if (isShareableBundleRelPath(relPath)) {
+    let bundleReal: string | null = null;
+    try {
+      bundleReal = realpathSync(dirPath);
+    } catch {
+      bundleReal = null;
+    }
+    const sharedDir = bundleReal !== null ? bundleSharedDir(bundleReal) : bundleSharedDir(rootReal);
+    if (sharedDir !== null) {
+      const sharedErr = checkTrustedIntermediateDir(sharedDir);
+      if (sharedErr === null) {
+        let sharedReal: string;
+        try {
+          sharedReal = realpathSync(sharedDir);
+        } catch (error) {
+          return { ok: false, message: (error as Error).message };
+        }
+        let curShared = sharedReal;
+        let sharedParentMissing = false;
+        for (let i = 0; i < parts.length - 1; i++) {
+          curShared = join(curShared, parts[i]!);
+          const pErr = checkTrustedIntermediateDir(curShared);
+          if (pErr === "ENOENT") {
+            sharedParentMissing = true;
+            break;
+          }
+          if (pErr !== null) {
+            return { ok: false, message: pErr };
+          }
+        }
+        if (!sharedParentMissing) {
+          return readContainedRegularFile(sharedReal, join(sharedReal, relPath));
+        }
+      } else if (sharedErr !== "ENOENT") {
+        return { ok: false, message: sharedErr };
+      }
+    }
+  }
+
+  return readContainedRegularFile(rootReal, localFull);
 }
 
 function parseJsonFile(filePath: string): { ok: true; value: JsonValue } | { ok: false; message: string } {
@@ -184,7 +378,7 @@ function parseJsonFile(filePath: string): { ok: true; value: JsonValue } | { ok:
 }
 
 export function validateContractFile(filePath: string): CatalogValidationReport {
-  const parsed = parseJsonFile(filePath);
+  const parsed = readBundleContractJson(filePath);
   if (parsed.ok === false) {
     return {
       ok: false,
@@ -264,6 +458,367 @@ export function validateContractFile(filePath: string): CatalogValidationReport 
   };
 }
 
+function validateV3ArchBundleDir(
+  bundleRoot: string,
+  archKey: string,
+  manifestVal: JsonValue | null,
+): CatalogValidationReport {
+  const base: CatalogValidationReport = {
+    ok: false,
+    code: "contract-violation",
+    message: "",
+    id: null,
+    version: null,
+    kind: undefined,
+    bundleDigest: null,
+    codeSha256: null,
+    codeBytes: null,
+    checkedFiles: 0,
+    errors: [],
+  };
+
+  const rootDirErr = checkTrustedIntermediateDir(bundleRoot);
+  if (rootDirErr !== null) {
+    return {
+      ...base,
+      message: rootDirErr,
+      errors: [{ path: "manifest.json", message: rootDirErr }],
+    };
+  }
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(bundleRoot);
+  } catch (error) {
+    const msg = (error as Error).message;
+    return { ...base, message: msg, errors: [{ path: "manifest.json", message: msg }] };
+  }
+
+  let parsedManifest: JsonValue;
+  if (manifestVal !== null) {
+    parsedManifest = manifestVal;
+  } else {
+    const mLoaded = readContainedRegularFile(rootReal, join(bundleRoot, "manifest.json"), 1_048_576);
+    if (mLoaded.ok === false) {
+      return {
+        ...base,
+        message: mLoaded.message,
+        errors: [{ path: "manifest.json", message: mLoaded.message }],
+      };
+    }
+    const mParsed = parseJson(mLoaded.data.toString("utf8"));
+    if (mParsed.ok === false) {
+      return {
+        ...base,
+        message: mParsed.message,
+        errors: [{ path: "manifest.json", message: mParsed.message }],
+      };
+    }
+    parsedManifest = mParsed.value;
+  }
+
+  const archRes = validateV3ArchManifest(parsedManifest, archKey);
+  if (archRes.ok === false) {
+    return {
+      ...base,
+      message: `manifest.json failed v3 schema validation (${String(archRes.errors.length)} error(s))`,
+      errors: archRes.errors,
+    };
+  }
+  const { manifest, contractRaw, depsRaw } = archRes.value;
+  const issues: SchemaIssue[] = [];
+
+  let contract: RoutineContract | null = null;
+  let wasmContract: WasmRoutineContract | null = null;
+  if (isWasmContractJson(contractRaw)) {
+    const checkedWasm = validateWasmContract(contractRaw);
+    if (checkedWasm.ok === false) {
+      for (const err of checkedWasm.errors) {
+        issues.push({ path: `arches.${archKey}.contract.${err.path}`, message: err.message });
+      }
+    } else {
+      wasmContract = checkedWasm.value;
+      if (manifest.id !== wasmContract.id) {
+        issues.push({
+          path: `arches.${archKey}.id`,
+          message: `manifest id (${manifest.id}) disagrees with contract id (${wasmContract.id})`,
+        });
+      }
+      if (manifest.version !== wasmContract.version) {
+        issues.push({
+          path: "manifest.version",
+          message: `manifest version (${manifest.version}) disagrees with contract version (${wasmContract.version})`,
+        });
+      }
+    }
+  } else {
+    const checked = validateContract(contractRaw);
+    if (checked.ok === false) {
+      for (const err of checked.errors) {
+        issues.push({ path: `arches.${archKey}.contract.${err.path}`, message: err.message });
+      }
+    } else {
+      contract = checked.value;
+      if (manifest.id !== contract.id) {
+        issues.push({
+          path: `arches.${archKey}.id`,
+          message: `manifest id (${manifest.id}) disagrees with contract id (${contract.id})`,
+        });
+      }
+      if (manifest.version !== contract.version) {
+        issues.push({
+          path: "manifest.version",
+          message: `manifest version (${manifest.version}) disagrees with contract version (${contract.version})`,
+        });
+      }
+    }
+  }
+
+  if (depsRaw !== null) {
+    const dCheck = validateDepsManifest(depsRaw, manifest.id);
+    if (!dCheck.ok) {
+      for (const err of dCheck.errors) {
+        issues.push({
+          path: `arches.${archKey}.deps` + (err.path.length > 0 ? "." + err.path : ""),
+          message: err.message,
+        });
+      }
+    }
+  }
+
+  const codeRel = `${archKey}/code.hex`;
+  const rodataRel = `${archKey}/rodata.hex`;
+  let checkedFiles = 0;
+  let hasRodataInManifest = false;
+
+  for (let i = 0; i < manifest.files.length; i++) {
+    const entry = manifest.files[i]!;
+    if (entry.path === rodataRel) {
+      hasRodataInManifest = true;
+    }
+    let interErr: string | null = null;
+    const relParts = entry.path.split("/");
+    let curInter = bundleRoot;
+    for (let pi = 0; pi < relParts.length - 1; pi++) {
+      curInter = join(curInter, relParts[pi] as string);
+      interErr = checkTrustedIntermediateDir(curInter);
+      if (interErr !== null) break;
+    }
+    if (interErr !== null) {
+      issues.push({ path: "files." + entry.path, message: interErr });
+      continue;
+    }
+    const loaded = readContainedRegularFile(rootReal, join(bundleRoot, entry.path));
+    if (loaded.ok === false) {
+      issues.push({ path: "files." + entry.path, message: loaded.message });
+      continue;
+    }
+    const data = loaded.data;
+    checkedFiles += 1;
+    const actual = sha256Buffer(data);
+    if (actual !== entry.sha256) {
+      issues.push({
+        path: "files." + entry.path,
+        message: `digest mismatch: expected ${entry.sha256}, got ${actual}`,
+      });
+    }
+    if (entry.path === codeRel) {
+      const parsedHex = parseHexInput(data.toString("utf8"));
+      if (parsedHex.ok === false) {
+        issues.push({ path: "files." + codeRel, message: `${codeRel} parse failed: ${parsedHex.error.message}` });
+      } else {
+        const rawBuf = Buffer.from(parsedHex.bytes);
+        const codeDigest = sha256Buffer(rawBuf);
+        const expBytes = wasmContract !== null ? wasmContract.code_bytes : contract !== null ? contract.code_bytes : null;
+        const expSha = wasmContract !== null ? wasmContract.code_sha256 : contract !== null ? contract.code_sha256 : null;
+        if (expBytes !== null && rawBuf.length !== expBytes) {
+          issues.push({
+            path: "contract.code_bytes",
+            message: `${codeRel} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(expBytes)}`,
+          });
+        }
+        if (expSha !== null && codeDigest !== expSha) {
+          issues.push({
+            path: "contract.code_sha256",
+            message: `${codeRel} decoded digest (${codeDigest}) disagrees with contract.code_sha256 (${expSha})`,
+          });
+        }
+      }
+    }
+    if (contract !== null && entry.path === rodataRel) {
+      if (contract.rodata === null) {
+        issues.push({ path: "contract.rodata", message: `manifest lists ${rodataRel}, but contract.rodata is null` });
+      } else {
+        const parsedHex = parseHexInput(data.toString("utf8"));
+        if (parsedHex.ok === false) {
+          issues.push({ path: "files." + rodataRel, message: `${rodataRel} parse failed: ${parsedHex.error.message}` });
+        } else {
+          const rawBuf = Buffer.from(parsedHex.bytes);
+          const rdDigest = sha256Buffer(rawBuf);
+          if (rawBuf.length !== contract.rodata.bytes) {
+            issues.push({
+              path: "contract.rodata.bytes",
+              message: `${rodataRel} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+            });
+          }
+          if (rdDigest !== contract.rodata.sha256) {
+            issues.push({
+              path: "contract.rodata.sha256",
+              message: `${rodataRel} decoded digest (${rdDigest}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  if (contract !== null && contract.rodata !== null && !hasRodataInManifest) {
+    issues.push({ path: "files." + rodataRel, message: `contract declares rodata, but manifest does not list ${rodataRel}` });
+  }
+
+  // Fail closed on any unsealed file, symlink, or unexpected directory inside `<bundleRoot>/<archKey>/`
+  // so an unsealed arch-local override (e.g. `<arch>/spec.json` or `<arch>/tests/public.json`)
+  // can never exist alongside a valid v3 manifest.
+  const sealedPathSet = new Set<string>();
+  const sealedDirPrefixes = new Set<string>();
+  for (let i = 0; i < manifest.files.length; i++) {
+    const p = manifest.files[i]!.path;
+    sealedPathSet.add(p);
+    let slashIdx = p.indexOf("/");
+    while (slashIdx > 0) {
+      sealedDirPrefixes.add(p.slice(0, slashIdx));
+      slashIdx = p.indexOf("/", slashIdx + 1);
+    }
+  }
+  const archDirAbs = join(bundleRoot, archKey);
+  const archDirErr = checkTrustedIntermediateDir(archDirAbs);
+  if (archDirErr !== null) {
+    issues.push({ path: "files." + archKey, message: archDirErr });
+  } else {
+    const MAX_ARCH_SCAN_ENTRIES = 4096;
+    let scannedEntries = 0;
+    const stack: { abs: string; rel: string }[] = [{ abs: archDirAbs, rel: archKey }];
+    while (stack.length > 0) {
+      const cur = stack.pop()!;
+      let names: string[];
+      try {
+        names = readdirSync(cur.abs).sort();
+      } catch (err) {
+        issues.push({ path: "files." + cur.rel, message: (err as Error).message });
+        continue;
+      }
+      for (let ni = 0; ni < names.length; ni++) {
+        scannedEntries += 1;
+        if (scannedEntries > MAX_ARCH_SCAN_ENTRIES) {
+          issues.push({
+            path: "files." + cur.rel,
+            message: `arch directory exceeds maximum entry limit (${String(MAX_ARCH_SCAN_ENTRIES)})`,
+          });
+          stack.length = 0;
+          break;
+        }
+        const childName = names[ni]!;
+        const childAbs = join(cur.abs, childName);
+        const childRel = `${cur.rel}/${childName}`;
+        let cst: ReturnType<typeof lstatSync>;
+        try {
+          cst = lstatSync(childAbs);
+        } catch (err) {
+          issues.push({ path: "files." + childRel, message: (err as Error).message });
+          continue;
+        }
+        if (cst.isSymbolicLink()) {
+          issues.push({ path: "files." + childRel, message: "symlinks are not allowed inside a catalog bundle" });
+          continue;
+        }
+        if (cst.isDirectory()) {
+          if (!sealedDirPrefixes.has(childRel)) {
+            issues.push({
+              path: "files." + childRel,
+              message: `unsealed directory '${childRel}' inside catalog bundle arch directory is forbidden`,
+            });
+            continue;
+          }
+          const dirTrust = checkTrustedIntermediateDir(childAbs);
+          if (dirTrust !== null) {
+            issues.push({ path: "files." + childRel, message: dirTrust });
+            continue;
+          }
+          stack.push({ abs: childAbs, rel: childRel });
+          continue;
+        }
+        if (!cst.isFile()) {
+          issues.push({ path: "files." + childRel, message: "bundle entry must be a regular file" });
+          continue;
+        }
+        if (!sealedPathSet.has(childRel)) {
+          issues.push({
+            path: "files." + childRel,
+            message: `unsealed file '${childRel}' inside catalog bundle arch directory is forbidden`,
+          });
+        }
+      }
+    }
+  }
+
+  const expectedBundleDigest = computeV3BundleDigest(manifest.kind, contractRaw, depsRaw, manifest.files);
+  if (expectedBundleDigest !== manifest.bundle_digest) {
+    issues.push({
+      path: `arches.${archKey}.bundle_digest`,
+      message: `bundle_digest mismatch: expected ${manifest.bundle_digest}, computed ${expectedBundleDigest}`,
+    });
+  }
+  const expectedTestsDigest = computeV3TestsDigest(manifest.files);
+  if (expectedTestsDigest !== null) {
+    if (manifest.tests_digest === null) {
+      issues.push({
+        path: `arches.${archKey}.tests_digest`,
+        message: `manifest lists tests/ entries, so tests_digest is required (expected ${expectedTestsDigest})`,
+      });
+    } else if (expectedTestsDigest !== manifest.tests_digest) {
+      issues.push({
+        path: `arches.${archKey}.tests_digest`,
+        message: `tests_digest mismatch: expected ${manifest.tests_digest}, computed ${expectedTestsDigest}`,
+      });
+    }
+  } else if (manifest.tests_digest !== null) {
+    issues.push({
+      path: `arches.${archKey}.tests_digest`,
+      message: "manifest records tests_digest but lists no tests/ entries",
+    });
+  }
+
+  if (issues.length > 0) {
+    const hasDigestMismatch = issues.some((e) => e.message.indexOf("digest") >= 0);
+    return {
+      ok: false,
+      code: hasDigestMismatch ? "catalog-digest-mismatch" : "contract-violation",
+      message: `bundle validation failed with ${String(issues.length)} error(s)`,
+      id: manifest.id,
+      version: manifest.version,
+      kind: manifest.kind,
+      bundleDigest: manifest.bundle_digest,
+      codeSha256: wasmContract !== null ? wasmContract.code_sha256 : contract !== null ? contract.code_sha256 : null,
+      codeBytes: wasmContract !== null ? wasmContract.code_bytes : contract !== null ? contract.code_bytes : null,
+      checkedFiles,
+      errors: issues,
+    };
+  }
+
+  return {
+    ok: true,
+    code: "valid",
+    message: "catalog bundle valid",
+    id: manifest.id,
+    version: manifest.version,
+    kind: manifest.kind,
+    bundleDigest: manifest.bundle_digest,
+    codeSha256: wasmContract !== null ? wasmContract.code_sha256 : contract !== null ? contract.code_sha256 : null,
+    codeBytes: wasmContract !== null ? wasmContract.code_bytes : contract !== null ? contract.code_bytes : null,
+    checkedFiles,
+    errors: [],
+  };
+}
+
 export function validateBundleDir(dirPath: string): CatalogValidationReport {
   const base: CatalogValidationReport = {
     ok: false,
@@ -279,6 +834,12 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     errors: [],
   };
 
+  // Unified v3 arch subfolder: catalog/<area>/<name>@<ver>/<arch>
+  const v3Ctx = resolveV3BundleContext(dirPath);
+  if (v3Ctx !== null) {
+    return validateV3ArchBundleDir(v3Ctx.bundleRoot, v3Ctx.archKey, null);
+  }
+
   const manifestPath = join(dirPath, "manifest.json");
   const contractPath = join(dirPath, "contract.json");
 
@@ -288,6 +849,51 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       ...base,
       message: manifestJson.message,
       errors: [{ path: "manifest.json", message: manifestJson.message }],
+    };
+  }
+
+  // Unified v3 bundle root passed directly: validate all arches (or sole arch).
+  const v3Arches = listV3ManifestArches(manifestJson.value);
+  if (v3Arches !== null) {
+    if (v3Arches.length === 0) {
+      return {
+        ...base,
+        message: "zerolang-manifest-v3 manifest declares no architectures",
+        errors: [{ path: "arches", message: "arches must be non-empty" }],
+      };
+    }
+    if (v3Arches.length === 1) {
+      return validateV3ArchBundleDir(dirPath, v3Arches[0]!, manifestJson.value);
+    }
+    let totalChecked = 0;
+    const allErrors: SchemaIssue[] = [];
+    let firstOk: CatalogValidationReport | null = null;
+    for (let i = 0; i < v3Arches.length; i++) {
+      const rep = validateV3ArchBundleDir(dirPath, v3Arches[i]!, manifestJson.value);
+      totalChecked += rep.checkedFiles;
+      if (!rep.ok) {
+        for (const err of rep.errors) allErrors.push(err);
+      } else if (firstOk === null) {
+        firstOk = rep;
+      }
+    }
+    if (allErrors.length > 0) {
+      const hasDigestMismatch = allErrors.some((e) => e.message.indexOf("digest") >= 0);
+      return {
+        ...base,
+        code: hasDigestMismatch ? "catalog-digest-mismatch" : "contract-violation",
+        message: `multi-arch bundle validation failed with ${String(allErrors.length)} error(s)`,
+        checkedFiles: totalChecked,
+        errors: allErrors,
+      };
+    }
+    return {
+      ...(firstOk ?? base),
+      ok: true,
+      code: "valid",
+      message: `catalog bundle valid (${String(v3Arches.length)} architectures)`,
+      checkedFiles: totalChecked,
+      errors: [],
     };
   }
   const contractJson = parseJsonFile(contractPath);
@@ -430,11 +1036,10 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   const sealedFileSizes = new Map<string, number>();
   const sealedFileDigests = new Map<string, string>();
   for (const entry of manifest.files) {
-    if (entry.path === arch.rodataHex || entry.path === arch.rodataBin) {
+    if (entry.path === "rodata.hex" || entry.path === arch.rodataHex || entry.path === arch.rodataBin) {
       hasRodataInManifest = true;
     }
-    const full = join(dirPath, entry.path);
-    const loaded = readContainedRegularFile(rootReal, full);
+    const loaded = readBundleSealedFile(dirPath, rootReal, entry.path);
     if (loaded.ok === false) {
       issues.push({ path: "files." + entry.path, message: loaded.message });
       continue;
@@ -596,12 +1201,13 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         }
       }
     }
-    if (contract !== null && entry.path === arch.codeHexFile) {
+    if (contract !== null && (entry.path === "code.hex" || entry.path === arch.codeHexFile)) {
+      const codePathLabel = entry.path;
       const parsedHex = parseHexInput(data.toString("utf8"));
       if (parsedHex.ok === false) {
         issues.push({
-          path: "files." + arch.codeHexFile,
-          message: `${arch.codeHexFile} parse failed: ${parsedHex.error.message}`,
+          path: "files." + codePathLabel,
+          message: `${codePathLabel} parse failed: ${parsedHex.error.message}`,
         });
       } else {
         const rawBuf = Buffer.from(parsedHex.bytes);
@@ -610,13 +1216,13 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         if (rawBuf.length !== contract.code_bytes) {
           issues.push({
             path: "contract.code_bytes",
-            message: `${arch.codeHexFile} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.code_bytes)}`,
+            message: `${codePathLabel} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.code_bytes)}`,
           });
         }
         if (codeDigest !== contract.code_sha256) {
           issues.push({
             path: "contract.code_sha256",
-            message: `${arch.codeHexFile} decoded digest (${codeDigest}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
+            message: `${codePathLabel} decoded digest (${codeDigest}) disagrees with contract.code_sha256 (${contract.code_sha256})`,
           });
         }
       }
@@ -636,15 +1242,16 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         });
       }
     }
-    if (contract !== null && entry.path === arch.rodataHex) {
+    if (contract !== null && (entry.path === "rodata.hex" || entry.path === arch.rodataHex)) {
+      const roPathLabel = entry.path;
       if (contract.rodata === null) {
-        issues.push({ path: "contract.rodata", message: `manifest lists ${arch.rodataHex}, but contract.rodata is null` });
+        issues.push({ path: "contract.rodata", message: `manifest lists ${roPathLabel}, but contract.rodata is null` });
       } else {
         const parsedHex = parseHexInput(data.toString("utf8"));
         if (parsedHex.ok === false) {
           issues.push({
-            path: "files." + arch.rodataHex,
-            message: `${arch.rodataHex} parse failed: ${parsedHex.error.message}`,
+            path: "files." + roPathLabel,
+            message: `${roPathLabel} parse failed: ${parsedHex.error.message}`,
           });
         } else {
           const rawBuf = Buffer.from(parsedHex.bytes);
@@ -653,13 +1260,13 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
           if (rawBuf.length !== contract.rodata.bytes) {
             issues.push({
               path: "contract.rodata.bytes",
-              message: `${arch.rodataHex} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
+              message: `${roPathLabel} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(contract.rodata.bytes)}`,
             });
           }
           if (rdDigest !== contract.rodata.sha256) {
             issues.push({
               path: "contract.rodata.sha256",
-              message: `${arch.rodataHex} decoded digest (${rdDigest}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
+              message: `${roPathLabel} decoded digest (${rdDigest}) disagrees with contract.rodata.sha256 (${contract.rodata.sha256})`,
             });
           }
         }
@@ -939,7 +1546,7 @@ export function readSealedIntentSummary(
   rootReal: string,
   expectedSha256: string,
 ): { ok: true; summary: string } | { ok: false; code: string; message: string } {
-  const loaded = readContainedRegularFile(rootReal, join(dirPath, "intent.md"));
+  const loaded = readBundleSealedFile(dirPath, rootReal, "intent.md");
   if (loaded.ok === false) {
     return { ok: false, code: "contract-violation", message: loaded.message };
   }
@@ -960,6 +1567,120 @@ export function readSealedIntentSummary(
  * are explicitly sealed in `manifest.files` so unpinned files on disk are never trusted.
  */
 export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolution {
+  const v3Ctx = resolveV3BundleContext(dirPath);
+  if (v3Ctx !== null) {
+    let rootReal: string;
+    try {
+      rootReal = realpathSync(v3Ctx.bundleRoot);
+    } catch (error) {
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: `cannot resolve bundle directory ${v3Ctx.bundleRoot}: ${(error as Error).message}`,
+      };
+    }
+    const mLoaded = readContainedRegularFile(rootReal, v3Ctx.manifestPath, 1_048_576);
+    if (mLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: mLoaded.message };
+    }
+    const mParsed = parseJson(mLoaded.data.toString("utf8"));
+    if (mParsed.ok === false) {
+      return { ok: false, code: "contract-violation", message: `invalid manifest.json in ${v3Ctx.bundleRoot}` };
+    }
+    const archRes = validateV3ArchManifest(mParsed.value, v3Ctx.archKey);
+    if (archRes.ok === false) {
+      const first = archRes.errors[0];
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: first !== undefined ? `${first.path}: ${first.message}` : `invalid v3 manifest in ${v3Ctx.bundleRoot}`,
+      };
+    }
+    const { manifest, contractRaw, depsRaw } = archRes.value;
+    if (isWasmContractJson(contractRaw)) {
+      return { ok: false, code: "contract-violation", message: "wasm contract is not a native routine contract" };
+    }
+    const contractChecked = validateContract(contractRaw);
+    if (contractChecked.ok === false) {
+      const first = contractChecked.errors[0];
+      const detail = first === undefined ? "invalid contract" : `${first.path}: ${first.message}`;
+      return { ok: false, code: "contract-violation", message: `manifest.arches.${v3Ctx.archKey}.contract invalid (${detail})` };
+    }
+    const contract = contractChecked.value;
+    const contractSha256 = sha256Buffer(Buffer.from(canonicalJsonValue(contractRaw), "utf8"));
+    const codeRel = `${v3Ctx.archKey}/code.hex`;
+    const codeEntry = manifest.files.find((f) => f.path === codeRel);
+    if (codeEntry === undefined) {
+      return { ok: false, code: "contract-violation", message: `bundle ${dirPath} does not seal ${codeRel}` };
+    }
+    const hLoaded = readContainedRegularFile(rootReal, join(v3Ctx.bundleRoot, codeRel));
+    if (hLoaded.ok === false) {
+      return { ok: false, code: "contract-violation", message: hLoaded.message };
+    }
+    const actualCodeSha = sha256Buffer(hLoaded.data);
+    if (actualCodeSha !== codeEntry.sha256) {
+      return { ok: false, code: "catalog-digest-mismatch", message: `${codeRel} digest disagrees with manifest.files` };
+    }
+    let intentSummary = "";
+    const intentEntry =
+      manifest.files.find((f) => f.path === `${v3Ctx.archKey}/intent.md`) ??
+      manifest.files.find((f) => f.path === "intent.md");
+    if (intentEntry !== undefined) {
+      const iLoaded = readContainedRegularFile(rootReal, join(v3Ctx.bundleRoot, intentEntry.path));
+      if (iLoaded.ok === false) {
+        return { ok: false, code: "contract-violation", message: iLoaded.message };
+      }
+      if (sha256Buffer(iLoaded.data) !== intentEntry.sha256) {
+        return { ok: false, code: "catalog-digest-mismatch", message: `${intentEntry.path} digest disagrees with manifest.files` };
+      }
+      intentSummary = extractIntentSummaryText(iLoaded.data);
+    }
+    const roEntry = manifest.files.find((f) => f.path === `${v3Ctx.archKey}/rodata.hex`);
+    let rodataSha256 = "none";
+    if (roEntry !== undefined) {
+      const rLoaded = readContainedRegularFile(rootReal, join(v3Ctx.bundleRoot, roEntry.path));
+      if (rLoaded.ok === false) {
+        return { ok: false, code: "contract-violation", message: rLoaded.message };
+      }
+      const actualRoSha = sha256Buffer(rLoaded.data);
+      if (actualRoSha !== roEntry.sha256) {
+        return { ok: false, code: "catalog-digest-mismatch", message: `${roEntry.path} digest disagrees with manifest.files` };
+      }
+      rodataSha256 = sha256Buffer(Buffer.from(roEntry.path + ":" + actualRoSha, "utf8"));
+    }
+    const expectedDigest = computeV3BundleDigest(manifest.kind, contractRaw, depsRaw, manifest.files);
+    if (expectedDigest !== manifest.bundle_digest) {
+      return {
+        ok: false,
+        code: "catalog-digest-mismatch",
+        message: `bundle_digest mismatch: expected ${manifest.bundle_digest}, computed ${expectedDigest}`,
+      };
+    }
+    const sealedSet = new Set<string>();
+    const archPrefix = v3Ctx.archKey + "/";
+    for (let i = 0; i < manifest.files.length; i++) {
+      const fp = manifest.files[i]!.path;
+      sealedSet.add(fp);
+      if (fp.startsWith(archPrefix)) {
+        sealedSet.add(fp.slice(archPrefix.length));
+      }
+    }
+    return {
+      ok: true,
+      rootReal,
+      bundleDigest: manifest.bundle_digest,
+      contract,
+      contractRelPath: "../manifest.json",
+      contractSha256,
+      codeHexRelPath: "code.hex",
+      codeHexSha256: codeEntry.sha256,
+      codeHexData: hLoaded.data,
+      rodataSha256,
+      intentSummary,
+      sealedFiles: sealedSet,
+    };
+  }
+
   let rootReal: string;
   try {
     rootReal = realpathSync(dirPath);
@@ -1044,9 +1765,10 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   const contract = contractChecked.value;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
 
-  const codeHexRelPath = isV2 || sealedPaths.indexOf(arch.codeHexFile) >= 0
-    ? manifestCodeHexRelPath(sealedPaths, arch)
-    : null;
+  const codeHexRelPath =
+    isV2 || sealedPaths.indexOf("code.hex") >= 0 || sealedPaths.indexOf(arch.codeHexFile) >= 0
+      ? manifestCodeHexRelPath(sealedPaths, arch)
+      : null;
   if (codeHexRelPath === null) {
     return {
       ok: false,
@@ -1182,6 +1904,71 @@ export type SealedWasmRoutineResolution =
  * Returns `{ ok: false, notWasm: true }` when the bundle uses a native contract instead.
  */
 export function resolveSealedWasmRoutinePaths(dirPath: string): SealedWasmRoutineResolution {
+  const v3Ctx = resolveV3BundleContext(dirPath);
+  if (v3Ctx !== null) {
+    let rootReal: string;
+    try {
+      rootReal = realpathSync(v3Ctx.bundleRoot);
+    } catch (error) {
+      return {
+        ok: false,
+        notWasm: false,
+        code: "contract-violation",
+        message: `cannot resolve bundle directory ${v3Ctx.bundleRoot}: ${(error as Error).message}`,
+      };
+    }
+    const mLoaded = readContainedRegularFile(rootReal, v3Ctx.manifestPath, 1_048_576);
+    if (mLoaded.ok === false) {
+      return { ok: false, notWasm: false, code: "contract-violation", message: mLoaded.message };
+    }
+    const mParsed = parseJson(mLoaded.data.toString("utf8"));
+    if (mParsed.ok === false) {
+      return { ok: false, notWasm: false, code: "contract-violation", message: `invalid manifest.json in ${v3Ctx.bundleRoot}` };
+    }
+    const archRes = validateV3ArchManifest(mParsed.value, v3Ctx.archKey);
+    if (archRes.ok === false) {
+      return { ok: false, notWasm: false, code: "contract-violation", message: `invalid v3 manifest in ${v3Ctx.bundleRoot}` };
+    }
+    const { manifest, contractRaw } = archRes.value;
+    if (!isWasmContractJson(contractRaw)) {
+      return { ok: false, notWasm: true, code: "not-wasm", message: "not a wasm contract" };
+    }
+    const checked = validateWasmContract(contractRaw);
+    if (checked.ok === false) {
+      const first = checked.errors[0];
+      const detail = first === undefined ? "invalid wasm contract" : `${first.path}: ${first.message}`;
+      return { ok: false, notWasm: false, code: "contract-violation", message: `contract invalid (${detail})` };
+    }
+    const codeRel = `${v3Ctx.archKey}/code.hex`;
+    const codeEntry = manifest.files.find((f) => f.path === codeRel);
+    if (codeEntry === undefined) {
+      return { ok: false, notWasm: false, code: "contract-violation", message: `bundle ${dirPath} does not seal ${codeRel}` };
+    }
+    const hLoaded = readContainedRegularFile(rootReal, join(v3Ctx.bundleRoot, codeRel));
+    if (hLoaded.ok === false) {
+      return { ok: false, notWasm: false, code: "contract-violation", message: hLoaded.message };
+    }
+    if (sha256Buffer(hLoaded.data) !== codeEntry.sha256) {
+      return { ok: false, notWasm: false, code: "catalog-digest-mismatch", message: `${codeRel} digest disagrees with manifest.files` };
+    }
+    const sealedSet = new Set<string>();
+    const archPrefix = v3Ctx.archKey + "/";
+    for (let i = 0; i < manifest.files.length; i++) {
+      const fp = manifest.files[i]!.path;
+      sealedSet.add(fp);
+      if (fp.startsWith(archPrefix)) sealedSet.add(fp.slice(archPrefix.length));
+    }
+    return {
+      ok: true,
+      rootReal,
+      contract: checked.value,
+      contractRelPath: "../manifest.json",
+      codeHexRelPath: "code.hex",
+      codeHexData: hLoaded.data,
+      sealedFiles: sealedSet,
+    };
+  }
+
   let rootReal: string;
   try {
     rootReal = realpathSync(dirPath);
@@ -1263,4 +2050,104 @@ export function resolveSealedWasmRoutinePaths(dirPath: string): SealedWasmRoutin
     codeHexData: hLoaded.data,
     sealedFiles: new Set<string>(sealedPaths),
   };
+}
+
+function targetHintToV3ArchKey(targetHint?: string | null): string | null {
+  if (targetHint === undefined || targetHint === null || targetHint.length === 0) return null;
+  if (isAreaArchDirName(targetHint)) return targetHint;
+  if (targetHint === "linux-x86_64" || targetHint === "x64") return "x86_64";
+  if (targetHint === "linux-aarch64" || targetHint === "aarch64") return "arm64";
+  if (targetHint.startsWith("wasm64")) return "wasm64";
+  if (targetHint.startsWith("wasm32") || targetHint === "wasm") return "wasm32";
+  return null;
+}
+
+/**
+ * Reads the contract `JsonValue` for either:
+ *   - a standalone `contract.json` file,
+ *   - a `zerolang-manifest-v3` `manifest.json` file (selecting `arches[arch]` via `targetHint` or sole arch),
+ *   - a v3 arch directory (`.../<name>@<ver>/<arch>`), or
+ *   - a legacy bundle directory holding `contract.json`.
+ */
+export function readBundleContractJson(
+  pathOrDir: string,
+  targetHint?: string | null,
+): { ok: true; value: JsonValue } | { ok: false; message: string } {
+  const v3Ctx = resolveV3BundleContext(pathOrDir);
+  if (v3Ctx !== null) {
+    const parsed = parseJsonFile(v3Ctx.manifestPath);
+    if (parsed.ok === false) return parsed;
+    const root = asObj(parsed.value);
+    const arches = root !== null ? asObj(objGet(root, "arches")) : null;
+    const entry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+    const contract = entry !== null ? objGet(entry, "contract") : null;
+    if (contract === null) {
+      return { ok: false, message: `manifest.json missing arches.${v3Ctx.archKey}.contract` };
+    }
+    return { ok: true, value: contract };
+  }
+
+  let isDir = false;
+  try {
+    isDir = lstatSync(pathOrDir).isDirectory();
+  } catch {
+    isDir = false;
+  }
+  const candidateFile = isDir
+    ? existsSync(join(pathOrDir, "contract.json"))
+      ? join(pathOrDir, "contract.json")
+      : join(pathOrDir, "manifest.json")
+    : pathOrDir;
+
+  const parsed = parseJsonFile(candidateFile);
+  if (parsed.ok === false) return parsed;
+  const root = asObj(parsed.value);
+  if (root !== null && asString(objGet(root, "schema")) === MANIFEST_SCHEMA_V3) {
+    const arches = asObj(objGet(root, "arches"));
+    if (arches === null || arches.keys.length === 0) {
+      return { ok: false, message: "zerolang-manifest-v3 has no architectures" };
+    }
+    const wantArch = targetHintToV3ArchKey(targetHint);
+    const key =
+      wantArch !== null && objGet(arches, wantArch) !== null
+        ? wantArch
+        : arches.keys.length === 1
+          ? (arches.keys[0] as string)
+          : objGet(arches, "x86_64") !== null
+            ? "x86_64"
+            : (arches.keys[0] as string);
+    const entry = asObj(objGet(arches, key));
+    const contract = entry !== null ? objGet(entry, "contract") : null;
+    if (contract === null) {
+      return { ok: false, message: `manifest.json missing arches.${key}.contract` };
+    }
+    return { ok: true, value: contract };
+  }
+  return parsed;
+}
+
+/** Reads `deps` from a v3 bundle's `manifest.json` (`arches[arch].deps`) or legacy `deps.json`, or `null` if absent. */
+export function readBundleDepsJson(
+  dirPath: string,
+): { ok: true; value: JsonObject | null } | { ok: false; message: string } {
+  const v3Ctx = resolveV3BundleContext(dirPath);
+  if (v3Ctx !== null) {
+    const parsed = parseJsonFile(v3Ctx.manifestPath);
+    if (parsed.ok === false) return parsed;
+    const root = asObj(parsed.value);
+    const arches = root !== null ? asObj(objGet(root, "arches")) : null;
+    const entry = arches !== null ? asObj(objGet(arches, v3Ctx.archKey)) : null;
+    const depsVal = entry !== null ? objGet(entry, "deps") : null;
+    if (depsVal === null) return { ok: true, value: null };
+    const depsObj = asObj(depsVal);
+    if (depsObj === null) return { ok: false, message: `arches.${v3Ctx.archKey}.deps must be an object` };
+    return { ok: true, value: depsObj };
+  }
+  const depsPath = join(dirPath, "deps.json");
+  if (!existsSync(depsPath)) return { ok: true, value: null };
+  const parsed = parseJsonFile(depsPath);
+  if (parsed.ok === false) return parsed;
+  const obj = asObj(parsed.value);
+  if (obj === null) return { ok: false, message: "deps.json must be an object" };
+  return { ok: true, value: obj };
 }

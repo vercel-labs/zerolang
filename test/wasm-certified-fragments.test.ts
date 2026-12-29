@@ -25,7 +25,7 @@ function loadHex(relPath: string): readonly number[] {
 
 test("classifyWasmScalarLeafFragment admits pure-scalar Wasm catalog routines and fails closed on memory, FP, SIMD, imports, and invalid modules", () => {
   // Positive: pure integer scalar Wasm routine (`math-wasm/clz_u64@0.0.0`)
-  const clzBytes = loadHex("catalog/math-wasm/clz_u64@0.0.0/src/wasm32/clz_u64.hex");
+  const clzBytes = loadHex("catalog/math/clz_u64@0.0.0/wasm32/code.hex");
   const pos32 = classifyWasmScalarLeafFragment(clzBytes, "wasm32");
   assert.equal(pos32.admitted, true, pos32.admitted ? "" : pos32.reason);
   if (pos32.admitted) {
@@ -54,7 +54,7 @@ test("classifyWasmScalarLeafFragment admits pure-scalar Wasm catalog routines an
   if (!negBad.admitted) assert.equal(negBad.code, "fragment-decode-failed");
 
   // Negative 2: linear memory load routine (`buf-wasm/u64_max@0.0.0`) -> refused!
-  const memBytes = loadHex("catalog/buf-wasm/u64_max@0.0.0/src/wasm32/u64_max.hex");
+  const memBytes = loadHex("catalog/buf/u64_max@0.0.0/wasm32/code.hex");
   const negMem = classifyWasmScalarLeafFragment(memBytes, "wasm32");
   assert.equal(negMem.admitted, false);
   if (!negMem.admitted) assert.equal(negMem.code, "fragment-disallowed-opcode");

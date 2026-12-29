@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const JSON_HELPER_BUNDLES = [
   "json/is_ws@0.0.0",
@@ -25,7 +26,7 @@ const JSON_HELPER_BUNDLES = [
 
 test("all 10 json helper bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of JSON_HELPER_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 json helper bundles validate, verify with live cases, and pass xpla
 });
 
 test("calling json/unescaped_len enforces buffer span >= len (positive 8B passes, negative 4B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "json/unescaped_len@0.0.0"));
+  const loaded = readBundle(join("catalog", "json/unescaped_len@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 8; call unescaped_len@0x401100; ret`

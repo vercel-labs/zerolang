@@ -51,7 +51,8 @@ export const CONTRACT_SCHEMA_V2 = "zerolang-contract-v2";
 export type ContractSchema = "zerolang-contract-v1" | "zerolang-contract-v2";
 export const MANIFEST_SCHEMA = "zerolang-manifest-v1";
 export const MANIFEST_SCHEMA_V2 = "zerolang-manifest-v2";
-export type ManifestSchema = "zerolang-manifest-v1" | "zerolang-manifest-v2";
+export const MANIFEST_SCHEMA_V3 = "zerolang-manifest-v3";
+export type ManifestSchema = "zerolang-manifest-v1" | "zerolang-manifest-v2" | "zerolang-manifest-v3";
 export type CatalogItemKind = "routine" | "set" | "data" | "program";
 export const CATALOG_ITEM_KINDS: readonly CatalogItemKind[] = [
   "routine",
@@ -361,6 +362,7 @@ export function manifestCodeHexRelPath(
   sealedPaths: readonly string[],
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): string | null {
+  if (sealedPaths.indexOf("code.hex") >= 0) return "code.hex";
   if (sealedPaths.indexOf(arch.codeHexFile) >= 0) return arch.codeHexFile;
   const srcPrefix = "src/" + anatomyArchDir(arch) + "/";
   let found: string | null = null;
@@ -1621,6 +1623,12 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
     path === "intent.md" ||
     path === "spec.json" ||
     path === "contract.json" ||
+    path === "code.hex" ||
+    path === "rodata.hex" ||
+    path === "convention.md" ||
+    path === "proof-card.md" ||
+    path === "proof.json" ||
+    path === "deps.json" ||
     path === "project.json" ||
     path === "closure.json" ||
     path === "data-pack.json" ||
@@ -1669,6 +1677,15 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
 function isAllowedBundleRelPath(path: string, arch: ArchDescriptor): boolean {
   if (path.length === 0 || path.startsWith("/") || path.indexOf("..") >= 0 || path.indexOf("\\") >= 0) {
     return false;
+  }
+  if (
+    path === "code.hex" ||
+    path === "rodata.hex" ||
+    path === "convention.md" ||
+    path === "proof-card.md" ||
+    path === "proof.json"
+  ) {
+    return true;
   }
   const required = requiredBundleFilesFor(arch);
   const optional = optionalBundleFilesFor(arch);
@@ -1755,7 +1772,16 @@ export function validateManifest(
     }
     if (!isV2) {
       for (const req of requiredFiles) {
-        if (paths.indexOf(req) < 0) {
+        const flatAlt =
+          req === arch.codeHexFile
+            ? "code.hex"
+            : req === arch.conventionMd
+              ? "convention.md"
+              : req === arch.proofCardMd
+                ? "proof-card.md"
+                : null;
+        const hasReq = paths.indexOf(req) >= 0 || (flatAlt !== null && paths.indexOf(flatAlt) >= 0);
+        if (!hasReq) {
           errors.push({ path: "files." + req, message: "required bundle file missing from manifest" });
         }
       }
@@ -1800,6 +1826,216 @@ export function validateManifest(
       files: entries,
       bundle_digest: bundleDigest as string,
       tests_digest: testsDigest,
+    },
+  };
+}
+
+export type V3ArchManifestEntry = {
+  readonly archKey: string;
+  readonly manifest: BundleManifest;
+  readonly contractRaw: JsonObject;
+  readonly depsRaw: JsonObject | null;
+  readonly proofNotes: string | null;
+};
+
+/** Returns sorted architecture keys when `raw` is a `zerolang-manifest-v3` object, else `null`. */
+export function listV3ManifestArches(raw: JsonValue): string[] | null {
+  const root = asObj(raw);
+  if (root === null) return null;
+  if (asString(objGet(root, "schema")) !== MANIFEST_SCHEMA_V3) return null;
+  const arches = asObj(objGet(root, "arches"));
+  if (arches === null) return [];
+  return arches.keys.slice().sort();
+}
+
+/** Allowed file paths inside a `zerolang-manifest-v3` bundle (relative to the bundle root). */
+export function isAllowedV3RelPath(relPath: string, archKey: string): boolean {
+  if (
+    relPath.length === 0 ||
+    relPath.startsWith("/") ||
+    relPath.indexOf("..") >= 0 ||
+    relPath.indexOf("\\") >= 0
+  ) {
+    return false;
+  }
+  if (
+    relPath === "intent.md" ||
+    relPath === "spec.json" ||
+    relPath === "tests/public.json" ||
+    relPath === `${archKey}/code.hex` ||
+    relPath === `${archKey}/rodata.hex` ||
+    relPath === `${archKey}/proof.json` ||
+    relPath === `${archKey}/tests/public.json` ||
+    relPath === `${archKey}/intent.md` ||
+    relPath === `${archKey}/spec.json` ||
+    relPath === `${archKey}/convention.md` ||
+    relPath === `${archKey}/proof-card.md`
+  ) {
+    return true;
+  }
+  const parts = relPath.split("/");
+  if (parts.length === 2) {
+    const dir = parts[0] as string;
+    const file = parts[1] as string;
+    if (!isSafeAnatomySegment(file)) return false;
+    if (dir === "specs" && file.endsWith(".spec.json")) return true;
+    if (dir === "docs" && file.endsWith(".md")) return true;
+    if (dir === "tests" && (file === "public.json" || file.endsWith(".cases.json"))) return true;
+  }
+  return false;
+}
+
+/**
+ * Validates one architecture section (`arches[archKey]`) of a unified root `zerolang-manifest-v3`
+ * manifest.json. Fails closed on unknown keys, invalid digests, missing code.hex, or missing contract.
+ */
+export function validateV3ArchManifest(
+  raw: JsonValue,
+  archKey: string,
+): ValidationResult<V3ArchManifestEntry> {
+  const errors: SchemaIssue[] = [];
+  const root = asObj(raw);
+  if (root === null) {
+    return { ok: false, errors: [{ path: "", message: "manifest must be a JSON object" }] };
+  }
+  if (asString(objGet(root, "schema")) !== MANIFEST_SCHEMA_V3) {
+    errors.push({ path: "schema", message: `schema must be "${MANIFEST_SCHEMA_V3}"` });
+  }
+  checkAllowedKeys(root, ["schema", "kind", "area", "name", "version", "arches"], "", errors);
+
+  const kindRaw = asString(objGet(root, "kind"));
+  let kind: CatalogItemKind = "routine";
+  if (kindRaw === null || CATALOG_ITEM_KINDS.indexOf(kindRaw as CatalogItemKind) < 0) {
+    errors.push({ path: "kind", message: 'kind must be one of "routine", "set", "data", or "program"' });
+  } else {
+    kind = kindRaw as CatalogItemKind;
+  }
+
+  const area = asString(objGet(root, "area"));
+  if (area === null || !/^[a-z0-9][a-z0-9_-]*$/.test(area)) {
+    errors.push({ path: "area", message: "area must be lowercase ASCII" });
+  }
+  const name = asString(objGet(root, "name"));
+  if (name === null || !/^[a-z0-9][a-z0-9_-]*$/.test(name)) {
+    errors.push({ path: "name", message: "name must be lowercase ASCII" });
+  }
+  const version = asString(objGet(root, "version"));
+  if (version === null || !SEMVER_RE.test(version)) {
+    errors.push({ path: "version", message: "version must be strict semver X.Y.Z" });
+  }
+
+  const archesObj = asObj(objGet(root, "arches"));
+  if (archesObj === null || archesObj.keys.length === 0) {
+    errors.push({ path: "arches", message: "arches must be a non-empty object" });
+    return { ok: false, errors };
+  }
+  const archEntryObj = asObj(objGet(archesObj, archKey));
+  if (archEntryObj === null) {
+    errors.push({ path: "arches." + archKey, message: `architecture '${archKey}' missing from manifest.arches` });
+    return { ok: false, errors };
+  }
+  checkAllowedKeys(
+    archEntryObj,
+    ["id", "contract", "deps", "proof_notes", "files", "bundle_digest", "tests_digest"],
+    "arches." + archKey,
+    errors,
+  );
+
+  const id = asString(objGet(archEntryObj, "id"));
+  if (id === null || !ROUTINE_ID_RE.test(id)) {
+    errors.push({ path: `arches.${archKey}.id`, message: "id must match <domain>/<name> (lowercase ASCII)" });
+  }
+  const contractRaw = asObj(objGet(archEntryObj, "contract"));
+  if (contractRaw === null) {
+    errors.push({ path: `arches.${archKey}.contract`, message: "contract must be a JSON object" });
+  }
+  const depsVal = objGet(archEntryObj, "deps");
+  const depsRaw = depsVal === null ? null : asObj(depsVal);
+  if (depsVal !== null && depsRaw === null) {
+    errors.push({ path: `arches.${archKey}.deps`, message: "deps must be a zerolang-deps-v1 object" });
+  }
+  const proofNotesVal = objGet(archEntryObj, "proof_notes");
+  const proofNotes = proofNotesVal === null ? null : asString(proofNotesVal);
+  if (proofNotesVal !== null && proofNotes === null) {
+    errors.push({ path: `arches.${archKey}.proof_notes`, message: "proof_notes must be a string" });
+  }
+
+  const bundleDigest = asString(objGet(archEntryObj, "bundle_digest"));
+  if (bundleDigest === null || !SHA256_RE.test(bundleDigest)) {
+    errors.push({ path: `arches.${archKey}.bundle_digest`, message: "bundle_digest must be sha256:<64 lowercase hex>" });
+  }
+  const testsDigestRaw = objGet(archEntryObj, "tests_digest");
+  const testsDigest = testsDigestRaw === null ? null : asString(testsDigestRaw);
+  if (testsDigestRaw !== null && (testsDigest === null || !SHA256_RE.test(testsDigest))) {
+    errors.push({ path: `arches.${archKey}.tests_digest`, message: "tests_digest must be sha256:<64 lowercase hex>" });
+  }
+
+  const entries: ManifestFileEntry[] = [];
+  const filesObj = asObj(objGet(archEntryObj, "files"));
+  if (filesObj === null) {
+    errors.push({ path: `arches.${archKey}.files`, message: "files must be an object mapping relative paths to sha256 digests" });
+  } else {
+    const paths = filesObj.keys.slice().sort();
+    for (let i = 0; i < paths.length; i++) {
+      const relPath = paths[i] as string;
+      if (!isAllowedV3RelPath(relPath, archKey)) {
+        errors.push({ path: `arches.${archKey}.files.${relPath}`, message: "unexpected or unsafe bundle file path" });
+        continue;
+      }
+      const digest = asString(objGet(filesObj, relPath));
+      if (digest === null || !SHA256_RE.test(digest)) {
+        errors.push({ path: `arches.${archKey}.files.${relPath}`, message: "digest must be sha256:<64 lowercase hex>" });
+        continue;
+      }
+      entries.push({ path: relPath, sha256: digest });
+    }
+    const archPrefix = `${archKey}/`;
+    for (let i = 0; i < paths.length; i++) {
+      const p = paths[i] as string;
+      if (p.startsWith(archPrefix)) {
+        const bare = p.slice(archPrefix.length);
+        if (paths.indexOf(bare) >= 0) {
+          errors.push({
+            path: `arches.${archKey}.files.${p}`,
+            message: `ambiguous manifest entry: cannot list both shared '${bare}' and arch-local '${p}'`,
+          });
+        }
+      }
+    }
+    if (paths.indexOf(`${archKey}/code.hex`) < 0) {
+      errors.push({
+        path: `arches.${archKey}.files.${archKey}/code.hex`,
+        message: `required code file ${archKey}/code.hex missing from manifest`,
+      });
+    }
+    if (paths.indexOf("intent.md") < 0 && paths.indexOf(`${archKey}/intent.md`) < 0) {
+      errors.push({
+        path: `arches.${archKey}.files.intent.md`,
+        message: "required intent.md missing from manifest",
+      });
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  return {
+    ok: true,
+    value: {
+      archKey,
+      manifest: {
+        schema: MANIFEST_SCHEMA_V3,
+        kind,
+        id: id as string,
+        version: version as string,
+        files: entries,
+        bundle_digest: bundleDigest as string,
+        tests_digest: testsDigest,
+      },
+      contractRaw: contractRaw as JsonObject,
+      depsRaw,
+      proofNotes,
     },
   };
 }

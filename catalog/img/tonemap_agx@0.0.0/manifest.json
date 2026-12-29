@@ -1,16 +1,120 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "img/tonemap_agx",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "img",
+  "name": "tonemap_agx",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:8cbbe419b7827b7172851aee90e10e8cd9d87cc0d9cd066dc4aa3cb1490fcd11",
-    "intent.md": "sha256:be31757a0420a50f272de08b911a74698b02f30601a32c5543e04db971be2bf1",
-    "tests/public.json": "sha256:34687076091b1621a2a09f7df137f5d787c0b4d5396a7a749b2e05818159dbff",
-    "x86_64/code.hex": "sha256:8d71060a172af25ec31d40e36cf6c3487518808b62df6b9d9d58019dc5970847",
-    "x86_64/convention.md": "sha256:2a81a100e361a80d8713a10b017ed12584cdf429b9c01b756798b61adc410269",
-    "x86_64/proof-card.md": "sha256:910cadec81ce4b35c7c071c9f7291021962a33a6655c1256e92b08ebb4dfb28b",
-    "x86_64/rodata.hex": "sha256:e2ea314f9032aab7cbe2f3228f4594a72e155c4551c246ac5a34ceffce822d21"
-  },
-  "bundle_digest": "sha256:694604a898ce2a49c18077c08323d9f72984631511cb53d361d655e47192b903",
-  "tests_digest": "sha256:aab08106c9077d34ba2dc457a944a9d3a80239b49c8b1c5bedfe22be95565811"
+  "arches": {
+    "x86_64": {
+      "id": "img/tonemap_agx",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "img/tonemap_agx",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:f4b03a58f41fafd933224c35ca7b842ed2868dce3cab5288d7877f06e58a0a67",
+        "code_bytes": 468,
+        "rodata": {
+          "sha256": "sha256:76a44e622c9765638ba1ec6659f30b24bf8742bdd8fc08499ae1d95debfdcdba",
+          "bytes": 160,
+          "align": 16
+        },
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "consts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "rodata"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 160
+              },
+              "align": 16,
+              "nullable": false,
+              "exact_rodata_digest": "sha256:76a44e622c9765638ba1ec6659f30b24bf8742bdd8fc08499ae1d95debfdcdba"
+            },
+            {
+              "reg": "xmm0",
+              "name": "linear_rgb",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "mapped_rgb",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rdx",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:be31757a0420a50f272de08b911a74698b02f30601a32c5543e04db971be2bf1",
+        "tests/public.json": "sha256:34687076091b1621a2a09f7df137f5d787c0b4d5396a7a749b2e05818159dbff",
+        "x86_64/code.hex": "sha256:8d71060a172af25ec31d40e36cf6c3487518808b62df6b9d9d58019dc5970847",
+        "x86_64/rodata.hex": "sha256:e2ea314f9032aab7cbe2f3228f4594a72e155c4551c246ac5a34ceffce822d21"
+      },
+      "bundle_digest": "sha256:185c6be86143ff54249807d59b8a779892cff3a805db00aa99a625a695decda2",
+      "tests_digest": "sha256:aab08106c9077d34ba2dc457a944a9d3a80239b49c8b1c5bedfe22be95565811"
+    }
+  }
 }

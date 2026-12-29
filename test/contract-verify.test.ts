@@ -6,12 +6,13 @@
  * contract engine decides what a catalog routine may do to its caller's memory.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { DEFAULT_ARCH, archById } from "../src/arch/descriptor.ts";
 import { parseJson, type JsonObject } from "../src/catalog/json.ts";
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { manifestCodeHexRelPath, validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
@@ -21,7 +22,7 @@ import { LEAF_ARM64_PROFILE, arm64ProfileById } from "../src/verify/isa-arm64.ts
 import { LEAF_PROFILE, profileById } from "../src/verify/isa-profile.ts";
 import { verifyLeaf, type VerifyResult } from "../src/verify/index.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, readHexFile } from "./harness.ts";
+import { ROOT, readHexFile, readCatalogContract, readCatalogManifestEntry } from "./harness.ts";
 
 const ALL_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rbx", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15", "rsp",
@@ -644,22 +645,16 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
 
 function catalogBundles(): { id: string; dir: string }[] {
   const out: { id: string; dir: string }[] = [];
-  for (const root of readdirSync(join(ROOT, "catalog"))) {
-    let entries: string[] = [];
+  for (const item of discoverCatalogBundleDirs(join(ROOT, "catalog"))) {
+    const dir = item.absDir;
+    let rawId = item.area + "/" + item.bundleName.replace(/@.*$/, "");
     try {
-      entries = readdirSync(join(ROOT, "catalog", root));
+      const c = readCatalogContract(dir) as { id?: string };
+      if (typeof c.id === "string" && c.id.length > 0) rawId = c.id;
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      const dir = join(ROOT, "catalog", root, entry);
-      try {
-        readFileSync(join(dir, "contract.json"));
-      } catch {
-        continue;
-      }
-      out.push({ id: root + "/" + entry.replace(/@.*$/, ""), dir: dir });
-    }
+    out.push({ id: rawId, dir });
   }
   return out;
 }
@@ -668,7 +663,7 @@ test("the contract engine proves every catalog routine the boundary table accept
   const bundles = catalogBundles();
   assert.ok(bundles.length >= 33, "catalog bundles found: " + String(bundles.length));
   for (const bundle of bundles) {
-    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8")) as { schema?: string };
+    const raw = readCatalogContract(bundle.dir) as { schema?: string };
     if (raw.schema === "zerolang-wasm-contract-v1") continue;
     const parsed = parseJson(JSON.stringify(raw));
     if (parsed.ok === false) {
@@ -680,11 +675,13 @@ test("the contract engine proves every catalog routine the boundary table accept
     }
     const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
     // A v2 bundle keeps its bytes at `src/<arch>/<name>.hex`; the legacy layout at `<arch>/code.hex`.
-    const manifest = JSON.parse(readFileSync(join(bundle.dir, "manifest.json"), "utf8")) as {
+    const manifest = readCatalogManifestEntry(bundle.dir) as {
       files?: Record<string, string>;
     };
     const sealedPaths = Object.keys(manifest.files ?? {});
-    const codeRelPath = manifestCodeHexRelPath(sealedPaths, arch);
+    const codeRelPath = existsSync(join(bundle.dir, "code.hex"))
+      ? "code.hex"
+      : manifestCodeHexRelPath(sealedPaths, arch);
     if (codeRelPath === null) {
       throw new Error(bundle.id + " manifest seals no code .hex for " + arch.id);
     }

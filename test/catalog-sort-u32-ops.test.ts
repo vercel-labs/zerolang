@@ -11,6 +11,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const SORT_U32_BUNDLES = [
   "sort/is_sorted_u32@0.0.0",
@@ -29,7 +30,7 @@ const SORT_U32_BUNDLES = [
 
 test("all 12 u32 sorted-predicate, binary-search, reverse, and dedup bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of SORT_U32_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate: ${JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 u32 sorted-predicate, binary-search, reverse, and dedup bundles val
 });
 
 test("calling sort/reverse_u32 enforces readwrite ptr and 4-byte-scaled span", () => {
-  const loaded = readBundle(join("catalog", "sort/reverse_u32@0.0.0"));
+  const loaded = readBundle(join("catalog", "sort/reverse_u32@0.0.0/x86_64"));
   assert.equal(loaded.ok, true);
   // 0x401000: mov esi, 4 (5B); call 0x402000 (rel32=0x0ff6, 5B); ret (1B)
   const parsed = parseHexInput("be 04 00 00 00 e8 f6 0f 00 00 c3");

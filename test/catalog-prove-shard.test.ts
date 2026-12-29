@@ -14,7 +14,7 @@ import {
   type CatalogProveShardReport,
 } from "../scripts/catalog-prove-shard.ts";
 import { computeBundleDigest } from "../src/catalog/validate.ts";
-import { ROOT } from "./harness.ts";
+import { ROOT, copyCatalogBundle } from "./harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
@@ -63,8 +63,8 @@ test("catalog obligation sharding refuses out-of-range shards, empty shards, and
   try {
     const dst = join(tmp, "math", "rotl_u64@0.0.0");
     mkdirSync(join(tmp, "math"), { recursive: true });
-    cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), dst, { recursive: true });
-    const hexFile = join(dst, "src/x86_64/rotl_u64.hex");
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), dst);
+    const hexFile = join(dst, "x86_64", "code.hex");
     writeFileSync(hexFile, readFileSync(hexFile, "utf8") + "\n; tamper\n", "utf8");
     assert.throws(() => discoverCatalogProofObligations(tmp, tmp), /failed validation/);
   } finally {
@@ -103,14 +103,14 @@ test(
     const tmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-live-"));
     try {
       const miniCat = join(tmp, "catalog");
-      const picks: readonly [string, string][] = [
-        ["math", "rotl_u64@0.0.0"],
-        ["math-arm64", "rotl_u64@0.0.0"],
-        ["math-wasm", "sat_add_u64@0.0.0"],
+      const picks: readonly [string, string, string][] = [
+        ["math", "x86_64", "rotl_u64@0.0.0"],
+        ["math", "arm64", "rotl_u64@0.0.0"],
+        ["math", "wasm32", "sat_add_u64@0.0.0"],
       ];
-      for (const [dom, b] of picks) {
-        mkdirSync(join(miniCat, dom), { recursive: true });
-        cpSync(join(ROOT, "catalog", dom, b), join(miniCat, dom, b), { recursive: true });
+      for (const [area, arch, b] of picks) {
+        mkdirSync(join(miniCat, area, arch), { recursive: true });
+        copyCatalogBundle(join(ROOT, "catalog", area, arch, b), join(miniCat, area, arch, b));
       }
 
       const okRes = spawnSync(
@@ -149,7 +149,7 @@ test(
       const badCat = join(tmp, "bad-catalog");
       mkdirSync(join(badCat, "math"), { recursive: true });
       const badDir = join(badCat, "math", "rotl_u64@0.0.0");
-      cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), badDir, { recursive: true });
+      copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), badDir);
       const specPath = join(badDir, "spec.json");
       const origSpec = readFileSync(specPath, "utf8");
       const brokenSpec = origSpec.replace('"op": "shl"', '"op": "lshr"');

@@ -7,15 +7,16 @@ import { join } from "node:path";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { copyCatalogBundle } from "./harness.ts";
 
 const APP_CATALOG_SLICE2_DIRS = [
-  "catalog/math-arm64/mat4_mul@0.0.0",
-  "catalog/phys/verlet_step_2d@0.0.0",
-  "catalog/phys-arm64/verlet_step_2d@0.0.0",
-  "catalog/phys/aabb2d_overlap_mtv@0.0.0",
-  "catalog/phys-arm64/aabb2d_overlap_mtv@0.0.0",
-  "catalog/audio/biquad_filter_stereo@0.0.0",
-  "catalog/audio-arm64/biquad_filter_stereo@0.0.0",
+  "catalog/math/mat4_mul@0.0.0/arm64",
+  "catalog/phys/verlet_step_2d@0.0.0/x86_64",
+  "catalog/phys/verlet_step_2d@0.0.0/arm64",
+  "catalog/phys/aabb2d_overlap_mtv@0.0.0/x86_64",
+  "catalog/phys/aabb2d_overlap_mtv@0.0.0/arm64",
+  "catalog/audio/biquad_filter_stereo@0.0.0/x86_64",
+  "catalog/audio/biquad_filter_stereo@0.0.0/arm64",
 ] as const;
 
 test("all 7 slice-2 math/phys/audio catalog bundles validate, statically verify, and pass public cases", () => {
@@ -57,8 +58,8 @@ test("all 7 slice-2 catalog bundles qualify under xplat-qualify and reject 1-byt
   const tmp = mkdtempSync(join(tmpdir(), "zl-cat2-tamper-"));
   try {
     const copyDir = join(tmp, "biquad_filter_stereo@0.0.0");
-    cpSync(join(root, "catalog/audio-arm64/biquad_filter_stereo@0.0.0"), copyDir, { recursive: true });
-    const hexPath = join(copyDir, "aarch64/code.hex");
+    copyCatalogBundle(join(root, "catalog/audio/biquad_filter_stereo@0.0.0/arm64"), copyDir);
+    const hexPath = join(copyDir, "src/aarch64/biquad_filter_stereo.hex");
     const orig = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, orig.replace("e0 03 03 aa", "e0 03 02 aa"));
     const tampered = validateBundleDir(copyDir);

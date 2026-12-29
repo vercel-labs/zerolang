@@ -20,6 +20,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../catalog/layout.ts";
 import type { ArchByteCoverage } from "./profile-promotion.ts";
 import { parseHexWithMap } from "./source-map.ts";
 
@@ -245,6 +246,52 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
       const full = join(dir, ent);
       const st = statSync(full);
       if (!st.isDirectory()) continue;
+      const manifestPath = join(full, "manifest.json");
+      if (existsSync(manifestPath)) {
+        const mp = parseJson(readFileSync(manifestPath, "utf8"));
+        const mObj = mp.ok ? asObj(mp.value) : null;
+        if (mObj !== null && asString(objGet(mObj, "schema")) === "zerolang-manifest-v3") {
+          const archesObj = asObj(objGet(mObj, "arches"));
+          if (archesObj !== null) {
+            for (let ai = 0; ai < COVERAGE_ARCHES.length; ai++) {
+              const arch = COVERAGE_ARCHES[ai]!;
+              const archKey = arch === "aarch64" ? "arm64" : arch;
+              if (asObj(objGet(archesObj, archKey)) === null) continue;
+              const archDir = join(full, archKey);
+              const hexPath = join(archDir, "code.hex");
+              if (!existsSync(hexPath)) continue;
+              const parsed = parseHexWithMap(readFileSync(hexPath, "utf8"), hexPath);
+              if (!parsed.ok) {
+                throw new Error(`failed to parse catalog hex '${hexPath}': ${parsed.error.message}`);
+              }
+              const byteLen = parsed.map.bytes.length;
+              const a = accs.get(arch)!;
+              a.total_bundles += 1;
+              a.total_exec_bytes += byteLen;
+
+              const resolvedSpec = resolveBundleFileOnDisk(archDir, "spec.json");
+              const hasSpecFile = resolvedSpec !== null;
+              const strongSpecValid = hasSpecFile
+                ? isNonVacuousStrongSpec(readFileSync(resolvedSpec.path, "utf8"))
+                : false;
+              if (hasSpecFile && !strongSpecValid) {
+                a.vacuous_spec_bundles += 1;
+              }
+              if (strongSpecValid) {
+                a.strong_spec_bundles += 1;
+                a.strong_spec_bytes += byteLen;
+
+                const resolvedProof = resolveBundleFileOnDisk(archDir, "proof.json");
+                if (resolvedProof !== null && isValidProofHints(readFileSync(resolvedProof.path, "utf8"), arch)) {
+                  a.strong_spec_with_proof_bundles += 1;
+                  a.strong_spec_with_proof_bytes += byteLen;
+                }
+              }
+            }
+          }
+          continue;
+        }
+      }
       const contractPath = join(full, "contract.json");
       if (existsSync(contractPath)) {
         const specPath = join(full, "spec.json");

@@ -115,7 +115,7 @@ test("fmt, pack, offset propose, catalog place, audit, revisions, rollback, and 
 
     // Negative: catalog place with invalid ZERO_OUTPUT must not publish.
     assert.equal(
-      runCli(["catalog", "place", "--project", proj, "--bundle", "catalog/cli/opt_split_eq@0.0.0", "--range", "split_eq"], {
+      runCli(["catalog", "place", "--project", proj, "--bundle", "catalog/cli/opt_split_eq@0.0.0/x86_64", "--range", "split_eq"], {
         ZERO_OUTPUT: "bogus",
       }).status,
       2,
@@ -129,7 +129,7 @@ test("fmt, pack, offset propose, catalog place, audit, revisions, rollback, and 
       "--project",
       proj,
       "--bundle",
-      "catalog/cli/opt_split_eq@0.0.0",
+      "catalog/cli/opt_split_eq@0.0.0/x86_64",
       "--range",
       "split_eq",
       "--compact",

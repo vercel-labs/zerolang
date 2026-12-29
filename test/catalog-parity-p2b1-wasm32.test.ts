@@ -6,27 +6,28 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 const P2B1_WASM32 = [
-  { id: "mem-wasm/be64_load", dir: "catalog/mem-wasm/be64_load@0.0.0", hex: "src/wasm32/be64_load.hex", target: "wasm32-core", func: "be64_load", minCases: 8, proved: true },
-  { id: "mem-wasm/memrchr", dir: "catalog/mem-wasm/memrchr@0.0.0", hex: "src/wasm32/memrchr.hex", target: "wasm32-core", func: "memrchr", minCases: 9, proved: false },
-  { id: "mem-wasm/memzero_explicit", dir: "catalog/mem-wasm/memzero_explicit@0.0.0", hex: "src/wasm32/memzero_explicit.hex", target: "wasm32-browser", func: "memzero_explicit", minCases: 5, proved: false },
-  { id: "buf-wasm/bitset_first_set", dir: "catalog/buf-wasm/bitset_first_set@0.0.0", hex: "src/wasm32/bitset_first_set.hex", target: "wasm32-core", func: "bitset_first_set", minCases: 9, proved: false },
-  { id: "buf-wasm/bitset_popcount", dir: "catalog/buf-wasm/bitset_popcount@0.0.0", hex: "src/wasm32/bitset_popcount.hex", target: "wasm32-core", func: "bitset_popcount", minCases: 7, proved: false },
-  { id: "buf-wasm/u64_max", dir: "catalog/buf-wasm/u64_max@0.0.0", hex: "src/wasm32/u64_max.hex", target: "wasm32-browser", func: "u64_max", minCases: 8, proved: false },
-  { id: "sort-wasm/bsearch_u8", dir: "catalog/sort-wasm/bsearch_u8@0.0.0", hex: "src/wasm32/bsearch_u8.hex", target: "wasm32-core", func: "bsearch_u8", minCases: 10, proved: false },
-  { id: "sort-wasm/is_sorted_u8", dir: "catalog/sort-wasm/is_sorted_u8@0.0.0", hex: "src/wasm32/is_sorted_u8.hex", target: "wasm32-core", func: "is_sorted_u8", minCases: 7, proved: false },
-  { id: "core-wasm/strlen", dir: "catalog/core-wasm/strlen@0.0.0", hex: "src/wasm32/strlen.hex", target: "wasm32-core", func: "strlen", minCases: 10, proved: false },
-  { id: "core-wasm/find_byte", dir: "catalog/core-wasm/find_byte@0.0.0", hex: "src/wasm32/find_byte.hex", target: "wasm32-core", func: "find_byte", minCases: 10, proved: false },
-  { id: "core-wasm/memchr", dir: "catalog/core-wasm/memchr@0.0.0", hex: "src/wasm32/memchr.hex", target: "wasm32-core", func: "memchr", minCases: 10, proved: false },
-  { id: "core-wasm/memcmp", dir: "catalog/core-wasm/memcmp@0.0.0", hex: "src/wasm32/memcmp.hex", target: "wasm32-browser", func: "memcmp", minCases: 16, proved: false },
-  { id: "core-wasm/memcpy", dir: "catalog/core-wasm/memcpy@0.0.0", hex: "src/wasm32/memcpy.hex", target: "wasm32-browser", func: "memcpy", minCases: 12, proved: false },
-  { id: "core-wasm/memmove", dir: "catalog/core-wasm/memmove@0.0.0", hex: "src/wasm32/memmove.hex", target: "wasm32-browser", func: "memmove", minCases: 15, proved: false },
-  { id: "core-wasm/memset", dir: "catalog/core-wasm/memset@0.0.0", hex: "src/wasm32/memset.hex", target: "wasm32-browser", func: "memset", minCases: 10, proved: false },
-  { id: "core-wasm/span_eq", dir: "catalog/core-wasm/span_eq@0.0.0", hex: "src/wasm32/span_eq.hex", target: "wasm32-browser", func: "span_eq", minCases: 15, proved: false },
+  { id: "mem-wasm/be64_load", dir: "catalog/mem/be64_load@0.0.0/wasm32", hex: "src/wasm32/be64_load.hex", target: "wasm32-core", func: "be64_load", minCases: 8, proved: true },
+  { id: "mem-wasm/memrchr", dir: "catalog/mem/memrchr@0.0.0/wasm32", hex: "src/wasm32/memrchr.hex", target: "wasm32-core", func: "memrchr", minCases: 9, proved: false },
+  { id: "mem-wasm/memzero_explicit", dir: "catalog/mem/memzero_explicit@0.0.0/wasm32", hex: "src/wasm32/memzero_explicit.hex", target: "wasm32-browser", func: "memzero_explicit", minCases: 5, proved: false },
+  { id: "buf-wasm/bitset_first_set", dir: "catalog/buf/bitset_first_set@0.0.0/wasm32", hex: "src/wasm32/bitset_first_set.hex", target: "wasm32-core", func: "bitset_first_set", minCases: 9, proved: false },
+  { id: "buf-wasm/bitset_popcount", dir: "catalog/buf/bitset_popcount@0.0.0/wasm32", hex: "src/wasm32/bitset_popcount.hex", target: "wasm32-core", func: "bitset_popcount", minCases: 7, proved: false },
+  { id: "buf-wasm/u64_max", dir: "catalog/buf/u64_max@0.0.0/wasm32", hex: "src/wasm32/u64_max.hex", target: "wasm32-browser", func: "u64_max", minCases: 8, proved: false },
+  { id: "sort-wasm/bsearch_u8", dir: "catalog/sort/bsearch_u8@0.0.0/wasm32", hex: "src/wasm32/bsearch_u8.hex", target: "wasm32-core", func: "bsearch_u8", minCases: 10, proved: false },
+  { id: "sort-wasm/is_sorted_u8", dir: "catalog/sort/is_sorted_u8@0.0.0/wasm32", hex: "src/wasm32/is_sorted_u8.hex", target: "wasm32-core", func: "is_sorted_u8", minCases: 7, proved: false },
+  { id: "core-wasm/strlen", dir: "catalog/core/strlen@0.0.0/wasm32", hex: "src/wasm32/strlen.hex", target: "wasm32-core", func: "strlen", minCases: 10, proved: false },
+  { id: "core-wasm/find_byte", dir: "catalog/core/find_byte@0.0.0/wasm32", hex: "src/wasm32/find_byte.hex", target: "wasm32-core", func: "find_byte", minCases: 10, proved: false },
+  { id: "core-wasm/memchr", dir: "catalog/core/memchr@0.0.0/wasm32", hex: "src/wasm32/memchr.hex", target: "wasm32-core", func: "memchr", minCases: 10, proved: false },
+  { id: "core-wasm/memcmp", dir: "catalog/core/memcmp@0.0.0/wasm32", hex: "src/wasm32/memcmp.hex", target: "wasm32-browser", func: "memcmp", minCases: 16, proved: false },
+  { id: "core-wasm/memcpy", dir: "catalog/core/memcpy@0.0.0/wasm32", hex: "src/wasm32/memcpy.hex", target: "wasm32-browser", func: "memcpy", minCases: 12, proved: false },
+  { id: "core-wasm/memmove", dir: "catalog/core/memmove@0.0.0/wasm32", hex: "src/wasm32/memmove.hex", target: "wasm32-browser", func: "memmove", minCases: 15, proved: false },
+  { id: "core-wasm/memset", dir: "catalog/core/memset@0.0.0/wasm32", hex: "src/wasm32/memset.hex", target: "wasm32-browser", func: "memset", minCases: 10, proved: false },
+  { id: "core-wasm/span_eq", dir: "catalog/core/span_eq@0.0.0/wasm32", hex: "src/wasm32/span_eq.hex", target: "wasm32-browser", func: "span_eq", minCases: 15, proved: false },
 ] as const;
 
 test("Parity Wave P2b-1: all 16 wasm32 mem/buf/sort/core bundles validate, verify, execute all 146 cases, and fail closed on tamper", () => {
@@ -43,7 +44,7 @@ test("Parity Wave P2b-1: all 16 wasm32 mem/buf/sort/core bundles validate, verif
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", b.target, "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", b.target, "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
@@ -53,14 +54,14 @@ test("Parity Wave P2b-1: all 16 wasm32 mem/buf/sort/core bundles validate, verif
     assert.equal(wVal.status, 0);
     assert.equal((JSON.parse(wVal.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|x0|x1|x2)\b/, `${b.id} intent.md has native reg`);
   }
 
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p2b1-tamper-"));
   try {
     const copy = join(tmp, "memmove_wasm");
-    cpSync(join(ROOT, "catalog/core-wasm/memmove@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/memmove@0.0.0/wasm32"), copy);
     writeFileSync(join(copy, "src/wasm32/memmove.hex"), readFileSync(join(copy, "src/wasm32/memmove.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);
@@ -75,7 +76,7 @@ test("Parity Wave P2b-1: Tier P2 mem-wasm/be64_load proves functionally under Z3
   try {
     for (const b of P2B1_WASM32) {
       if (!b.proved) continue;
-      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, b.hex), "utf8"));
+      const parsed = parseHexInput(readFileSync(join(ROOT, b.dir, "code.hex"), "utf8"));
       assert.equal(parsed.ok, true);
       if (!parsed.ok) continue;
       const wasmPath = join(tmp, `${b.func}.wasm`);

@@ -181,7 +181,7 @@ const NEON_CLOBBERS: readonly string[] = ["x0", "x2", "x3", "x4", "x5", "v0", "v
 const STRAIGHT_LINE: Json = { kind: "straight_line", max_iterations: null };
 
 test("catalog verify accepts the checked-in row_dirty_mask64 NEON stride loop", () => {
-  const dir = join(ROOT, "catalog", "img", "row_dirty_mask64@0.0.0");
+  const dir = join(ROOT, "catalog", "img", "row_dirty_mask64@0.0.0", "arm64");
   const report = verifyCatalogBundle(dir, false);
   assert.equal(report.ok, true, report.code + ": " + report.message);
   assert.equal(report.code, "verified");

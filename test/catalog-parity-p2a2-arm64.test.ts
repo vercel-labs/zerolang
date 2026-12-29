@@ -4,20 +4,21 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogContract, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P2A2_ARM64 = [
-  { id: "core-arm64/adler32", dir: "catalog/core-arm64/adler32@0.0.0", hex: "src/aarch64/adler32.hex", minCases: 10 },
-  { id: "core-arm64/crc32", dir: "catalog/core-arm64/crc32@0.0.0", hex: "src/aarch64/crc32.hex", minCases: 8 },
-  { id: "core-arm64/fnv1a_64", dir: "catalog/core-arm64/fnv1a_64@0.0.0", hex: "src/aarch64/fnv1a_64.hex", minCases: 10 },
-  { id: "core-arm64/hash64_fast", dir: "catalog/core-arm64/hash64_fast@0.0.0", hex: "src/aarch64/hash64_fast.hex", minCases: 10 },
-  { id: "core-arm64/fmt_u64_hex", dir: "catalog/core-arm64/fmt_u64_hex@0.0.0", hex: "src/aarch64/fmt_u64_hex.hex", minCases: 10 },
-  { id: "core-arm64/fmt_u64_dec", dir: "catalog/core-arm64/fmt_u64_dec@0.0.0", hex: "src/aarch64/fmt_u64_dec.hex", minCases: 10 },
-  { id: "core-arm64/fmt_i64_dec", dir: "catalog/core-arm64/fmt_i64_dec@0.0.0", hex: "src/aarch64/fmt_i64_dec.hex", minCases: 9 },
-  { id: "core-arm64/parse_u64_dec", dir: "catalog/core-arm64/parse_u64_dec@0.0.0", hex: "src/aarch64/parse_u64_dec.hex", minCases: 15 },
-  { id: "core-arm64/parse_i64_dec", dir: "catalog/core-arm64/parse_i64_dec@0.0.0", hex: "src/aarch64/parse_i64_dec.hex", minCases: 16 },
-  { id: "core-arm64/parse_u64_hex", dir: "catalog/core-arm64/parse_u64_hex@0.0.0", hex: "src/aarch64/parse_u64_hex.hex", minCases: 14 },
-  { id: "core-arm64/sort_u64", dir: "catalog/core-arm64/sort_u64@0.0.0", hex: "src/aarch64/sort_u64.hex", minCases: 8 },
+  { id: "core-arm64/adler32", dir: "catalog/core/adler32@0.0.0/arm64", hex: "src/aarch64/adler32.hex", minCases: 10 },
+  { id: "core-arm64/crc32", dir: "catalog/core/crc32@0.0.0/arm64", hex: "src/aarch64/crc32.hex", minCases: 8 },
+  { id: "core-arm64/fnv1a_64", dir: "catalog/core/fnv1a_64@0.0.0/arm64", hex: "src/aarch64/fnv1a_64.hex", minCases: 10 },
+  { id: "core-arm64/hash64_fast", dir: "catalog/core/hash64_fast@0.0.0/arm64", hex: "src/aarch64/hash64_fast.hex", minCases: 10 },
+  { id: "core-arm64/fmt_u64_hex", dir: "catalog/core/fmt_u64_hex@0.0.0/arm64", hex: "src/aarch64/fmt_u64_hex.hex", minCases: 10 },
+  { id: "core-arm64/fmt_u64_dec", dir: "catalog/core/fmt_u64_dec@0.0.0/arm64", hex: "src/aarch64/fmt_u64_dec.hex", minCases: 10 },
+  { id: "core-arm64/fmt_i64_dec", dir: "catalog/core/fmt_i64_dec@0.0.0/arm64", hex: "src/aarch64/fmt_i64_dec.hex", minCases: 9 },
+  { id: "core-arm64/parse_u64_dec", dir: "catalog/core/parse_u64_dec@0.0.0/arm64", hex: "src/aarch64/parse_u64_dec.hex", minCases: 15 },
+  { id: "core-arm64/parse_i64_dec", dir: "catalog/core/parse_i64_dec@0.0.0/arm64", hex: "src/aarch64/parse_i64_dec.hex", minCases: 16 },
+  { id: "core-arm64/parse_u64_hex", dir: "catalog/core/parse_u64_hex@0.0.0/arm64", hex: "src/aarch64/parse_u64_hex.hex", minCases: 14 },
+  { id: "core-arm64/sort_u64", dir: "catalog/core/sort_u64@0.0.0/arm64", hex: "src/aarch64/sort_u64.hex", minCases: 8 },
 ] as const;
 
 test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate, verify, execute all 118 cases, and fail closed on tamper", () => {
@@ -34,17 +35,17 @@ test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate,
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", "linux-aarch64", "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|edx|ecx|eax|sil|dil|dl)\b/, `${b.id} intent.md has x86-64 reg`);
     const sizeMatch = /Code size:\s*(\d+)\s*bytes/.exec(intentText);
     if (sizeMatch) {
-      const cBytes = (JSON.parse(readFileSync(join(ROOT, b.dir, "contract.json"), "utf8")) as { code_bytes: number }).code_bytes;
+      const cBytes = (readCatalogContract(join(ROOT, b.dir)) as { code_bytes: number }).code_bytes;
       assert.equal(Number(sizeMatch[1]), cBytes, `${b.id} intent.md code size mismatch`);
     }
   }
@@ -52,7 +53,7 @@ test("Parity Wave P2a-2: all 11 arm64 core hash/parse/fmt/sort bundles validate,
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p2a2-tamper-"));
   try {
     const copy = join(tmp, "crc32_arm64");
-    cpSync(join(ROOT, "catalog/core-arm64/crc32@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/crc32@0.0.0/arm64"), copy);
     writeFileSync(join(copy, "src/aarch64/crc32.hex"), readFileSync(join(copy, "src/aarch64/crc32.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

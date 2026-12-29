@@ -16,6 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { asObj, asString, objGet, parseJson } from "../catalog/json.ts";
 import { decodeArm64Leaf } from "./decode-arm64.ts";
 import { decodeLeaf } from "./decode-x64.ts";
 import { parseHexWithMap } from "./source-map.ts";
@@ -294,6 +295,26 @@ function findX64CodeHex(bundleDir: string): string | null {
   return null;
 }
 
+function readV3ArchCodeMeta(
+  bundleRoot: string,
+  archKey: "x86_64" | "arm64",
+): { readonly hexPath: string; readonly bundleId: string } | null {
+  const mp = join(bundleRoot, "manifest.json");
+  if (!existsSync(mp)) return null;
+  const parsed = parseJson(readFileSync(mp, "utf8"));
+  if (!parsed.ok) return null;
+  const root = asObj(parsed.value);
+  if (root === null || asString(objGet(root, "schema")) !== "zerolang-manifest-v3") return null;
+  const version = asString(objGet(root, "version")) ?? "0.0.0";
+  const arches = asObj(objGet(root, "arches"));
+  const archEntry = arches !== null ? asObj(objGet(arches, archKey)) : null;
+  if (archEntry === null) return null;
+  const hexPath = join(bundleRoot, archKey, "code.hex");
+  if (!existsSync(hexPath)) return null;
+  const id = asString(objGet(archEntry, "id")) ?? `${archKey}`;
+  return { hexPath, bundleId: `${id}@${version}` };
+}
+
 /**
  * Measures exact executable-byte coverage of `x64-scalar-leaf-v1` across all
  * `linux-x86_64` bundles under `catalogRoot`.
@@ -310,6 +331,26 @@ export function measureX64CatalogFragmentCoverage(catalogRoot: string): CatalogF
       const full = join(dir, ent);
       const st = statSync(full);
       if (!st.isDirectory()) continue;
+      const v3Meta = readV3ArchCodeMeta(full, "x86_64");
+      if (v3Meta !== null) {
+        const parsed = parseHexWithMap(readFileSync(v3Meta.hexPath, "utf8"), v3Meta.hexPath);
+        if (!parsed.ok) {
+          throw new Error(`failed to parse catalog hex '${v3Meta.hexPath}': ${parsed.error.message}`);
+        }
+        const bytes = parsed.map.bytes;
+        totalBundles += 1;
+        totalExecBytes += bytes.length;
+        const cls = classifyX64ScalarLeafFragment(bytes);
+        if (cls.admitted) {
+          admittedBundles += 1;
+          admittedExecBytes += bytes.length;
+          admittedBundleIds.push(v3Meta.bundleId);
+        }
+        continue;
+      }
+      if (existsSync(join(full, "manifest.json")) && !existsSync(join(full, "contract.json"))) {
+        continue;
+      }
       const contractPath = join(full, "contract.json");
       if (existsSync(contractPath)) {
         const hexPath = findX64CodeHex(full);
@@ -508,6 +549,26 @@ export function measureArm64CatalogFragmentCoverage(catalogRoot: string): Catalo
       const full = join(dir, ent);
       const st = statSync(full);
       if (!st.isDirectory()) continue;
+      const v3Meta = readV3ArchCodeMeta(full, "arm64");
+      if (v3Meta !== null) {
+        const parsed = parseHexWithMap(readFileSync(v3Meta.hexPath, "utf8"), v3Meta.hexPath);
+        if (!parsed.ok) {
+          throw new Error(`failed to parse catalog hex '${v3Meta.hexPath}': ${parsed.error.message}`);
+        }
+        const bytes = parsed.map.bytes;
+        totalBundles += 1;
+        totalExecBytes += bytes.length;
+        const cls = classifyArm64ScalarLeafFragment(bytes);
+        if (cls.admitted) {
+          admittedBundles += 1;
+          admittedExecBytes += bytes.length;
+          admittedBundleIds.push(v3Meta.bundleId);
+        }
+        continue;
+      }
+      if (existsSync(join(full, "manifest.json")) && !existsSync(join(full, "contract.json"))) {
+        continue;
+      }
       const contractPath = join(full, "contract.json");
       if (existsSync(contractPath)) {
         const hexPath = findArm64CodeHex(full);

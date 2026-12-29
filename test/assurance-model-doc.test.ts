@@ -5,7 +5,7 @@ import { test } from "node:test";
 
 import { ALL_ASSURANCE_AXES } from "../src/verify/assurance-policy.ts";
 import { PIE_CET_ENVELOPE_SHA256 } from "../src/verify/elf.ts";
-import { ROOT } from "./harness.ts";
+import { ROOT, readCatalogContract, readCatalogManifestEntry } from "./harness.ts";
 
 test("docs/assurance-model.md instantiates 3 real catalog bundles + 1 whole-image envelope with exact digests", () => {
   const docPath = join(ROOT, "docs", "assurance-model.md");
@@ -21,13 +21,13 @@ test("docs/assurance-model.md instantiates 3 real catalog bundles + 1 whole-imag
   }
 
   const citedBundles = [
-    "catalog/crypto/ct_is_zero@0.0.0",
-    "catalog/core/memchr@0.0.0",
-    "catalog/wasm/is_leap_year@0.0.0",
+    "catalog/crypto/ct_is_zero@0.0.0/x86_64",
+    "catalog/core/memchr@0.0.0/x86_64",
+    "catalog/wasm/is_leap_year@0.0.0/wasm32",
   ];
   for (const rel of citedBundles) {
-    const m = JSON.parse(readFileSync(join(ROOT, rel, "manifest.json"), "utf8")) as { bundle_digest: string };
-    const c = JSON.parse(readFileSync(join(ROOT, rel, "contract.json"), "utf8")) as { code_sha256: string };
+    const m = readCatalogManifestEntry(join(ROOT, rel)) as { bundle_digest: string };
+    const c = readCatalogContract(join(ROOT, rel)) as { code_sha256: string };
     assert.ok(doc.includes(`\`${rel}\``), `docs/assurance-model.md must cite ${rel}`);
     assert.ok(doc.includes(m.bundle_digest), `docs/assurance-model.md must match bundle_digest of ${rel}`);
     assert.ok(doc.includes(c.code_sha256), `docs/assurance-model.md must match code_sha256 of ${rel}`);

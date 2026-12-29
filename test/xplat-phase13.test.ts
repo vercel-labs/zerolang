@@ -7,8 +7,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { buildGuest } from "../src/host/guest-exec.ts";
-import { ROOT, cli, runCli } from "./harness.ts";
+import { ROOT, cli, runCli, copyCatalogBundle } from "./harness.ts";
 import {
   PORTABLE_CAT_ARM64,
   PORTABLE_CAT_X64,
@@ -22,15 +23,11 @@ import {
   resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
-/** Every catalog bundle directory (one that holds a `contract.json`), as a POSIX-style path. */
-function listBundleDirs(root: string, prefix: string = "", out: string[] = []): string[] {
-  for (const ent of readdirSync(root, { withFileTypes: true })) {
-    if (!ent.isDirectory()) continue;
-    const rel = prefix.length === 0 ? ent.name : prefix + "/" + ent.name;
-    if (existsSync(join(root, ent.name, "contract.json"))) out.push(rel);
-    else listBundleDirs(join(root, ent.name), rel, out);
-  }
-  return out.sort();
+/** Every catalog bundle directory (v3 arch dirs and legacy standalone bundles), as a POSIX-style path. */
+function listBundleDirs(root: string): string[] {
+  return discoverCatalogBundleDirs(root)
+    .map((b) => b.relDir)
+    .sort();
 }
 
 test("qualifyCatalog qualifies native self_verified catalog bundles in-place with no bundle duplication and fails closed on digest tamper", () => {
@@ -56,10 +53,10 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
   // Every entry names a bundle that exists on disk, and every qualified entry binds
   // verified_subject_digest and portable targets.
   for (const e of report.entries) {
-    if (e.id.length > 0 && e.version.length > 0) {
+    if (e.bundle_dir.length > 0) {
       assert.ok(
-        bundleDirs.includes(`${e.id}@${e.version}`),
-        `qualification reported ${e.id}@${e.version}, which is not a bundle on disk`,
+        bundleDirs.includes(e.bundle_dir),
+        `qualification reported ${e.bundle_dir} (${e.id}@${e.version}), which is not a bundle on disk`,
       );
     }
     if (e.status === "qualified") {
@@ -79,7 +76,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
   const tmp = mkdtempSync(join(tmpdir(), "zl-qual-tamper-"));
   try {
     const copyDir = join(tmp, "adler32@0.0.0");
-    cpSync(join(ROOT, "catalog", "core", "adler32@0.0.0"), copyDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "adler32@0.0.0", "x86_64"), copyDir);
     const hexPath = join(copyDir, "x86_64", "code.hex");
     const orig = readFileSync(hexPath, "utf8");
     writeFileSync(hexPath, orig + "\n90 ; extra nop tamper\n", "utf8");
@@ -97,7 +94,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     assert.equal(badCatReport.unqualified, 1);
     assert.equal(badCatReport.qualified, 0);
 
-    const rodataOrig = qualifyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0"), join(ROOT, "catalog"));
+    const rodataOrig = qualifyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0", "x86_64"), join(ROOT, "catalog"));
     assert.equal(rodataOrig.status, "qualified");
     assert.equal(rodataOrig.rodata_bytes, 96);
     assert.equal(
@@ -106,7 +103,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     );
 
     const rodataCopy = join(tmp, "linear_to_srgb@0.0.0");
-    cpSync(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0"), rodataCopy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0", "x86_64"), rodataCopy);
     const rodataPath = join(rodataCopy, "x86_64", "rodata.hex");
     writeFileSync(rodataPath, readFileSync(rodataPath, "utf8") + "\n00\n", "utf8");
     const rodataTampered = qualifyCatalogBundle(rodataCopy, tmp);
@@ -125,7 +122,7 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     writeFileSync(outsideSecret, "TOP_SECRET_TOKEN_XYZ_999\n", "utf8");
     const symCatalog = join(tmp, "sym-catalog");
     const symBundle = join(symCatalog, "adler32@0.0.0");
-    cpSync(join(ROOT, "catalog", "core", "adler32@0.0.0"), symBundle, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog", "core", "adler32@0.0.0", "x86_64"), symBundle);
     const symHex = join(symBundle, "x86_64", "code.hex");
     rmSync(symHex);
     symlinkSync(outsideSecret, symHex);

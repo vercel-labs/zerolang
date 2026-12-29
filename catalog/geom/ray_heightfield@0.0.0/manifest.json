@@ -1,15 +1,221 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "geom/ray_heightfield",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "ray_heightfield",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:8281c44c0ff69491ccd9f772b562e14ba333274a7b129ff1337e750754d4e55b",
-    "intent.md": "sha256:e20ec97e211e3448af21899ce8bdff249e899988b842f71e11aec2b71010b616",
-    "tests/public.json": "sha256:6f89f696bddb5ad1b2eaba857e1d11208932b0b147009218d1aeab49e4b03f32",
-    "x86_64/code.hex": "sha256:906947ab67ea561859df08ecd7d0addaa64acbc2ef9f0f1994b312fbf82d1ada",
-    "x86_64/convention.md": "sha256:827d951003655897369bfbc5d4825e23e37b47bbab8a20444318f0dc175f92f9",
-    "x86_64/proof-card.md": "sha256:c1a5726f4d327a7463a6a54dc80abc7c10ccafddc9f6a55642aaaa8784f79ce9"
-  },
-  "bundle_digest": "sha256:d9d5b0d08cf4d054501d677bf0f760fcde928741dfb010bdf69adc217269b986",
-  "tests_digest": "sha256:ced747582fbc8a41eddb91df668d184f791f259ad050f0bc0a1d622818340c5e"
+  "arches": {
+    "x86_64": {
+      "id": "geom/ray_heightfield",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/ray_heightfield",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e706574efe087878b2baf991d1d84c361cb554d3eee3aeeef7b4e2c8088d2571",
+        "code_bytes": 1329,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "hf_hdr",
+              "kind": "struct_ptr",
+              "struct_type": "hf2_hdr_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "heights",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "r9"
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "ray",
+              "kind": "struct_ptr",
+              "struct_type": "ray3_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "hit_out",
+              "kind": "struct_ptr",
+              "struct_type": "hit3_v1",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "r8",
+              "name": "max_steps",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            },
+            {
+              "reg": "r9",
+              "name": "height_count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16777216
+            },
+            {
+              "reg": "xmm0",
+              "name": "tmax",
+              "kind": "f32",
+              "finite_only": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "hit",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi"
+          ],
+          "stack_bytes": 80,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rcx",
+              "rdi"
+            ],
+            [
+              "rcx",
+              "rsi"
+            ],
+            [
+              "rcx",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "r8"
+          }
+        }
+      },
+      "proof_notes": "- Oracle verification: verified on 64x64 Gaussian mountain heightfield (nadir hit, oblique hit from outside AABB, sky miss, short-buffer fail-closed). - Benchmark vs `clang -O3` (100k rays on 64×64 heightfield, Linux x86-64): `655.43 ns/ray` vs `707.40 ns/ray` (`1.08× faster`).",
+      "files": {
+        "intent.md": "sha256:e20ec97e211e3448af21899ce8bdff249e899988b842f71e11aec2b71010b616",
+        "tests/public.json": "sha256:6f89f696bddb5ad1b2eaba857e1d11208932b0b147009218d1aeab49e4b03f32",
+        "x86_64/code.hex": "sha256:906947ab67ea561859df08ecd7d0addaa64acbc2ef9f0f1994b312fbf82d1ada"
+      },
+      "bundle_digest": "sha256:cb0421f1ac817294f09441cd9c0f7a9f2b21a406b1317c0b2d60fb8ce3a17aec",
+      "tests_digest": "sha256:ced747582fbc8a41eddb91df668d184f791f259ad050f0bc0a1d622818340c5e"
+    }
+  }
 }

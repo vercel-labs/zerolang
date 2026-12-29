@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const SORT_OPS_BUNDLES = [
   "sort/is_sorted_u64@0.0.0",
@@ -25,7 +26,7 @@ const SORT_OPS_BUNDLES = [
 
 test("all 10 u64/u8 sort, search, reverse and dedup bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of SORT_OPS_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 u64/u8 sort, search, reverse and dedup bundles validate, verify, an
 });
 
 test("calling sort/upper_bound_u64 enforces 8-byte aligned 8*len readable arr", () => {
-  const loaded = readBundle(join("catalog", "sort/upper_bound_u64@0.0.0"));
+  const loaded = readBundle(join("catalog", "sort/upper_bound_u64@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 4; mov edx, 10; call sort/upper_bound_u64@0x401100; ret`

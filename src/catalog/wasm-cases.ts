@@ -19,7 +19,7 @@ import {
 import { buildHostMemoryImports, parseWasmTypedArg, serializeWasmValue } from "../wasm/trace.ts";
 import type { CaseOutcome, CaseReport } from "./execute.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "./json.ts";
-import { readContainedRegularFile } from "./validate.ts";
+import { readBundleSealedFile } from "./validate.ts";
 import { contractWasmFeatures, type WasmRoutineContract } from "./wasm-contract.ts";
 
 export const WASM_CASES_SCHEMA = "zerolang-wasm-cases-v1";
@@ -280,7 +280,7 @@ export function runWasmPublicCases(
   if (!sealedFiles.has("tests/public.json")) {
     return { ok: true, report: emptyReport };
   }
-  const loaded = readContainedRegularFile(rootReal, join(dirPath, "tests/public.json"));
+  const loaded = readBundleSealedFile(dirPath, rootReal, "tests/public.json");
   if (loaded.ok === false) {
     return { ok: false, code: "suite-invalid", message: loaded.message, report: emptyReport };
   }

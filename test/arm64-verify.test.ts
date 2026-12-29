@@ -21,7 +21,7 @@ import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { decodeArm64WithOracle } from "../src/verify/oracle-arm64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
 
 const scratchDirs: string[] = [];
@@ -907,24 +907,24 @@ test("zero create, observe --flow, write, and receipt work end to end for linux-
 /* ---- 8. Audited linux-aarch64 syscall primitive catalog bundles & standalone verify-elf ---- */
 
 const ARM64_SYSCALL_BUNDLES: readonly { id: string; dir: string; sideEffect: string }[] = [
-  { id: "sys-arm64/exit", dir: "catalog/sys-arm64/exit@0.0.0", sideEffect: "syscall:exit" },
-  { id: "sys-arm64/read", dir: "catalog/sys-arm64/read@0.0.0", sideEffect: "syscall:read" },
-  { id: "sys-arm64/write", dir: "catalog/sys-arm64/write@0.0.0", sideEffect: "syscall:write" },
-  { id: "sys-arm64/write_all", dir: "catalog/sys-arm64/write_all@0.0.0", sideEffect: "syscall:write" },
-  { id: "sys-arm64/openat", dir: "catalog/sys-arm64/openat@0.0.0", sideEffect: "syscall:write" },
-  { id: "sys-arm64/close", dir: "catalog/sys-arm64/close@0.0.0", sideEffect: "syscall:write" },
-  { id: "sys-arm64/fstat", dir: "catalog/sys-arm64/fstat@0.0.0", sideEffect: "syscall:read" },
-  { id: "sys-arm64/newfstatat", dir: "catalog/sys-arm64/newfstatat@0.0.0", sideEffect: "syscall:read" },
-  { id: "sys-arm64/getcwd", dir: "catalog/sys-arm64/getcwd@0.0.0", sideEffect: "syscall:read" },
-  { id: "sys-arm64/getdents64", dir: "catalog/sys-arm64/getdents64@0.0.0", sideEffect: "syscall:read" },
-  { id: "sys-arm64/mmap", dir: "catalog/sys-arm64/mmap@0.0.0", sideEffect: "syscall:mmap_rw" },
-  { id: "sys-arm64/mmap_guarded", dir: "catalog/sys-arm64/mmap_guarded@0.0.0", sideEffect: "syscall:mmap_rw" },
-  { id: "sys-arm64/mprotect_guarded", dir: "catalog/sys-arm64/mprotect_guarded@0.0.0", sideEffect: "syscall:mprotect" },
-  { id: "sys-arm64/munmap", dir: "catalog/sys-arm64/munmap@0.0.0", sideEffect: "syscall:mmap_rw" },
-  { id: "sys-arm64/futex_wait", dir: "catalog/sys-arm64/futex_wait@0.0.0", sideEffect: "syscall:futex" },
-  { id: "sys-arm64/futex_wake", dir: "catalog/sys-arm64/futex_wake@0.0.0", sideEffect: "syscall:futex" },
-  { id: "sys-arm64/seccomp_install", dir: "catalog/sys-arm64/seccomp_install@0.0.0", sideEffect: "syscall:seccomp" },
-  { id: "sys-arm64/spawn_worker", dir: "catalog/sys-arm64/spawn_worker@0.0.0", sideEffect: "syscall:clone" },
+  { id: "sys-arm64/exit", dir: "catalog/sys/exit@0.0.0/arm64", sideEffect: "syscall:exit" },
+  { id: "sys-arm64/read", dir: "catalog/sys/read@0.0.0/arm64", sideEffect: "syscall:read" },
+  { id: "sys-arm64/write", dir: "catalog/sys/write@0.0.0/arm64", sideEffect: "syscall:write" },
+  { id: "sys-arm64/write_all", dir: "catalog/sys/write_all@0.0.0/arm64", sideEffect: "syscall:write" },
+  { id: "sys-arm64/openat", dir: "catalog/sys/openat@0.0.0/arm64", sideEffect: "syscall:write" },
+  { id: "sys-arm64/close", dir: "catalog/sys/close@0.0.0/arm64", sideEffect: "syscall:write" },
+  { id: "sys-arm64/fstat", dir: "catalog/sys/fstat@0.0.0/arm64", sideEffect: "syscall:read" },
+  { id: "sys-arm64/newfstatat", dir: "catalog/sys/newfstatat@0.0.0/arm64", sideEffect: "syscall:read" },
+  { id: "sys-arm64/getcwd", dir: "catalog/sys/getcwd@0.0.0/arm64", sideEffect: "syscall:read" },
+  { id: "sys-arm64/getdents64", dir: "catalog/sys/getdents64@0.0.0/arm64", sideEffect: "syscall:read" },
+  { id: "sys-arm64/mmap", dir: "catalog/sys/mmap@0.0.0/arm64", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/mmap_guarded", dir: "catalog/sys/mmap_guarded@0.0.0/arm64", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/mprotect_guarded", dir: "catalog/sys/mprotect_guarded@0.0.0/arm64", sideEffect: "syscall:mprotect" },
+  { id: "sys-arm64/munmap", dir: "catalog/sys/munmap@0.0.0/arm64", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/futex_wait", dir: "catalog/sys/futex_wait@0.0.0/arm64", sideEffect: "syscall:futex" },
+  { id: "sys-arm64/futex_wake", dir: "catalog/sys/futex_wake@0.0.0/arm64", sideEffect: "syscall:futex" },
+  { id: "sys-arm64/seccomp_install", dir: "catalog/sys/seccomp_install@0.0.0/arm64", sideEffect: "syscall:seccomp" },
+  { id: "sys-arm64/spawn_worker", dir: "catalog/sys/spawn_worker@0.0.0/arm64", sideEffect: "syscall:clone" },
 ];
 
 test("all linux-aarch64 audited syscall primitive catalog bundles validate, verify, and fail closed on tampering", () => {
@@ -942,7 +942,7 @@ test("all linux-aarch64 audited syscall primitive catalog bundles validate, veri
     assert.equal(verJson.ok, true);
     assert.equal(verJson.code, "audited-syscall-verified");
 
-    const hexPath = join(dir, "aarch64", "code.hex");
+    const hexPath = join(dir, "code.hex");
     const fmt = runCli(["fmt", "--target", "linux-aarch64", "--file", hexPath, "--check"]);
     assert.equal(fmt.status, 0, `${spec.id} fmt: ${fmt.stdout}${fmt.stderr}`);
     const lint = runCli(["lint", "--target", "linux-aarch64", "--file", hexPath]);
@@ -952,8 +952,8 @@ test("all linux-aarch64 audited syscall primitive catalog bundles validate, veri
   // Negative: tampering a byte in aarch64/code.hex fails closed with catalog-digest-mismatch.
   const scratch = makeScratch("zl-arm64-cat-tamper-");
   const copy = join(scratch, "exit@0.0.0");
-  cpSync(join(ROOT, "catalog/sys-arm64/exit@0.0.0"), copy, { recursive: true });
-  const hexFilePath = join(copy, "aarch64", "code.hex");
+  copyCatalogBundle(join(ROOT, "catalog/sys/exit@0.0.0/arm64"), copy);
+  const hexFilePath = join(copy, "src/aarch64/exit.hex");
   const raw = readFileSync(hexFilePath, "utf8");
   writeFileSync(hexFilePath, raw + "\n; tampered\n", "utf8");
   const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
@@ -965,7 +965,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
   const dir = makeScratch("zl-arm64-elf-syscall-");
   // entry_main at 0x1000 (8 B): movz x0, #0 ; b +4 (-> 0x1008)
   const ENTRY_HEX = "000080d2 01000014";
-  // catalog/sys-arm64/exit@0.0.0 at 0x1008 (12 B): movz w8, #0x5e ; svc #0 ; b -8
+  // catalog/sys/exit@0.0.0/arm64 at 0x1008 (12 B): movz w8, #0x5e ; svc #0 ; b -8
   const EXIT_HEX = "c80b8052 010000d4 feffff17";
 
   const writeProject = (catalogRanges: unknown[], ranges: unknown[]) => {
@@ -988,11 +988,11 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
   };
 
-  // Positive: static PIE EM_AARCH64 with svc #0 only in catalog/sys-arm64/exit@0.0.0.
+  // Positive: static PIE EM_AARCH64 with svc #0 only in catalog/sys/exit@0.0.0./arm64
   writeProject(
     [
       {
-        range_id: "catalog/sys-arm64/exit@0.0.0",
+        range_id: "catalog/sys/exit@0.0.0/arm64",
         file_offset: 0x1008,
         capacity: 12,
         used_length: 12,
@@ -1036,7 +1036,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
   writeProject(
     [
       {
-        range_id: "catalog/sys-arm64/exit@0.0.0",
+        range_id: "catalog/sys/exit@0.0.0/arm64",
         file_offset: 0x1008,
         capacity: 12,
         used_length: 12,
@@ -1057,7 +1057,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
   writeProject(
     [
       {
-        range_id: "catalog/sys-arm64/exit@0.0.0",
+        range_id: "catalog/sys/exit@0.0.0/arm64",
         file_offset: 0x1008,
         capacity: 12,
         used_length: 12,
@@ -1075,7 +1075,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
   // caller-supplied child entry) in an ELF with no `allowed_syscalls` must fail closed as an
   // uncontrolled return, while a return-preserving audited primitive (`sys-arm64/write@0.0.0`) passes.
   const spawnHexBytes = parseHexInput(
-    readFileSync(join(ROOT, "catalog/sys-arm64/spawn_worker@0.0.0/aarch64/code.hex"), "utf8"),
+    readFileSync(join(ROOT, "catalog/sys/spawn_worker@0.0.0/arm64/code.hex"), "utf8"),
   );
   assert.equal(spawnHexBytes.ok, true);
   if (spawnHexBytes.ok) {
@@ -1087,7 +1087,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     writeProject(
       [
         {
-          range_id: "catalog/sys-arm64/spawn_worker@0.0.0",
+          range_id: "catalog/sys/spawn_worker@0.0.0/arm64",
           file_offset: 0x100c,
           capacity: spawnLen,
           used_length: spawnLen,
@@ -1095,7 +1095,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
           side_effect_class: "syscall:clone",
         },
         {
-          range_id: "catalog/sys-arm64/exit@0.0.0",
+          range_id: "catalog/sys/exit@0.0.0/arm64",
           file_offset: exitOff,
           capacity: 12,
           used_length: 12,
@@ -1138,7 +1138,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
 
   // Positive control: return-preserving audited `sys-arm64/write@0.0.0` called via `bl` still verifies.
   const writeHexBytes = parseHexInput(
-    readFileSync(join(ROOT, "catalog/sys-arm64/write@0.0.0/aarch64/code.hex"), "utf8"),
+    readFileSync(join(ROOT, "catalog/sys/write@0.0.0/arm64/code.hex"), "utf8"),
   );
   assert.equal(writeHexBytes.ok, true);
   if (writeHexBytes.ok) {
@@ -1148,7 +1148,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     writeProject(
       [
         {
-          range_id: "catalog/sys-arm64/write@0.0.0",
+          range_id: "catalog/sys/write@0.0.0/arm64",
           file_offset: 0x100c,
           capacity: writeLen,
           used_length: writeLen,
@@ -1156,7 +1156,7 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
           side_effect_class: "syscall:write",
         },
         {
-          range_id: "catalog/sys-arm64/exit@0.0.0",
+          range_id: "catalog/sys/exit@0.0.0/arm64",
           file_offset: 0x100c + writeLen,
           capacity: 12,
           used_length: 12,
