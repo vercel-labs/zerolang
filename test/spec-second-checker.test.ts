@@ -108,6 +108,9 @@ test("runSpecSecondChecker catches mutants that a compromised primary checker wr
     { label: "arm64 ret x1", arch: "linux-aarch64", bytes: [0x20, 0x00, 0x5f, 0xd6], expectedCode: "spec2-disallowed-ret" },
     { label: "arm64 OOB branch", arch: "linux-aarch64", bytes: [0x10, 0x00, 0x00, 0x14, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-bad-branch-target" },
     { label: "arm64 fallthrough", arch: "linux-aarch64", bytes: [0x00, 0x00, 0x01, 0x8b], expectedCode: "spec2-unclosed-cfg" },
+    { label: "arm64 NEON add v8.16b (callee-saved SIMD clobber)", arch: "linux-aarch64", bytes: [0x28, 0x85, 0x2a, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
+    { label: "arm64 NEON orr v8.16b (callee-saved SIMD clobber)", arch: "linux-aarch64", bytes: [0x28, 0x1d, 0xaa, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
+    { label: "arm64 NEON mov v8.16b, v0.16b", arch: "linux-aarch64", bytes: [0x08, 0x1c, 0xa0, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
     // Security hardening regressions
     { label: "x64 clobber rsp", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xe4, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
     { label: "x64 clobber rbx", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xdb, 0xc3], expectedCode: "spec2-forbidden-reg-write" },

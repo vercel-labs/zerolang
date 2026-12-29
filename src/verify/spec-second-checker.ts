@@ -98,6 +98,10 @@ const X64_READ_ONLY_MNEMONICS: ReadonlySet<string> = new Set([
   "nop", "ret", "cmp", "test", "bt", "cdq", "cqo", "cwde", "cdqe",
 ]);
 
+const ARM64_SIMD_FP_REG_RE =
+  /(?:^|[\s,{])(?:[vqdshbz](?:3[01]|[12][0-9]|[0-9])|p(?:1[0-5]|[0-9]))(?:\.[0-9]+[bhsd]|\[|$|[\s,}\]])/;
+const X64_SIMD_FP_REG_RE = /\b(?:xmm|ymm|zmm|mm|k)[0-9]+\b|\bst\(?[0-7]?\)?\b/;
+
 const ARM64_FORBIDDEN_DST_REGS: ReadonlySet<string> = new Set([
   "x18", "w18",
   "x19", "w19", "x20", "w20", "x21", "w21", "x22", "w22", "x23", "w23",
@@ -305,6 +309,15 @@ function checkX64OracleStream(
         insns.length,
       );
     }
+    if (X64_SIMD_FP_REG_RE.test(ops)) {
+      return reject(
+        statementId,
+        imageSha256,
+        "spec2-simd-operand-forbidden",
+        `x86-64 SIMD/FP register operand in '${mnem} ${ops}' at 0x${insn.offset.toString(16)} is forbidden in scalar leaf policy`,
+        insns.length,
+      );
+    }
     if (X64_BRANCH_MNEMONICS.has(mnem)) {
       const target = parseHexTarget(ops);
       if (target === null || !offsets.has(target)) {
@@ -438,6 +451,15 @@ function checkArm64OracleStream(
         imageSha256,
         "spec2-memory-operand-forbidden",
         `memory operand in '${mnem} ${ops}' at 0x${insn.offset.toString(16)} is forbidden in scalar leaf policy`,
+        insns.length,
+      );
+    }
+    if (ARM64_SIMD_FP_REG_RE.test(ops)) {
+      return reject(
+        statementId,
+        imageSha256,
+        "spec2-simd-operand-forbidden",
+        `AArch64 SIMD/FP register operand in '${mnem} ${ops}' at 0x${insn.offset.toString(16)} is forbidden in scalar leaf policy`,
         insns.length,
       );
     }
