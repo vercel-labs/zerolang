@@ -20,10 +20,15 @@ import {
   packDarwinArm64PortableMachO,
   verifyDarwinArm64MachORederivation,
 } from "./pack-darwin.ts";
+import {
+  packDarwinX64PortableMachO,
+  verifyDarwinX64MachORederivation,
+} from "./pack-darwin-x64.ts";
 import type { PortableReceipt } from "./receipt.ts";
 
 const MH_MAGIC_64 = 0xfeedfacf;
 const CPU_TYPE_ARM64 = 0x0100000c;
+const CPU_TYPE_X86_64 = 0x01000007;
 const MH_EXECUTE = 2;
 const LC_CODE_SIGNATURE = 0x1d;
 
@@ -61,12 +66,15 @@ export type MachoSignatureAuditFail = {
 export type MachoSignatureAuditResult = MachoSignatureAuditOk | MachoSignatureAuditFail;
 
 /**
- * Pure-TS pre-flight audit of a Mach-O 64-bit ARM64 `LC_CODE_SIGNATURE` SuperBlob.
+ * Pure-TS pre-flight audit of a Mach-O 64-bit (`arm64` or `x86_64`) `LC_CODE_SIGNATURE` SuperBlob.
  * Mirrors `native/guest-exec-macos.c`'s `inspect_macho_fd()` bit-for-bit:
  * requires `CS_ADHOC | CS_RUNTIME` and rejects `CS_GET_TASK_ALLOW`, `CS_DEBUGGED`,
  * and any embedded entitlement blob in normal mode.
  */
-export function inspectMachoSignatureFlags(image: Uint8Array): MachoSignatureAuditResult {
+export function inspectMachoSignatureFlags(
+  image: Uint8Array,
+  expectedCpu: "arm64" | "x86_64" = "arm64",
+): MachoSignatureAuditResult {
   if (image.length < 32) {
     return {
       ok: false,
@@ -82,11 +90,12 @@ export function inspectMachoSignatureFlags(image: Uint8Array): MachoSignatureAud
   const ncmds = view.getUint32(16, true);
   const sizeofcmds = view.getUint32(20, true);
 
-  if (magic !== MH_MAGIC_64 || cpuType !== CPU_TYPE_ARM64 || fileType !== MH_EXECUTE) {
+  const wantCpu = expectedCpu === "x86_64" ? CPU_TYPE_X86_64 : CPU_TYPE_ARM64;
+  if (magic !== MH_MAGIC_64 || cpuType !== wantCpu || fileType !== MH_EXECUTE) {
     return {
       ok: false,
       code: "invalid-macho",
-      message: "expected 64-bit ARM64 MH_EXECUTE Mach-O",
+      message: `expected 64-bit ${expectedCpu === "x86_64" ? "x86_64" : "ARM64"} MH_EXECUTE Mach-O`,
       rejectedLabTrace: false,
     };
   }
@@ -833,4 +842,220 @@ export function buildDarwinDisabledSlotCore(): readonly number[] {
     ...u32le(0xd65f03c0), // ret
   );
   return code;
+}
+
+/**
+ * Pack, re-derive, audit signature flags (`CPU_TYPE_X86_64`), and run an OS-free
+ * `arch-x86_64` portable core natively on Intel macOS (`darwin/x64`) via `guest-exec-macos`.
+ * Refuses unverified native execution (`R2`) and non-`darwin/x64` hosts fail-closed.
+ */
+export function runDarwinX64PortableNative(opts: RunDarwinPortableOptions): DarwinRunResult {
+  const sandboxMode: "seatbelt" | "none" = opts.sandbox === true ? "seatbelt" : "none";
+  if (opts.unverified === true) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: null,
+      signal: null,
+      signalName: null,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      elapsedMs: 0,
+      peakRssBytes: 0,
+      sandbox: sandboxMode,
+      rejectedLabTrace: false,
+      error: "unverified-native-refused: macOS native execution requires proved write safety (R2)",
+    };
+  }
+
+  const packed = packDarwinX64PortableMachO({
+    coreBytes: opts.coreBytes,
+    ...(opts.rodataBytes !== undefined ? { rodataBytes: opts.rodataBytes } : {}),
+    allowedHostSlots: opts.allowedHostSlots,
+  });
+  if (!packed.ok) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: null,
+      signal: null,
+      signalName: null,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      elapsedMs: 0,
+      peakRssBytes: 0,
+      sandbox: sandboxMode,
+      rejectedLabTrace: false,
+      error: `${packed.code}: ${packed.message}`,
+    };
+  }
+
+  const rederive = verifyDarwinX64MachORederivation(packed.image, {
+    coreBytes: opts.coreBytes,
+    ...(opts.rodataBytes !== undefined ? { rodataBytes: opts.rodataBytes } : {}),
+    allowedHostSlots: opts.allowedHostSlots,
+  });
+  if (!rederive.ok) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: null,
+      signal: null,
+      signalName: null,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      elapsedMs: 0,
+      peakRssBytes: 0,
+      sandbox: sandboxMode,
+      rejectedLabTrace: false,
+      receipt: packed.receipt,
+      error: `${rederive.code}: ${rederive.message}`,
+    };
+  }
+
+  const sigCheck = inspectMachoSignatureFlags(packed.image, "x86_64");
+  if (!sigCheck.ok) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: null,
+      signal: null,
+      signalName: null,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      elapsedMs: 0,
+      peakRssBytes: 0,
+      sandbox: sandboxMode,
+      rejectedLabTrace: sigCheck.rejectedLabTrace,
+      receipt: packed.receipt,
+      error: `${sigCheck.code}: ${sigCheck.message}`,
+    };
+  }
+
+  if (process.platform !== "darwin" || process.arch !== "x64") {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: null,
+      signal: null,
+      signalName: null,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      elapsedMs: 0,
+      peakRssBytes: 0,
+      sandbox: sandboxMode,
+      rejectedLabTrace: false,
+      receipt: packed.receipt,
+      error: `host-unavailable: darwin-x86_64 native launch requires darwin/x64 (got ${process.platform}/${process.arch})`,
+    };
+  }
+
+  const helper = opts.guestExecPath ?? resolveDarwinGuestExecHelper();
+  if (helper === null || !existsSync(helper)) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: null,
+      signal: null,
+      signalName: null,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      elapsedMs: 0,
+      peakRssBytes: 0,
+      sandbox: sandboxMode,
+      rejectedLabTrace: false,
+      receipt: packed.receipt,
+      error:
+        helper === null
+          ? "darwin-guest-exec-missing: guest-exec-macos not found in zero install directory"
+          : `guest-exec-macos helper not found at ${helper}`,
+    };
+  }
+
+  const stageDir = mkdtempSync(join(tmpdir(), "zl-darwin-x64-run-"));
+  try {
+    chmodSync(stageDir, 0o700);
+    const binPath = join(stageDir, "portable.macho");
+    writeFileSync(binPath, packed.image, { mode: 0o500 });
+    const maxOut = opts.maxOutputBytes ?? 65536;
+    const args: string[] = [
+      "--macho",
+      binPath,
+      "--timeout-ms",
+      String(opts.timeoutMs ?? 5000),
+      "--cpu-sec",
+      String(opts.cpuSec ?? 5),
+      "--max-rss-mb",
+      String(opts.maxRssMb ?? 128),
+      "--max-output",
+      String(maxOut),
+    ];
+    if (opts.cwd !== undefined) {
+      args.push("--cwd", opts.cwd);
+    }
+    if (opts.sandbox === true) {
+      args.push("--sandbox");
+      if (opts.sandboxAllowDir !== undefined) {
+        args.push("--sandbox-allow-dir", opts.sandboxAllowDir);
+      }
+      if (opts.sandboxAllowNet === true) {
+        args.push("--sandbox-allow-net");
+      }
+    }
+    if (opts.argv !== undefined && opts.argv.length > 0) {
+      args.push("--", ...opts.argv);
+    }
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
+    const res = spawnSync(helper, args, {
+      encoding: "latin1",
+      input: stdinLatin1,
+      timeout: (opts.timeoutMs ?? 5000) + 5000,
+      maxBuffer: Math.max(16 * 1024 * 1024, maxOut * 14 + 65536),
+      env: {},
+    });
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
+    const stderrText = typeof res.stderr === "string" ? res.stderr : "";
+    if (res.error !== undefined || stdoutText.trim().length === 0) {
+      return {
+        ok: false,
+        outcome: "exec_error",
+        exit: null,
+        signal: null,
+        signalName: null,
+        stdout: "",
+        stderr: stderrText,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        elapsedMs: 0,
+        peakRssBytes: 0,
+        sandbox: sandboxMode,
+        rejectedLabTrace: false,
+        receipt: packed.receipt,
+        error:
+          res.error !== undefined
+            ? `spawn guest-exec-macos failed: ${res.error.message}`
+            : `guest-exec-macos produced no output (status=${String(res.status)})`,
+      };
+    }
+    return { ...parseDarwinGuestExecJson(stdoutText), receipt: packed.receipt };
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
+  }
 }
