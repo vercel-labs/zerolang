@@ -5,7 +5,7 @@
 000d: 76 06                            ; jbe +6 (0x15 .ok)
 000f: b8 01 00 00 00                   ; mov eax, 1               ; .err
 0014: c3                               ; ret
-0015: f3 0f 10 06                      ; movss xmm0, [rsi+0x00]   ; dx
+0015: f3 0f 10 06                      ; movss xmm0, [rsi+0x00]
 0019: f3 0f 10 4e 04                   ; movss xmm1, [rsi+0x04]   ; dy
 001e: f3 0f 10 56 08                   ; movss xmm2, [rsi+0x08]   ; dz
 0023: 4d 6b c8 0c                      ; imul r9, r8, 12          ; off2 = k*12

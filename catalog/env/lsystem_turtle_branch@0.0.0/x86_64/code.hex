@@ -38,7 +38,7 @@
 00a3: 45 31 db                         ; xor r11d, r11d           ; ns = 0
 00a6: 4d 39 c2                         ; cmp r10, r8              ; .loop
 00a9: 0f 83 22 03 00 00                ; jae +0x322 (0x3d1 .done)
-00af: 42 0f b6 04 17                   ; movzx eax, byte [rdi+r10]; ch
+00af: 42 0f b6 04 17                   ; movzx eax, byte [rdi+r10] ; symbol
 00b4: 83 f8 46                         ; cmp eax, 0x46            ; 'F'
 00b7: 0f 85 89 00 00 00                ; jne +0x89 (0x146 .not_F)
 00bd: 4c 3b 5c 24 08                   ; cmp r11, [rsp+8]         ; ns < max_segs
@@ -157,7 +157,7 @@
 02dd: 8b 44 24 10                      ; mov eax, [rsp+16]        ; sp
 02e1: 83 f8 04                         ; cmp eax, 4
 02e4: 0f 83 df 00 00 00                ; jae +0xdf (0x3c9 .inext)
-02ea: 48 c1 e0 06                      ; shl rax, 6               ; sp * 64
+02ea: 48 c1 e0 06                      ; shl rax, 6               ; depth * 64
 02ee: 48 3d c0 00 00 00                ; cmp rax, 192
 02f4: 0f 87 cf 00 00 00                ; ja +0xcf (0x3c9 .inext)
 02fa: f3 0f 11 04 01                   ; movss [rcx+rax+0], xmm0

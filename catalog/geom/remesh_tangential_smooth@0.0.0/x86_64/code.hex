@@ -5,7 +5,7 @@
 000e: 0f 87 d0 00 00 00                ; ja +0xd0 (0xe4 .err)
 0014: 48 6b c1 0c                      ; imul rax, rcx, 12
 0018: 48 83 e8 0c                      ; sub rax, 12
-001c: 0f 57 c0                         ; xorps xmm0, xmm0         ; cx
+001c: 0f 57 c0                         ; xorps xmm0, xmm0
 001f: 0f 57 c9                         ; xorps xmm1, xmm1         ; cy
 0022: 0f 57 d2                         ; xorps xmm2, xmm2         ; cz
 0025: 45 31 c0                         ; xor r8d, r8d             ; i
@@ -21,10 +21,10 @@
 004c: 49 83 c1 0c                      ; add r9, 12
 0050: eb d9                            ; jmp -39 (0x2b)
 0052: f3 0f 2a d9                      ; cvtsi2ss xmm3, ecx       ; fk
-0056: f3 0f 5e c3                      ; divss xmm0, xmm3         ; cx
+0056: f3 0f 5e c3                      ; divss xmm0, xmm3
 005a: f3 0f 5e cb                      ; divss xmm1, xmm3         ; cy
 005e: f3 0f 5e d3                      ; divss xmm2, xmm3         ; cz
-0062: f3 0f 5c 07                      ; subss xmm0, [rdi+0]      ; dx = cx - vx
+0062: f3 0f 5c 07                      ; subss xmm0, [rdi+0]
 0066: f3 0f 5c 4f 04                   ; subss xmm1, [rdi+4]      ; dy
 006b: f3 0f 5c 57 08                   ; subss xmm2, [rdi+8]      ; dz
 0070: f3 0f 10 5f 0c                   ; movss xmm3, [rdi+12]     ; nx

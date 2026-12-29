@@ -16,7 +16,7 @@
 0047: f3 0f 10 42 0c                   ; movss xmm0, [rdx+12]     ; rmix
 004c: 0f 2f c3                         ; comiss xmm0, xmm3
 004f: 0f 82 31 03 00 00                ; jb +0x331
-0055: b8 00 00 80 3f                   ; mov eax, 0x3f800000      ; 1.0f -> xmm4
+0055: b8 00 00 80 3f                   ; mov eax, 0x3f800000
 005a: 66 0f 6e e0                      ; movd xmm4, eax
 005e: 0f 2f c4                         ; comiss xmm0, xmm4
 0061: 0f 87 1f 03 00 00                ; ja +0x31f
@@ -34,13 +34,13 @@
 0096: 48 89 4c 24 10                   ; mov [rsp+16], rcx        ; n_verts
 009b: 4c 6b c1 0c                      ; imul r8, rcx, 12         ; r8 = max_off = n_verts*12 - 12 (IN REG!)
 009f: 49 83 e8 0c                      ; sub r8, 12
-00a3: b8 00 00 00 40                   ; mov eax, 0x40000000      ; 2.0f -> xmm5
+00a3: b8 00 00 00 40                   ; mov eax, 0x40000000
 00a8: 66 0f 6e e8                      ; movd xmm5, eax
-00ac: b8 00 00 40 40                   ; mov eax, 0x40400000      ; 3.0f -> xmm6
+00ac: b8 00 00 40 40                   ; mov eax, 0x40400000
 00b1: 66 0f 6e f0                      ; movd xmm6, eax
-00b5: b8 00 00 00 3f                   ; mov eax, 0x3f000000      ; 0.5f -> xmm7
+00b5: b8 00 00 00 3f                   ; mov eax, 0x3f000000
 00ba: 66 0f 6e f8                      ; movd xmm7, eax
-00be: b8 00 00 80 33                   ; mov eax, 0x33800000      ; 2^-24 -> xmm8
+00be: b8 00 00 80 33                   ; mov eax, 0x33800000
 00c3: 66 44 0f 6e c0                   ; movd xmm8, eax
 00c8: 45 31 c9                         ; xor r9d, r9d             ; i = 0 (monotone outer!)
 00cb: 45 31 d2                         ; xor r10d, r10d           ; off = 0 (monotone +12!)

@@ -7,15 +7,15 @@
 001a: 48 83 e8 08                      ; sub rax, 8               ; v_max
 001e: 48 6b ca 04                      ; imul rcx, rdx, 4         ; s_span
 0022: 48 83 e9 04                      ; sub rcx, 4               ; s_max
-0026: 41 b8 00 00 80 bf                ; mov r8d, 0xbf800000      ; -1.0f -> xmm0
+0026: 41 b8 00 00 80 bf                ; mov r8d, 0xbf800000
 002c: 66 41 0f 6e c0                   ; movd xmm0, r8d
-0031: 41 b8 00 00 40 3f                ; mov r8d, 0x3f400000      ; 0.75f -> xmm1
+0031: 41 b8 00 00 40 3f                ; mov r8d, 0x3f400000
 0037: 66 41 0f 6e c8                   ; movd xmm1, r8d
-003c: 41 b8 00 00 80 3f                ; mov r8d, 0x3f800000      ; 1.0f -> xmm2
+003c: 41 b8 00 00 80 3f                ; mov r8d, 0x3f800000
 0042: 66 41 0f 6e d0                   ; movd xmm2, r8d
-0047: 41 b8 00 00 e8 41                ; mov r8d, 0x41e80000      ; 29.0f -> xmm3
+0047: 41 b8 00 00 e8 41                ; mov r8d, 0x41e80000
 004d: 66 41 0f 6e d8                   ; movd xmm3, r8d
-0052: 41 b8 00 00 00 40                ; mov r8d, 0x40000000      ; 2.0f -> xmm4
+0052: 41 b8 00 00 00 40                ; mov r8d, 0x40000000
 0058: 66 41 0f 6e e0                   ; movd xmm4, r8d
 005d: 0f 57 ed                         ; xorps xmm5, xmm5         ; 0.0f -> xmm5
 0060: 45 31 c0                         ; xor r8d, r8d             ; i = 0

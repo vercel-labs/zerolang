@@ -37,15 +37,15 @@
 009b: 48 89 4c 24 18                   ; mov [rsp+24], rcx        ; h
 00a0: 4d 6b c0 04                      ; imul r8, r8, 4           ; r8 = max_off = n_cells*4 - 4 (IN REGISTER!)
 00a4: 49 83 e8 04                      ; sub r8, 4
-00a8: b8 00 00 80 3f                   ; mov eax, 0x3f800000      ; 1.0f -> xmm4
+00a8: b8 00 00 80 3f                   ; mov eax, 0x3f800000
 00ad: 66 0f 6e e0                      ; movd xmm4, eax
-00b1: b8 00 00 00 40                   ; mov eax, 0x40000000      ; 2.0f -> xmm5
+00b1: b8 00 00 00 40                   ; mov eax, 0x40000000
 00b6: 66 0f 6e e8                      ; movd xmm5, eax
-00ba: b8 00 00 40 40                   ; mov eax, 0x40400000      ; 3.0f -> xmm6
+00ba: b8 00 00 40 40                   ; mov eax, 0x40400000
 00bf: 66 0f 6e f0                      ; movd xmm6, eax
-00c3: b8 00 00 00 3f                   ; mov eax, 0x3f000000      ; 0.5f -> xmm7
+00c3: b8 00 00 00 3f                   ; mov eax, 0x3f000000
 00c8: 66 0f 6e f8                      ; movd xmm7, eax
-00cc: b8 00 00 80 33                   ; mov eax, 0x33800000      ; 2^-24 -> xmm8
+00cc: b8 00 00 80 33                   ; mov eax, 0x33800000
 00d1: 66 44 0f 6e c0                   ; movd xmm8, eax
 00d6: 45 31 c9                         ; xor r9d, r9d             ; y = 0 (monotone outer!)
 00d9: 4c 3b 4c 24 18                   ; cmp r9, [rsp+24]         ; .yloop (0xd9)
@@ -97,43 +97,43 @@
 01aa: 31 c9                            ; xor ecx, ecx             ; k = 0
 01ac: 48 83 f9 03                      ; cmp rcx, 3               ; .kloop (0x1ac)
 01b0: 0f 87 91 00 00 00                ; ja +0x91 (0x247 .odone)
-01b2: 89 c8                            ; mov eax, ecx             ; cx = ix + (k&1)
-01b4: 83 e0 01                         ; and eax, 1
-01b7: 03 44 24 20                      ; add eax, [rsp+32]
-01bb: 69 c0 b1 67 56 16                ; imul eax, eax, 0x165667b1
-01c1: 89 ca                            ; mov edx, ecx             ; cy = iy + (k>>1)
-01c3: d1 ea                            ; shr edx, 1
-01c5: 03 54 24 24                      ; add edx, [rsp+36]
-01c9: 69 d2 2f eb d4 27                ; imul edx, edx, 0x27d4eb2f
-01cf: 01 d0                            ; add eax, edx
-01d1: 8b 14 24                         ; mov edx, [rsp+0]         ; seed + o
-01d4: 44 01 da                         ; add edx, r11d
-01d7: 69 d2 71 e7 f7 55                ; imul edx, edx, 0x55f7e771
-01dd: 01 d0                            ; add eax, edx
-01df: 89 c2                            ; mov edx, eax
-01e1: c1 ea 0d                         ; shr edx, 13
-01e4: 31 d0                            ; xor eax, edx
-01e6: 69 c0 11 83 f1 4b                ; imul eax, eax, 0x4bf18311
-01ec: c1 e8 08                         ; shr eax, 8
-01ef: f3 44 0f 2a f8                   ; cvtsi2ss xmm15, eax
-01f4: f3 45 0f 59 f8                   ; mulss xmm15, xmm8        ; h in [0,1)
-01f9: f6 c1 01                         ; test cl, 1               ; wx
-01fc: 74 07                            ; jz +7 (0x205)
-01fe: f3 45 0f 59 fd                   ; mulss xmm15, xmm13       ; * ux
-0203: eb 0e                            ; jmp +14 (0x213)
-0205: 44 0f 28 e4                      ; movaps xmm12, xmm4       ; 1.0 - ux
-0209: f3 45 0f 5c e5                   ; subss xmm12, xmm13
-020e: f3 45 0f 59 fc                   ; mulss xmm15, xmm12
-0213: f6 c1 02                         ; test cl, 2               ; wy (0x213)
-0216: 74 07                            ; jz +7 (0x21f)
-0218: f3 45 0f 59 fe                   ; mulss xmm15, xmm14       ; * uy
-021d: eb 0e                            ; jmp +14 (0x22d)
-021f: 44 0f 28 e4                      ; movaps xmm12, xmm4       ; 1.0 - uy
-0223: f3 45 0f 5c e6                   ; subss xmm12, xmm14
-0228: f3 45 0f 59 fc                   ; mulss xmm15, xmm12
-022d: f3 44 0f 58 7c 24 28             ; addss xmm15, [rsp+40]    ; val += ... (0x22d)
-0234: f3 44 0f 11 7c 24 28             ; movss [rsp+40], xmm15
-023b: 48 ff c1                         ; inc rcx
+01b6: 89 c8                            ; mov eax, ecx             ; cx = ix + (k&1)
+01b8: 83 e0 01                         ; and eax, 1
+01bb: 03 44 24 20                      ; add eax, [rsp+32]
+01bf: 69 c0 b1 67 56 16                ; imul eax, eax, 0x165667b1
+01c5: 89 ca                            ; mov edx, ecx             ; cy = iy + (k>>1)
+01c7: d1 ea                            ; shr edx, 1
+01c9: 03 54 24 24                      ; add edx, [rsp+36]
+01cd: 69 d2 2f eb d4 27                ; imul edx, edx, 0x27d4eb2f
+01d3: 01 d0                            ; add eax, edx
+01d5: 8b 14 24                         ; mov edx, [rsp+0]         ; seed + o
+01d8: 44 01 da                         ; add edx, r11d
+01db: 69 d2 71 e7 f7 55                ; imul edx, edx, 0x55f7e771
+01e1: 01 d0                            ; add eax, edx
+01e3: 89 c2                            ; mov edx, eax
+01e5: c1 ea 0d                         ; shr edx, 13
+01e8: 31 d0                            ; xor eax, edx
+01ea: 69 c0 11 83 f1 4b                ; imul eax, eax, 0x4bf18311
+01f0: c1 e8 08                         ; shr eax, 8
+01f3: f3 44 0f 2a f8                   ; cvtsi2ss xmm15, eax
+01f8: f3 45 0f 59 f8                   ; mulss xmm15, xmm8        ; h in [0,1)
+01fd: f6 c1 01                         ; test cl, 1               ; wx
+0200: 74 07                            ; jz +7
+0202: f3 45 0f 59 fd                   ; mulss xmm15, xmm13       ; * ux
+0207: eb 0e                            ; jmp +14
+0209: 44 0f 28 e4                      ; movaps xmm12, xmm4       ; 1.0 - ux
+020d: f3 45 0f 5c e5                   ; subss xmm12, xmm13
+0212: f3 45 0f 59 fc                   ; mulss xmm15, xmm12
+0217: f6 c1 02                         ; test cl, 2               ; wy (0x213)
+021a: 74 07                            ; jz +7
+021c: f3 45 0f 59 fe                   ; mulss xmm15, xmm14       ; * uy
+0221: eb 0e                            ; jmp +14
+0223: 44 0f 28 e4                      ; movaps xmm12, xmm4       ; 1.0 - uy
+0227: f3 45 0f 5c e6                   ; subss xmm12, xmm14
+022c: f3 45 0f 59 fc                   ; mulss xmm15, xmm12
+0231: f3 44 0f 58 7c 24 28             ; addss xmm15, [rsp+40]    ; val += ... (0x22d)
+0238: f3 44 0f 11 7c 24 28             ; movss [rsp+40], xmm15
+023f: 48 ff c1                         ; inc rcx
 0242: e9 65 ff ff ff                   ; jmp -155 (0x1ac .kloop)
 0247: f3 44 0f 10 64 24 28             ; movss xmm12, [rsp+40]    ; .odone
 024e: f3 45 0f 59 e3                   ; mulss xmm12, xmm11       ; * a
@@ -153,9 +153,9 @@
 0288: e9 5a fe ff ff                   ; jmp -422 (0xe7 .xloop)
 028d: 49 ff c1                         ; inc r9                   ; .ynext
 0290: e9 44 fe ff ff                   ; jmp -444 (0xd9 .yloop)
-0291: 31 c0                            ; xor eax, eax             ; .done (0x291!)
-0293: 48 83 c4 30                      ; add rsp, 48
-0297: c3                               ; ret
-0298: b8 01 00 00 00                   ; mov eax, 1               ; .err (0x298!)
-029d: 48 83 c4 30                      ; add rsp, 48
-02a1: c3                               ; ret
+0295: 31 c0                            ; xor eax, eax             ; .done (0x291!)
+0297: 48 83 c4 30                      ; add rsp, 48
+029b: c3                               ; ret
+029c: b8 01 00 00 00                   ; mov eax, 1               ; .err (0x298!)
+02a1: 48 83 c4 30                      ; add rsp, 48
+02a5: c3                               ; ret

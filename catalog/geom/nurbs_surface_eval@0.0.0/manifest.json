@@ -180,8 +180,8 @@
         "target": "linux-aarch64",
         "isa_profile": "zerolang-neon-arm64-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:a30f97a38de517b7f9e19b74f335df5025753131053ba088924906837642a643",
-        "code_bytes": 644,
+        "code_sha256": "sha256:92b79d45336810439fc5425aa24348a994496df8ac34a9b809c6fae8d38f913c",
+        "code_bytes": 676,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -362,11 +362,11 @@
       },
       "proof_notes": "Verified arm64 implementation of geom/nurbs_surface_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
-        "arm64/code.hex": "sha256:9534f8fe3fc2ed1122e06b3073a59c0022e62ba824d483ca0c2ceeb7af2172fb",
+        "arm64/code.hex": "sha256:0e73e7e7a2322657711827e678c1315a2a51d313f170eb6b754d0ed646d0a1f2",
         "intent.md": "sha256:37fab66b2afb0bac5e6da169a47df8f72c8bfa11beb7e5a9f373141851d7f817",
         "tests/public.json": "sha256:32cbc2366ad47c99fccd0953d3806f5967e8f538c635bfcdb0ad2cd4e86dee73"
       },
-      "bundle_digest": "sha256:6bfdda02c483d930460119841a8631974c343f0cf6843d19d9e46090f4ead190",
+      "bundle_digest": "sha256:e7356af439b0c2c85106886063bf395dec3f16b96ecf9157efccb349c8ad76f4",
       "tests_digest": "sha256:9a9bc0983d9804574c4050040564b864c62c51612b336c7aa3286d56b5f6e7ce"
     },
     "wasm32": {

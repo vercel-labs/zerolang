@@ -63,25 +63,25 @@
 011a: f3 0f 59 c7                      ; mulss xmm0, xmm7
 011e: f3 0f 11 06                      ; movss [rsi+0], xmm0
 0122: 41 0f 28 c8                      ; movaps xmm1, xmm8        ; w0_im = -y2 * s
-0125: f3 41 0f 5c c9                   ; subss xmm1, xmm9
-012a: f3 0f 59 cf                      ; mulss xmm1, xmm7
-012e: f3 0f 11 4e 04                   ; movss [rsi+4], xmm1
-0133: 41 0f 28 c4                      ; movaps xmm0, xmm12       ; w1_re = x2 * s
-0137: f3 0f 59 c7                      ; mulss xmm0, xmm7
-013b: f3 0f 11 46 08                   ; movss [rsi+8], xmm0
-0140: 41 0f 28 c9                      ; movaps xmm1, xmm9        ; w1_im = y2 * s
-0144: f3 0f 59 cf                      ; mulss xmm1, xmm7
-0148: f3 0f 11 4e 0c                   ; movss [rsi+12], xmm1
-014d: 41 0f 28 c0                      ; movaps xmm0, xmm8        ; w2_re = -x1 * s
-0151: f3 0f 5c c6                      ; subss xmm0, xmm6
-0155: f3 0f 59 c7                      ; mulss xmm0, xmm7
-0159: f3 0f 11 46 10                   ; movss [rsi+16], xmm0
-015e: f3 44 0f 11 46 14                ; movss [rsi+20], xmm8     ; w2_im = 0.0
-0164: b8 00 00 00 3f                   ; mov eax, 0x3f000000      ; 0.5f
-0169: 66 0f 6e c0                      ; movd xmm0, eax
-016d: f3 41 0f 59 c2                   ; mulss xmm0, xmm10        ; area = 0.5 * area2
-0172: f3 0f 11 46 18                   ; movss [rsi+24], xmm0
-0177: 31 c0                            ; xor eax, eax
-0179: c3                               ; ret
-017a: b8 01 00 00 00                   ; mov eax, 1               ; .err (0x17a!)
-017f: c3                               ; ret
+0126: f3 41 0f 5c c9                   ; subss xmm1, xmm9
+012b: f3 0f 59 cf                      ; mulss xmm1, xmm7
+012f: f3 0f 11 4e 04                   ; movss [rsi+4], xmm1
+0134: 41 0f 28 c4                      ; movaps xmm0, xmm12       ; w1_re = x2 * s
+0138: f3 0f 59 c7                      ; mulss xmm0, xmm7
+013c: f3 0f 11 46 08                   ; movss [rsi+8], xmm0
+0141: 41 0f 28 c9                      ; movaps xmm1, xmm9        ; w1_im = y2 * s
+0145: f3 0f 59 cf                      ; mulss xmm1, xmm7
+0149: f3 0f 11 4e 0c                   ; movss [rsi+12], xmm1
+014e: 41 0f 28 c0                      ; movaps xmm0, xmm8        ; w2_re = -x1 * s
+0152: f3 0f 5c c6                      ; subss xmm0, xmm6
+0156: f3 0f 59 c7                      ; mulss xmm0, xmm7
+015a: f3 0f 11 46 10                   ; movss [rsi+16], xmm0
+015f: f3 44 0f 11 46 14                ; movss [rsi+20], xmm8     ; w2_im = 0.0
+0165: b8 00 00 00 3f                   ; mov eax, 0x3f000000      ; 0.5f
+016a: 66 0f 6e c0                      ; movd xmm0, eax
+016e: f3 41 0f 59 c2                   ; mulss xmm0, xmm10        ; area = 0.5 * area2
+0173: f3 0f 11 46 18                   ; movss [rsi+24], xmm0
+0178: 31 c0                            ; xor eax, eax
+017a: c3                               ; ret
+017b: b8 01 00 00 00                   ; mov eax, 1               ; .err (0x17a!)
+0180: c3                               ; ret

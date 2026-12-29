@@ -66,7 +66,7 @@
 0146: f3 45 0f 58 f7                   ; addss xmm14, xmm15
 014b: 45 0f 57 ff                      ; xorps xmm15, xmm15
 014f: f3 45 0f 5c fe                   ; subss xmm15, xmm14
-0154: f3 45 0f 5e fd                   ; divss xmm15, xmm13       ; ox -> [rsp+40]
+0154: f3 45 0f 5e fd                   ; divss xmm15, xmm13
 0159: f3 44 0f 11 7c 24 28             ; movss [rsp+40], xmm15
 0160: 44 0f 28 f0                      ; movaps xmm14, xmm0       ; c11 = q00*q22 - q02*q02
 0164: f3 44 0f 59 f7                   ; mulss xmm14, xmm7
@@ -87,7 +87,7 @@
 01aa: f3 45 0f 58 fe                   ; addss xmm15, xmm14
 01af: 45 0f 57 f6                      ; xorps xmm14, xmm14
 01b3: f3 45 0f 5c f7                   ; subss xmm14, xmm15
-01b8: f3 45 0f 5e f5                   ; divss xmm14, xmm13       ; oy -> [rsp+44]
+01b8: f3 45 0f 5e f5                   ; divss xmm14, xmm13
 01bd: f3 44 0f 11 74 24 2c             ; movss [rsp+44], xmm14
 01c4: 44 0f 28 f0                      ; movaps xmm14, xmm0       ; c22 = q00*q11 - q01*q01
 01c8: f3 44 0f 59 f4                   ; mulss xmm14, xmm4
@@ -102,11 +102,11 @@
 01f3: f3 45 0f 58 fe                   ; addss xmm15, xmm14
 01f8: 45 0f 57 f6                      ; xorps xmm14, xmm14
 01fc: f3 45 0f 5c f7                   ; subss xmm14, xmm15
-0201: f3 45 0f 5e f5                   ; divss xmm14, xmm13       ; oz -> [rsp+48]
+0201: f3 45 0f 5e f5                   ; divss xmm14, xmm13
 0206: f3 44 0f 11 74 24 30             ; movss [rsp+48], xmm14
-020d: b8 01 00 00 00                   ; mov eax, 1               ; n_cands = 1 (in [rsp+40..48])
+020d: b8 01 00 00 00                   ; mov eax, 1
 0212: eb 79                            ; jmp +121 (0x28d .eval_loop)
-0214: f3 0f 10 02                      ; movss xmm0, [rdx+0]      ; .singular: load v1, v2, mid into [rsp+40..72]
+0214: f3 0f 10 02                      ; movss xmm0, [rdx+0]
 0218: f3 0f 10 4a 04                   ; movss xmm1, [rdx+4]
 021d: f3 0f 10 52 08                   ; movss xmm2, [rdx+8]
 0222: f3 0f 10 5a 0c                   ; movss xmm3, [rdx+12]
@@ -194,8 +194,8 @@
 0393: e9 0a ff ff ff                   ; jmp -246 (0x2a2 .cloop)
 0398: f3 44 0f 11 01                   ; movss [rcx+0], xmm8      ; .store
 039d: f3 44 0f 11 49 04                ; movss [rcx+4], xmm9
-03a4: f3 44 0f 11 51 08                ; movss [rcx+8], xmm10
-03ab: f3 44 0f 11 59 0c                ; movss [rcx+12], xmm11
-03b2: 48 83 c4 50                      ; add rsp, 80
-03b6: 31 c0                            ; xor eax, eax
-03b8: c3                               ; ret
+03a3: f3 44 0f 11 51 08                ; movss [rcx+8], xmm10
+03a9: f3 44 0f 11 59 0c                ; movss [rcx+12], xmm11
+03af: 48 83 c4 50                      ; add rsp, 80
+03b3: 31 c0                            ; xor eax, eax
+03b5: c3                               ; ret

@@ -135,7 +135,7 @@
           {
             "id": "geom/mc_edge_interp",
             "version": "0.0.0",
-            "bundle_digest": "sha256:4b224a740e46921f2a6b481cba7f4687d3c94fe06668f5b16e89371eb215844a"
+            "bundle_digest": "sha256:b5e5fcf5f32915bd0baeb2c43f80c0f55841ae9adcc89e347961047302618543"
           }
         ]
       },
@@ -143,9 +143,9 @@
       "files": {
         "intent.md": "sha256:d1feb27ae6e61da70f2f030dd56d5c8649b121b123ece9bfcd68c01bc5c94099",
         "tests/public.json": "sha256:667b9c35f4eff512e14d41603c41241a36477a437174ece31eec28162ae57830",
-        "x86_64/code.hex": "sha256:a3493ac49a7af8cfca20da950901e0642354dda837bf2c88b0662e9e9ed326db"
+        "x86_64/code.hex": "sha256:837ad8df867566f3a9ca1a99901b75ad17063a6e7ed529145bde09a660d0f5a6"
       },
-      "bundle_digest": "sha256:63bb950d5e18aa243b2c8e5dff9c02b7a247291277a67abdccb8cc1a8dd67ca3",
+      "bundle_digest": "sha256:149e8cd2779eb88fb848ad47aa50e21c6cd91ec0f7a16711706f37762143e8b2",
       "tests_digest": "sha256:b567212948d663e9e4fd3c2b82af53d8db5d945fee15ec719ab8251985d7e6a5"
     },
     "arm64": {

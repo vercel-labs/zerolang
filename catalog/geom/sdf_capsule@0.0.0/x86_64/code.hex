@@ -1,11 +1,11 @@
 0000: f3 0f 10 07                      ; movss xmm0, [rdi]       ; px
-0004: f3 0f 5c 47 0c                   ; subss xmm0, [rdi+0x0c]  ; pax = px - ax
+0004: f3 0f 5c 47 0c                   ; subss xmm0, [rdi+0x0c]
 0009: f3 0f 10 4f 04                   ; movss xmm1, [rdi+0x04]  ; py
 000e: f3 0f 5c 4f 10                   ; subss xmm1, [rdi+0x10]  ; pay = py - ay
 0013: f3 0f 10 57 08                   ; movss xmm2, [rdi+0x08]  ; pz
 0018: f3 0f 5c 57 14                   ; subss xmm2, [rdi+0x14]  ; paz = pz - az
-001d: f3 0f 10 5f 18                   ; movss xmm3, [rdi+0x18]  ; bx
-0022: f3 0f 5c 5f 0c                   ; subss xmm3, [rdi+0x0c]  ; bax = bx - ax
+001d: f3 0f 10 5f 18                   ; movss xmm3, [rdi+0x18]
+0022: f3 0f 5c 5f 0c                   ; subss xmm3, [rdi+0x0c]
 0027: f3 0f 10 67 1c                   ; movss xmm4, [rdi+0x1c]  ; by
 002c: f3 0f 5c 67 10                   ; subss xmm4, [rdi+0x10]  ; bay = by - ay
 0031: f3 0f 10 6f 20                   ; movss xmm5, [rdi+0x20]  ; bz
@@ -28,13 +28,13 @@
 0076: f3 41 0f 58 f8                   ; addss xmm7, xmm8        ; denom = dot(ba, ba)
 007b: 45 0f 57 c0                      ; xorps xmm8, xmm8        ; 0.0f
 007f: 41 0f 2f f8                      ; comiss xmm7, xmm8
-0083: 76 1a                            ; jbe +0x1a (.zero_h)
+0083: 76 1a                            ; jbe +0x1a
 0085: f3 0f 5e f7                      ; divss xmm6, xmm7
 0089: f3 41 0f 5f f0                   ; maxss xmm6, xmm8
 008e: b8 00 00 80 3f                   ; mov eax, 0x3f800000     ; 1.0f
 0093: 66 44 0f 6e c8                   ; movd xmm9, eax
 0098: f3 41 0f 5d f1                   ; minss xmm6, xmm9
-009d: eb 03                            ; jmp +0x03 (.have_h)
+009d: eb 03                            ; jmp +0x03
 009f: 0f 57 f6                         ; xorps xmm6, xmm6        ; .zero_h
 00a2: f3 0f 59 de                      ; mulss xmm3, xmm6        ; .have_h
 00a6: f3 0f 5c c3                      ; subss xmm0, xmm3
