@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "horizontal_shift_plus_1px",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "patch0": "414045506178953f3e434e5f76934140455061789547464b56677e9b515055607188a55f5e636e7f96b37170758091a8c5",
+        "patch1": "48414045506178463f3e434e5f76484140455061784e47464b56677e58515055607188665f5e636e7f96787170758091a8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "patch0": { "buffer": "patch0", "offset": 0, "len": 49 },
+        "patch1": { "buffer": "patch1", "offset": 0, "len": 49 },
+        "min_det": 1000
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "e5000000dfffffff00b8db0700000000" }
+    },
+    {
+      "name": "zero_motion_identical_patches",
+      "buffers": {
+        "out": "ffffffffffffffffffffffffffffffff",
+        "patch0": "414045506178953f3e434e5f76934140455061789547464b56677e9b515055607188a55f5e636e7f96b37170758091a8c5",
+        "patch1": "414045506178953f3e434e5f76934140455061789547464b56677e9b515055607188a55f5e636e7f96b37170758091a8c5"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "patch0": { "buffer": "patch0", "offset": 0, "len": 49 },
+        "patch1": { "buffer": "patch1", "offset": 0, "len": 49 },
+        "min_det": 1000
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "000000000000000000b8db0700000000" }
+    },
+    {
+      "name": "flat_patch_singular_rc1",
+      "buffers": {
+        "out": "ffffffffffffffffffffffffffffffff",
+        "patch0": "80808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080808080",
+        "patch1": "90909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090909090"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "patch0": { "buffer": "patch0", "offset": 0, "len": 49 },
+        "patch1": { "buffer": "patch1", "offset": 0, "len": 49 },
+        "min_det": 1000
+      },
+      "returns": { "rc": 1 },
+      "post": { "out": "00000000000000000000000000000000" }
+    }
+  ]
+}

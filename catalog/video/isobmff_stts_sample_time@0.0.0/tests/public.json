@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "first_entry_sample_0",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "000000000000000200000005000003e80000000300000bb8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 24 },
+        "len": 24,
+        "sample_idx": 0
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out": "0000000000000000e803000000000000"
+      }
+    },
+    {
+      "name": "second_entry_sample_6",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "000000000000000200000005000003e80000000300000bb8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 24 },
+        "len": 24,
+        "sample_idx": 6
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out": "401f000000000000b80b000000000000"
+      }
+    },
+    {
+      "name": "sample_idx_out_of_range",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "000000000000000200000005000003e80000000300000bb8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 24 },
+        "len": 24,
+        "sample_idx": 8
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "truncated_table",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "000000000000000200000005000003e8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 16 },
+        "len": 16,
+        "sample_idx": 0
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "bad_version_1",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "src": "010000000000000100000005000003e8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "src": { "buffer": "src", "offset": 0, "len": 16 },
+        "len": 16,
+        "sample_idx": 0
+      },
+      "returns": { "rc": -1 }
+    }
+  ]
+}

@@ -1,0 +1,3 @@
+# homography_project_q16@0.0.0
+
+Project `npts` (`0..512`) 2D Q16.16 fixed-point points `(x_i32, y_i32)` from `src[0..8*npts)` through a 3x3 Q16.16 homography matrix `mat_h[0..36)` (9 signed `i32` LE entries `h0..h8` in row-major order) into `dst[0..8*npts)`. Computes exact 64-bit signed numerators `nx = h0*x + h1*y + (h2 << 16)`, `ny = h3*x + h4*y + (h5 << 16)`, and denominator `w = (h6*x + h7*y + (h8 << 16)) >> 16`. When `w == 0`, writes `(0, 0)` and skips incrementing the valid count; otherwise normalizes `w > 0` (negating `w, nx, ny` if `w < 0`) and writes `(nx / w, ny / w)` as truncated 32-bit Q16.16 integers. Disjoint `dst` from `src` and `mat_h`. Returns count of valid (non-degenerate) projected points.

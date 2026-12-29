@@ -1,0 +1,66 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "smooth_4_frames_radius1",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "0000000064000000ceffffff1e00000082000000ecffffff5a000000be000000280000003c000000a00000000a000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 48 },
+        "src": { "buffer": "src", "offset": 0, "len": 48 },
+        "n": 4, "radius": 1, "nbytes": 48
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "dst": "0a0000006e000000d8ffffff280000008c000000f6ffffff3c000000a00000000a00000046000000aa00000014000000"
+      }
+    },
+    {
+      "name": "radius0_identity",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "01000000feffffff7f000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "n": 1, "radius": 0, "nbytes": 12
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "01000000feffffff7f000000" }
+    },
+    {
+      "name": "invalid_radius_17",
+      "buffers": { "dst": "000000000000000000000000", "src": "000000000000000000000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "n": 1, "radius": 17, "nbytes": 12
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "buffer_too_small_rejected",
+      "buffers": { "dst": "000000000000000000000000", "src": "000000000000000000000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "n": 2, "radius": 1, "nbytes": 12
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "n": 0, "radius": 2, "nbytes": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}
