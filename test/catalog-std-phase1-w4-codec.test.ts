@@ -9,6 +9,7 @@ import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const W4_BUNDLES = [
   { id: "codec/hex_is_valid", dir: "catalog/codec/x86_64/hex_is_valid@0.0.0", hex: "src/x86_64/hex_is_valid.hex", bytes: 52 },
@@ -58,7 +59,7 @@ test("Phase 1 W4: all 4 catalog/codec bundles execute their v2 public cases nati
   for (const b of W4_BUNDLES) {
     const absDir = join(ROOT, b.dir);
     const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
-    const tRaw = parseJson(readFileSync(join(absDir, "tests/public.json"), "utf8"));
+    const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
     if (!cRaw.ok || !tRaw.ok || !hRaw.ok) continue;

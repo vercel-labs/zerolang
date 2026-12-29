@@ -10,6 +10,7 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const PATH_BUNDLES = [
   { id: "path/basename_off", dir: "catalog/path/x86_64/basename_off@0.0.0", hex: "src/x86_64/basename_off.hex", bytes: 46 },
@@ -111,7 +112,7 @@ test("Phase 1 W1: all 4 catalog/path bundles execute their v2 public cases and m
   for (const b of PATH_BUNDLES) {
     const absDir = join(ROOT, b.dir);
     const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
-    const tRaw = parseJson(readFileSync(join(absDir, "tests/public.json"), "utf8"));
+    const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
     if (!cRaw.ok || !tRaw.ok || !hRaw.ok) continue;

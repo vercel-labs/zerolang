@@ -18,7 +18,8 @@ import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { discoverCatalogProofObligations } from "../scripts/catalog-prove-shard.ts";
 import { discoverCatalogBundles, runCatalogVerifyShard } from "../scripts/catalog-verify-shard.ts";
-import { copyCatalogBundle, ROOT } from "./harness.ts";
+import { copyCatalogBundle, ROOT, runCli } from "./harness.ts";
+import { prepareTaskWorkspace } from "../bench/gate-eval/oracles.ts";
 
 const CATALOG_DIR = join(ROOT, "catalog");
 
@@ -230,5 +231,91 @@ test("security regression: shard discovery and layout lookup fail closed on syml
         fx.cleanup();
       }
     }
+  }
+});
+
+test("catalog place --bundle enforces yanked.json from a second area-layout catalog root and G4-B02 workspace receives a valid sealed bundle", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-yank-area-"));
+  chmodSync(tmp, 0o755);
+  try {
+    // 1. Second area-layout catalog root with yanked.json revoking core/find_byte@0.0.0
+    const secondCat = join(tmp, "second-catalog");
+    const bundleDst = join(secondCat, "core", "x86_64", "find_byte@0.0.0");
+    mkdirSync(join(secondCat, "core", "x86_64"), { recursive: true });
+    chmodSync(secondCat, 0o755);
+    chmodSync(join(secondCat, "core"), 0o755);
+    chmodSync(join(secondCat, "core", "x86_64"), 0o755);
+    copyCatalogBundle(join(CATALOG_DIR, "core", "x86_64", "find_byte@0.0.0"), bundleDst);
+    const val = validateBundleDir(bundleDst);
+    assert.equal(val.ok, true, val.message);
+    writeFileSync(
+      join(secondCat, "yanked.json"),
+      JSON.stringify({
+        schema: "zerolang-yanked-v1",
+        entries: [
+          {
+            bundle_digest: val.bundleDigest,
+            id: "core/find_byte",
+            version: "0.0.0",
+            advisory_id: "ZL-TEST-AREA-YANK",
+            reason: "revoked in second area-layout catalog",
+          },
+        ],
+      }) + "\n",
+      "utf8",
+    );
+
+    const projDir = join(tmp, "proj");
+    const created = runCli([
+      "create",
+      projDir,
+      "--range",
+      "entry:4096:64",
+      "--range",
+      "helper:4160:64",
+      "--leaf",
+      "31 c0 c3",
+    ]);
+    assert.equal(created.status, 0, created.stdout + created.stderr);
+
+    // Active catalog is repo catalog/ (unrevoked), while --bundle points into secondCat (revoked).
+    const placed = runCli([
+      "catalog",
+      "place",
+      "--project",
+      projDir,
+      "--bundle",
+      bundleDst,
+      "--range",
+      "helper",
+      "--json",
+    ]);
+    assert.equal(placed.status, 1, `expected yanked refusal, got ${placed.stdout}${placed.stderr}`);
+    const rep = JSON.parse(placed.stdout) as { ok: boolean; code: string };
+    assert.equal(rep.ok, false);
+    assert.equal(rep.code, "catalog-bundle-yanked");
+
+    // 2. G4-B02 workspace fixture receives a complete sealed cli/opt_split_eq@0.0.0 bundle.
+    const g4Dir = join(tmp, "g4-b02");
+    prepareTaskWorkspace(
+      {
+        id: "G4-B02",
+        gate: 4,
+        name: "G4-B02",
+        kind: "build",
+        target: "linux-x86_64",
+        profile: "zerolang-func-v2",
+        deliverable: "multi_proj",
+        intent: "",
+        fixture: "catalog-bundle-split-eq",
+        oracle: "g4_b02_multi_range_catalog_split_eq",
+      } as Parameters<typeof prepareTaskWorkspace>[0],
+      g4Dir,
+    );
+    const g4Bundle = join(g4Dir, "catalog", "cli", "opt_split_eq@0.0.0");
+    const g4Val = validateBundleDir(g4Bundle);
+    assert.equal(g4Val.ok, true, `G4-B02 fixture bundle must validate: ${g4Val.message}`);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

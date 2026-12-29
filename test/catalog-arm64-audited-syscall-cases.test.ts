@@ -156,7 +156,7 @@ test("all 7 newly populated linux-aarch64 audited syscall bundles pass catalog v
     if (!cParsed.ok) continue;
     const cVal = validateContract(cParsed.value);
     assert.equal(cVal.ok, true, `${rel}: contract invalid`);
-    const pParsed = parseJson(readFileSync(join(dir, "tests/public.json"), "utf8"));
+    const pParsed = parseJson(readFileSync(resolveBundleFileOnDisk(dir, "tests/public.json")!.path, "utf8"));
     assert.equal(pParsed.ok, true);
     if (cVal.ok && pParsed.ok) {
       const cases = parseCases(pParsed.value, cVal.value);

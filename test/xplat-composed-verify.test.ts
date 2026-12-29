@@ -21,10 +21,12 @@ import {
   verifyWriteSafety,
 } from "../src/xplat/index.ts";
 
+import { resolveCatalogRef } from "./harness.ts";
+
 const ROOT = join(import.meta.dirname, "..");
 
 function loadCatalogFixture(relDir: string): { readonly contract: RoutineContract; readonly bytes: number[] } {
-  const dir = join(ROOT, "catalog", relDir);
+  const dir = resolveCatalogRef(relDir);
   const rawJson = parseJson(readFileSync(join(dir, "contract.json"), "utf8"));
   if (!rawJson.ok) assert.fail(rawJson.message);
   const validated = validateContract(rawJson.value);

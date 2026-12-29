@@ -8,7 +8,7 @@ import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.
 import { parseExceptionsJson } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
-import { readHexFile, runCli } from "./harness.ts";
+import { readHexFile, resolveCatalogRef, runCli } from "./harness.ts";
 
 const ROOT = resolve(".");
 
@@ -31,7 +31,7 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
 const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([]);
 
 function loadBundle(rel: string): { contract: RoutineContract; code: number[] } {
-  const dir = join(ROOT, "catalog", rel);
+  const dir = resolveCatalogRef(rel);
   const raw = readFileSync(join(dir, "contract.json"), "utf8");
   const parsed = parseJson(raw);
   assert.equal(parsed.ok, true, `${rel}: contract JSON parse failed`);
@@ -110,7 +110,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
   assert.equal(refused, AUDITED_L2_EXCEPTIONS.size, `expected ${AUDITED_L2_EXCEPTIONS.size} refused catalog bundles, got ${refused}`);
 
   for (const rel of PREVIOUSLY_FAILING_NOW_VERIFIED) {
-    const abs = join(ROOT, "catalog", rel);
+    const abs = resolveCatalogRef(rel);
     const cli = runCli(["catalog", "verify", "--dir", abs, "--json"]);
     assert.equal(cli.status, 0, `${rel} CLI failed: ${cli.stdout}${cli.stderr}`);
     const parsed = JSON.parse(cli.stdout) as { ok: boolean; code: string };

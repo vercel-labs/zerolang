@@ -12,6 +12,7 @@ import { test } from "node:test";
 
 import { DEFAULT_ARCH, archById } from "../src/arch/descriptor.ts";
 import { parseJson, type JsonObject } from "../src/catalog/json.ts";
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { manifestCodeHexRelPath, validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
@@ -644,22 +645,16 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
 
 function catalogBundles(): { id: string; dir: string }[] {
   const out: { id: string; dir: string }[] = [];
-  for (const root of readdirSync(join(ROOT, "catalog"))) {
-    let entries: string[] = [];
+  for (const item of discoverCatalogBundleDirs(join(ROOT, "catalog"))) {
+    const dir = item.absDir;
+    let rawId = item.area + "/" + item.bundleName.replace(/@.*$/, "");
     try {
-      entries = readdirSync(join(ROOT, "catalog", root));
+      const c = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { id?: string };
+      if (typeof c.id === "string" && c.id.length > 0) rawId = c.id;
     } catch {
       continue;
     }
-    for (const entry of entries) {
-      const dir = join(ROOT, "catalog", root, entry);
-      try {
-        readFileSync(join(dir, "contract.json"));
-      } catch {
-        continue;
-      }
-      out.push({ id: root + "/" + entry.replace(/@.*$/, ""), dir: dir });
-    }
+    out.push({ id: rawId, dir });
   }
   return out;
 }

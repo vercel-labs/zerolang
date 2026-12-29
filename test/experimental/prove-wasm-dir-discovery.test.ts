@@ -3,21 +3,17 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { discoverCatalogBundleDirs, resolveBundleFileOnDisk } from "../../src/catalog/layout.ts";
 import { discoverAnatomyProofTarget } from "../../src/experimental/prove/anatomy.ts";
 import { ROOT, runCli } from "../harness.ts";
 
 function findWasmCatalogProofBundles(): string[] {
   const out: string[] = [];
   const catRoot = join(ROOT, "catalog");
-  for (const domain of readdirSync(catRoot).sort()) {
-    const dp = join(catRoot, domain);
-    if (!statSync(dp).isDirectory()) continue;
-    for (const bundle of readdirSync(dp).sort()) {
-      const bp = join(dp, bundle);
-      if (!statSync(bp).isDirectory()) continue;
-      if (existsSync(join(bp, "proof", "wasm32", "proof.json")) && existsSync(join(bp, "spec.json"))) {
-        out.push(join("catalog", domain, bundle));
-      }
+  for (const item of discoverCatalogBundleDirs(catRoot)) {
+    const bp = item.absDir;
+    if (existsSync(join(bp, "proof", "wasm32", "proof.json")) && resolveBundleFileOnDisk(bp, "spec.json") !== null) {
+      out.push(`catalog/${item.relDir}`);
     }
   }
   return out;

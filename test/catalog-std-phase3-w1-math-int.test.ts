@@ -10,6 +10,7 @@ import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
@@ -64,7 +65,7 @@ test("Phase 3 W1: all 7 catalog/math integer bundles execute v2 public cases nat
   for (const b of P3_W1_MATH_BUNDLES) {
     const absDir = join(ROOT, b.dir);
     const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
-    const tRaw = parseJson(readFileSync(join(absDir, "tests/public.json"), "utf8"));
+    const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
     if (!cRaw.ok || !tRaw.ok || !hRaw.ok) continue;

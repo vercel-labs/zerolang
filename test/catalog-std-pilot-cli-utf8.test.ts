@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const PILOT_BUNDLES = [
   { id: "cli/opt_classify", dir: "catalog/cli/x86_64/opt_classify@0.0.0", hex: "src/x86_64/opt_classify.hex", profile: "zerolang-leaf-v1", expectedBytes: 49, leafDirect: true },
@@ -124,7 +125,7 @@ test(
       if (!b.leafDirect) continue;
       const rawHex = codeHexRaw(b.dir, b.hex);
       const pub = JSON.parse(
-        readFileSync(join(ROOT, b.dir, "tests/public.json"), "utf8"),
+        readFileSync(resolveBundleFileOnDisk(join(ROOT, b.dir), "tests/public.json")!.path, "utf8"),
       ) as {
         schema?: string;
         cases: {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { checkOffsets } from "../src/lint/offsets.ts";
 import { SIDE_EFFECT_CLASSES, validateContract } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
@@ -144,7 +145,9 @@ test("thread and futex bundles pass `catalog validate --dir` and `catalog verify
     assert.equal(verified.facts?.verificationMode, "audited_syscall_primitive");
     assert.equal(typeof verified.facts?.oracleName, "string");
 
-    const pub = JSON.parse(readFileSync(join(dir, "tests", "public.json"), "utf8")) as { cases: unknown[] };
+    const pubRes = resolveBundleFileOnDisk(dir, "tests/public.json");
+    assert.ok(pubRes !== null, `${spec.id} missing tests/public.json`);
+    const pub = JSON.parse(readFileSync(pubRes.path, "utf8")) as { cases: unknown[] };
     assert.equal(pub.cases.length, spec.publicCases, `${spec.id} public test case count`);
   }
 });
@@ -225,7 +228,7 @@ test("every register a bundle writes is declared a clobber, and the frame is rel
 });
 
 test("every audited syscall bundle admits the kernel's negative error range", () => {
-  const sysDir = join(ROOT, "catalog", "sys");
+  const sysDir = join(ROOT, "catalog", "sys", "x86_64");
   const dirs = readdirSync(sysDir).filter((entry) => entry.endsWith("@0.0.0"));
   assert.ok(dirs.length >= 16, "audited syscall bundles found: " + String(dirs.length));
   for (const entry of dirs) {

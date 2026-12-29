@@ -32,42 +32,42 @@
   "coverage_maps": {
     "catalog/wasm/hex_is_valid": {
       "target": "wasm32-core",
-      "hex": "catalog/wasm/hex_is_valid@0.0.0/src/wasm32/hex_is_valid.hex",
+      "hex": "catalog/wasm/wasm32/hex_is_valid@0.0.0/src/wasm32/hex_is_valid.hex",
       "map_digest": "sha256:2388b6ff33eb80c0b7e9741eed6afe632bf1f5a370f264ef9cdb3de08ab00ef6"
     },
     "catalog/wasm/is_leap_year": {
       "target": "wasm32-core",
-      "hex": "catalog/wasm/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex",
+      "hex": "catalog/wasm/wasm32/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex",
       "map_digest": "sha256:45bf8eb4469ad6f8309cbff18cb80e346bd2798f972530161da702b487708703"
     },
     "catalog/wasm/json_skip_ws": {
       "target": "wasm32-core",
-      "hex": "catalog/wasm/json_skip_ws@0.0.0/src/wasm32/json_skip_ws.hex",
+      "hex": "catalog/wasm/wasm32/json_skip_ws@0.0.0/src/wasm32/json_skip_ws.hex",
       "map_digest": "sha256:28f5cc65eaf09e060982edc5ef382b784d1b72115dadf843daca79f1a177f8e0"
     },
     "catalog/wasm/json_skip_ws64": {
       "target": "wasm64-core",
-      "hex": "catalog/wasm/json_skip_ws64@0.0.0/src/wasm64/json_skip_ws64.hex",
+      "hex": "catalog/wasm/wasm64/json_skip_ws64@0.0.0/src/wasm64/json_skip_ws64.hex",
       "map_digest": "sha256:7d81bfdba5a6d4bc0f50c42306c1a2f42c8aa892cd40a3961d003e5e12cf6915"
     },
     "catalog/wasm/opt_split_eq": {
       "target": "wasm32-core",
-      "hex": "catalog/wasm/opt_split_eq@0.0.0/src/wasm32/opt_split_eq.hex",
+      "hex": "catalog/wasm/wasm32/opt_split_eq@0.0.0/src/wasm32/opt_split_eq.hex",
       "map_digest": "sha256:b89a4e1abebbaaa3ba1f89f05a919577238d9cb876672e810d3ba6562a7915f9"
     },
     "catalog/wasm/tune_threads": {
       "target": "wasm32-browser",
-      "hex": "catalog/wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex",
+      "hex": "catalog/wasm/wasm32/tune_threads@0.0.0/src/wasm32/tune_threads.hex",
       "map_digest": "sha256:a21113a9f8fdc8c071bd556d67f2b8db27e2107be7c9d8d6e9f631b4f755d36c"
     }
   },
   "prove_vcs": {
     "catalog/wasm/is_leap_year": {
       "target": "wasm32",
-      "hex": "catalog/wasm/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex",
+      "hex": "catalog/wasm/wasm32/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex",
       "func": "is_leap_year",
-      "spec": "catalog/wasm/is_leap_year@0.0.0/spec.json",
-      "hints": "catalog/wasm/is_leap_year@0.0.0/proof/wasm32/proof.json",
+      "spec": "catalog/wasm/wasm32/is_leap_year@0.0.0/spec.json",
+      "hints": "catalog/wasm/wasm32/is_leap_year@0.0.0/proof/wasm32/proof.json",
       "extra": [],
       "vc_set_sha256": "sha256:1a9d00dc9e480b9b74f768f78d5839b0f292b4ecf625d00eaad8c307d0dd39e0",
       "code_sha256": "sha256:51f400f088da0745ecf9c53bfc988e10a1e3af1ca8d468c4a3401e1c1428e48d",
@@ -87,10 +87,10 @@
     },
     "catalog/wasm/ct_memeq": {
       "target": "wasm32",
-      "hex": "catalog/wasm/ct_memeq@0.0.0/src/wasm32/ct_memeq.hex",
+      "hex": "catalog/wasm/wasm32/ct_memeq@0.0.0/src/wasm32/ct_memeq.hex",
       "func": "ct_memeq",
-      "spec": "catalog/wasm/ct_memeq@0.0.0/spec.json",
-      "hints": "catalog/wasm/ct_memeq@0.0.0/proof/wasm32/proof.json",
+      "spec": "catalog/wasm/wasm32/ct_memeq@0.0.0/spec.json",
+      "hints": "catalog/wasm/wasm32/ct_memeq@0.0.0/proof/wasm32/proof.json",
       "extra": [],
       "vc_set_sha256": "sha256:dcaedf58df487c7d0361838478814d674777e38e5e899f0802d274f3a098df2a",
       "code_sha256": "sha256:afea8c4325f91e30cee567a488724b601207ddbf83d83323fe68edf2eb1a52a2",
@@ -140,10 +140,10 @@
     },
     "catalog/wasm/opt_split_eq": {
       "target": "wasm32",
-      "hex": "catalog/wasm/opt_split_eq@0.0.0/src/wasm32/opt_split_eq.hex",
+      "hex": "catalog/wasm/wasm32/opt_split_eq@0.0.0/src/wasm32/opt_split_eq.hex",
       "func": "opt_split_eq",
-      "spec": "catalog/wasm/opt_split_eq@0.0.0/spec.json",
-      "hints": "catalog/wasm/opt_split_eq@0.0.0/proof/wasm32/proof.json",
+      "spec": "catalog/wasm/wasm32/opt_split_eq@0.0.0/spec.json",
+      "hints": "catalog/wasm/wasm32/opt_split_eq@0.0.0/proof/wasm32/proof.json",
       "extra": [],
       "vc_set_sha256": "sha256:5bc46bcb7e25d2bb7258ae75d6b29034de550a7550cf3fed49074b24dc49522a",
       "code_sha256": "sha256:6c3572544f19a093f42f3d7163b0425f8c2cc75e8b2a78c2c25a4fa4beb4d896",
@@ -183,10 +183,10 @@
     },
     "catalog/wasm/tune_threads": {
       "target": "wasm32",
-      "hex": "catalog/wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex",
+      "hex": "catalog/wasm/wasm32/tune_threads@0.0.0/src/wasm32/tune_threads.hex",
       "func": "tune_threads_step",
-      "spec": "catalog/wasm/tune_threads@0.0.0/spec.json",
-      "hints": "catalog/wasm/tune_threads@0.0.0/proof/wasm32/proof.json",
+      "spec": "catalog/wasm/wasm32/tune_threads@0.0.0/spec.json",
+      "hints": "catalog/wasm/wasm32/tune_threads@0.0.0/proof/wasm32/proof.json",
       "extra": [],
       "vc_set_sha256": "sha256:8d1a04306206dda33ad0e210c6dac1b52bd0c4d63f3d1cec4761912299ceba0b",
       "code_sha256": "sha256:62c47a4c18ee043cad53cd5d546c0d94bb08111996d0505edc510e1aea770e04",
@@ -291,10 +291,10 @@
     },
     "catalog/wasm/bounded_wait32": {
       "target": "wasm32-threads",
-      "hex": "catalog/wasm/bounded_wait32@0.0.0/src/wasm32/bounded_wait32.hex",
+      "hex": "catalog/wasm/wasm32/bounded_wait32@0.0.0/src/wasm32/bounded_wait32.hex",
       "func": "bounded_wait32",
-      "spec": "catalog/wasm/bounded_wait32@0.0.0/spec.json",
-      "hints": "catalog/wasm/bounded_wait32@0.0.0/proof/wasm32/proof.json",
+      "spec": "catalog/wasm/wasm32/bounded_wait32@0.0.0/spec.json",
+      "hints": "catalog/wasm/wasm32/bounded_wait32@0.0.0/proof/wasm32/proof.json",
       "extra": [
         "--blocking-context",
         "worker",

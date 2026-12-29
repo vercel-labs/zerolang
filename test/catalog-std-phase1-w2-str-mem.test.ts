@@ -10,6 +10,7 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const W2_BUNDLES = [
   { id: "mem/memrchr", dir: "catalog/mem/x86_64/memrchr@0.0.0", hex: "src/x86_64/memrchr.hex", bytes: 36 },
@@ -62,7 +63,7 @@ test("Phase 1 W2: all 6 mem/ and str/ bundles execute their v2 public cases and 
   for (const b of W2_BUNDLES) {
     const absDir = join(ROOT, b.dir);
     const cRaw = parseJson(readFileSync(join(absDir, "contract.json"), "utf8"));
-    const tRaw = parseJson(readFileSync(join(absDir, "tests/public.json"), "utf8"));
+    const tRaw = parseJson(readFileSync(resolveBundleFileOnDisk(absDir, "tests/public.json")!.path, "utf8"));
     const hRaw = parseHexInput(readFileSync(join(absDir, b.hex), "utf8"));
     assert.equal(cRaw.ok && tRaw.ok && hRaw.ok, true);
     if (!cRaw.ok || !tRaw.ok || !hRaw.ok) continue;

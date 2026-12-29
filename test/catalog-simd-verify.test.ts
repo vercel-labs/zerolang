@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { validateContract } from "../src/catalog/schema.ts";
 import { computeBundleDigest, sha256Buffer, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
@@ -215,38 +216,34 @@ test("zero catalog verify --dir verifies every catalog bundle and fails closed o
   let verified = 0;
   let refused = 0;
   let total = 0;
-  for (const dom of readdirSync(root).sort()) {
-    const dp = join(root, dom);
-    if (!statSync(dp).isDirectory()) continue;
-    for (const dir of readdirSync(dp).sort()) {
-      const key = `${dom}/${dir}`;
-      const full = join(dp, dir);
-      total += 1;
-      const contractJson = JSON.parse(readFileSync(join(full, "contract.json"), "utf8")) as {
-        wasm_features?: string[];
-      };
-      const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
-      if (expectedRefusal !== undefined) {
-        const report = verifyCatalogBundle(full);
-        assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
-        assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
-        refused += 1;
-      } else if (Array.isArray(contractJson.wasm_features) && contractJson.wasm_features.length > 0) {
-        const unauth = verifyCatalogBundle(full);
-        assert.equal(unauth.ok, false, `${key}: expected fail-closed wasm-feature-unauthorized without features`);
-        assert.equal(unauth.code, "wasm-feature-unauthorized", `${key}: ${unauth.code}: ${unauth.message}`);
-        const report = verifyCatalogBundle(full, true, {
-          tailCall: contractJson.wasm_features.includes("tail-call"),
-          relaxedSimd: contractJson.wasm_features.includes("relaxed-simd"),
-          wideArithmetic: contractJson.wasm_features.includes("wide-arithmetic"),
-        });
-        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
-        verified += 1;
-      } else {
-        const report = verifyCatalogBundle(full);
-        assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
-        verified += 1;
-      }
+  for (const item of discoverCatalogBundleDirs(root)) {
+    const key = item.relDir;
+    const full = item.absDir;
+    total += 1;
+    const contractJson = JSON.parse(readFileSync(join(full, "contract.json"), "utf8")) as {
+      wasm_features?: string[];
+    };
+    const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
+    if (expectedRefusal !== undefined) {
+      const report = verifyCatalogBundle(full);
+      assert.equal(report.ok, false, `${key}: expected fail-closed refusal ${expectedRefusal}`);
+      assert.equal(report.code, expectedRefusal, `${key}: ${report.code}: ${report.message}`);
+      refused += 1;
+    } else if (Array.isArray(contractJson.wasm_features) && contractJson.wasm_features.length > 0) {
+      const unauth = verifyCatalogBundle(full);
+      assert.equal(unauth.ok, false, `${key}: expected fail-closed wasm-feature-unauthorized without features`);
+      assert.equal(unauth.code, "wasm-feature-unauthorized", `${key}: ${unauth.code}: ${unauth.message}`);
+      const report = verifyCatalogBundle(full, true, {
+        tailCall: contractJson.wasm_features.includes("tail-call"),
+        relaxedSimd: contractJson.wasm_features.includes("relaxed-simd"),
+        wideArithmetic: contractJson.wasm_features.includes("wide-arithmetic"),
+      });
+      assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+      verified += 1;
+    } else {
+      const report = verifyCatalogBundle(full);
+      assert.equal(report.ok, true, `${key}: ${report.code}: ${report.message}`);
+      verified += 1;
     }
   }
   // Every bundle in the corpus is accounted for: verified plus the audited refusals.
