@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/zstd_frame_hdr_parse",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:c5e6f90ed3f86b6f5dde49a8da527fb631d49e231f21cc6d34eb620bf61ce83d",
+    "aarch64/proof-card.md": "sha256:cd9d9ba1f44637d6995d613f4e148c9ddaa3d3fa8eeca8d0544542b5013a8917",
+    "contract.json": "sha256:9ff6cd901d812278aae8353e67aa03c49fbad215595c46805921158a45cfdb78",
+    "intent.md": "sha256:bfa757b61090564360c6916b9d3c76847c8139ffdee6c01ea594dd57365cf94b",
+    "src/aarch64/zstd_frame_hdr_parse.hex": "sha256:9670f71622bf8085cca7dec5b4e7b0d1a874cc437a38741dbd49b91626343b9c",
+    "tests/public.json": "sha256:90116ee2fae05a09dd5b418a906d617d1fd90f2849130aac067976892d890c07"
+  },
+  "bundle_digest": "sha256:964935ce6ec7546eb429951b47a45e06c896e56db6c579a69fceb5ab75f6d984",
+  "tests_digest": "sha256:de628fa8497cef185727f2dd2db9bab4a2754ef14492232e7afda248f9f673b9"
+}
