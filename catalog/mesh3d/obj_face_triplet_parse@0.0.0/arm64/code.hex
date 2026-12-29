@@ -1,6 +1,6 @@
 0000: 3f 04 40 f1 ; cmp x1, #4096
-0004: 28 09 00 54 ; b.hi fail
-0008: 01 09 00 b4 ; cbz x1, fail
+0004: e8 08 00 54 ; b.hi fail
+0008: c1 08 00 b4 ; cbz x1, fail
 000c: 5f 00 00 b9 ; str wzr, [x2, #0]
 0010: 5f 04 00 b9 ; str wzr, [x2, #4]
 0014: 5f 08 00 b9 ; str wzr, [x2, #8]
@@ -9,25 +9,25 @@
 0020: 05 00 80 d2 ; movz x5, #0 (val = 0)
 0024: 06 00 80 d2 ; movz x6, #0 (flags = 0)
 0028: 7f 00 01 eb ; loop: cmp x3, x1
-002c: 02 06 00 54 ; b.hs done
+002c: c2 05 00 54 ; b.hs done
 0030: 07 68 63 38 ; ldrb w7, [x0, x3]
 0034: ff 80 00 71 ; cmp w7, #0x20
-0038: a0 05 00 54 ; b.eq done
+0038: 60 05 00 54 ; b.eq done
 003c: ff 24 00 71 ; cmp w7, #0x09
-0040: 60 05 00 54 ; b.eq done
+0040: 20 05 00 54 ; b.eq done
 0044: ff 28 00 71 ; cmp w7, #0x0a
-0048: 20 05 00 54 ; b.eq done
+0048: e0 04 00 54 ; b.eq done
 004c: ff 34 00 71 ; cmp w7, #0x0d
-0050: e0 04 00 54 ; b.eq done
+0050: a0 04 00 54 ; b.eq done
 0054: ff bc 00 71 ; cmp w7, #0x2f ('/')
-0058: 61 02 00 54 ; b.ne chk_minus
+0058: 41 02 00 54 ; b.ne chk_minus
 005c: 9f 08 00 71 ; cmp w4, #2
-0060: 42 06 00 54 ; b.hs fail
+0060: 02 06 00 54 ; b.hs fail
 0064: 86 00 00 37 ; tbnz w6, #0, slash_has_d
-0068: 04 06 00 34 ; cbz w4, fail
-006c: e6 05 08 37 ; tbnz w6, #1, fail
+0068: c4 05 00 34 ; cbz w4, fail
+006c: a6 05 08 37 ; tbnz w6, #1, fail
 0070: 08 00 00 14 ; b slash_next
-0074: a5 05 00 34 ; slash_has_d: cbz w5, fail
+0074: 65 05 00 34 ; slash_has_d: cbz w5, fail
 0078: 46 00 08 36 ; tbz w6, #1, slash_st
 007c: e5 03 05 4b ; neg w5, w5
 0080: 64 00 00 35 ; slash_st: cbnz w4, st1
@@ -37,40 +37,38 @@
 0090: 84 04 00 11 ; slash_next: add w4, w4, #1
 0094: 05 00 80 d2 ; movz x5, #0
 0098: 06 00 80 d2 ; movz x6, #0
-009c: 63 04 00 91 ; add x3, x3, #1
-00a0: e2 ff ff 17 ; b loop
-00a4: ff b4 00 71 ; chk_minus: cmp w7, #0x2d ('-')
-00a8: a1 00 00 54 ; b.ne chk_digit
-00ac: e6 03 00 35 ; cbnz w6, fail
-00b0: 46 00 80 d2 ; movz x6, #2
-00b4: 63 04 00 91 ; add x3, x3, #1
-00b8: dc ff ff 17 ; b loop
-00bc: e7 c0 00 51 ; chk_digit: sub w7, w7, #0x30
-00c0: ff 24 00 71 ; cmp w7, #9
-00c4: 28 03 00 54 ; b.hi fail
-00c8: 49 01 80 52 ; movz w9, #10
-00cc: a5 1c 09 1b ; madd w5, w5, w9, w7
-00d0: 09 20 9c 52 ; movz w9, #0xe100
-00d4: a9 be a0 72 ; movk w9, #0x05f5, lsl #16 (100000000)
-00d8: bf 00 09 6b ; cmp w5, w9
-00dc: 68 02 00 54 ; b.hi fail
-00e0: c6 00 00 32 ; orr w6, w6, #1
-00e4: 63 04 00 91 ; add x3, x3, #1
-00e8: d0 ff ff 17 ; b loop
-00ec: e3 01 00 b4 ; done: cbz x3, fail
-00f0: c6 01 00 36 ; tbz w6, #0, fail
-00f4: a5 01 00 34 ; cbz w5, fail
-00f8: 46 00 08 36 ; tbz w6, #1, fin_st
-00fc: e5 03 05 4b ; neg w5, w5
-0100: 64 00 00 35 ; fin_st: cbnz w4, fin_1
-0104: 45 00 00 b9 ; str w5, [x2, #0]
-0108: 06 00 00 14 ; b fin_ret
-010c: 9f 04 00 71 ; fin_1: cmp w4, #1
-0110: 61 00 00 54 ; b.ne fin_2
-0114: 45 04 00 b9 ; str w5, [x2, #4]
-0118: 02 00 00 14 ; b fin_ret
-011c: 45 08 00 b9 ; fin_2: str w5, [x2, #8]
-0120: e0 03 03 aa ; fin_ret: mov x0, x3
+009c: 10 00 00 14 ; b step
+00a0: ff b4 00 71 ; chk_minus: cmp w7, #0x2d ('-')
+00a4: 81 00 00 54 ; b.ne chk_digit
+00a8: c6 03 00 35 ; cbnz w6, fail
+00ac: 46 00 80 d2 ; movz x6, #2
+00b0: 0b 00 00 14 ; b step
+00b4: e7 c0 00 51 ; chk_digit: sub w7, w7, #0x30
+00b8: ff 24 00 71 ; cmp w7, #9
+00bc: 28 03 00 54 ; b.hi fail
+00c0: 49 01 80 52 ; movz w9, #10
+00c4: a5 1c 09 1b ; madd w5, w5, w9, w7
+00c8: 09 20 9c 52 ; movz w9, #0xe100
+00cc: a9 be a0 72 ; movk w9, #0x05f5, lsl #16 (100000000)
+00d0: bf 00 09 6b ; cmp w5, w9
+00d4: 68 02 00 54 ; b.hi fail
+00d8: c6 00 00 32 ; orr w6, w6, #1
+00dc: 63 04 00 91 ; step: add x3, x3, #1
+00e0: d2 ff ff 17 ; b loop
+00e4: e3 01 00 b4 ; done: cbz x3, fail
+00e8: c6 01 00 36 ; tbz w6, #0, fail
+00ec: a5 01 00 34 ; cbz w5, fail
+00f0: 46 00 08 36 ; tbz w6, #1, fin_st
+00f4: e5 03 05 4b ; neg w5, w5
+00f8: 64 00 00 35 ; fin_st: cbnz w4, fin_1
+00fc: 45 00 00 b9 ; str w5, [x2, #0]
+0100: 06 00 00 14 ; b fin_ret
+0104: 9f 04 00 71 ; fin_1: cmp w4, #1
+0108: 61 00 00 54 ; b.ne fin_2
+010c: 45 04 00 b9 ; str w5, [x2, #4]
+0110: 02 00 00 14 ; b fin_ret
+0114: 45 08 00 b9 ; fin_2: str w5, [x2, #8]
+0118: e0 03 03 aa ; fin_ret: mov x0, x3
+011c: c0 03 5f d6 ; ret
+0120: 00 00 80 92 ; fail: movn x0, #0
 0124: c0 03 5f d6 ; ret
-0128: 00 00 80 92 ; fail: movn x0, #0
-012c: c0 03 5f d6 ; ret

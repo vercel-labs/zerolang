@@ -6,7 +6,7 @@ Parse one Wavefront OBJ face vertex index triplet ("v", "v/vt", "v//vn", or "v/v
 
 - ABI: System V AMD64 `zerolang-func-v2` (`rdi` = `buf`, `rsi` = `len`, `rdx` = `out` -> `rax` = `bytes_consumed`).
 - Bounds: Bounded input len in [1, 4096]; rejects zero index, magnitude > 100000000, or > 2 slashes.
-- Code size: 318 bytes.
+- Code size: 306 bytes.
 
 ## arm64
 
@@ -14,7 +14,7 @@ Parse one Wavefront OBJ face vertex index triplet ("v", "v/vt", "v//vn", or "v/v
 
 - ABI: AAPCS64 `zerolang-func-arm64-v2` (`x0` = `buf`, `x1` = `len`, `x2` = `out` -> `x0` = `bytes_consumed`).
 - Bounds: Bounded input len in [1, 4096]; rejects zero index, magnitude > 100000000, or > 2 slashes.
-- Code size: 304 bytes.
+- Code size: 296 bytes.
 - Parity counterpart of `mesh3d/obj_face_triplet_parse@0.0.0`.
 
 ## wasm32

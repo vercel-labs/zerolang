@@ -661,8 +661,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "tex/sample_bilinear_rgba8", code: "capacity-overflow" },
   { id: "tex/sample_trilinear_aniso_rgba8", code: "capacity-overflow" },
   { id: "vdb/nanovdb_grid_read", code: "capacity-overflow" },
-  // Multi-region / multi-counter ARM64 func-v2 routines proved by `zero catalog verify --dir`.
-  { id: "mesh3d-arm64/obj_face_triplet_parse", code: "non-monotone-back-edge" },
+  // Multi-region ARM64 func-v2 routines proved by `zero catalog verify --dir`.
   { id: "tex-arm64/height_to_normal_rgba8", code: "illegal-memory-access" },
   { id: "tex-arm64/mipmap_box2x_rgba8", code: "illegal-memory-access" },
 ];
