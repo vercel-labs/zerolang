@@ -95,7 +95,7 @@ function bundleAbs(rel: string): string {
 }
 
 function verifyCaller(callerHex: string, spec: RoutineSpec): { status: number; report: VerifyReport } {
-  const contractObj = JSON.parse(readFileSync(join(bundleAbs(spec.dir), "contract.json"), "utf8")) as Record<string, unknown>;
+  const contractObj = readCatalogContract<Record<string, unknown>>(bundleAbs(spec.dir));
   const dir = mkdtempSync(join(tmpdir(), "zerolang-pr3-calls-"));
   try {
     const tablePath = join(dir, "calls.json");
@@ -214,7 +214,7 @@ test("PR 3: all 4 routines match x86_64/code.hex, decode cleanly, pass CFG, dual
 test("PR 3: pure routines pass standalone verify-leaf and direct call contracts, and mem_write routines are capability-gated", () => {
   for (const spec of PR3_ROUTINES) {
     if (!spec.standaloneLeafVerifiable) continue;
-    const res = runCli(["verify-leaf", "--file", join(bundleAbs(spec.dir), "x86_64", "code.hex"), "--json"]);
+    const res = runCli(["verify-leaf", "--file", join(bundleAbs(spec.dir), "code.hex"), "--json"]);
     assert.equal(res.status, 0, `${spec.id}: ${res.stdout}${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyReport;
     assert.equal(report.ok, true, spec.id);

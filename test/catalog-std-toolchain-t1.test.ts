@@ -12,7 +12,7 @@ import {
   resolveBundleAtDir,
 } from "../src/catalog/place.ts";
 import { MAX_TRACKED } from "../src/verify/domain.ts";
-import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
+import { ROOT, readCatalogManifestEntry, runCli, copyCatalogBundle } from "./harness.ts";
 
 type CallDiagnosticReport = {
   callee: {
@@ -136,9 +136,7 @@ function makeContract(overrides?: {
 test("CatalogSnapshotRegistry memoizes verified catalog bundles per invocation, isolates invocations, and refuses mismatched digests", () => {
   const regA = createCatalogSnapshotRegistry();
   const regB = createCatalogSnapshotRegistry();
-  const manifest = JSON.parse(
-    readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64/manifest.json"), "utf8"),
-  ) as { bundle_digest: string };
+  const manifest = readCatalogManifestEntry(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"));
   const record = {
     id: "core/find_byte",
     version: "0.0.0",

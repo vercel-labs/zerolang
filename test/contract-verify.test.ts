@@ -6,7 +6,7 @@
  * contract engine decides what a catalog routine may do to its caller's memory.
  */
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
@@ -679,7 +679,9 @@ test("the contract engine proves every catalog routine the boundary table accept
       files?: Record<string, string>;
     };
     const sealedPaths = Object.keys(manifest.files ?? {});
-    const codeRelPath = manifestCodeHexRelPath(sealedPaths, arch);
+    const codeRelPath = existsSync(join(bundle.dir, "code.hex"))
+      ? "code.hex"
+      : manifestCodeHexRelPath(sealedPaths, arch);
     if (codeRelPath === null) {
       throw new Error(bundle.id + " manifest seals no code .hex for " + arch.id);
     }

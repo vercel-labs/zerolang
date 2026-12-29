@@ -94,7 +94,7 @@ random.seed(2026)
 
 def load_hex(rel):
     bs = bytearray()
-    for line in open(os.path.join(root, rel, "x86_64", "code.hex")):
+    for line in open(os.path.join(root, rel, "code.hex")):
         line = line.split(";", 1)[0].strip()
         if not line: continue
         if ":" in line: line = line.split(":", 1)[1]

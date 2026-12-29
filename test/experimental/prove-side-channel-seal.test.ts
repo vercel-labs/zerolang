@@ -44,6 +44,18 @@ test("CLI: side-channel-only proof emits a sealed zerolang-proof-receipt-v2 with
     assert.equal(vJson.ok, true);
     assert.equal(vJson.seal_verified, true);
 
+    // Passing the unified v3 manifest.json directly via --contract must verify the same receipt.
+    const verifiedViaManifest = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--hex", join(routine, "code.hex"),
+      "--spec", resolveBundleFileOnDisk(join(ROOT, routine), "spec.json")!.path,
+      "--contract", "catalog/crypto/ct_is_zero@0.0.0/manifest.json",
+      "--hints", join(routine, "proof.json"),
+    ]);
+    assert.equal(verifiedViaManifest.status, 0, verifiedViaManifest.stdout + verifiedViaManifest.stderr);
+    assert.equal((JSON.parse(verifiedViaManifest.stdout) as { ok: boolean }).ok, true);
+
     // Negative: mutating 1 byte of the hex file fails verify-receipt closed.
     const mutatedHex = join(tmpDir, "mutated.hex");
     const origHex = readFileSync(join(ROOT, routine, "code.hex"), "utf8");

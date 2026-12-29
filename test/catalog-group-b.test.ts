@@ -10,7 +10,7 @@ import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { normalizeReg } from "../src/verify/isa-profile.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { readCatalogContract, ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type RoutineMeta = {
   id: string;
@@ -72,7 +72,7 @@ function bundleAbs(rel: string): string {
 }
 
 function readContract(relDir: string): ContractJson {
-  return JSON.parse(readFileSync(join(bundleAbs(relDir), "contract.json"), "utf8")) as ContractJson;
+  return readCatalogContract<ContractJson>(bundleAbs(relDir));
 }
 
 function writeCallTable(table: Record<string, unknown>): string {
@@ -158,7 +158,7 @@ test("all 9 Group B routines decode cleanly, pass objdump cross-check, have redu
 test("all 5 pure Group B routines pass standalone `verify-leaf` with dual-decoder oracle", () => {
   for (const routine of GROUP_B_ROUTINES) {
     if (!routine.pure) continue;
-    const hexPath = join(bundleAbs(routine.dir), "x86_64", "code.hex");
+    const hexPath = join(bundleAbs(routine.dir), "code.hex");
     const res = runCli(["verify-leaf", "--file", hexPath]);
     assert.equal(res.status, 0, `${routine.id}: ${res.stdout} ${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyLeafReport;

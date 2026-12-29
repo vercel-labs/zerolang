@@ -491,6 +491,40 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
       const cRead = readBoundedRegularFile(opts.contractPath, "contract");
       if (!cRead.ok) return fail(cRead.code, cRead.message);
       actualContractSha = cRead.sha256;
+      const cp = parseJson(cRead.text);
+      const cObj = cp.ok ? asObj(cp.value) : null;
+      if (cObj !== null && asString(objGet(cObj, "schema")) === "zerolang-manifest-v3") {
+        const arches = asObj(objGet(cObj, "arches"));
+        if (arches === null || arches.keys.length === 0) {
+          return fail("verify-receipt-io", `manifest '${opts.contractPath}' is missing arches`);
+        }
+        const archKey =
+          target === "linux-aarch64"
+            ? "arm64"
+            : target.startsWith("wasm64")
+              ? "wasm64"
+              : target.startsWith("wasm32")
+                ? "wasm32"
+                : "x86_64";
+        const chosenKey =
+          arches.keys.indexOf(archKey) >= 0
+            ? archKey
+            : arches.keys.length === 1
+              ? (arches.keys[0] as string)
+              : null;
+        if (chosenKey === null) {
+          return fail(
+            "verify-receipt-io",
+            `manifest '${opts.contractPath}' does not contain contract for target '${target}'`,
+          );
+        }
+        const entry = asObj(objGet(arches, chosenKey));
+        const contractVal = entry !== null ? objGet(entry, "contract") : null;
+        if (contractVal === null) {
+          return fail("verify-receipt-io", `manifest '${opts.contractPath}' missing arches.${chosenKey}.contract`);
+        }
+        actualContractSha = sha256Buf(Buffer.from(canonicalJsonValue(contractVal), "utf8"));
+      }
     }
     if (actualContractSha !== contractSha) {
       return fail("verify-receipt-contract-mismatch", `contract digest mismatch: expected ${contractSha}, got ${actualContractSha}`);

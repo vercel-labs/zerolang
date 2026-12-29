@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { discoverCatalogBundleDirs } from "../src/catalog/layout.ts";
 import { buildGuest } from "../src/host/guest-exec.ts";
 import { ROOT, cli, runCli, copyCatalogBundle } from "./harness.ts";
 import {
@@ -22,15 +23,11 @@ import {
   resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
-/** Every catalog bundle directory (one that holds a `contract.json`), as a POSIX-style path. */
-function listBundleDirs(root: string, prefix: string = "", out: string[] = []): string[] {
-  for (const ent of readdirSync(root, { withFileTypes: true })) {
-    if (!ent.isDirectory()) continue;
-    const rel = prefix.length === 0 ? ent.name : prefix + "/" + ent.name;
-    if (existsSync(join(root, ent.name, "contract.json"))) out.push(rel);
-    else listBundleDirs(join(root, ent.name), rel, out);
-  }
-  return out.sort();
+/** Every catalog bundle directory (v3 arch dirs and legacy standalone bundles), as a POSIX-style path. */
+function listBundleDirs(root: string): string[] {
+  return discoverCatalogBundleDirs(root)
+    .map((b) => b.relDir)
+    .sort();
 }
 
 test("qualifyCatalog qualifies native self_verified catalog bundles in-place with no bundle duplication and fails closed on digest tamper", () => {
