@@ -1,31 +1,31 @@
-0000: 00 61 73 6d                                                    ; magic \0asm
-0004: 01 00 00 00                                                    ; version 1
-0008: 01 08 01 60 03 7f 7f 7f 01 7f                                  ; type: (i32,i32,i32)->i32
-0012: 03 02 01 00                                                    ; func 0: type 0
-0016: 05 04 01 01 01 01                                              ; mem: min=1 max=1
-001c: 07 24 02                                                       ; export section (36B), 2 exports
-001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 08 01 60 03 7f 7f 7f 01 7f                                                 ; type: (i32,i32,i32)->i32
+0012: 03 02 01 00                                                                   ; func 0: type 0
+0016: 05 04 01 01 01 01                                                             ; mem: min=1 max=1
+001c: 07 24 02                                                                      ; export section (36B), 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
 0028: 17 77 61 76 65 73 68 61 70 65 5f 6f 76 65 72 64 72 69 76 65 5f 66 33 32 00 00 ; export "waveshape_overdrive_f32" func 0
-0042: 0a c2 01 01 bf 01                                              ; code section (194B), 1 body (191B)
-0048: 02 02 7f 07 7d                                                 ; locals: 3=i,4=ptr; 5=drive,6=bias,7=mix,8=gain,9=dc,10=x,11=u
-004d: 20 02 45 04 40 41 00 0f 0b                                     ; if count == 0 return 0
-0056: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
-0062: 20 01 41 f0 ff 03 4b 04 40 41 7f 0f 0b                         ; if params >u 65520 return -1
-006f: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if samples >u 65536 - count*4 return -1
-0082: 20 01 2a 02 00 21 05                                           ; drive
-0089: 20 01 2a 02 04 21 06                                           ; bias
-0090: 20 01 2a 02 08 21 07                                           ; mix
-0097: 20 01 2a 02 0c 21 08                                           ; out_gain
-009e: 20 06 20 06 8b 43 00 00 80 3f 92 95 21 09                      ; dc = bias / (|bias| + 1.0)
-00ac: 20 00 21 04                                                    ; ptr = samples
-00b0: 03 40                                                          ; loop
-00b2: 20 04 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if ptr >u 65532 return -1
-00bf: 20 04 2a 02 00 22 0a                                           ; x = f32.load(ptr)
-00c6: 20 05 94 20 06 92 22 0b                                        ; u = x * drive + bias
-00ce: 20 0b 8b 43 00 00 80 3f 92 95 20 09 93                         ; wet = u / (|u| + 1.0) - dc
-00db: 20 0a 93 20 07 94 20 0a 92 20 08 94 21 0b                      ; y = ((wet - x) * mix + x) * out_gain
-00e9: 20 04 20 0b 38 02 00                                           ; f32.store(ptr, y)
-00f0: 20 04 41 04 6a 21 04                                           ; ptr += 4
-00f7: 20 03 41 01 6a 22 03 20 02 49 0d 00                            ; i += 1; br_if loop (i <u count)
-0103: 0b                                                             ; end loop
-0104: 20 02 0b                                                       ; return count; end
+0042: 0a c2 01 01 bf 01                                                             ; code section (194B), 1 body (191B)
+0048: 02 02 7f 07 7d                                                                ; locals: 3=i,4=ptr; 5=drive,6=bias,7=mix,8=gain,9=dc,10=x,11=u
+004d: 20 02 45 04 40 41 00 0f 0b                                                    ; if count == 0 return 0
+0056: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                           ; if count >u 4096 return -1
+0062: 20 01 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                        ; if params >u 65520 return -1
+006f: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                      ; if samples >u 65536 - count*4 return -1
+0082: 20 01 2a 02 00 21 05                                                          ; drive
+0089: 20 01 2a 02 04 21 06                                                          ; bias
+0090: 20 01 2a 02 08 21 07                                                          ; mix
+0097: 20 01 2a 02 0c 21 08                                                          ; out_gain
+009e: 20 06 20 06 8b 43 00 00 80 3f 92 95 21 09                                     ; dc = bias / (|bias| + 1.0)
+00ac: 20 00 21 04                                                                   ; ptr = samples
+00b0: 03 40                                                                         ; loop
+00b2: 20 04 41 fc ff 03 4b 04 40 41 7f 0f 0b                                        ; if ptr >u 65532 return -1
+00bf: 20 04 2a 02 00 22 0a                                                          ; x = f32.load(ptr)
+00c6: 20 05 94 20 06 92 22 0b                                                       ; u = x * drive + bias
+00ce: 20 0b 8b 43 00 00 80 3f 92 95 20 09 93                                        ; wet = u / (|u| + 1.0) - dc
+00db: 20 0a 93 20 07 94 20 0a 92 20 08 94 21 0b                                     ; y = ((wet - x) * mix + x) * out_gain
+00e9: 20 04 20 0b 38 02 00                                                          ; f32.store(ptr, y)
+00f0: 20 04 41 04 6a 21 04                                                          ; ptr += 4
+00f7: 20 03 41 01 6a 22 03 20 02 49 0d 00                                           ; i += 1; br_if loop (i <u count)
+0103: 0b                                                                            ; end loop
+0104: 20 02 0b                                                                      ; return count; end

@@ -1,35 +1,35 @@
-0000: 00 61 73 6d                                                    ; magic \0asm
-0004: 01 00 00 00                                                    ; version 1
-0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                               ; type: (i32,i32,i32,i32)->i32
-0013: 03 02 01 00                                                    ; func 0: type 0
-0017: 05 04 01 01 01 01                                              ; mem: min=1 max=1
-001d: 07 25 02                                                       ; export section (37B), 2 exports
-0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
-0029: 18 6d 75 6c 74 69 62 61 6e 64 5f 63 6f 6d 70 5f 32 62 61 6e 64 5f 66 33 32 00 00 ; export "multiband_comp_2band_f32" func 0
-0044: 0a f2 02 01 ef 02                                              ; code section (370B), 1 body (367B)
-004a: 02 02 7f 10 7d                                                 ; locals: 4=i,5=ptr; 6=lpa,7=thl,8=irl,9=thh,10=irh,11=atk,12=rel,13=mk,14=lpz,15=el,16=eh,17=x,18=hi,19=a,20=gl,21=gh
-004f: 20 03 45 04 40 41 00 0f 0b                                     ; if count == 0 return 0
-0058: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
-0064: 20 01 41 e0 ff 03 4b 04 40 41 7f 0f 0b                         ; if params >u 65504 return -1
-0071: 20 02 41 f4 ff 03 4b 04 40 41 7f 0f 0b                         ; if state >u 65524 return -1
-007e: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if samples >u 65536 - count*4 return -1
-0091: 20 01 2a 02 00 21 06 20 01 2a 02 04 21 07 20 01 2a 02 08 21 08 20 01 2a 02 0c 21 09 ; lpa..thh
-00ad: 20 01 2a 02 10 21 0a 20 01 2a 02 14 21 0b 20 01 2a 02 18 21 0c 20 01 2a 02 1c 21 0d ; irh..mk
-00c9: 20 02 2a 02 00 21 0e 20 02 2a 02 04 21 0f 20 02 2a 02 08 21 10 ; lpz, el, eh
-00de: 20 00 21 05                                                    ; ptr = samples
-00e2: 03 40                                                          ; loop
-00e4: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if ptr >u 65532 return -1
-00f1: 20 05 2a 02 00 22 11 20 0e 93 20 06 94 20 0e 92 21 0e          ; lpz += (x - lpz)*lpa
-0103: 20 11 20 0e 93 21 12                                           ; hi = x - lpz
-010a: 20 0e 8b 21 13                                                 ; a = |lo|
-010f: 20 0f 20 13 20 0f 93 20 0b 20 0c 20 13 20 0f 5e 1b 94 92 21 0f ; el += (a - el)*sel(atk,rel,a>el)
+0000: 00 61 73 6d                                                                               ; magic \0asm
+0004: 01 00 00 00                                                                               ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                                                          ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                                               ; func 0: type 0
+0017: 05 04 01 01 01 01                                                                         ; mem: min=1 max=1
+001d: 07 25 02                                                                                  ; export section (37B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" mem 0
+0029: 18 6d 75 6c 74 69 62 61 6e 64 5f 63 6f 6d 70 5f 32 62 61 6e 64 5f 66 33 32 00 00          ; export "multiband_comp_2band_f32" func 0
+0044: 0a f2 02 01 ef 02                                                                         ; code section (370B), 1 body (367B)
+004a: 02 02 7f 10 7d                                                                            ; locals: 4=i,5=ptr; 6=lpa,7=thl,8=irl,9=thh,10=irh,11=atk,12=rel,13=mk,14=lpz,15=el,16=eh,17=x,18=hi,19=a,20=gl,21=gh
+004f: 20 03 45 04 40 41 00 0f 0b                                                                ; if count == 0 return 0
+0058: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                                       ; if count >u 4096 return -1
+0064: 20 01 41 e0 ff 03 4b 04 40 41 7f 0f 0b                                                    ; if params >u 65504 return -1
+0071: 20 02 41 f4 ff 03 4b 04 40 41 7f 0f 0b                                                    ; if state >u 65524 return -1
+007e: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b                                  ; if samples >u 65536 - count*4 return -1
+0091: 20 01 2a 02 00 21 06 20 01 2a 02 04 21 07 20 01 2a 02 08 21 08 20 01 2a 02 0c 21 09       ; lpa..thh
+00ad: 20 01 2a 02 10 21 0a 20 01 2a 02 14 21 0b 20 01 2a 02 18 21 0c 20 01 2a 02 1c 21 0d       ; irh..mk
+00c9: 20 02 2a 02 00 21 0e 20 02 2a 02 04 21 0f 20 02 2a 02 08 21 10                            ; lpz, el, eh
+00de: 20 00 21 05                                                                               ; ptr = samples
+00e2: 03 40                                                                                     ; loop
+00e4: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                    ; if ptr >u 65532 return -1
+00f1: 20 05 2a 02 00 22 11 20 0e 93 20 06 94 20 0e 92 21 0e                                     ; lpz += (x - lpz)*lpa
+0103: 20 11 20 0e 93 21 12                                                                      ; hi = x - lpz
+010a: 20 0e 8b 21 13                                                                            ; a = |lo|
+010f: 20 0f 20 13 20 0f 93 20 0b 20 0c 20 13 20 0f 5e 1b 94 92 21 0f                            ; el += (a - el)*sel(atk,rel,a>el)
 0124: 20 0f 20 07 5e 04 7d 20 07 20 0f 20 07 93 20 08 94 92 20 0f 95 05 43 00 00 80 3f 0b 21 14 ; gl
-0142: 20 12 8b 21 13                                                 ; a = |hi|
-0147: 20 10 20 13 20 10 93 20 0b 20 0c 20 13 20 10 5e 1b 94 92 21 10 ; eh += (a - eh)*sel(atk,rel,a>eh)
+0142: 20 12 8b 21 13                                                                            ; a = |hi|
+0147: 20 10 20 13 20 10 93 20 0b 20 0c 20 13 20 10 5e 1b 94 92 21 10                            ; eh += (a - eh)*sel(atk,rel,a>eh)
 015c: 20 10 20 09 5e 04 7d 20 09 20 10 20 09 93 20 0a 94 92 20 10 95 05 43 00 00 80 3f 0b 21 15 ; gh
-017a: 20 05 20 12 20 15 94 20 14 20 0e 94 92 20 0d 94 38 02 00       ; store (hi*gh + gl*lo)*mk
-018d: 20 05 41 04 6a 21 05                                           ; ptr += 4
-0194: 20 04 41 01 6a 22 04 20 03 49 0d 00                            ; i += 1; br_if loop
-01a0: 0b                                                             ; end loop
-01a1: 20 02 20 0e 38 02 00 20 02 20 0f 38 02 04 20 02 20 10 38 02 08 ; store state
-01b6: 20 03 0b                                                       ; return count; end
+017a: 20 05 20 12 20 15 94 20 14 20 0e 94 92 20 0d 94 38 02 00                                  ; store (hi*gh + gl*lo)*mk
+018d: 20 05 41 04 6a 21 05                                                                      ; ptr += 4
+0194: 20 04 41 01 6a 22 04 20 03 49 0d 00                                                       ; i += 1; br_if loop
+01a0: 0b                                                                                        ; end loop
+01a1: 20 02 20 0e 38 02 00 20 02 20 0f 38 02 04 20 02 20 10 38 02 08                            ; store state
+01b6: 20 03 0b                                                                                  ; return count; end

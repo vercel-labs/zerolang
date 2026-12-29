@@ -511,6 +511,22 @@ test("Wave 3a Pipeline 4 (Spectral STFT, Granular & Phase Vocoder): Hann Window 
     [{ kind: "buf", index: 0 }, { kind: "buf", index: 1 }, { kind: "imm", value: 8 }, { kind: "buf", index: 2 }, { kind: "imm", value: 8 }],
   );
 
+  // Boundary regression: fractional positions in (src_len - 2, src_len - 1) = (6.0, 7.0) interpolate src[6]..src[7]
+  // before deactivating once rpos reaches src_len - 1 (7.0).
+  const grainEdge = assertThreeWayParity(
+    "granular_grain_add_f32",
+    arches,
+    [
+      new Uint8Array(24),
+      f32Buf([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 1.0, 2.0]),
+      structBuf([["f32", 0.25], ["f32", 0.05], ["f32", 1.0], ["f32", 6.25], ["f32", 0.5], ["u32", 1]]),
+    ],
+    [{ kind: "buf", index: 0 }, { kind: "buf", index: 1 }, { kind: "imm", value: 8 }, { kind: "buf", index: 2 }, { kind: "imm", value: 6 }],
+    3,
+  );
+  const grainStateDv = new DataView(grainEdge.outputs[2]!.buffer, grainEdge.outputs[2]!.byteOffset, grainEdge.outputs[2]!.byteLength);
+  assert.equal(grainStateDv.getUint32(20, true), 0, "grain must deactivate once rpos reaches src_len - 1");
+
   const gatedFft = assertThreeWayParity(
     "spectral_noise_gate_f32",
     arches,

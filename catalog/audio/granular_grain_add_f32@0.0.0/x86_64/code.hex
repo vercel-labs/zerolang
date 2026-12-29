@@ -11,7 +11,7 @@
 002b: f3 0f 10 51 08       ; movss xmm2,DWORD PTR [rcx+0x8]
 0030: f3 0f 10 59 0c       ; movss xmm3,DWORD PTR [rcx+0xc]
 0035: f3 0f 10 61 10       ; movss xmm4,DWORD PTR [rcx+0x10]
-003a: 4c 8d 52 fe          ; lea r10,[rdx-0x2]
+003a: 4c 8d 52 ff          ; lea r10,[rdx-0x1]
 003e: f3 49 0f 2a ea       ; cvtsi2ss xmm5,r10
 0043: 0f 57 f6             ; xorps xmm6,xmm6
 0046: 41 ba 00 00 80 3f    ; mov r10d,0x3f800000
@@ -23,7 +23,7 @@
 0065: 0f 2e de             ; ucomiss xmm3,xmm6
 0068: 0f 82 93 00 00 00    ; jb 0x101
 006e: 0f 2e dd             ; ucomiss xmm3,xmm5
-0071: 0f 87 8a 00 00 00    ; ja 0x101
+0071: 0f 83 8a 00 00 00    ; jae 0x101
 0077: f3 44 0f 2c d3       ; cvttss2si r10d,xmm3
 007c: 45 89 d2             ; mov r10d,r10d
 007f: 49 39 d2             ; cmp r10,rdx

@@ -1,15 +1,15 @@
 0000: 48 89 c8             ; mov rax,rcx
 0003: 48 85 c9             ; test rcx,rcx
 0006: 0f 84 39 01 00 00    ; je 0x145
-000c: f3 0f 10 06          ; movss xmm0,DWORD PTR [rsi]        ; gain
-0010: 44 8b 4e 04          ; mov r9d,DWORD PTR [rsi+0x4]       ; mode
-0014: 44 8b 12             ; mov r10d,DWORD PTR [rdx]          ; rng
+000c: f3 0f 10 06          ; movss xmm0,DWORD PTR [rsi]
+0010: 44 8b 4e 04          ; mov r9d,DWORD PTR [rsi+0x4]
+0014: 44 8b 12             ; mov r10d,DWORD PTR [rdx]
 0017: 45 85 d2             ; test r10d,r10d
 001a: 75 06                ; jne 0x22
 001c: 41 ba b9 79 37 9e    ; mov r10d,0x9e3779b9
-0022: f3 0f 10 4a 04       ; movss xmm1,DWORD PTR [rdx+0x4]    ; b0
-0027: f3 0f 10 52 08       ; movss xmm2,DWORD PTR [rdx+0x8]    ; b1
-002c: f3 0f 10 5a 0c       ; movss xmm3,DWORD PTR [rdx+0xc]    ; b2
+0022: f3 0f 10 4a 04       ; movss xmm1,DWORD PTR [rdx+0x4]
+0027: f3 0f 10 52 08       ; movss xmm2,DWORD PTR [rdx+0x8]
+002c: f3 0f 10 5a 0c       ; movss xmm3,DWORD PTR [rdx+0xc]
 0031: 41 bb 00 00 00 30    ; mov r11d,0x30000000 (2^-31)
 0037: 66 41 0f 6e e3       ; movd xmm4,r11d
 003c: 41 bb fe 65 7f 3f    ; mov r11d,0x3f7f65fe (0.99765)
@@ -29,7 +29,7 @@
 0089: 41 bb 00 00 80 3e    ; mov r11d,0x3e800000 (0.25)
 008f: 66 45 0f 6e e3       ; movd xmm12,r11d
 0094: 45 31 c0             ; xor r8d,r8d
-0097: 45 89 d3             ; mov r11d,r10d                     ; loop: xorshift32
+0097: 45 89 d3             ; mov r11d,r10d
 009a: 41 c1 e3 0d          ; shl r11d,13
 009e: 45 31 da             ; xor r10d,r11d
 00a1: 45 89 d3             ; mov r11d,r10d
@@ -39,29 +39,29 @@
 00ae: 41 c1 e3 05          ; shl r11d,5
 00b2: 45 31 da             ; xor r10d,r11d
 00b5: f3 45 0f 2a ea       ; cvtsi2ss xmm13,r10d
-00ba: f3 44 0f 59 ec       ; mulss xmm13,xmm4                  ; w = (i32)s * 2^-31
+00ba: f3 44 0f 59 ec       ; mulss xmm13,xmm4
 00bf: 45 85 c9             ; test r9d,r9d
 00c2: 74 58                ; je 0x11c
-00c4: f3 0f 59 cd          ; mulss xmm1,xmm5                   ; b0*0.99765
+00c4: f3 0f 59 cd          ; mulss xmm1,xmm5
 00c8: 45 0f 28 f5          ; movaps xmm14,xmm13
-00cc: f3 44 0f 59 f6       ; mulss xmm14,xmm6                  ; w*0.099046
-00d1: f3 41 0f 58 ce       ; addss xmm1,xmm14                  ; b0
-00d6: f3 0f 59 d7          ; mulss xmm2,xmm7                   ; b1*0.963
+00cc: f3 44 0f 59 f6       ; mulss xmm14,xmm6
+00d1: f3 41 0f 58 ce       ; addss xmm1,xmm14
+00d6: f3 0f 59 d7          ; mulss xmm2,xmm7
 00da: 45 0f 28 f5          ; movaps xmm14,xmm13
-00de: f3 45 0f 59 f0       ; mulss xmm14,xmm8                  ; w*0.2965164
-00e3: f3 41 0f 58 d6       ; addss xmm2,xmm14                  ; b1
-00e8: f3 41 0f 59 d9       ; mulss xmm3,xmm9                   ; b2*0.57
+00de: f3 45 0f 59 f0       ; mulss xmm14,xmm8
+00e3: f3 41 0f 58 d6       ; addss xmm2,xmm14
+00e8: f3 41 0f 59 d9       ; mulss xmm3,xmm9
 00ed: 45 0f 28 f5          ; movaps xmm14,xmm13
-00f1: f3 45 0f 59 f2       ; mulss xmm14,xmm10                 ; w*1.0526913
-00f6: f3 41 0f 58 de       ; addss xmm3,xmm14                  ; b2
-00fb: f3 45 0f 59 eb       ; mulss xmm13,xmm11                 ; w*0.1848
+00f1: f3 45 0f 59 f2       ; mulss xmm14,xmm10
+00f6: f3 41 0f 58 de       ; addss xmm3,xmm14
+00fb: f3 45 0f 59 eb       ; mulss xmm13,xmm11
 0100: 44 0f 28 f1          ; movaps xmm14,xmm1
-0104: f3 44 0f 58 f2       ; addss xmm14,xmm2                  ; b0+b1
-0109: f3 44 0f 58 f3       ; addss xmm14,xmm3                  ; +b2
-010e: f3 45 0f 58 f5       ; addss xmm14,xmm13                 ; +w*0.1848
-0113: f3 45 0f 59 f4       ; mulss xmm14,xmm12                 ; *0.25
+0104: f3 44 0f 58 f2       ; addss xmm14,xmm2
+0109: f3 44 0f 58 f3       ; addss xmm14,xmm3
+010e: f3 45 0f 58 f5       ; addss xmm14,xmm13
+0113: f3 45 0f 59 f4       ; mulss xmm14,xmm12
 0118: 45 0f 28 ee          ; movaps xmm13,xmm14
-011c: f3 44 0f 59 e8       ; mulss xmm13,xmm0                  ; white_out: *gain
+011c: f3 44 0f 59 e8       ; mulss xmm13,xmm0
 0121: f3 46 0f 11 2c 87    ; movss DWORD PTR [rdi+r8*4],xmm13
 0127: 49 ff c0             ; inc r8
 012a: 49 39 c8             ; cmp r8,rcx

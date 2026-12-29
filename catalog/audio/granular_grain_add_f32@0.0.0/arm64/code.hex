@@ -8,7 +8,7 @@
 001c: 62 08 40 bd          ; ldr s2,[x3,#8]
 0020: 63 0c 40 bd          ; ldr s3,[x3,#12]
 0024: 64 10 40 bd          ; ldr s4,[x3,#16]
-0028: 47 08 00 d1          ; sub x7,x2,#0x2
+0028: 47 04 00 d1          ; sub x7,x2,#0x1
 002c: e5 00 22 9e          ; scvtf s5,x7
 0030: e6 03 27 1e          ; fmov s6,wzr
 0034: 07 f0 a7 52          ; movz w7,#0x3f80,lsl #16
@@ -21,7 +21,7 @@
 0050: 60 20 26 1e          ; fcmp s3,s6
 0054: eb 03 00 54          ; b.lt 0xd0
 0058: 60 20 25 1e          ; fcmp s3,s5
-005c: ac 03 00 54          ; b.gt 0xd0
+005c: aa 03 00 54          ; b.ge 0xd0
 0060: 67 00 38 1e          ; fcvtzs w7,s3
 0064: e7 03 07 2a          ; mov w7,w7
 0068: ff 00 02 eb          ; cmp x7,x2

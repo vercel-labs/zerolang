@@ -1,47 +1,47 @@
-0000: 00 61 73 6d                                                    ; magic \0asm
-0004: 01 00 00 00                                                    ; version 1
-0008: 01 0a 01 60 05 7f 7f 7f 7f 7f 01 7f                            ; type: (i32,i32,i32,i32,i32)->i32
-0014: 03 02 01 00                                                    ; func 0: type 0
-0018: 05 04 01 01 01 01                                              ; mem: min=1 max=1
-001e: 07 1f 02                                                       ; export section (31B), 2 exports
-0021: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
-002a: 12 63 68 6f 72 75 73 5f 66 6c 61 6e 67 65 72 5f 66 33 32 00 00 ; export "chorus_flanger_f32" func 0
-003f: 0a e6 03 01 e3 03                                              ; code section (486B), 1 body (483B)
-0045: 02 09 7f 0c 7d                                                 ; locals: 5=i,6=sp,7=linc,8=w,9=lph,10=di,11=r0,12=r1,13=rp; 14=bd,15=dep,16=fb,17=wet,18=dry,19=maxd,20=d,21=fr,22=s0,23=del,24=x,25=fbin
-004a: 20 04 45 04 40 41 00 0f 0b                                     ; if count == 0 return 0
-0053: 20 02 41 02 49 04 40 41 00 0f 0b                               ; if ring_len <u 2 return 0
-005e: 20 04 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
-006a: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                            ; if ring_len >u 4096 return -1
-0076: 20 03 41 e0 ff 03 4b 04 40 41 7f 0f 0b                         ; if state >u 65504 return -1
-0083: 20 00 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if samples >u 65536 - count*4 return -1
-0096: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if ring >u 65536 - ring_len*4 return -1
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 0a 01 60 05 7f 7f 7f 7f 7f 01 7f                                                                      ; type: (i32,i32,i32,i32,i32)->i32
+0014: 03 02 01 00                                                                                              ; func 0: type 0
+0018: 05 04 01 01 01 01                                                                                        ; mem: min=1 max=1
+001e: 07 1f 02                                                                                                 ; export section (31B), 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" mem 0
+002a: 12 63 68 6f 72 75 73 5f 66 6c 61 6e 67 65 72 5f 66 33 32 00 00                                           ; export "chorus_flanger_f32" func 0
+003f: 0a e6 03 01 e3 03                                                                                        ; code section (486B), 1 body (483B)
+0045: 02 09 7f 0c 7d                                                                                           ; locals: 5=i,6=sp,7=linc,8=w,9=lph,10=di,11=r0,12=r1,13=rp; 14=bd,15=dep,16=fb,17=wet,18=dry,19=maxd,20=d,21=fr,22=s0,23=del,24=x,25=fbin
+004a: 20 04 45 04 40 41 00 0f 0b                                                                               ; if count == 0 return 0
+0053: 20 02 41 02 49 04 40 41 00 0f 0b                                                                         ; if ring_len <u 2 return 0
+005e: 20 04 41 80 20 4b 04 40 41 7f 0f 0b                                                                      ; if count >u 4096 return -1
+006a: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                                                      ; if ring_len >u 4096 return -1
+0076: 20 03 41 e0 ff 03 4b 04 40 41 7f 0f 0b                                                                   ; if state >u 65504 return -1
+0083: 20 00 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 7f 0f 0b                                                 ; if samples >u 65536 - count*4 return -1
+0096: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                                                 ; if ring >u 65536 - ring_len*4 return -1
 00a9: 20 03 2a 02 00 21 0e 20 03 2a 02 04 21 0f 20 03 2a 02 08 21 10 20 03 2a 02 0c 21 11 20 03 2a 02 10 21 12 ; bd..dry
-00cc: 20 03 28 02 14 21 07                                           ; lfo_inc
-00d3: 20 03 28 02 18 22 08 20 02 4f 04 40 41 00 21 08 0b             ; w; if w>=ring_len w=0
-00e4: 20 03 28 02 1c 21 09                                           ; lfo_ph
-00eb: 20 02 41 01 6b b2 21 13                                        ; maxd = f32(ring_len - 1)
-00f3: 20 00 21 06                                                    ; sp = samples
-00f7: 03 40                                                          ; loop
-00f9: 20 06 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if sp >u 65532 return -1
-0106: 20 0e 20 0f 20 09 b2 43 00 00 00 30 94 8b 94 92 43 00 00 00 00 97 20 13 96 22 14 ; d = clamp(bd + dep*|f32(lph)*2^-31|, 0, maxd)
-0121: fc 00 22 0a 20 02 4f 04 40 41 00 0f 0b                         ; di = trunc(d); if di>=u ring_len return 0
-012e: 20 14 20 0a b2 93 21 15                                        ; fr = d - f32(di)
-0136: 20 08 20 0a 4f 04 7f 20 08 20 0a 6b 05 20 02 20 0a 6b 20 08 6a 0b 21 0b ; r0 = w>=di ? w-di : (ring_len-di)+w
-014e: 20 0b 45 04 7f 20 02 41 01 6b 05 20 0b 41 01 6b 0b 21 0c       ; r1 = r0==0 ? ring_len-1 : r0-1
-0161: 20 01 20 0b 41 02 74 6a 22 0d 41 fc ff 03 4b 04 40 41 7f 0f 0b ; rp=ring+r0*4; if rp>65532 return -1
-0176: 20 0d 2a 02 00 21 16                                           ; s0 = load(rp)
-017d: 20 01 20 0c 41 02 74 6a 22 0d 41 fc ff 03 4b 04 40 41 7f 0f 0b ; rp=ring+r1*4; if rp>65532 return -1
-0192: 20 16 20 0d 2a 02 00 20 16 93 20 15 94 92 21 17                ; del = s0 + (load(rp) - s0)*fr
-01a2: 20 06 2a 02 00 21 18                                           ; x = load(sp)
-01a9: 20 17 20 10 94 20 18 92 43 00 00 80 c0 97 43 00 00 80 40 96 21 19 ; fbin = clamp(del*fb + x, -4, 4)
-01bf: 20 01 20 08 41 02 74 6a 22 0d 41 fc ff 03 4b 04 40 41 7f 0f 0b ; wp=ring+w*4; if wp>65532 return -1
-01d4: 20 0d 20 19 38 02 00                                           ; store(wp, fbin)
-01db: 20 06 20 18 20 12 94 20 17 20 11 94 92 38 02 00                ; store(sp, x*dry + del*wet)
-01eb: 20 08 41 01 6a 22 08 20 02 4f 04 40 41 00 21 08 0b             ; w += 1; if w>=u ring_len w=0
-01fc: 20 09 20 07 6a 21 09                                           ; lph += linc
-0203: 20 06 41 04 6a 21 06                                           ; sp += 4
-020a: 20 05 41 01 6a 22 05 20 04 49 0d 00                            ; i += 1; br_if loop (i <u count)
-0216: 0b                                                             ; end loop
-0217: 20 03 20 08 36 02 18                                           ; state[24] = w
-021e: 20 03 20 09 36 02 1c                                           ; state[28] = lph
-0225: 20 04 0b                                                       ; return count; end
+00cc: 20 03 28 02 14 21 07                                                                                     ; lfo_inc
+00d3: 20 03 28 02 18 22 08 20 02 4f 04 40 41 00 21 08 0b                                                       ; w; if w>=ring_len w=0
+00e4: 20 03 28 02 1c 21 09                                                                                     ; lfo_ph
+00eb: 20 02 41 01 6b b2 21 13                                                                                  ; maxd = f32(ring_len - 1)
+00f3: 20 00 21 06                                                                                              ; sp = samples
+00f7: 03 40                                                                                                    ; loop
+00f9: 20 06 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                                   ; if sp >u 65532 return -1
+0106: 20 0e 20 0f 20 09 b2 43 00 00 00 30 94 8b 94 92 43 00 00 00 00 97 20 13 96 22 14                         ; d = clamp(bd + dep*|f32(lph)*2^-31|, 0, maxd)
+0121: fc 00 22 0a 20 02 4f 04 40 41 00 0f 0b                                                                   ; di = trunc(d); if di>=u ring_len return 0
+012e: 20 14 20 0a b2 93 21 15                                                                                  ; fr = d - f32(di)
+0136: 20 08 20 0a 4f 04 7f 20 08 20 0a 6b 05 20 02 20 0a 6b 20 08 6a 0b 21 0b                                  ; r0 = w>=di ? w-di : (ring_len-di)+w
+014e: 20 0b 45 04 7f 20 02 41 01 6b 05 20 0b 41 01 6b 0b 21 0c                                                 ; r1 = r0==0 ? ring_len-1 : r0-1
+0161: 20 01 20 0b 41 02 74 6a 22 0d 41 fc ff 03 4b 04 40 41 7f 0f 0b                                           ; rp=ring+r0*4; if rp>65532 return -1
+0176: 20 0d 2a 02 00 21 16                                                                                     ; s0 = load(rp)
+017d: 20 01 20 0c 41 02 74 6a 22 0d 41 fc ff 03 4b 04 40 41 7f 0f 0b                                           ; rp=ring+r1*4; if rp>65532 return -1
+0192: 20 16 20 0d 2a 02 00 20 16 93 20 15 94 92 21 17                                                          ; del = s0 + (load(rp) - s0)*fr
+01a2: 20 06 2a 02 00 21 18                                                                                     ; x = load(sp)
+01a9: 20 17 20 10 94 20 18 92 43 00 00 80 c0 97 43 00 00 80 40 96 21 19                                        ; fbin = clamp(del*fb + x, -4, 4)
+01bf: 20 01 20 08 41 02 74 6a 22 0d 41 fc ff 03 4b 04 40 41 7f 0f 0b                                           ; wp=ring+w*4; if wp>65532 return -1
+01d4: 20 0d 20 19 38 02 00                                                                                     ; store(wp, fbin)
+01db: 20 06 20 18 20 12 94 20 17 20 11 94 92 38 02 00                                                          ; store(sp, x*dry + del*wet)
+01eb: 20 08 41 01 6a 22 08 20 02 4f 04 40 41 00 21 08 0b                                                       ; w += 1; if w>=u ring_len w=0
+01fc: 20 09 20 07 6a 21 09                                                                                     ; lph += linc
+0203: 20 06 41 04 6a 21 06                                                                                     ; sp += 4
+020a: 20 05 41 01 6a 22 05 20 04 49 0d 00                                                                      ; i += 1; br_if loop (i <u count)
+0216: 0b                                                                                                       ; end loop
+0217: 20 03 20 08 36 02 18                                                                                     ; state[24] = w
+021e: 20 03 20 09 36 02 1c                                                                                     ; state[28] = lph
+0225: 20 04 0b                                                                                                 ; return count; end

@@ -1,43 +1,43 @@
-0000: 00 61 73 6d                                                    ; magic \0asm
-0004: 01 00 00 00                                                    ; version 1
-0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                               ; type: (i32,i32,i32,i32)->i32
-0013: 03 02 01 00                                                    ; func 0: type 0
-0017: 05 04 01 01 01 01                                              ; mem: min=1 max=1
-001d: 07 19 02                                                       ; export section (25B), 2 exports
-0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
-0029: 0c 65 6e 76 5f 61 64 73 72 5f 66 33 32 00 00                   ; export "env_adsr_f32" func 0
-0038: 0a d3 02 01 d0 02                                              ; code section (339B), 1 body (336B)
-003e: 02 04 7f 05 7d                                                 ; locals: 4=i,5=dp,6=gate,7=st; 8=atk,9=dec,10=sus,11=rel,12=lvl
-0043: 20 03 45 04 40 41 00 0f 0b                                     ; if count == 0 return 0
-004c: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
-0058: 20 01 41 ec ff 03 4b 04 40 41 7f 0f 0b                         ; if params >u 65516 return -1
-0065: 20 02 41 f8 ff 03 4b 04 40 41 7f 0f 0b                         ; if state >u 65528 return -1
-0072: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if dst >u 65536 - count*4 return -1
-0085: 20 01 2a 02 00 21 08                                           ; atk
-008c: 20 01 2a 02 04 21 09                                           ; dec
-0093: 20 01 2a 02 08 21 0a                                           ; sus
-009a: 20 01 2a 02 0c 21 0b                                           ; rel
-00a1: 20 01 28 02 10 21 06                                           ; gate
-00a8: 20 02 28 02 00 21 07                                           ; stage
-00af: 20 02 2a 02 04 21 0c                                           ; level
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                                                             ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                                                  ; func 0: type 0
+0017: 05 04 01 01 01 01                                                                            ; mem: min=1 max=1
+001d: 07 19 02                                                                                     ; export section (25B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0029: 0c 65 6e 76 5f 61 64 73 72 5f 66 33 32 00 00                                                 ; export "env_adsr_f32" func 0
+0038: 0a d3 02 01 d0 02                                                                            ; code section (339B), 1 body (336B)
+003e: 02 04 7f 05 7d                                                                               ; locals: 4=i,5=dp,6=gate,7=st; 8=atk,9=dec,10=sus,11=rel,12=lvl
+0043: 20 03 45 04 40 41 00 0f 0b                                                                   ; if count == 0 return 0
+004c: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                                          ; if count >u 4096 return -1
+0058: 20 01 41 ec ff 03 4b 04 40 41 7f 0f 0b                                                       ; if params >u 65516 return -1
+0065: 20 02 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                                       ; if state >u 65528 return -1
+0072: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b                                     ; if dst >u 65536 - count*4 return -1
+0085: 20 01 2a 02 00 21 08                                                                         ; atk
+008c: 20 01 2a 02 04 21 09                                                                         ; dec
+0093: 20 01 2a 02 08 21 0a                                                                         ; sus
+009a: 20 01 2a 02 0c 21 0b                                                                         ; rel
+00a1: 20 01 28 02 10 21 06                                                                         ; gate
+00a8: 20 02 28 02 00 21 07                                                                         ; stage
+00af: 20 02 2a 02 04 21 0c                                                                         ; level
 00b6: 20 06 04 40 20 07 45 20 07 41 04 46 72 04 40 41 01 21 07 0b 05 20 07 04 40 41 04 21 07 0b 0b ; gate edge
-00d5: 20 00 21 05                                                    ; dp = dst
-00d9: 03 40                                                          ; loop
-00db: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if dp >u 65532 return -1
-00e8: 20 07 41 01 46 04 40                                           ; if stage == 1 (Attack)
+00d5: 20 00 21 05                                                                                  ; dp = dst
+00d9: 03 40                                                                                        ; loop
+00db: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                       ; if dp >u 65532 return -1
+00e8: 20 07 41 01 46 04 40                                                                         ; if stage == 1 (Attack)
 00ef: 20 0c 20 08 92 22 0c 43 00 00 80 3f 60 04 40 43 00 00 80 3f 21 0c 41 02 21 07 0b
-010a: 05 20 07 41 02 46 04 40                                        ; else if stage == 2 (Decay)
+010a: 05 20 07 41 02 46 04 40                                                                      ; else if stage == 2 (Decay)
 0112: 20 0c 20 09 93 22 0c 20 0a 5f 04 40 20 0a 21 0c 41 03 21 07 0b
-0126: 05 20 07 41 03 46 04 40                                        ; else if stage == 3 (Sustain)
-012e: 20 0a 21 0c
-0132: 05 20 07 41 04 46 04 40                                        ; else if stage == 4 (Release)
-013a: 20 0c 20 0b 93 22 0c 43 00 00 00 00 5f 04 40 43 00 00 00 00 21 0c 41 00 21 07 0b
-0155: 05 43 00 00 00 00 21 0c                                        ; else (Idle) level = 0
-015d: 0b 0b 0b 0b                                                    ; end 4 ifs
-0161: 20 05 20 0c 38 02 00                                           ; store(dp, level)
-0168: 20 05 41 04 6a 21 05                                           ; dp += 4
-016f: 20 04 41 01 6a 22 04 20 03 49 0d 00                            ; i += 1; br_if loop (i <u count)
-017b: 0b                                                             ; end loop
-017c: 20 02 20 07 36 02 00                                           ; state[0] = stage
-0183: 20 02 20 0c 38 02 04                                           ; state[4] = level
-018a: 20 03 0b                                                       ; return count; end
+0127: 05 20 07 41 03 46 04 40                                                                      ; else if stage == 3 (Sustain)
+012f: 20 0a 21 0c
+0133: 05 20 07 41 04 46 04 40                                                                      ; else if stage == 4 (Release)
+013b: 20 0c 20 0b 93 22 0c 43 00 00 00 00 5f 04 40 43 00 00 00 00 21 0c 41 00 21 07 0b
+0156: 05 43 00 00 00 00 21 0c                                                                      ; else (Idle) level = 0
+015e: 0b 0b 0b 0b                                                                                  ; end 4 ifs
+0162: 20 05 20 0c 38 02 00                                                                         ; store(dp, level)
+0169: 20 05 41 04 6a 21 05                                                                         ; dp += 4
+0170: 20 04 41 01 6a 22 04 20 03 49 0d 00                                                          ; i += 1; br_if loop (i <u count)
+017c: 0b                                                                                           ; end loop
+017d: 20 02 20 07 36 02 00                                                                         ; state[0] = stage
+0184: 20 02 20 0c 38 02 04                                                                         ; state[4] = level
+018b: 20 03 0b                                                                                     ; return count; end

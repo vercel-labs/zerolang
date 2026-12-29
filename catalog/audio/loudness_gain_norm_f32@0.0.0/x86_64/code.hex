@@ -1,37 +1,37 @@
 0000: 48 89 c8             ; mov rax,rcx
 0003: 48 85 c9             ; test rcx,rcx
 0006: 0f 84 9d 00 00 00    ; je 0xa9
-000c: f3 0f 10 06          ; movss xmm0,DWORD PTR [rsi]        ; target_e
-0010: f3 0f 10 4e 04       ; movss xmm1,DWORD PTR [rsi+0x4]    ; cur_e
-0015: f3 0f 10 56 08       ; movss xmm2,DWORD PTR [rsi+0x8]    ; min_g
-001a: f3 0f 10 5e 0c       ; movss xmm3,DWORD PTR [rsi+0xc]    ; max_g
-001f: f3 0f 10 66 10       ; movss xmm4,DWORD PTR [rsi+0x10]   ; smooth_a
-0024: f3 0f 10 6e 14       ; movss xmm5,DWORD PTR [rsi+0x14]   ; ceiling
-0029: f3 0f 10 32          ; movss xmm6,DWORD PTR [rdx]        ; cur_gain
-002d: 0f 57 ff             ; xorps xmm7,xmm7                   ; 0.0f
-0030: 41 b9 00 00 80 3f    ; mov r9d,0x3f800000                ; 1.0f
-0036: 66 45 0f 6e c1       ; movd xmm8,r9d                     ; target_gain = 1.0
-003b: 0f 2e cf             ; ucomiss xmm1,xmm7                 ; cur_e > 0?
+000c: f3 0f 10 06          ; movss xmm0,DWORD PTR [rsi]
+0010: f3 0f 10 4e 04       ; movss xmm1,DWORD PTR [rsi+0x4]
+0015: f3 0f 10 56 08       ; movss xmm2,DWORD PTR [rsi+0x8]
+001a: f3 0f 10 5e 0c       ; movss xmm3,DWORD PTR [rsi+0xc]
+001f: f3 0f 10 66 10       ; movss xmm4,DWORD PTR [rsi+0x10]
+0024: f3 0f 10 6e 14       ; movss xmm5,DWORD PTR [rsi+0x14]
+0029: f3 0f 10 32          ; movss xmm6,DWORD PTR [rdx]
+002d: 0f 57 ff             ; xorps xmm7,xmm7
+0030: 41 b9 00 00 80 3f    ; mov r9d,0x3f800000
+0036: 66 45 0f 6e c1       ; movd xmm8,r9d
+003b: 0f 2e cf             ; ucomiss xmm1,xmm7
 003e: 76 13                ; jbe 0x53
-0040: 0f 2e c7             ; ucomiss xmm0,xmm7                 ; target_e > 0?
+0040: 0f 2e c7             ; ucomiss xmm0,xmm7
 0043: 76 0e                ; jbe 0x53
 0045: 44 0f 28 c0          ; movaps xmm8,xmm0
-0049: f3 44 0f 5e c1       ; divss xmm8,xmm1                   ; target_e / cur_e
-004e: f3 45 0f 51 c0       ; sqrtss xmm8,xmm8                  ; sqrt(...)
-0053: f3 44 0f 5f c2       ; maxss xmm8,xmm2                   ; clamp min_g
-0058: f3 44 0f 5d c3       ; minss xmm8,xmm3                   ; clamp max_g
+0049: f3 44 0f 5e c1       ; divss xmm8,xmm1
+004e: f3 45 0f 51 c0       ; sqrtss xmm8,xmm8
+0053: f3 44 0f 5f c2       ; maxss xmm8,xmm2
+0058: f3 44 0f 5d c3       ; minss xmm8,xmm3
 005d: 41 b9 00 00 00 80    ; mov r9d,0x80000000
 0063: 66 45 0f 6e c9       ; movd xmm9,r9d
-0068: 44 0f 57 cd          ; xorps xmm9,xmm5                   ; -ceiling
+0068: 44 0f 57 cd          ; xorps xmm9,xmm5
 006c: 45 31 c0             ; xor r8d,r8d
-006f: 45 0f 28 d0          ; movaps xmm10,xmm8                 ; tgt - cur_gain
+006f: 45 0f 28 d0          ; movaps xmm10,xmm8
 0073: f3 44 0f 5c d6       ; subss xmm10,xmm6
-0078: f3 44 0f 59 d4       ; mulss xmm10,xmm4                  ; * smooth_a
-007d: f3 41 0f 58 f2       ; addss xmm6,xmm10                  ; cur_gain += ...
+0078: f3 44 0f 59 d4       ; mulss xmm10,xmm4
+007d: f3 41 0f 58 f2       ; addss xmm6,xmm10
 0082: f3 46 0f 10 14 87    ; movss xmm10,DWORD PTR [rdi+r8*4]
-0088: f3 44 0f 59 d6       ; mulss xmm10,xmm6                  ; x * cur_gain
-008d: f3 45 0f 5f d1       ; maxss xmm10,xmm9                  ; max(-ceil)
-0092: f3 44 0f 5d d5       ; minss xmm10,xmm5                  ; min(+ceil)
+0088: f3 44 0f 59 d6       ; mulss xmm10,xmm6
+008d: f3 45 0f 5f d1       ; maxss xmm10,xmm9
+0092: f3 44 0f 5d d5       ; minss xmm10,xmm5
 0097: f3 46 0f 11 14 87    ; movss DWORD PTR [rdi+r8*4],xmm10
 009d: 49 ff c0             ; inc r8
 00a0: 49 39 c8             ; cmp r8,rcx
