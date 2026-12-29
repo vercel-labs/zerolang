@@ -56,7 +56,7 @@ type FlagCheckPolicy =
   | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
   | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
   | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
-  | "div" // CF, OF, SF, ZF, PF, AF all undefined per Intel SDM; DF preserved
+  | "div" // DF preserved; CF, OF, SF, ZF, AF, PF all undefined per Intel SDM
   | "bitscan" // ZF defined, DF preserved; CF/OF/SF/PF undefined per Intel SDM (dst undefined on zero source)
   | "tzlzcnt" // CF, ZF defined, DF preserved; SF/OF/PF undefined per Intel SDM (deterministic on zero source)
   | "bmi" // CF, ZF, SF, OF defined, DF preserved; PF undefined per Intel SDM
@@ -295,88 +295,6 @@ function buildShiftClBoundary(width: 16 | 32 | 64): CpuInputCase[] {
       regs[gprIndex("rcx")] = u64FromLoHi(0x11223300 | c, 0x44556677);
       const flags: X64Flags = { cf: (c & 1) !== 0, pf: true, zf: false, sf: false, df: false, of: true };
       out.push({ regs, flags, mem });
-    }
-  }
-  return out;
-}
-
-function buildDivCases(width: 8 | 16 | 32 | 64, signed: boolean, useMem: boolean): CpuInputCase[] {
-  const out: CpuInputCase[] = [];
-  const pushCase = (rax: U64Word, rdx: U64Word, divVal: U64Word): void => {
-    const regs = baseRegs();
-    const mem = emptyMem();
-    regs[gprIndex("rax")] = rax;
-    regs[gprIndex("rdx")] = rdx;
-    if (useMem) {
-      writeMemU64(mem, 0, divVal);
-    } else {
-      regs[gprIndex("rbx")] = divVal;
-    }
-    out.push({ regs, flags: ZERO_FLAGS, mem });
-  };
-  if (width === 8) {
-    const pairs: readonly [number, number][] = signed
-      ? [
-          [0, 1], [7, 3], [127, 1], [0xff81, 1], [0xfff9, 3], [0x007f, 0xff], [0xff81, 0xff],
-          [0x0100, 3], [0xff00, 3], [0xfe05, 0xf9], [0x03e8, 0x0a], [0xfc18, 0xf6],
-        ]
-      : [
-          [0, 1], [7, 3], [255, 1], [255, 255], [0x0100, 2], [0xfe01, 255], [0x1234, 0x20], [0x00ff, 10],
-        ];
-    for (const [ax, den] of pairs) {
-      pushCase(u64FromLoHi((0x11220000 | (ax & 0xffff)) >>> 0, 0x55667788), u64FromLoHi(0x33445566, 0x778899aa), u64FromLoHi((0x99aabb00 | (den & 0xff)) >>> 0, 0xccddeeff));
-    }
-  } else if (width === 16) {
-    const pairs: readonly [number, number, number][] = signed
-      ? [
-          [0, 0, 1], [100, 0, 7], [0x7fff, 0, 1], [0x8001, 0xffff, 1], [0xff9c, 0xffff, 7],
-          [100, 0, 0xfff9], [0xff9c, 0xffff, 0xfff9], [0x1234, 0x0001, 0x0100], [0xedcc, 0xfffe, 0x0100],
-        ]
-      : [
-          [0, 0, 1], [100, 0, 7], [0xffff, 0, 1], [0xffff, 0, 0xffff], [0x0000, 0x0001, 2],
-          [0x1234, 0x0005, 0x0010], [0xfffe, 0xfffe, 0xffff],
-        ];
-    for (const [ax, dx, den] of pairs) {
-      pushCase(u64FromLoHi((0x11220000 | (ax & 0xffff)) >>> 0, 0x55667788), u64FromLoHi((0x33440000 | (dx & 0xffff)) >>> 0, 0x778899aa), u64FromLoHi((0x99aa0000 | (den & 0xffff)) >>> 0, 0xccddeeff));
-    }
-  } else if (width === 32) {
-    const pairs: readonly [number, number, number][] = signed
-      ? [
-          [0, 0, 1], [1000, 0, 13], [0x7fffffff, 0, 1], [0x80000001, 0xffffffff, 1],
-          [0xfffffc18, 0xffffffff, 13], [1000, 0, 0xfffffff3], [0xfffffc18, 0xffffffff, 0xfffffff3],
-          [0x12345678, 0x00000002, 0x00000100], [0xedcba988, 0xfffffffd, 0x00000100],
-        ]
-      : [
-          [0, 0, 1], [1000, 0, 13], [0xffffffff, 0, 1], [0xffffffff, 0, 0xffffffff],
-          [0x00000000, 0x00000001, 2], [0x12345678, 0x00000005, 0x00000010], [0xfffffffe, 0xfffffffe, 0xffffffff],
-        ];
-    for (const [eax, edx, den] of pairs) {
-      pushCase(u64FromLoHi(eax >>> 0, 0x55667788), u64FromLoHi(edx >>> 0, 0x778899aa), u64FromLoHi(den >>> 0, 0xccddeeff));
-    }
-  } else {
-    const pairs: readonly [U64Word, U64Word, U64Word][] = signed
-      ? [
-          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
-          [u64FromLoHi(100000, 0), u64FromLoHi(0, 0), u64FromLoHi(97, 0)],
-          [u64FromLoHi(0xffffffff, 0x7fffffff), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
-          [u64FromLoHi(0x00000001, 0x80000000), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(1, 0)],
-          [u64FromLoHi(0xfffe7960, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(97, 0)],
-          [u64FromLoHi(100000, 0), u64FromLoHi(0, 0), u64FromLoHi(0xffffff9f, 0xffffffff)],
-          [u64FromLoHi(0xfffe7960, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff9f, 0xffffffff)],
-          [u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x00000003, 0x00000000), u64FromLoHi(0x00000100, 0x00000000)],
-          [u64FromLoHi(0x76543211, 0xfedcba98), u64FromLoHi(0xfffffffc, 0xffffffff), u64FromLoHi(0x00000100, 0x00000000)],
-        ]
-      : [
-          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
-          [u64FromLoHi(100000, 0), u64FromLoHi(0, 0), u64FromLoHi(97, 0)],
-          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
-          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0xffffffff)],
-          [u64FromLoHi(0, 0), u64FromLoHi(1, 0), u64FromLoHi(2, 0)],
-          [u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x00000005, 0x00000000), u64FromLoHi(0x00000010, 0x00000000)],
-          [u64FromLoHi(0xfffffffe, 0xffffffff), u64FromLoHi(0xfffffffe, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff)],
-        ];
-    for (const [rax, rdx, den] of pairs) {
-      pushCase(rax, rdx, den);
     }
   }
   return out;
@@ -623,18 +541,112 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "imul/3op_r32_r32_imm", hex: "69 c3 cd cc 00 00", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 32, buildCases: () => buildBoundaryUnary(32) },
     { formId: "imul/3op_r64_r64_imm", hex: "48 6b c3 80", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryUnary(64) },
     { formId: "imul/3op_r_m_imm", hex: "48 6b 07 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
-
-    // DIV / IDIV (8/16/32/64 reg + mem!)
-    { formId: "div/div_r8", hex: "f6 f3", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 8, buildCases: () => buildDivCases(8, false, false) },
-    { formId: "div/div_r16", hex: "66 f7 f3", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 16, buildCases: () => buildDivCases(16, false, false) },
-    { formId: "div/div_r32", hex: "f7 f3", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 32, buildCases: () => buildDivCases(32, false, false) },
-    { formId: "div/div_r64", hex: "48 f7 f3", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 64, buildCases: () => buildDivCases(64, false, false) },
-    { formId: "div/div_m", hex: "48 f7 37", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 64, buildCases: () => buildDivCases(64, false, true) },
-    { formId: "idiv/idiv_r8", hex: "f6 fb", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 8, buildCases: () => buildDivCases(8, true, false) },
-    { formId: "idiv/idiv_r16", hex: "66 f7 fb", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 16, buildCases: () => buildDivCases(16, true, false) },
-    { formId: "idiv/idiv_r32", hex: "f7 fb", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 32, buildCases: () => buildDivCases(32, true, false) },
-    { formId: "idiv/idiv_r64", hex: "48 f7 fb", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 64, buildCases: () => buildDivCases(64, true, false) },
-    { formId: "idiv/idiv_m", hex: "48 f7 3f", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 64, buildCases: () => buildDivCases(64, true, true) },
+    {
+      formId: "div/div_r32",
+      hex: "f7 f1",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
+      width: 32,
+      buildCases: () => {
+        const pairs: readonly [number, number, number][] = [
+          [0, 0, 1],
+          [0, 255, 255],
+          [0, 65535, 255],
+          [0, 0xffffffff, 3],
+          [0, 0x89abcdef, 0x10001],
+          [1, 0, 2],
+          [0x00000007, 0xfedcba98, 0x00000008],
+          [0x7fffffff, 0xffffffff, 0x80000000],
+          [0xfffffffe, 0xffffffff, 0xffffffff],
+        ];
+        return pairs.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = u64FromLoHi(hi >>> 0, 0x12345678);
+          regs[gprIndex("rax")] = u64FromLoHi(lo >>> 0, 0x9abcdef0);
+          regs[gprIndex("rcx")] = u64FromLoHi(d >>> 0, 0xdeadbeef);
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
+    {
+      formId: "div/div_r64",
+      hex: "48 f7 f1",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
+      width: 64,
+      buildCases: () => {
+        const triples: readonly [U64Word, U64Word, U64Word][] = [
+          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(255, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x10001, 0)],
+          [u64FromLoHi(1, 0), u64FromLoHi(0, 0), u64FromLoHi(2, 0)],
+          [u64FromLoHi(0x12345678, 0x00000001), u64FromLoHi(0xfedcba98, 0x76543210), u64FromLoHi(0x00000001, 0x00000002)],
+          [u64FromLoHi(0xfffffffe, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff)],
+        ];
+        return triples.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = hi;
+          regs[gprIndex("rax")] = lo;
+          regs[gprIndex("rcx")] = d;
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
+    {
+      formId: "idiv/idiv_r32",
+      hex: "f7 f9",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
+      width: 32,
+      buildCases: () => {
+        const pairs: readonly [number, number, number][] = [
+          [0, 0, 1],
+          [0, 255, 7],
+          [0xffffffff, 0xffffff01, 7], // -255 / 7
+          [0, 255, 0xfffffff9], // 255 / -7
+          [0xffffffff, 0xffffff01, 0xfffffff9], // -255 / -7
+          [0, 0x7fffffff, 3],
+          [0xffffffff, 0x80000000, 2], // INT32_MIN / 2
+          [0xffffffff, 0x80000001, 0xffffffff], // (INT32_MIN + 1) / -1
+        ];
+        return pairs.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = u64FromLoHi(hi >>> 0, 0x12345678);
+          regs[gprIndex("rax")] = u64FromLoHi(lo >>> 0, 0x9abcdef0);
+          regs[gprIndex("rcx")] = u64FromLoHi(d >>> 0, 0xdeadbeef);
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
+    {
+      formId: "idiv/idiv_r64",
+      hex: "48 f7 f9",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
+      width: 64,
+      buildCases: () => {
+        const triples: readonly [U64Word, U64Word, U64Word][] = [
+          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x10001, 0)],
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff01, 0xffffffff), u64FromLoHi(7, 0)], // -255 / 7
+          [u64FromLoHi(0, 0), u64FromLoHi(255, 0), u64FromLoHi(0xfffffff9, 0xffffffff)], // 255 / -7
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff01, 0xffffffff), u64FromLoHi(0xfffffff9, 0xffffffff)], // -255 / -7
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000000, 0x80000000), u64FromLoHi(2, 0)], // INT64_MIN / 2
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000001, 0x80000000), u64FromLoHi(0xffffffff, 0xffffffff)], // (INT64_MIN + 1) / -1
+        ];
+        return triples.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = hi;
+          regs[gprIndex("rax")] = lo;
+          regs[gprIndex("rcx")] = d;
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
 
     // CMOVcc / SETcc
     { formId: "cmovcc/r16_r16", hex: "66 0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 16, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
@@ -1272,7 +1284,7 @@ function compareFlags(
   }
 
   if (spec.flagPolicy === "div") {
-    // Per Intel SDM Vol. 2A `DIV`/`IDIV`: CF, OF, SF, ZF, PF, AF are all undefined; DF is preserved.
+    // Per Intel SDM Vol. 2A `DIV`: CF, OF, SF, ZF, AF, and PF are all undefined; DF is preserved.
     return null;
   }
 

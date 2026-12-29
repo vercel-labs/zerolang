@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "binary_le_mesh",
+      "buffers": {
+        "buf": "706c790a666f726d61742062696e6172795f6c6974746c655f656e6469616e20312e300a656c656d656e7420766572746578203132380a656c656d656e742066616365203235360a656e645f6865616465720a",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 83
+        },
+        "len": 83,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "header_bytes": 83
+      },
+      "post": {
+        "out": "02000000800000000001000053000000"
+      }
+    },
+    {
+      "name": "ascii_crlf_vertices_only",
+      "buffers": {
+        "buf": "706c790d0a666f726d617420617363696920312e300d0a636f6d6d656e742067656e6572617465640d0a656c656d656e742076657274657820380d0a656e645f6865616465720d0a",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 72
+        },
+        "len": 72,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "header_bytes": 72
+      },
+      "post": {
+        "out": "01000000080000000000000048000000"
+      }
+    },
+    {
+      "name": "reject_missing_end_header",
+      "buffers": {
+        "buf": "706c790a666f726d617420617363696920312e300a656c656d656e742076657274657820340a",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 38
+        },
+        "len": 38,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "header_bytes": -1
+      }
+    }
+  ]
+}

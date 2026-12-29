@@ -1,0 +1,51 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 09                                                                ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                           ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                ; function section
+0015: 01 00                                                                ; 1 func: type 0
+0017: 05 04                                                                ; memory section
+0019: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001d: 07 1e                                                                ; export section
+001f: 02                                                                   ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0029: 11 6b 74 78 32 5f 68 65 61 64 65 72 5f 70 61 72 73 65 00 00          ; export "ktx2_header_parse" func 0
+003d: 0a a7 03                                                             ; code section (fix-sizes)
+0040: 01                                                                   ; 1 body
+0041: a4 03                                                                ; body size (fix-sizes)
+0043: 01 09 7f                                                             ; locals: 4=vkf,5=w,6=h,7=d,8=face,9=lvl,10=sc,11=loff,12=llen
+0046: 20 01 41 e8 00 49 04 40 41 7f 0f 0b                                  ; if len <u 104 return -1
+0052: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                  ; if len >u 4096 return -1
+005e: 20 02 41 e8 00 49 04 40 41 7f 0f 0b                                  ; if file_len <u 104 return -1
+006a: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                               ; if buf >u 61440 return -1
+0077: 20 03 41 dc ff 03 4b 04 40 41 7f 0f 0b                               ; if out >u 65500 return -1
+0084: 20 00 28 00 00 41 ab 97 d1 c2 05 47 04 40 41 7f 0f 0b                ; magic[0] != 0x58544bab
+0096: 20 00 28 00 04 41 a0 e4 c0 d9 7b 47 04 40 41 7f 0f 0b                ; magic[1] != 0xbb303220
+00a8: 20 00 28 00 08 41 8d 94 e8 d0 00 47 04 40 41 7f 0f 0b                ; magic[2] != 0x0a1a0a0d
+00ba: 20 00 28 00 14 22 05 45 04 40 41 7f 0f 0b                            ; w = u32(buf+20); if w == 0 return -1
+00c8: 20 05 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; if w >u 65536 return -1
+00d5: 20 00 28 00 18 22 06 41 80 80 04 4b 04 40 41 7f 0f 0b                ; h = u32(buf+24); if h >u 65536 return -1
+00e7: 20 00 28 00 1c 22 07 41 80 80 04 4b 04 40 41 7f 0f 0b                ; d = u32(buf+28); if d >u 65536 return -1
+00f9: 20 00 28 00 24 22 08 41 01 47 20 08 41 06 47 71 04 40 41 7f 0f 0b    ; face != 1 && face != 6
+010f: 20 00 28 00 28 22 09 45 04 40 41 01 21 09 0b                         ; lvl = u32(buf+40) || 1
+011e: 20 09 41 10 4b 04 40 41 7f 0f 0b                                     ; if lvl >u 16 return -1
+0129: 20 00 28 00 0c 21 04                                                 ; vkf = u32(buf+12)
+0130: 20 00 28 00 2c 22 0a 41 03 4b 04 40 41 7f 0f 0b                      ; sc = u32(buf+44); if sc >u 3 return -1
+0140: 20 04 45 20 0a 45 71 04 40 41 7f 0f 0b                               ; if vkf == 0 && sc == 0 return -1
+014d: 20 00 28 00 54 04 40 41 7f 0f 0b                                     ; if off_hi != 0 return -1
+0158: 20 00 28 00 5c 04 40 41 7f 0f 0b                                     ; if len_hi != 0 return -1
+0163: 20 00 28 00 50 22 0b 20 09 41 18 6c 41 d0 00 6a 49 04 40 41 7f 0f 0b ; loff = u32(80); if loff <u 80+24*lvl return -1
+017a: 20 00 28 00 58 22 0c 45 04 40 41 7f 0f 0b                            ; llen = u32(88); if llen == 0 return -1
+0188: 20 0b 20 0c 6a 20 0b 49 04 40 41 7f 0f 0b                            ; if loff + llen <u loff (wrap) return -1
+0196: 20 0b 20 0c 6a 20 02 4b 04 40 41 7f 0f 0b                            ; if loff + llen >u file_len return -1
+01a4: 20 03 20 04 36 00 00                                                 ; out[0] = vkf
+01ab: 20 03 20 05 36 00 04                                                 ; out[4] = w
+01b2: 20 03 20 06 36 00 08                                                 ; out[8] = h
+01b9: 20 03 20 07 36 00 0c                                                 ; out[12] = d
+01c0: 20 03 20 08 36 00 10                                                 ; out[16] = face
+01c7: 20 03 20 09 36 00 14                                                 ; out[20] = lvl
+01ce: 20 03 20 0a 36 00 18                                                 ; out[24] = sc
+01d5: 20 03 20 0b 36 00 1c                                                 ; out[28] = loff
+01dc: 20 03 20 0c 36 00 20                                                 ; out[32] = llen
+01e3: 20 09 0f                                                             ; return lvl
+01e6: 0b                                                                   ; end
