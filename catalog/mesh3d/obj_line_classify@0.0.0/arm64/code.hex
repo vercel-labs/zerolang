@@ -1,0 +1,150 @@
+0000: 3f 04 40 f1 ; cmp x1, #4096
+0004: 68 12 00 54 ; b.hi fail
+0008: 02 00 80 d2 ; movz x2, #0 (i = 0)
+000c: 5f 00 01 eb ; ws_loop: cmp x2, x1
+0010: c2 11 00 54 ; b.hs ret_zero
+0014: 03 68 62 38 ; ldrb w3, [x0, x2]
+0018: 7f 80 00 71 ; cmp w3, #0x20
+001c: 60 00 00 54 ; b.eq ws_next
+0020: 7f 24 00 71 ; cmp w3, #0x09
+0024: 61 00 00 54 ; b.ne tok_chk
+0028: 42 04 00 91 ; ws_next: add x2, x2, #1
+002c: f8 ff ff 17 ; b ws_loop
+0030: 7f 28 00 71 ; tok_chk: cmp w3, #0x0a
+0034: a0 10 00 54 ; b.eq ret_zero
+0038: 7f 34 00 71 ; cmp w3, #0x0d
+003c: 60 10 00 54 ; b.eq ret_zero
+0040: 7f 8c 00 71 ; cmp w3, #0x23 ('#')
+0044: 20 10 00 54 ; b.eq ret_zero
+0048: 04 00 80 d2 ; movz x4, #0 (key = 0)
+004c: 05 00 80 d2 ; movz x5, #0 (shift = 0)
+0050: 5f 00 01 eb ; tok_loop: cmp x2, x1
+0054: 42 02 00 54 ; b.hs match_key
+0058: 03 68 62 38 ; ldrb w3, [x0, x2]
+005c: 7f 80 00 71 ; cmp w3, #0x20
+0060: e0 01 00 54 ; b.eq match_key
+0064: 7f 24 00 71 ; cmp w3, #0x09
+0068: a0 01 00 54 ; b.eq match_key
+006c: 7f 28 00 71 ; cmp w3, #0x0a
+0070: 60 01 00 54 ; b.eq match_key
+0074: 7f 34 00 71 ; cmp w3, #0x0d
+0078: 20 01 00 54 ; b.eq match_key
+007c: a3 0e 00 34 ; cbz w3, fail
+0080: bf 00 01 f1 ; cmp x5, #64
+0084: 62 0e 00 54 ; b.hs fail
+0088: 63 20 c5 9a ; lslv x3, x3, x5
+008c: 84 00 03 aa ; orr x4, x4, x3
+0090: a5 20 00 91 ; add x5, x5, #8
+0094: 42 04 00 91 ; add x2, x2, #1
+0098: ee ff ff 17 ; b tok_loop
+009c: 9f d8 01 f1 ; match_key: cmp x4, #0x76 ("v")
+00a0: 61 00 00 54 ; b.ne m2
+00a4: 20 00 80 d2 ; movz x0, #1
+00a8: c0 03 5f d6 ; ret
+00ac: c6 8e 8e d2 ; m2: movz x6, #0x7476 ("vt")
+00b0: 9f 00 06 eb ; cmp x4, x6
+00b4: 61 00 00 54 ; b.ne m3
+00b8: 40 00 80 d2 ; movz x0, #2
+00bc: c0 03 5f d6 ; ret
+00c0: c6 ce 8d d2 ; m3: movz x6, #0x6e76 ("vn")
+00c4: 9f 00 06 eb ; cmp x4, x6
+00c8: 61 00 00 54 ; b.ne m4
+00cc: 60 00 80 d2 ; movz x0, #3
+00d0: c0 03 5f d6 ; ret
+00d4: 9f 98 01 f1 ; m4: cmp x4, #0x66 ("f")
+00d8: 61 00 00 54 ; b.ne m5
+00dc: 80 00 80 d2 ; movz x0, #4
+00e0: c0 03 5f d6 ; ret
+00e4: 9f bc 01 f1 ; m5: cmp x4, #0x6f ("o")
+00e8: 61 00 00 54 ; b.ne m6
+00ec: a0 00 80 d2 ; movz x0, #5
+00f0: c0 03 5f d6 ; ret
+00f4: 9f 9c 01 f1 ; m6: cmp x4, #0x67 ("g")
+00f8: 61 00 00 54 ; b.ne m7
+00fc: c0 00 80 d2 ; movz x0, #6
+0100: c0 03 5f d6 ; ret
+0104: 9f cc 01 f1 ; m7: cmp x4, #0x73 ("s")
+0108: 61 00 00 54 ; b.ne m8
+010c: e0 00 80 d2 ; movz x0, #7
+0110: c0 03 5f d6 ; ret
+0114: a6 8d 8e d2 ; m8: movz x6, #0x746d
+0118: 86 8d ad f2 ; movk x6, #0x6c6c, lsl #16
+011c: 26 4d cc f2 ; movk x6, #0x6269, lsl #32 ("mtllib")
+0120: 9f 00 06 eb ; cmp x4, x6
+0124: 61 00 00 54 ; b.ne m9
+0128: 00 01 80 d2 ; movz x0, #8
+012c: c0 03 5f d6 ; ret
+0130: a6 6e 8e d2 ; m9: movz x6, #0x7375
+0134: a6 ac ad f2 ; movk x6, #0x6d65, lsl #16
+0138: 86 8e cd f2 ; movk x6, #0x6c74, lsl #32 ("usemtl")
+013c: 9f 00 06 eb ; cmp x4, x6
+0140: 61 00 00 54 ; b.ne m10
+0144: 20 01 80 d2 ; movz x0, #9
+0148: c0 03 5f d6 ; ret
+014c: c6 ad 8c d2 ; m10: movz x6, #0x656e
+0150: e6 ae ad f2 ; movk x6, #0x6d77, lsl #16
+0154: 86 8e cd f2 ; movk x6, #0x6c74, lsl #32 ("newmtl")
+0158: 9f 00 06 eb ; cmp x4, x6
+015c: 61 00 00 54 ; b.ne m11
+0160: 40 01 80 d2 ; movz x0, #10
+0164: c0 03 5f d6 ; ret
+0168: 66 29 8c d2 ; m11: movz x6, #0x614b ("Ka")
+016c: 9f 00 06 eb ; cmp x4, x6
+0170: 61 00 00 54 ; b.ne m12
+0174: 60 01 80 d2 ; movz x0, #11
+0178: c0 03 5f d6 ; ret
+017c: 66 89 8c d2 ; m12: movz x6, #0x644b ("Kd")
+0180: 9f 00 06 eb ; cmp x4, x6
+0184: 61 00 00 54 ; b.ne m13
+0188: 80 01 80 d2 ; movz x0, #12
+018c: c0 03 5f d6 ; ret
+0190: 66 69 8e d2 ; m13: movz x6, #0x734b ("Ks")
+0194: 9f 00 06 eb ; cmp x4, x6
+0198: 61 00 00 54 ; b.ne m14
+019c: a0 01 80 d2 ; movz x0, #13
+01a0: c0 03 5f d6 ; ret
+01a4: 66 a9 8c d2 ; m14: movz x6, #0x654b ("Ke")
+01a8: 9f 00 06 eb ; cmp x4, x6
+01ac: 61 00 00 54 ; b.ne m15
+01b0: c0 01 80 d2 ; movz x0, #14
+01b4: c0 03 5f d6 ; ret
+01b8: c6 69 8e d2 ; m15: movz x6, #0x734e ("Ns")
+01bc: 9f 00 06 eb ; cmp x4, x6
+01c0: 61 00 00 54 ; b.ne m16
+01c4: e0 01 80 d2 ; movz x0, #15
+01c8: c0 03 5f d6 ; ret
+01cc: 9f 90 01 f1 ; m16: cmp x4, #0x64 ("d")
+01d0: 61 00 00 54 ; b.ne m17
+01d4: 00 02 80 d2 ; movz x0, #16
+01d8: c0 03 5f d6 ; ret
+01dc: 86 4a 8e d2 ; m17: movz x6, #0x7254 ("Tr")
+01e0: 9f 00 06 eb ; cmp x4, x6
+01e4: 61 00 00 54 ; b.ne m18
+01e8: 20 02 80 d2 ; movz x0, #17
+01ec: c0 03 5f d6 ; ret
+01f0: 26 8d 8d d2 ; m18: movz x6, #0x6c69
+01f4: 86 ad ae f2 ; movk x6, #0x756c, lsl #16
+01f8: a6 0d c0 f2 ; movk x6, #0x006d, lsl #32 ("illum")
+01fc: 9f 00 06 eb ; cmp x4, x6
+0200: 61 00 00 54 ; b.ne m19
+0204: 40 02 80 d2 ; movz x0, #18
+0208: c0 03 5f d6 ; ret
+020c: a6 2d 8c d2 ; m19: movz x6, #0x616d
+0210: 06 ee ab f2 ; movk x6, #0x5f70, lsl #16
+0214: 66 89 cc f2 ; movk x6, #0x644b, lsl #32 ("map_Kd")
+0218: 9f 00 06 eb ; cmp x4, x6
+021c: 61 00 00 54 ; b.ne m20
+0220: 60 02 80 d2 ; movz x0, #19
+0224: c0 03 5f d6 ; ret
+0228: a6 2d 8c d2 ; m20: movz x6, #0x616d
+022c: 06 ee ab f2 ; movk x6, #0x5f70, lsl #16
+0230: 46 a8 ce f2 ; movk x6, #0x7542, lsl #32
+0234: a6 0d ee f2 ; movk x6, #0x706d, lsl #48 ("map_Bump")
+0238: 9f 00 06 eb ; cmp x4, x6
+023c: a1 00 00 54 ; b.ne fail
+0240: 80 02 80 d2 ; movz x0, #20
+0244: c0 03 5f d6 ; ret
+0248: 00 00 80 d2 ; ret_zero: movz x0, #0
+024c: c0 03 5f d6 ; ret
+0250: 00 00 80 92 ; fail: movn x0, #0
+0254: c0 03 5f d6 ; ret

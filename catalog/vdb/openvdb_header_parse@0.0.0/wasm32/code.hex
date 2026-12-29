@@ -1,0 +1,35 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                              ; (i32, i32, i32) -> i32
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; 1 func: type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001c: 07 21                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0028: 14 6f 70 65 6e 76 64 62 5f 68 65 61 64 65 72 5f 70 61 72 73 65 00 00 ; export "openvdb_header_parse" func 0
+003f: 0a c6 01                                                             ; code section (fix-sizes)
+0042: 01                                                                   ; 1 body
+0043: c3 01                                                                ; body size (fix-sizes)
+0045: 01 05 7f                                                             ; locals: 3=fver, 4=maj, 5=min, 6=hoff, 7=comp
+0048: 20 01 41 29 49 04 40 41 7f 0f 0b                                     ; if len <u 41 return -1
+0053: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                  ; if len >u 4096 return -1
+005f: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                               ; if buf >u 61440 return -1
+006c: 20 02 41 ec ff 03 4b 04 40 41 7f 0f 0b                               ; if out >u 65516 return -1
+0079: 20 00 28 00 00 41 a0 84 91 b2 05 47 04 40 41 7f 0f 0b                ; if u32(buf) != 0x56444220 return -1
+008b: 20 00 28 00 04 04 40 41 7f 0f 0b                                     ; if u32(buf+4) != 0 return -1
+0096: 20 00 28 00 08 22 03 41 d5 01 49 04 40 41 7f 0f 0b                   ; fver = u32(buf+8); if fver <u 213 return -1
+00a7: 20 03 41 e0 01 4b 04 40 41 7f 0f 0b                                  ; if fver >u 224 return -1
+00b3: 20 00 28 00 0c 21 04                                                 ; maj = u32(buf+12)
+00ba: 20 00 28 00 10 21 05                                                 ; min = u32(buf+16)
+00c1: 20 00 2d 00 14 22 06 41 01 4b 04 40 41 7f 0f 0b                      ; hoff = u8(buf+20); if hoff >u 1 return -1
+00d1: 20 00 28 00 25 22 07 41 07 4b 04 40 41 7e 0f 0b                      ; comp = u32(buf+37); if comp >u 7 return -2
+00e1: 20 02 20 03 36 00 00                                                 ; out[0] = fver
+00e8: 20 02 20 04 36 00 04                                                 ; out[4] = maj
+00ef: 20 02 20 05 36 00 08                                                 ; out[8] = min
+00f6: 20 02 20 06 36 00 0c                                                 ; out[12] = hoff
+00fd: 20 02 20 07 36 00 10                                                 ; out[16] = comp
+0104: 41 29 0f                                                             ; return 41
+0107: 0b                                                                   ; end

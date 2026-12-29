@@ -55,7 +55,8 @@ export type CatalogCutoverGap = {
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
     | "2d-nested-event-loop"
-    | "high-zero-nibble-scan";
+    | "high-zero-nibble-scan"
+    | "multi-region-dynamic-span";
   reason: string;
 };
 
@@ -186,6 +187,30 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
   },
+  {
+    id: "tex/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
   // Wave 5a media catalog bundles that use catalog-only features not yet in the shared IR engine:
   // non-power-of-two `3*idx`/`12*idx` dynamic gather, independent `src_len`/`dst_len` span drivers,
   // and multi-step `.cube` keyword skip counter updates.
@@ -264,25 +289,25 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
   {
     id: "img/upscale_bicubic_1d_u8",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "resampler indexes two independent length-driven spans (`dst_len` and `src_len`)",
   },
   {
     id: "img-arm64/upscale_bicubic_1d_u8",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "resampler indexes two independent length-driven spans (`dst_len` and `src_len`)",
   },
   {
     id: "img/upscale_lanczos3_1d_u8",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "resampler indexes two independent length-driven spans (`dst_len` and `src_len`)",
   },
   {
     id: "img-arm64/upscale_lanczos3_1d_u8",
     irCode: "illegal-memory-access",
-    catalogOnlyFeature: "nonlinear-product-span",
+    catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "resampler indexes two independent length-driven spans (`dst_len` and `src_len`)",
   },
 ];

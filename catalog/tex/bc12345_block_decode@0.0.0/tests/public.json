@@ -1,0 +1,191 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bc1_4color",
+      "buffers": {
+        "src": "00f81f00e41b6c93",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 1,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "src_len": 8,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "ff0000ff0000ffffaa0055ff5500aaff5500aaffaa0055ff0000ffffff0000ffff0000ff5500aaffaa0055ff0000ffff5500aaffff0000ff0000ffffaa0055ff"
+      }
+    },
+    {
+      "name": "bc1_3color_alpha",
+      "buffers": {
+        "src": "1f0000f8e41b6c93",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 1,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "src_len": 8,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "0000ffffff0000ff7f007fff00000000000000007f007fffff0000ff0000ffff0000ffff000000007f007fffff0000ff000000000000ffffff0000ff7f007fff"
+      }
+    },
+    {
+      "name": "bc2_explicit_alpha",
+      "buffers": {
+        "src": "0f5a3cf0123456781f0000f8e41b6c93",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 2,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "0000ffffff0000005500aaaaaa005555aa0055cc5500aa33ff0000000000ffff0000ff22aa0055115500aa44ff000033aa0055660000ff55ff0000885500aa77"
+      }
+    },
+    {
+      "name": "bc3_interp_alpha",
+      "buffers": {
+        "src": "f02088462492492400f81f00e41b6c93",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 3,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "ff0000f00000ff20aa0055d25500aab55500aa97aa0055f00000ff20ff000020ff0000d25500aad2aa00555b0000ff975500aa97ff0000f00000ff20aa005520"
+      }
+    },
+    {
+      "name": "bc4_6val_gray",
+      "buffers": {
+        "src": "20e0faca682492fc",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 4,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "src_len": 8,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "464646ffffffffff6d6d6dffbababaff939393ffe0e0e0ff464646ff6d6d6dff939393ff939393ff202020ffe0e0e0ffe0e0e0ffe0e0e0ffffffffffffffffff"
+      }
+    },
+    {
+      "name": "bc5_rg",
+      "buffers": {
+        "src": "f02088462492492420e0faca682492fc",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 5,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "f04600ff20ff00ffd26d00ffb5ba00ff979300fff0e000ff204600ff206d00ffd29300ffd29300ff5b2000ff97e000ff97e000fff0e000ff20ff00ff20ff00ff"
+      }
+    },
+    {
+      "name": "reject_bad_fmt",
+      "buffers": {
+        "src": "00f81f00e41b6c93",
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "fmt": 0,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "src_len": 8,
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        }
+      },
+      "returns": {
+        "bytes_written": -1
+      }
+    }
+  ]
+}
