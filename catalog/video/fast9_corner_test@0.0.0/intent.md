@@ -1,0 +1,3 @@
+# fast9_corner_test@0.0.0
+
+Run the FAST-9 (Features from Accelerated Segment Test, 9-of-16 contiguous arc on the radius-3 Bresenham circle) corner detector at the center `(3, 3)` of a 7x7 grayscale patch `patch[0..49)` with intensity threshold `threshold` in `0..255`. Tests the 16 ring pixels in clockwise order `[3, 4, 12, 20, 27, 34, 40, 46, 45, 44, 36, 28, 21, 14, 8, 2]` wrapping around `0..24 mod 16`: returns `1` if at least 9 contiguous ring pixels are strictly brighter than `center + threshold`, `2` if at least 9 contiguous ring pixels are strictly darker than `center - threshold`, and `0` otherwise. Pure read-only routine.

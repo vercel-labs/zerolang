@@ -1,0 +1,3 @@
+# isobmff_stsz_sample_offset@0.0.0
+
+Parse an ISO-BMFF `stsz` (Sample Size) FullBox payload from `src[0..len)` (`len` in `0..4096`) and compute the byte size and cumulative byte offset (`sum(size[0..sample_idx))`) of `sample_idx` (`0..1020`). Requires `len >= 12`, `version == 0` (`src[0] == 0`), and `sample_idx < sample_count`. When `uniform_size != 0`, returns `sample_size = uniform_size` and `offset = sample_idx * uniform_size`. When `uniform_size == 0`, requires `sample_count <= 1021` and `12 + sample_count * 4 <= len`, summing the BE32 entry table. Writes `[sample_size_u64, byte_offset_u64]` (16 bytes LE) to `out[0..16)` and returns `0`, or `-1` on error.

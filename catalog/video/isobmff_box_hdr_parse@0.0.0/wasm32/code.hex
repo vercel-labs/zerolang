@@ -1,0 +1,42 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 08                                                                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                                 ; function section
+0014: 01 00                                                                                                 ; 1 func: type 0
+0016: 05 04                                                                                                 ; memory section
+0018: 01 01 01 01                                                                                           ; 1 mem: min=1 max=1
+001c: 07 22                                                                                                 ; export section
+001e: 02                                                                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+0028: 15 69 73 6f 62 6d 66 66 5f 62 6f 78 5f 68 64 72 5f 70 61 72 73 65 00 00                               ; export "isobmff_box_hdr_parse" func 0
+0040: 0a bb 02                                                                                              ; code section
+0043: 01                                                                                                    ; 1 body
+0044: b8 02                                                                                                 ; body size
+0046: 02 03 7f 02 7e                                                                                        ; locals: 3=size32, 4=fourcc, 5=hdr_len (i32); 6=total, 7=len64 (i64)
+004b: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                                                                ; if out >u 32768 return -1
+0058: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                                                                ; if src >u 32768 return -1
+0065: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                                                   ; if len >u 4096 return -1
+0071: 20 02 41 08 49 04 40 41 7f 0f 0b                                                                      ; if len <u 8 return -1
+007c: 20 02 ad 21 07                                                                                        ; len64 = zext64(len)
+0081: 20 01 2d 00 00 41 18 74 20 01 2d 00 01 41 10 74 72 20 01 2d 00 02 41 08 74 72 20 01 2d 00 03 72 21 03 ; size32 = be32(src+0)
+00a3: 20 01 2d 00 04 41 18 74 20 01 2d 00 05 41 10 74 72 20 01 2d 00 06 41 08 74 72 20 01 2d 00 07 72 21 04 ; fourcc = be32(src+4)
+00c5: 20 03 45 04 40                                                                                        ; if size32 == 0
+00ca: 41 08 21 05 20 07 21 06                                                                               ; hdr_len = 8; total = len64
+00d2: 05                                                                                                    ; else
+00d3: 20 03 41 01 46 04 40                                                                                  ; if size32 == 1
+00da: 20 02 41 10 49 04 40 41 7f 0f 0b                                                                      ; if len <u 16 return -1
+00e5: 20 01 31 00 08 42 38 86 20 01 31 00 09 42 30 86 84 20 01 31 00 0a 42 28 86 84 20 01 31 00 0b 42 20 86 84 20 01 31 00 0c 42 18 86 84 20 01 31 00 0d 42 10 86 84 20 01 31 00 0e 42 08 86 84 20 01 31 00 0f 84 22 06 ; total = be64(src+8)
+012b: 42 10 54 04 40 41 7f 0f 0b                                                                            ; if total <u 16 return -1
+0134: 20 06 20 07 56 04 40 41 7f 0f 0b                                                                      ; if total >u len64 return -1
+013f: 41 10 21 05                                                                                           ; hdr_len = 16
+0143: 05                                                                                                    ; else
+0144: 20 03 41 08 49 04 40 41 7f 0f 0b                                                                      ; if size32 <u 8 return -1
+014f: 20 03 20 02 4b 04 40 41 7f 0f 0b                                                                      ; if size32 >u len return -1
+015a: 41 08 21 05 20 03 ad 21 06                                                                            ; hdr_len = 8; total = zext64(size32)
+0163: 0b 0b                                                                                                 ; end if, end if
+0165: 20 00 20 04 36 00 00                                                                                  ; i32.store [out+0] = fourcc
+016c: 20 00 20 05 36 00 04                                                                                  ; i32.store [out+4] = hdr_len
+0173: 20 00 20 06 37 00 08                                                                                  ; i64.store [out+8] = total
+017a: 41 00 0f                                                                                              ; return 0
+017d: 0b                                                                                                    ; end

@@ -1,0 +1,105 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 49 83 f9 02           ; cmp r9, 2
+0008: 0f 87 3e 01 00 00     ; ja fail
+000e: 45 31 d2              ; xor r10d, r10d
+0011: 4d 39 c2              ; loop: cmp r10, r8
+0014: 0f 83 2b 01 00 00     ; jae ok
+001a: 4d 89 d3              ; mov r11, r10
+001d: 4d 85 db              ; test r11, r11
+0020: 74 03                 ; jz xl_ok
+0022: 49 ff cb              ; dec r11
+0025: 4d 8d 62 01           ; xl_ok: lea r12, [r10+1]
+0029: 4d 39 c4              ; cmp r12, r8
+002c: 72 03                 ; jb xr_ok
+002e: 4d 89 d4              ; mov r12, r10
+0031: 4d 85 c9              ; xr_ok: test r9, r9
+0034: 75 5a                 ; jnz chk_op1
+0036: 42 0f b6 04 1e        ; movzx eax, byte [rsi+r11]
+003b: 42 0f b6 1c 16        ; movzx ebx, byte [rsi+r10]
+0040: 39 d8                 ; cmp eax, ebx
+0042: 0f 47 c3              ; cmova eax, ebx
+0045: 42 0f b6 1c 26        ; movzx ebx, byte [rsi+r12]
+004a: 39 d8                 ; cmp eax, ebx
+004c: 0f 47 c3              ; cmova eax, ebx
+004f: 42 0f b6 1c 1a        ; movzx ebx, byte [rdx+r11]
+0054: 39 d8                 ; cmp eax, ebx
+0056: 0f 47 c3              ; cmova eax, ebx
+0059: 42 0f b6 1c 12        ; movzx ebx, byte [rdx+r10]
+005e: 39 d8                 ; cmp eax, ebx
+0060: 0f 47 c3              ; cmova eax, ebx
+0063: 42 0f b6 1c 22        ; movzx ebx, byte [rdx+r12]
+0068: 39 d8                 ; cmp eax, ebx
+006a: 0f 47 c3              ; cmova eax, ebx
+006d: 42 0f b6 1c 19        ; movzx ebx, byte [rcx+r11]
+0072: 39 d8                 ; cmp eax, ebx
+0074: 0f 47 c3              ; cmova eax, ebx
+0077: 42 0f b6 1c 11        ; movzx ebx, byte [rcx+r10]
+007c: 39 d8                 ; cmp eax, ebx
+007e: 0f 47 c3              ; cmova eax, ebx
+0081: 42 0f b6 1c 21        ; movzx ebx, byte [rcx+r12]
+0086: 39 d8                 ; cmp eax, ebx
+0088: 0f 47 c3              ; cmova eax, ebx
+008b: e9 a9 00 00 00        ; jmp store
+0090: 49 83 f9 01           ; chk_op1: cmp r9, 1
+0094: 75 5a                 ; jnz op2
+0096: 42 0f b6 04 1e        ; movzx eax, byte [rsi+r11]
+009b: 42 0f b6 1c 16        ; movzx ebx, byte [rsi+r10]
+00a0: 39 d8                 ; cmp eax, ebx
+00a2: 0f 42 c3              ; cmovb eax, ebx
+00a5: 42 0f b6 1c 26        ; movzx ebx, byte [rsi+r12]
+00aa: 39 d8                 ; cmp eax, ebx
+00ac: 0f 42 c3              ; cmovb eax, ebx
+00af: 42 0f b6 1c 1a        ; movzx ebx, byte [rdx+r11]
+00b4: 39 d8                 ; cmp eax, ebx
+00b6: 0f 42 c3              ; cmovb eax, ebx
+00b9: 42 0f b6 1c 12        ; movzx ebx, byte [rdx+r10]
+00be: 39 d8                 ; cmp eax, ebx
+00c0: 0f 42 c3              ; cmovb eax, ebx
+00c3: 42 0f b6 1c 22        ; movzx ebx, byte [rdx+r12]
+00c8: 39 d8                 ; cmp eax, ebx
+00ca: 0f 42 c3              ; cmovb eax, ebx
+00cd: 42 0f b6 1c 19        ; movzx ebx, byte [rcx+r11]
+00d2: 39 d8                 ; cmp eax, ebx
+00d4: 0f 42 c3              ; cmovb eax, ebx
+00d7: 42 0f b6 1c 11        ; movzx ebx, byte [rcx+r10]
+00dc: 39 d8                 ; cmp eax, ebx
+00de: 0f 42 c3              ; cmovb eax, ebx
+00e1: 42 0f b6 1c 21        ; movzx ebx, byte [rcx+r12]
+00e6: 39 d8                 ; cmp eax, ebx
+00e8: 0f 42 c3              ; cmovb eax, ebx
+00eb: e9 49 00 00 00        ; jmp store
+00f0: 42 0f b6 04 1e        ; op2: movzx eax, byte [rsi+r11]
+00f5: 42 0f b6 1c 16        ; movzx ebx, byte [rsi+r10]
+00fa: 01 d8                 ; add eax, ebx
+00fc: 42 0f b6 1c 26        ; movzx ebx, byte [rsi+r12]
+0101: 01 d8                 ; add eax, ebx
+0103: 42 0f b6 1c 1a        ; movzx ebx, byte [rdx+r11]
+0108: 01 d8                 ; add eax, ebx
+010a: 42 0f b6 1c 12        ; movzx ebx, byte [rdx+r10]
+010f: 01 d8                 ; add eax, ebx
+0111: 42 0f b6 1c 22        ; movzx ebx, byte [rdx+r12]
+0116: 01 d8                 ; add eax, ebx
+0118: 42 0f b6 1c 19        ; movzx ebx, byte [rcx+r11]
+011d: 01 d8                 ; add eax, ebx
+011f: 42 0f b6 1c 11        ; movzx ebx, byte [rcx+r10]
+0124: 01 d8                 ; add eax, ebx
+0126: 42 0f b6 1c 21        ; movzx ebx, byte [rcx+r12]
+012b: 01 d8                 ; add eax, ebx
+012d: 83 c0 04              ; add eax, 4
+0130: 69 c0 72 1c 00 00     ; imul eax, eax, 7282
+0136: c1 e8 10              ; shr eax, 16
+0139: 42 88 04 17           ; store: mov byte [rdi+r10], al
+013d: 49 ff c2              ; inc r10
+0140: e9 cc fe ff ff        ; jmp loop
+0145: 31 c0                 ; ok: xor eax, eax
+0147: 41 5c                 ; pop r12
+0149: 5d                    ; pop rbp
+014a: 5b                    ; pop rbx
+014b: c3                    ; ret
+014c: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+0153: 41 5c                 ; pop r12
+0155: 5d                    ; pop rbp
+0156: 5b                    ; pop rbx
+0157: c3                    ; ret

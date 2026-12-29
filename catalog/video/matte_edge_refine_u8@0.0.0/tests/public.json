@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "erode_op0",
+      "buffers": { "dst": "00000000", "row_prev": "0064c8ff", "row_cur": "0a78dcf0", "row_next": "148cb4c8" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "row_prev": { "buffer": "row_prev", "offset": 0, "len": 4 },
+        "row_cur": { "buffer": "row_cur", "offset": 0, "len": 4 },
+        "row_next": { "buffer": "row_next", "offset": 0, "len": 4 },
+        "width": 4, "op": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000064b4" }
+    },
+    {
+      "name": "dilate_op1",
+      "buffers": { "dst": "00000000", "row_prev": "0064c8ff", "row_cur": "0a78dcf0", "row_next": "148cb4c8" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "row_prev": { "buffer": "row_prev", "offset": 0, "len": 4 },
+        "row_cur": { "buffer": "row_cur", "offset": 0, "len": 4 },
+        "row_next": { "buffer": "row_next", "offset": 0, "len": 4 },
+        "width": 4, "op": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "8cdcffff" }
+    },
+    {
+      "name": "feather_op2",
+      "buffers": { "dst": "00000000", "row_prev": "0064c8ff", "row_cur": "0a78dcf0", "row_next": "148cb4c8" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "row_prev": { "buffer": "row_prev", "offset": 0, "len": 4 },
+        "row_cur": { "buffer": "row_cur", "offset": 0, "len": 4 },
+        "row_next": { "buffer": "row_next", "offset": 0, "len": 4 },
+        "width": 4, "op": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "2f6eb8dd" }
+    },
+    {
+      "name": "invalid_op3",
+      "buffers": { "dst": "00", "row_prev": "10", "row_cur": "10", "row_next": "10" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 1 },
+        "row_prev": { "buffer": "row_prev", "offset": 0, "len": 1 },
+        "row_cur": { "buffer": "row_cur", "offset": 0, "len": 1 },
+        "row_next": { "buffer": "row_next", "offset": 0, "len": 1 },
+        "width": 1, "op": 3
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "row_prev": "", "row_cur": "", "row_next": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "row_prev": { "buffer": "row_prev", "offset": 0, "len": 0 },
+        "row_cur": { "buffer": "row_cur", "offset": 0, "len": 0 },
+        "row_next": { "buffer": "row_next", "offset": 0, "len": 0 },
+        "width": 0, "op": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}

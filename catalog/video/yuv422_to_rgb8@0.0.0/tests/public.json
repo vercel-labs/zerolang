@@ -1,0 +1,58 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bt709_two_pairs",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "1066ebf0802aad1a"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 8 },
+        "npairs": 2,
+        "std": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "c90000ffc9c800cb0000ff01" }
+    },
+    {
+      "name": "bt601_black_white_pair",
+      "buffers": {
+        "dst": "000000000000",
+        "src": "1080eb80"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 6 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "npairs": 1,
+        "std": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000000ffffff" }
+    },
+    {
+      "name": "invalid_std",
+      "buffers": { "dst": "000000000000", "src": "1080eb80" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 6 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "npairs": 1,
+        "std": 3
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "npairs": 0,
+        "std": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}

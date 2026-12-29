@@ -1,0 +1,35 @@
+0000: 48 83 fa 20           ; cmp rdx, 32
+0004: 72 5d                 ; jb fail
+0006: 8b 06                 ; mov eax, dword [rsi]
+0008: 3d 44 4b 49 46        ; cmp eax, 0x46494b44
+000d: 75 54                 ; jne fail
+000f: 0f b7 46 04           ; movzx eax, word [rsi+4]
+0013: 85 c0                 ; test eax, eax
+0015: 75 4c                 ; jne fail
+0017: 0f b7 46 06           ; movzx eax, word [rsi+6]
+001b: 83 f8 20              ; cmp eax, 32
+001e: 75 43                 ; jne fail
+0020: 8b 46 08              ; mov eax, dword [rsi+8]
+0023: 0f b7 4e 0c           ; movzx ecx, word [rsi+12]
+0027: 85 c9                 ; test ecx, ecx
+0029: 74 38                 ; jz fail
+002b: 44 0f b7 46 0e        ; movzx r8d, word [rsi+14]
+0030: 45 85 c0              ; test r8d, r8d
+0033: 74 2e                 ; jz fail
+0035: 44 8b 4e 10           ; mov r9d, dword [rsi+16]
+0039: 45 85 c9              ; test r9d, r9d
+003c: 74 25                 ; jz fail
+003e: 44 8b 56 14           ; mov r10d, dword [rsi+20]
+0042: 45 85 d2              ; test r10d, r10d
+0045: 74 1c                 ; jz fail
+0047: 44 8b 5e 18           ; mov r11d, dword [rsi+24]
+004b: 89 07                 ; mov dword [rdi], eax
+004d: 89 4f 04              ; mov dword [rdi+4], ecx
+0050: 44 89 47 08           ; mov dword [rdi+8], r8d
+0054: 44 89 4f 0c           ; mov dword [rdi+12], r9d
+0058: 44 89 57 10           ; mov dword [rdi+16], r10d
+005c: 44 89 5f 14           ; mov dword [rdi+20], r11d
+0060: 31 c0                 ; xor eax, eax
+0062: c3                    ; ret
+0063: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+006a: c3                    ; ret

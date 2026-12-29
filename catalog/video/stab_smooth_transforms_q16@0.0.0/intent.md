@@ -1,0 +1,3 @@
+# stab_smooth_transforms_q16@0.0.0
+
+Smooth a video stabilization trajectory of `n` (`0..256`, `12*n <= nbytes`, `nbytes` in `0..3072`) per-frame 2D rigid transforms `[dx_q16_i32, dy_q16_i32, da_q16_i32]` (12 bytes LE each) from `src[0..nbytes)` into `dst[0..nbytes)` using a centered symmetric moving average of half-window `radius` (`0..16`, window width `2*radius + 1` in `1..33`) with clamped boundary padding (`clamp(i + k, 0, n - 1)` for `k in [-radius, +radius]`). Each component sum is accumulated in 64-bit signed integer arithmetic and divided by `2*radius + 1` with symmetric half-away-from-zero rounding (`(sum >= 0 ? sum + radius : sum - radius) / (2*radius + 1)`). Returns `0` on success or `-1` if `radius > 16` or `12*n > nbytes`. Disjoint buffers.
