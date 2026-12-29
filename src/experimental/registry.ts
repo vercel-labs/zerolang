@@ -18,7 +18,6 @@
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
 import { CLOBBERS_FEATURE } from "./clobbers/index.ts";
-import { PROVE_FEATURE } from "./prove/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
 const EXIT_USAGE = 2;
@@ -100,9 +99,16 @@ export type ExperimentalFeature = {
  * cannot be turned on.
  */
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
-  PROVE_FEATURE,
   CLOBBERS_FEATURE,
 ];
+
+/**
+ * Former experimental feature names that graduated to the main CLI and are accepted as
+ * deprecated no-ops for one release cycle.
+ */
+export const DEPRECATED_EXPERIMENTAL_FEATURES: ReadonlyMap<string, string> = new Map<string, string>([
+  ["prove", "warning: --experimental=prove is deprecated. Prove commands are now on the main CLI.\n"],
+]);
 
 function usageLine(message: string): string {
   return JSON.stringify({ ok: false, code: "usage", message });
@@ -141,7 +147,7 @@ function splitNames(text: string): string[] {
  * opt-in names. A failure carries the JSON line to print on stderr.
  */
 export type ExperimentalSetup =
-  | { ok: true; argv: readonly string[]; features: readonly ExperimentalFeature[] }
+  | { ok: true; argv: readonly string[]; features: readonly ExperimentalFeature[]; warnings?: readonly string[] }
   | { ok: false; error: string };
 
 /** Standalone boolean flags that take no value argument. Every other `--flag` consumes the next token as its value. */
@@ -158,6 +164,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--fuzz-argv",
   "--flow",
   "--executable",
+  "--with-proofs",
   "--with-disasm",
   "--raw",
   "--all",
@@ -251,10 +258,17 @@ export function prepareExperimental(
       }
     }
   }
+  const warnings: string[] = [];
   for (const name of requested) {
-    if (findFeature(registry, name) === null) {
-      return { ok: false, error: usageLine("unknown experimental feature: " + name) };
+    if (findFeature(registry, name) !== null) {
+      continue;
     }
+    const deprecated = DEPRECATED_EXPERIMENTAL_FEATURES.get(name);
+    if (deprecated !== undefined) {
+      warnings.push(deprecated);
+      continue;
+    }
+    return { ok: false, error: usageLine("unknown experimental feature: " + name) };
   }
   // Registry order, so the help reads the same whatever order the names came in.
   const features: ExperimentalFeature[] = [];
@@ -263,7 +277,7 @@ export function prepareExperimental(
       features.push(feature);
     }
   }
-  return { ok: true, argv: kept, features };
+  return warnings.length > 0 ? { ok: true, argv: kept, features, warnings } : { ok: true, argv: kept, features };
 }
 
 /** The command word: the first argument after the program. */

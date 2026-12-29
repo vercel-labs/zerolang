@@ -1,7 +1,7 @@
 ---
-title: Proving routines (experimental)
-description: Experimental SMT functional-correctness and side-channel proofs for x86-64, AArch64, wasm32, and wasm64 behind --experimental=prove
-summary: Opt-in workflow for checking, formatting, evaluating, and SMT-proving zerolang-spec-v1 routine specifications on linux-x86_64, linux-aarch64, wasm32, and wasm64.
+title: Proving routines
+description: SMT functional-correctness and side-channel proofs for x86-64, AArch64, wasm32, and wasm64
+summary: Check, format, parse, evaluate, scaffold, and SMT-prove zerolang-spec-v1 routine specifications and verify sealed receipts on linux-x86_64, linux-aarch64, wasm32, and wasm64.
 related:
   - /docs/verifier
   - /docs/cli
@@ -9,39 +9,42 @@ related:
   - /docs/reference/failure-codes
 ---
 
-<Callout type="warn" title="Experimental feature">
-  `zero prove` and the `spec-*` subcommands are opt-in experimental commands behind
-  `--experimental=prove` (or `ZERO_EXPERIMENTAL=prove`). Without that opt-in, they are inactive and
-  exit 2 as unknown commands. Experimental commands, flags, and receipt fields may change or be
-  removed without a major release.
-</Callout>
+`zero` ships eight read-only commands for formal routine specifications (`zerolang-spec-v1`),
+SMT-LIB2 functional-correctness and side-channel proofs over authored machine code on
+`linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and `wasm64-threads`, and
+standalone receipt verification. Proof integration is also available on `zero coverage --with-proofs`
+and `zero lsp --with-proofs` (default `zero lsp` stays strictly buffer-only).
 
-`--experimental=prove` adds four read-only commands for formal routine specifications
-(`zerolang-spec-v1`) and SMT-LIB2 functional-correctness proofs over authored machine code on
-`linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`, plus constant-time and secret-erasure
-proofs on all four targets.
-
-Enable the feature by passing `--experimental=prove` before or after the subcommand, or by setting
-`ZERO_EXPERIMENTAL=prove`. Every JSON report produced by these commands includes
-`"experimental": "prove"`.
+For one release cycle, `--experimental=prove` and `ZERO_EXPERIMENTAL=prove` are accepted as
+deprecated no-ops that print a warning on `stderr`. Remove them from scripts and CI jobs.
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `zero --experimental=prove spec-check` | Parses and statically sort-checks a `zerolang-spec-v1` file, optionally importing parameter and return shapes from `contract.json` |
-| `zero --experimental=prove spec-fmt` | Prints a deterministic read-only infix rendering of `spec.json` for review |
-| `zero --experimental=prove spec-eval` | Evaluates `requires`, `lets`, `folds`, `ensures`, quantifiers, memory loads, and frame predicates against concrete cases |
-| `zero --experimental=prove prove` | Emits SMT-LIB2 verification conditions (VCs) for a routine and discharges them with an external SMT solver |
+| `zero prove` | Emits SMT-LIB2 verification conditions (VCs) for a routine and discharges them with an external SMT solver (`z3`, `bitwuzla`, or portfolio) |
+| `zero prove-all` | Proves a call-graph DAG of routines bottom-up in one process (`--manifest` or `--dir`), with `--format json` or streaming `--format ndjson` |
+| `zero spec-check` | Parses and statically sort-checks a `zerolang-spec-v1` file, optionally importing parameter and return shapes from `contract.json` |
+| `zero spec-fmt` | Prints a deterministic read-only infix rendering of `spec.json`, or `--compact` bijective JSON |
+| `zero spec-parse` | Parses compact bijective expressions (`--expr`) or a compact spec (`--input`) back into canonical `zerolang-spec-v1` JSON |
+| `zero spec-eval` | Evaluates `requires`, `lets`, `folds`, `ensures`, quantifiers, memory loads, and frame predicates against concrete cases |
+| `zero scaffold` | Emits a read-only `zerolang-proof-hints-v1` template with ABI bindings, loop cutpoints, and ranking seeds |
+| `zero verify-receipt` | Verifies a sealed `zerolang-proof-receipt-v2` file against its HMAC key and bound code, spec, contract, and hints artifacts |
 
 ```sh
-zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64]
-zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64]
-zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64] [--max-iters <n>]
-zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <n|0xhex>] --spec <path> [options]
+zero spec-check     --spec <path> [--contract <path>] [--target <id>]
+zero spec-fmt       --spec <path> [--contract <path>] [--target <id>] [--compact]
+zero spec-parse     (--expr <text> | --input <path>) [--spec <path>] [--contract <path>] [--target <id>]
+zero spec-eval      --spec <path> --cases <path> [--contract <path>] [--target <id>] [--max-iters <n>]
+zero scaffold       (--hex <path> | --dir <bundle>) [--spec <path>] [--contract <path>] [--target <id>]
+zero prove          (--hex <path> | --wasm <path> --func <name> | --elf <path> --symbol <name> | --dir <bundle>) --spec <path> [options]
+zero prove-all      (--manifest <path> | --dir <path>) [--jobs <n>] [--format json|ndjson] [--solver auto|z3|bitwuzla|none]
+zero verify-receipt --receipt <path> (--hex <path> | --wasm <path> | --dir <bundle>) --spec <path> [--key <path>]
+zero lsp            --with-proofs [--target <id>] [--cache-dir <dir>] [--timeout-ms <ms>]
+zero coverage       (report|show|export) --project <dir> --with-proofs --proof <receipt> --spec <path>
 ```
 
-### Flags for `zero --experimental=prove prove`
+### Flags for `zero prove`
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
@@ -61,7 +64,7 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--arch <arch>` | derived from `--target` | Architecture directory name for `--dir` discovery (`x86_64`, `aarch64`, `wasm32`, `wasm64`) |
 | `--routine <name>` | none | Routine name for `--dir` discovery under `specs/<name>.spec.json` and `proof/<arch>/<name>.proof.json` |
 | `--profile <id>` | `zerolang-func-v2` (x86-64), contract profile or `zerolang-leaf-arm64-v1` (aarch64) | Static verifier profile (disallowed with `--smt-only`) |
-| `--smt-only` | off | Skip `verifyLeafWithStates` on `linux-x86_64` or `linux-aarch64` and prove memory bounds (plus return integrity and 16-byte `sp` alignment on AArch64) in SMT |
+| `--smt-only` | off | Deprecated (prints a warning on `stderr` and produces unsealed receipts): skip `verifyLeafWithStates` on `linux-x86_64` or `linux-aarch64` and prove memory bounds in SMT |
 | `--fragment-exit <off>` | none | Repeatable relative exit offset for proving a routine fragment on `linux-x86_64` or `linux-aarch64` (disallowed with `--contract`) |
 | `--callee <spec>` | none | Repeatable call-target summary: on `linux-x86_64`, `<rel-off>:<hex>:<spec>[:<hints>][\|<nested>]` (recursively proves the callee and checks summary entailment, private stack bounds, and return-slot separation); on `wasm32`/`wasm64`, `<funcIdx\|export>:<spec>[:<hints>][\|<nested>]` (recursively proves the callee inside the module) or `assume:<funcIdx\|export>:<spec>[:<hints>]` (uses an assumed opaque callee summary recorded in `assumed_callees`) |
 | `--callee-tail <spec>` | none | Repeatable verified tail-call summary on `linux-x86_64` using the same syntax as `--callee` |
@@ -129,7 +132,7 @@ concrete machine locations and supplies loop cutpoints:
    fixture of concrete known-answer cases (`--max-iters` defaults to `65536`, capped at `1000000`).
 3. **Write per-architecture proof hints.** Bind each parameter and return in
    `proof/<arch>/<name>.proof.json` and add loop invariants plus ranking measures for any loop.
-4. **Run `zero --experimental=prove prove`.** The command executes these stages in order:
+4. **Run `zero prove`.** The command executes these stages in order:
    - On native targets without `--smt-only`, `verifyLeafWithStates` verifies the routine under
      `--profile`. Any failure stops with `VERIFY_FAILED`.
    - On any target, when `spec.json` declares `secrets` and `--mode` is not `functional`, the
@@ -160,8 +163,8 @@ From the repository root with Z3 on `PATH`:
 
 ```sh
 routine=catalog/cli/exit_status_from_err@0.0.0
-zero --experimental=prove spec-fmt --spec "$routine/spec.json" --contract "$routine/contract.json"
-zero --experimental=prove prove --dir "$routine" --solver z3
+zero spec-fmt --spec "$routine/spec.json" --contract "$routine/contract.json"
+zero prove --dir "$routine" --solver z3
 ```
 
 ```json title="Selected receipt fields"
@@ -172,7 +175,11 @@ The verdict applies to those 59 bytes and the conditions in `spec.json`. Check t
 conditions against the mapping in `intent.md`. Swapping the two error codes in both the routine
 and the spec could still produce a proof of the wrong behavior.
 
-## Proving outside static leaf profiles with `--smt-only`
+## Deprecated `--smt-only` mode
+
+`--smt-only` is deprecated. Runs with `--smt-only` emit a deprecation warning on `stderr`, skip
+HMAC receipt sealing, and are refused by `zero verify-receipt`. Prefer a static verifier profile
+(`--profile`) whenever one covers the routine.
 
 By default on `linux-x86_64` and `linux-aarch64`, `zero prove` runs `verifyLeafWithStates` under
 `--profile` before lowering to SMT. Passing `--smt-only` skips that abstract-interpretation pass so
@@ -267,13 +274,13 @@ node scripts/independent-proof-spike.ts [--json] [--timeout-ms <n>] [--rare-file
 
 ## Verdicts, exit codes, and refusals
 
-`zero --experimental=prove` follows the standard `zero` exit-code contract:
+`zero prove` and the related proof commands follow the standard `zero` exit-code contract:
 
 | Exit code | Meaning |
 | --- | --- |
-| <Num>0</Num> | Command succeeded (`PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, or passing `spec-check`/`spec-fmt`/`spec-eval`) |
-| <Num>1</Num> | Proof unproved (`--solver none` or zero VCs checked), refuted, vacuous, unknown, solver error, verification or side-channel failure, unmodeled instruction, or refused spec, hints, contract, or case |
-| <Num>2</Num> | Usage error (missing or conflicting flag, invalid value, or `--experimental=prove` not enabled) |
+| <Num>0</Num> | Command succeeded (`PROVED`, `FUNCTIONAL_PROVED`, `SIDE_CHANNEL_PROVED`, verified receipt, or passing `spec-*`/`scaffold`) |
+| <Num>1</Num> | Proof unproved (`--solver none` or zero VCs checked), refuted, vacuous, unknown, solver error, verification or side-channel failure, unmodeled instruction, invalid receipt, or refused spec, hints, contract, or case |
+| <Num>2</Num> | Usage error (missing, unknown, or conflicting flag, or invalid value) |
 
 ### Proof verdicts
 

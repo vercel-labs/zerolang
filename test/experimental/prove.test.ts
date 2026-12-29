@@ -255,36 +255,60 @@ test("negative evaluator fixtures fail closed: out-of-span load, iteration cap, 
   }
 });
 
-test("CLI opt-in isolation and end-to-end spec-check, spec-fmt, spec-eval commands", () => {
-  // CLI opt-in isolation and end-to-end spec-check, spec-fmt, spec-eval commands
+test("main-CLI prove commands drop experimental stamp, accept deprecated --experimental=prove no-op, and warn on --smt-only", () => {
   const specPath = join(FIXTURES, "0grep-count_lf_scalar.spec.json");
   const casesPath = join(FIXTURES, "0grep-count_lf_scalar.cases.json");
+  const hexPath = join(FIXTURES, "0grep-is_ascii_word_byte.hex");
+  const wordSpecPath = join(FIXTURES, "0grep-is_ascii_word_byte.spec.json");
 
-  // Without opt-in: unknown command (exit 2)
-  const noOpt = runZero(["spec-check", "--spec", specPath]);
-  assert.equal(noOpt.status, 2);
-  assert.match(noOpt.stderr, /unknown-command/);
-
-  // With --experimental=prove: spec-check
-  const chk = runZero(["--experimental=prove", "spec-check", "--spec", specPath]);
+  // Directly on the main CLI without --experimental=prove: spec-check
+  const chk = runZero(["spec-check", "--spec", specPath]);
   assert.equal(chk.status, 0, chk.stderr);
-  const chkJson = JSON.parse(chk.stdout) as { ok: boolean; experimental: string; folds: number };
-  assert.equal(chkJson.ok, true);
-  assert.equal(chkJson.experimental, "prove");
-  assert.equal(chkJson.folds, 1);
+  assert.equal(chk.stderr, "");
+  const chkJson = JSON.parse(chk.stdout) as Record<string, unknown>;
+  assert.equal(chkJson["ok"], true);
+  assert.equal("experimental" in chkJson, false);
+  assert.equal(chkJson["folds"], 1);
 
-  // With --experimental=prove: spec-fmt
-  const fmt = runZero(["--experimental=prove", "spec-fmt", "--spec", specPath]);
+  // Directly on the main CLI: spec-fmt
+  const fmt = runZero(["spec-fmt", "--spec", specPath]);
   assert.equal(fmt.status, 0, fmt.stderr);
+  assert.equal(fmt.stderr, "");
   assert.match(fmt.stdout, /fold lf_count/);
 
-  // With ZERO_EXPERIMENTAL=prove: spec-eval
-  const ev = runZero(["spec-eval", "--spec", specPath, "--cases", casesPath], { ZERO_EXPERIMENTAL: "prove" });
+  // Directly on the main CLI: spec-eval
+  const ev = runZero(["spec-eval", "--spec", specPath, "--cases", casesPath]);
   assert.equal(ev.status, 0, ev.stderr);
-  const evJson = JSON.parse(ev.stdout) as { ok: boolean; experimental: string; passed: number };
-  assert.equal(evJson.ok, true);
-  assert.equal(evJson.experimental, "prove");
-  assert.equal(evJson.passed, 5);
+  assert.equal(ev.stderr, "");
+  const evJson = JSON.parse(ev.stdout) as Record<string, unknown>;
+  assert.equal(evJson["ok"], true);
+  assert.equal("experimental" in evJson, false);
+  assert.equal(evJson["passed"], 5);
+
+  // Legacy --experimental=prove is accepted as a no-op with a deprecation warning on stderr
+  const depFlag = runZero(["--experimental=prove", "spec-check", "--spec", specPath]);
+  assert.equal(depFlag.status, 0, depFlag.stderr);
+  assert.match(depFlag.stderr, /--experimental=prove is deprecated/);
+  const depFlagJson = JSON.parse(depFlag.stdout) as Record<string, unknown>;
+  assert.equal(depFlagJson["ok"], true);
+  assert.equal("experimental" in depFlagJson, false);
+
+  // Legacy ZERO_EXPERIMENTAL=prove is also accepted as a no-op with a deprecation warning on stderr
+  const depEnv = runZero(["spec-eval", "--spec", specPath, "--cases", casesPath], { ZERO_EXPERIMENTAL: "prove" });
+  assert.equal(depEnv.status, 0, depEnv.stderr);
+  assert.match(depEnv.stderr, /--experimental=prove is deprecated/);
+  const depEnvJson = JSON.parse(depEnv.stdout) as Record<string, unknown>;
+  assert.equal(depEnvJson["ok"], true);
+  assert.equal("experimental" in depEnvJson, false);
+
+  // --smt-only emits a deprecation warning on stderr while preserving JSON stdout
+  const wordHintsPath = join(FIXTURES, "0grep-is_ascii_word_byte.x86_64.proof.json");
+  const smtOnly = runZero(["prove", "--hex", hexPath, "--spec", wordSpecPath, "--hints", wordHintsPath, "--smt-only", "--solver", "none"]);
+  assert.equal(smtOnly.status, 1);
+  assert.match(smtOnly.stderr, /--smt-only is deprecated/);
+  const smtOnlyJson = JSON.parse(smtOnly.stdout) as Record<string, unknown>;
+  assert.equal(smtOnlyJson["verdict"], "UNPROVED");
+  assert.equal("experimental" in smtOnlyJson, false);
 });
 
 test("security regression: nested quantifiers share one global evaluation work budget", () => {
@@ -1321,11 +1345,11 @@ test("L2 security and soundness regressions: all 6 Security Review findings and 
       assert.equal(cEval.status, 1);
       assert.equal(JSON.parse(cEval.stdout).code, "contract-invalid");
 
-      const cProve = runZero(["--experimental=prove", "prove", "--hex", hexFile, "--spec", specFile, "--contract", pContractFile, "--emit-only"]);
+      const cProve = runZero(["prove", "--hex", hexFile, "--spec", specFile, "--contract", pContractFile, "--solver", "none"]);
       assert.equal(cProve.status, 1);
       assert.equal(JSON.parse(cProve.stdout).code, "contract-invalid");
 
-      const rProve = runZero(["--experimental=prove", "prove", "--hex", hexFile, "--spec", specFile, "--contract", rContractFile, "--emit-only"]);
+      const rProve = runZero(["prove", "--hex", hexFile, "--spec", specFile, "--contract", rContractFile, "--solver", "none"]);
       assert.equal(rProve.status, 1);
       assert.equal(JSON.parse(rProve.stdout).code, "contract-invalid");
     } finally {

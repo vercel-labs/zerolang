@@ -267,10 +267,10 @@ test("proof coverage requires --experimental=prove, enforces all 5 trust rules, 
     writeFileSync(specPath, specText, "utf8");
     const specSha = "sha256:" + createHash("sha256").update(specText, "utf8").digest("hex");
 
-    // 1. Without --experimental=prove, --proof / --min-proved exits 2!
-    const noExp = runCli(["coverage", "report", "--project", projDir, "--proof", specPath]);
-    assert.equal(noExp.status, 2);
-    assert.ok(noExp.stderr.includes("--experimental=prove"));
+    // 1. Main-CLI `zero coverage --with-proofs` / `--proof` runs without `--experimental=prove`
+    //    (passing an unsealed/non-receipt file still fails closed with exit 1, not usage exit 2).
+    const mainCov = runCli(["coverage", "report", "--project", projDir, "--with-proofs", "--proof", specPath]);
+    assert.equal(mainCov.status, 1);
 
     // 2. Valid entry-witness receipt covering 9/10 insns + 4 feasible arms + 1 infeasible-under-spec arm
     const allOffsets = routine.insns.map((x) => x.image_offset);
@@ -528,8 +528,8 @@ test("proof coverage requires --experimental=prove, enforces all 5 trust rules, 
       "--proof", goodProof, "--spec", specPath, "--format", "json", "-o", jsonFmtOut,
     ]);
     assert.equal(jsonFmtRes.status, 0, jsonFmtRes.stdout || jsonFmtRes.stderr);
-    const exportedReport = JSON.parse(readFileSync(jsonFmtOut, "utf8")) as { experimental: string; proved: { routines: { covered: number } } };
-    assert.equal(exportedReport.experimental, "prove");
+    const exportedReport = JSON.parse(readFileSync(jsonFmtOut, "utf8")) as { experimental?: string; proved: { routines: { covered: number } } };
+    assert.equal("experimental" in exportedReport, false);
     assert.equal(exportedReport.proved.routines.covered, 1);
 
     // 5e. Interior slice (slice_offset > routine.file_offset) NEVER credits enclosing routine!

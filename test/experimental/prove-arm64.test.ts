@@ -185,11 +185,11 @@ test("linux-aarch64 CLI wiring: spec-check, spec-fmt, spec-eval, anatomy discove
     // 1. spec-check --target linux-aarch64
     const chk = runZero(["--experimental=prove", "spec-check", "--spec", specPath, "--target", "linux-aarch64"]);
     assert.equal(chk.status, 0, chk.stdout + chk.stderr);
-    const chkJson = JSON.parse(chk.stdout) as { ok: boolean; target: string; folds: number; experimental: string };
+    const chkJson = JSON.parse(chk.stdout) as { ok: boolean; target: string; folds: number; experimental?: string };
     assert.equal(chkJson.ok, true);
     assert.equal(chkJson.target, "linux-aarch64");
     assert.equal(chkJson.folds, 1);
-    assert.equal(chkJson.experimental, "prove");
+    assert.equal("experimental" in chkJson, false);
 
     // 2. spec-eval --target linux-aarch64
     const ev = runZero(["--experimental=prove", "spec-eval", "--spec", specPath, "--cases", casesPath, "--target", "linux-aarch64"]);

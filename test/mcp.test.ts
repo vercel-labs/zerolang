@@ -787,7 +787,7 @@ test("zero mcp serves handshake, tools/list, and all seven tools over stdio", as
   assert.equal(proveReport["ok"], false);
   assert.equal(proveReport["verdict"], "UNPROVED");
   assert.equal(proveReport["code"], "prove-no-solver");
-  assert.equal(proveReport["experimental"], "prove");
+  assert.equal("experimental" in proveReport, false);
 
   const proveBad = await client.result(
     client.call("zero_prove", {
