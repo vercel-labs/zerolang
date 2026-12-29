@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "comment_line",
+      "buffers": {
+        "buf": "20202320636f6d6d656e740a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "keyword_id": 0
+      }
+    },
+    {
+      "name": "obj_vertex",
+      "buffers": {
+        "buf": "7620312e3020322e3020332e300a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "keyword_id": 1
+      }
+    },
+    {
+      "name": "obj_face",
+      "buffers": {
+        "buf": "096620312f322f3320342f352f3620372f382f39"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "keyword_id": 4
+      }
+    },
+    {
+      "name": "obj_mtllib",
+      "buffers": {
+        "buf": "6d746c6c6962206d6573682e6d746c0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "keyword_id": 8
+      }
+    },
+    {
+      "name": "mtl_newmtl",
+      "buffers": {
+        "buf": "6e65776d746c206d61747465"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "keyword_id": 10
+      }
+    },
+    {
+      "name": "mtl_map_bump",
+      "buffers": {
+        "buf": "6d61705f42756d70206e6f726d616c2e706e67"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "keyword_id": 20
+      }
+    },
+    {
+      "name": "reject_unknown",
+      "buffers": {
+        "buf": "767020312e3020322e30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "keyword_id": -1
+      }
+    }
+  ]
+}

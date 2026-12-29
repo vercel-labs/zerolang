@@ -1,0 +1,129 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "v_only",
+      "buffers": {
+        "buf": "3432",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "bytes_consumed": 2
+      },
+      "post": {
+        "out": "2a0000000000000000000000"
+      }
+    },
+    {
+      "name": "v_vt_vn_signed",
+      "buffers": {
+        "buf": "2d312f32352f2d33",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "bytes_consumed": 8
+      },
+      "post": {
+        "out": "ffffffff19000000fdffffff"
+      }
+    },
+    {
+      "name": "v_double_slash_vn",
+      "buffers": {
+        "buf": "31302f2f37",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "bytes_consumed": 5
+      },
+      "post": {
+        "out": "0a0000000000000007000000"
+      }
+    },
+    {
+      "name": "reject_zero_index",
+      "buffers": {
+        "buf": "302f312f32",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "bytes_consumed": -1
+      }
+    },
+    {
+      "name": "reject_three_slashes",
+      "buffers": {
+        "buf": "312f322f332f34",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "bytes_consumed": -1
+      }
+    }
+  ]
+}

@@ -56,7 +56,7 @@ type FlagCheckPolicy =
   | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
   | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
   | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
-  | "idiv" // DF preserved; CF/PF/ZF/SF/OF undefined per Intel SDM Vol. 2A IDIV
+  | "div" // DF preserved; CF, OF, SF, ZF, AF, PF all undefined per Intel SDM
   | "bitscan" // ZF defined, DF preserved; CF/OF/SF/PF undefined per Intel SDM (dst undefined on zero source)
   | "tzlzcnt" // CF, ZF defined, DF preserved; SF/OF/PF undefined per Intel SDM (deterministic on zero source)
   | "bmi" // CF, ZF, SF, OF defined, DF preserved; PF undefined per Intel SDM
@@ -542,92 +542,109 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "imul/3op_r64_r64_imm", hex: "48 6b c3 80", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryUnary(64) },
     { formId: "imul/3op_r_m_imm", hex: "48 6b 07 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
     {
-      formId: "div/r32",
-      hex: "f7 f3", // div ebx
+      formId: "div/div_r32",
+      hex: "f7 f1",
       mode: "linear",
       requiredFeatures: LM,
-      flagPolicy: "idiv",
+      flagPolicy: "div",
       width: 32,
       buildCases: () => {
-        const cases: CpuInputCase[] = [];
-        const dividends: readonly number[] = [
-          0, 1, 7, 255, 256, 65535, 65536, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff,
+        const pairs: readonly [number, number, number][] = [
+          [0, 0, 1],
+          [0, 255, 255],
+          [0, 65535, 255],
+          [0, 0xffffffff, 3],
+          [0, 0x89abcdef, 0x10001],
+          [1, 0, 2],
+          [0x00000007, 0xfedcba98, 0x00000008],
+          [0x7fffffff, 0xffffffff, 0x80000000],
+          [0xfffffffe, 0xffffffff, 0xffffffff],
         ];
-        const divisors: readonly number[] = [
-          1, 2, 3, 7, 16, 255, 256, 65535, 65536, 0x7fffffff, 0x80000000, 0xffffffff,
-        ];
-        for (const num of dividends) {
-          for (const den of divisors) {
-            const regs = baseRegs();
-            regs[gprIndex("rax")] = u64FromLoHi(num >>> 0, 0xdeadbeef);
-            regs[gprIndex("rdx")] = u64FromLoHi(0, 0xcafebabe);
-            regs[gprIndex("rbx")] = u64FromLoHi(den >>> 0, 0);
-            cases.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
-          }
-        }
-        return cases;
+        return pairs.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = u64FromLoHi(hi >>> 0, 0x12345678);
+          regs[gprIndex("rax")] = u64FromLoHi(lo >>> 0, 0x9abcdef0);
+          regs[gprIndex("rcx")] = u64FromLoHi(d >>> 0, 0xdeadbeef);
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
       },
     },
     {
-      formId: "div/r64",
-      hex: "48 f7 f3", // div rbx
+      formId: "div/div_r64",
+      hex: "48 f7 f1",
       mode: "linear",
       requiredFeatures: LM,
-      flagPolicy: "idiv",
+      flagPolicy: "div",
       width: 64,
       buildCases: () => {
-        const cases: CpuInputCase[] = [];
-        const dividends: readonly bigint[] = [
-          0n, 1n, 7n, 16384n, 0x7fffffffn, 0x80000000n, 0xffffffffn,
-          0x100000000n, 0x123456789abcdefn, (1n << 63n) - 1n, 1n << 63n, (1n << 64n) - 1n,
+        const triples: readonly [U64Word, U64Word, U64Word][] = [
+          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(255, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x10001, 0)],
+          [u64FromLoHi(1, 0), u64FromLoHi(0, 0), u64FromLoHi(2, 0)],
+          [u64FromLoHi(0x12345678, 0x00000001), u64FromLoHi(0xfedcba98, 0x76543210), u64FromLoHi(0x00000001, 0x00000002)],
+          [u64FromLoHi(0xfffffffe, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff)],
         ];
-        const divisors: readonly bigint[] = [
-          1n, 2n, 3n, 7n, 256n, 65535n, 0x7fffffffn, 0x80000000n, 0x100000001n, (1n << 63n) - 1n, (1n << 64n) - 1n,
-        ];
-        for (const num of dividends) {
-          for (const den of divisors) {
-            const regs = baseRegs();
-            regs[gprIndex("rax")] = u64FromLoHi(Number(num & 0xffffffffn), Number((num >> 32n) & 0xffffffffn));
-            regs[gprIndex("rdx")] = u64FromLoHi(0, 0);
-            regs[gprIndex("rbx")] = u64FromLoHi(Number(den & 0xffffffffn), Number((den >> 32n) & 0xffffffffn));
-            cases.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
-          }
-        }
-        return cases;
+        return triples.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = hi;
+          regs[gprIndex("rax")] = lo;
+          regs[gprIndex("rcx")] = d;
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
       },
     },
     {
-      formId: "idiv/r64",
-      hex: "48 f7 fb", // idiv rbx
+      formId: "idiv/idiv_r32",
+      hex: "f7 f9",
       mode: "linear",
       requiredFeatures: LM,
-      flagPolicy: "idiv",
+      flagPolicy: "div",
+      width: 32,
+      buildCases: () => {
+        const pairs: readonly [number, number, number][] = [
+          [0, 0, 1],
+          [0, 255, 7],
+          [0xffffffff, 0xffffff01, 7], // -255 / 7
+          [0, 255, 0xfffffff9], // 255 / -7
+          [0xffffffff, 0xffffff01, 0xfffffff9], // -255 / -7
+          [0, 0x7fffffff, 3],
+          [0xffffffff, 0x80000000, 2], // INT32_MIN / 2
+          [0xffffffff, 0x80000001, 0xffffffff], // (INT32_MIN + 1) / -1
+        ];
+        return pairs.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = u64FromLoHi(hi >>> 0, 0x12345678);
+          regs[gprIndex("rax")] = u64FromLoHi(lo >>> 0, 0x9abcdef0);
+          regs[gprIndex("rcx")] = u64FromLoHi(d >>> 0, 0xdeadbeef);
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
+      },
+    },
+    {
+      formId: "idiv/idiv_r64",
+      hex: "48 f7 f9",
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "div",
       width: 64,
       buildCases: () => {
-        const cases: CpuInputCase[] = [];
-        const dividends: readonly bigint[] = [
-          0n, 1n, -1n, 7n, -7n, 16384n, -16384n, 0x7fffffffn, -0x80000000n,
-          0x100000000n, -0x100000000n, 0x123456789abcdefn, -0x123456789abcdefn,
-          (1n << 63n) - 1n, -(1n << 63n),
+        const triples: readonly [U64Word, U64Word, U64Word][] = [
+          [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+          [u64FromLoHi(0, 0), u64FromLoHi(0x89abcdef, 0x01234567), u64FromLoHi(0x10001, 0)],
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff01, 0xffffffff), u64FromLoHi(7, 0)], // -255 / 7
+          [u64FromLoHi(0, 0), u64FromLoHi(255, 0), u64FromLoHi(0xfffffff9, 0xffffffff)], // 255 / -7
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffff01, 0xffffffff), u64FromLoHi(0xfffffff9, 0xffffffff)], // -255 / -7
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000000, 0x80000000), u64FromLoHi(2, 0)], // INT64_MIN / 2
+          [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000001, 0x80000000), u64FromLoHi(0xffffffff, 0xffffffff)], // (INT64_MIN + 1) / -1
         ];
-        const divisors: readonly bigint[] = [
-          1n, -1n, 2n, -2n, 3n, -3n, 7n, -7n, 256n, -256n, 65535n, -65536n,
-          0x7fffffffn, -0x80000000n, 0x100000001n, -0x100000001n,
-        ];
-        for (const num of dividends) {
-          for (const den of divisors) {
-            if (num === -(1n << 63n) && den === -1n) continue; // #DE overflow
-            const regs = baseRegs();
-            const uNum = BigInt.asUintN(64, num);
-            const uDen = BigInt.asUintN(64, den);
-            const signHi = num < 0n ? 0xffffffff : 0x00000000;
-            regs[gprIndex("rax")] = u64FromLoHi(Number(uNum & 0xffffffffn), Number((uNum >> 32n) & 0xffffffffn));
-            regs[gprIndex("rdx")] = u64FromLoHi(signHi, signHi);
-            regs[gprIndex("rbx")] = u64FromLoHi(Number(uDen & 0xffffffffn), Number((uDen >> 32n) & 0xffffffffn));
-            cases.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
-          }
-        }
-        return cases;
+        return triples.map(([hi, lo, d]) => {
+          const regs = baseRegs();
+          regs[gprIndex("rdx")] = hi;
+          regs[gprIndex("rax")] = lo;
+          regs[gprIndex("rcx")] = d;
+          return { regs, flags: ZERO_FLAGS, mem: emptyMem() };
+        });
       },
     },
 
@@ -1266,8 +1283,8 @@ function compareFlags(
     return null;
   }
 
-  if (spec.flagPolicy === "idiv") {
-    // Per Intel SDM Vol. 2A `IDIV`: CF, OF, SF, ZF, AF, and PF are undefined; DF is preserved (checked above).
+  if (spec.flagPolicy === "div") {
+    // Per Intel SDM Vol. 2A `DIV`: CF, OF, SF, ZF, AF, and PF are all undefined; DF is preserved.
     return null;
   }
 

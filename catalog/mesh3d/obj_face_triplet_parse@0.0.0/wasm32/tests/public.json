@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "v_only",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "3432"
+        },
+        {
+          "offset": 80,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2",
+            "i32:80"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 80,
+          "hex": "2a0000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "v_vt_vn_signed",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2d312f32352f2d33"
+        },
+        {
+          "offset": 80,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8",
+            "i32:80"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 80,
+          "hex": "ffffffff19000000fdffffff"
+        }
+      ]
+    },
+    {
+      "name": "v_double_slash_vn",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "31302f2f37"
+        },
+        {
+          "offset": 80,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5",
+            "i32:80"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 80,
+          "hex": "0a0000000000000007000000"
+        }
+      ]
+    },
+    {
+      "name": "reject_zero_index",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "302f312f32"
+        },
+        {
+          "offset": 80,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5",
+            "i32:80"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_three_slashes",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "312f322f332f34"
+        },
+        {
+          "offset": 80,
+          "hex": "000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7",
+            "i32:80"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}
