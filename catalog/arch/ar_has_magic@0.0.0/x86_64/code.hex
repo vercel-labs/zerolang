@@ -1,0 +1,14 @@
+; arch/ar_has_magic (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 8 and buf[0..8] == "!<arch>\n" (POSIX ar / .deb / .a magic), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 19          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 21 3c 61 72 ; cmp eax, 0x72613c21
+000d: 75 10          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 63 68 3e 0a ; cmp eax, 0x0a3e6863
+0017: 75 06          ; jne ret0
+0019: b8 01 00 00 00 ; mov eax, 1
+001e: c3             ; ret
+001f: 31 c0          ; ret0: xor eax, eax
+0021: c3             ; ret

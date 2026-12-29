@@ -1,0 +1,26 @@
+; arch/dex_has_magic (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 112, buf[0..4] == "dex\n", buf[4..7] are 3 ASCII digits, and buf[7] == 0 (Android DEX), else 0
+0000: 48 83 fe 70    ; cmp rsi, 112
+0004: 72 3b          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 64 65 78 0a ; cmp eax, 0x0a786564
+000d: 75 32          ; jne ret0
+000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0013: 83 e8 30       ; sub eax, 0x30
+0016: 83 f8 09       ; cmp eax, 9
+0019: 77 26          ; ja ret0
+001b: 0f b6 47 05    ; movzx eax, byte ptr [rdi + 5]
+001f: 83 e8 30       ; sub eax, 0x30
+0022: 83 f8 09       ; cmp eax, 9
+0025: 77 1a          ; ja ret0
+0027: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+002b: 83 e8 30       ; sub eax, 0x30
+002e: 83 f8 09       ; cmp eax, 9
+0031: 77 0e          ; ja ret0
+0033: 0f b6 47 07    ; movzx eax, byte ptr [rdi + 7]
+0037: 85 c0          ; test eax, eax
+0039: 75 06          ; jne ret0
+003b: b8 01 00 00 00 ; mov eax, 1
+0040: c3             ; ret
+0041: 31 c0          ; ret0: xor eax, eax
+0043: c3             ; ret

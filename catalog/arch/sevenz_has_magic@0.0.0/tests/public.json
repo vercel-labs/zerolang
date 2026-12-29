@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_32b",
+      "buffers": {
+        "buf": "377abcaf271c0004000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "valid_longer",
+      "buffers": {
+        "buf": "377abcaf271c00041111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "too_short_31b",
+      "buffers": {
+        "buf": "377abcaf271c00040000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 31
+        },
+        "len": 31
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "wrong_byte5",
+      "buffers": {
+        "buf": "377abcaf271d0004000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "wrong_byte0",
+      "buffers": {
+        "buf": "387abcaf271c0004000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

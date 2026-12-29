@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "arch/dex_has_magic",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:9298458a5c8598d5fb40c7fd38c59f2d5c003f15aab7d47ee1149349917a597a",
+    "intent.md": "sha256:8ad369a3f12089cd54f98a36066fe6f60834a0839c2bea9bd11e628f05335745",
+    "tests/public.json": "sha256:5d469b6a51965b0ba20669d9d0ef3d4317e2be2ca1cde564d1c940ebb8f834c3",
+    "x86_64/code.hex": "sha256:985e147b0cab5b871cd1a0ca351314636855f96ecbc5188f28b3cf08d1436808",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:321ea432ba5cd7d0f88719b65c9621c868869b8f236df2fa63e4a4adcf323d03"
+  },
+  "bundle_digest": "sha256:e21db23a3f365852eb9f0f0183a40d37cfc2dcc0d5468b421999e5362fb5a401",
+  "tests_digest": "sha256:00f51db092c23ec50bbfc6280bdb4cc64a5fb46cb066672a3b1c1ba92f381088"
+}
