@@ -12,7 +12,7 @@
         "id": "anim/bvh_header_parse",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-leaf-v1",
+        "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:68f66287ce8bb4957007abf5556a22184325adff6fb008e686bcb6b461fe6d28",
         "code_bytes": 579,
@@ -126,7 +126,7 @@
         "tests/public.json": "sha256:135f87e5bbbbe3b985da0b80b1c2183b72c9144f303b0e7c2f9c1d2127e3a315",
         "x86_64/code.hex": "sha256:775933984658820b804637db2914affd0653848de1163dbc17b20540d7be34a9"
       },
-      "bundle_digest": "sha256:85fe2300dd966413e969fc4a55f59ad2a3400584b08386959fa314fbb0bc9f7e",
+      "bundle_digest": "sha256:3e246c25f911ff04119226d16206bd80dd3824e02a5d3e18d46419f68123c9c5",
       "tests_digest": "sha256:125b479e2bf719986e798be2fea3a87639b191d93d84fed4a83cee0a5e7dcae3"
     },
     "arm64": {
@@ -136,7 +136,7 @@
         "id": "anim-arm64/bvh_header_parse",
         "version": "0.0.0",
         "target": "linux-aarch64",
-        "isa_profile": "zerolang-leaf-arm64-v1",
+        "isa_profile": "zerolang-func-arm64-v2",
         "verification_mode": "self_verified",
         "code_sha256": "sha256:e221742f3620d7690df4f9886065d41f8bcac2afa83a5a8615c107a8691aaa1a",
         "code_bytes": 712,
@@ -266,7 +266,7 @@
         "intent.md": "sha256:e619d4aa83ab57274a7a2b5b1b877ec9e3c0ad3e0b87da69de12984470274974",
         "tests/public.json": "sha256:135f87e5bbbbe3b985da0b80b1c2183b72c9144f303b0e7c2f9c1d2127e3a315"
       },
-      "bundle_digest": "sha256:077c1a00396b239f524ff7fe541b04d7f09f6268d82e7e2731f7a8a4a053d98b",
+      "bundle_digest": "sha256:c6066ef257bc389e63860b802d089c04c1bce4b6260d4820228224922c06647a",
       "tests_digest": "sha256:125b479e2bf719986e798be2fea3a87639b191d93d84fed4a83cee0a5e7dcae3"
     },
     "wasm32": {

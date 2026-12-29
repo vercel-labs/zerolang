@@ -186,6 +186,66 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
   },
+  {
+    id: "anim/retarget_pose_map",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-length skeleton retarget contract (src_count and dst_count drivers)",
+  },
+  {
+    id: "anim-arm64/retarget_pose_map",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-length skeleton retarget contract (src_count and dst_count drivers)",
+  },
+  {
+    id: "anim/skin_lbs_3d",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-length 4-bone LBS skinning contract (vcount and bcount drivers)",
+  },
+  {
+    id: "anim-arm64/skin_lbs_3d",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-length 4-bone LBS skinning contract (vcount and bcount drivers)",
+  },
+  {
+    id: "anim/skin_dqs_3d",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-length 4-bone DQS skinning contract (vcount and bcount drivers)",
+  },
+  {
+    id: "anim-arm64/skin_dqs_3d",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-length 4-bone DQS skinning contract (vcount and bcount drivers)",
+  },
+  {
+    id: "phys/sap_aabb3d_pairs",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-length broadphase contract (count and max_pairs drivers)",
+  },
+  {
+    id: "phys-arm64/sap_aabb3d_pairs",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-length broadphase nested walk (count and max_pairs drivers)",
+  },
+  {
+    id: "phys-arm64/sph_density_pressure_3d",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 two-pass SPH loop saves and restores walking base pointer across passes",
+  },
+  {
+    id: "phys/particle_step_trail_3d",
+    irCode: "return-value",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "conditional alive-particle accumulator widens past max=256 in leaf IR return check",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(
