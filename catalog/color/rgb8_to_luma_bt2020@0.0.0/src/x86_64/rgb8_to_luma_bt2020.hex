@@ -1,0 +1,20 @@
+0000: 45 31 c0              ; xor r8d, r8d
+0003: 49 39 d0              ; loop: cmp r8, rdx
+0006: 73 37                 ; jae ok
+0008: 0f b6 06              ; movzx eax, byte [rsi]
+000b: 69 c0 d0 10 00 00     ; imul eax, eax, 4304
+0011: 0f b6 4e 01           ; movzx ecx, byte [rsi+1]
+0015: 69 c9 64 2b 00 00     ; imul ecx, ecx, 11108
+001b: 01 c8                 ; add eax, ecx
+001d: 0f b6 4e 02           ; movzx ecx, byte [rsi+2]
+0021: 69 c9 cc 03 00 00     ; imul ecx, ecx, 972
+0027: 01 c8                 ; add eax, ecx
+0029: 05 00 20 00 00        ; add eax, 8192
+002e: c1 e8 0e              ; shr eax, 14
+0031: 88 07                 ; mov byte [rdi], al
+0033: 48 83 c6 03           ; add rsi, 3
+0037: 48 ff c7              ; inc rdi
+003a: 49 ff c0              ; inc r8
+003d: eb c4                 ; jmp loop
+003f: 31 c0                 ; ok: xor eax, eax
+0041: c3                    ; ret

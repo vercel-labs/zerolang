@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "color/rgb8_to_luma_bt2020",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:c6d207159fe3d4897cf862b69828f3c90c59e095ccf015c481f883d02c573d7e",
+    "intent.md": "sha256:66de9792934ab41a574086f18b389d552ec18973b0f198603faac5d11d1d953d",
+    "src/x86_64/rgb8_to_luma_bt2020.hex": "sha256:b8af69ad750581057939774514421399db0abe2bdb21c89398693c9c79743e0b",
+    "tests/public.json": "sha256:598cc8492d4a990d93f8535e7410224deef0f776005d06eb42218eb5fa047431",
+    "x86_64/convention.md": "sha256:1412c134d89f68f6e85d0364e7b4a26cf9d532b623b77f7c8f33bd6eb0ab54c6",
+    "x86_64/proof-card.md": "sha256:b7a58442a8f5da0dd8a7cb77f04e7d123fbb23aaa987b8fe15233ee540a6ee24"
+  },
+  "bundle_digest": "sha256:17cd63ed1846aa23d55e69948dbbb8b7d8279eb0d74df5a5a085a96723f2ac59",
+  "tests_digest": "sha256:149db79977404816c5a7dc4ce0b284ad80b838cc58e9a0fed79f28afa4c1b3c8"
+}

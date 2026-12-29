@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "color/rgba8_premultiply",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:1ad34f2e20fad45d2c0b8ee6ef30af7de47356da4d1455ffff935298e2750fdd",
+    "intent.md": "sha256:42f7d45d36007278bdd4086bae65e0674b18c6ddf6f10063b9e9410d42e62d7d",
+    "src/x86_64/rgba8_premultiply.hex": "sha256:381fb09cf1c8735df3bbe4f09b9115e535d2dada2e1c212267fc703987639d6d",
+    "tests/public.json": "sha256:d901f4d4d56c8b0148f57fd86e001b388d131a9190dcde8b297030f9642c61fc",
+    "x86_64/convention.md": "sha256:1412c134d89f68f6e85d0364e7b4a26cf9d532b623b77f7c8f33bd6eb0ab54c6",
+    "x86_64/proof-card.md": "sha256:2be5e67f194c8ae77672c9d82900b142622393c2ee40ef4b2e2d094951f93655"
+  },
+  "bundle_digest": "sha256:616da0fe50b99a3cb827ada6ca25a0a30bce21193e6fe82d3e0ccd9025736146",
+  "tests_digest": "sha256:31ea99dbb9f081b5776bf5547086c1a9670f01e4acbb8b6b906a4a6ebe02fd87"
+}

@@ -617,6 +617,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "http/req_line_method", code: "capacity-overflow" },
   { id: "net/ipv4_parse", code: "capacity-overflow" },
   { id: "time/rfc3339_date_valid", code: "capacity-overflow" },
+  { id: "color/rgb16_matrix3x3_q14", code: "capacity-overflow" },
   { id: "img/box_downsample2x_rgb8", code: "capacity-overflow" },
   { id: "img/rgba8_alpha_over", code: "capacity-overflow" },
   { id: "audio/biquad_filter_stereo", code: "capacity-overflow" },
