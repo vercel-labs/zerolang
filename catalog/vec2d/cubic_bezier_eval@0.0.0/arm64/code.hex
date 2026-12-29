@@ -1,0 +1,23 @@
+0000: 00 7c 40 93 ; sxtw x0, w0
+0004: 21 7c 40 93 ; sxtw x1, w1
+0008: 42 7c 40 93 ; sxtw x2, w2
+000c: 63 7c 40 93 ; sxtw x3, w3
+0010: e4 03 04 2a ; mov w4, w4
+0014: 05 00 82 d2 ; movz x5, #0x1000
+0018: a5 00 04 cb ; sub x5, x5, x4          ; u = 4096 - t
+001c: a6 7c 05 9b ; mul x6, x5, x5          ; u^2
+0020: c7 7c 05 9b ; mul x7, x6, x5          ; u^3
+0024: e7 7c 00 9b ; mul x7, x7, x0          ; acc = u^3 * p0
+0028: c6 7c 04 9b ; mul x6, x6, x4          ; u^2 * t
+002c: c6 04 06 8b ; add x6, x6, x6, lsl #1  ; 3*u^2*t
+0030: c7 1c 01 9b ; madd x7, x6, x1, x7     ; acc += 3*u^2*t*p1
+0034: 86 7c 04 9b ; mul x6, x4, x4          ; t^2
+0038: c8 7c 05 9b ; mul x8, x6, x5          ; u*t^2
+003c: 08 05 08 8b ; add x8, x8, x8, lsl #1  ; 3*u*t^2
+0040: 07 1d 02 9b ; madd x7, x8, x2, x7     ; acc += 3*u*t^2*p2
+0044: c6 7c 04 9b ; mul x6, x6, x4          ; t^3
+0048: c0 1c 03 9b ; madd x0, x6, x3, x7     ; acc += t^3*p3
+004c: 05 01 c0 d2 ; movz x5, #8, lsl #32    ; 1 << 35
+0050: 00 00 05 8b ; add x0, x0, x5          ; acc + 2^35
+0054: 00 fc 64 93 ; asr x0, x0, #36         ; >> 36
+0058: c0 03 5f d6 ; ret

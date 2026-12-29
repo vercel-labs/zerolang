@@ -1,0 +1,35 @@
+0000: 01 00 80 b9 ; ldrsw x1, [x0, #0]    ; x0
+0004: 02 04 80 b9 ; ldrsw x2, [x0, #4]    ; y0
+0008: 03 08 80 b9 ; ldrsw x3, [x0, #8]    ; x1
+000c: 04 0c 80 b9 ; ldrsw x4, [x0, #12]   ; y1
+0010: 05 10 80 b9 ; ldrsw x5, [x0, #16]   ; x2
+0014: 06 14 80 b9 ; ldrsw x6, [x0, #20]   ; y2
+0018: 07 18 80 b9 ; ldrsw x7, [x0, #24]   ; x3
+001c: 08 1c 80 b9 ; ldrsw x8, [x0, #28]   ; y3
+0020: 69 00 01 cb ; sub x9, x3, x1
+0024: 29 01 03 8b ; add x9, x9, x3
+0028: 29 01 05 cb ; sub x9, x9, x5        ; d0 = 2*x1 - x0 - x2
+002c: 3f 01 00 f1 ; cmp x9, #0
+0030: 20 a5 89 da ; csneg x0, x9, x9, ge  ; x0 = |d0|
+0034: a9 00 03 cb ; sub x9, x5, x3
+0038: 29 01 05 8b ; add x9, x9, x5
+003c: 29 01 07 cb ; sub x9, x9, x7        ; d1 = 2*x2 - x1 - x3
+0040: 3f 01 00 f1 ; cmp x9, #0
+0044: 29 a5 89 da ; csneg x9, x9, x9, ge  ; x9 = |d1|
+0048: 3f 01 00 eb ; cmp x9, x0
+004c: 20 81 80 9a ; csel x0, x9, x0, hi
+0050: 89 00 02 cb ; sub x9, x4, x2
+0054: 29 01 04 8b ; add x9, x9, x4
+0058: 29 01 06 cb ; sub x9, x9, x6        ; d2 = 2*y1 - y0 - y2
+005c: 3f 01 00 f1 ; cmp x9, #0
+0060: 29 a5 89 da ; csneg x9, x9, x9, ge  ; x9 = |d2|
+0064: 3f 01 00 eb ; cmp x9, x0
+0068: 20 81 80 9a ; csel x0, x9, x0, hi
+006c: c9 00 04 cb ; sub x9, x6, x4
+0070: 29 01 06 8b ; add x9, x9, x6
+0074: 29 01 08 cb ; sub x9, x9, x8        ; d3 = 2*y2 - y1 - y3
+0078: 3f 01 00 f1 ; cmp x9, #0
+007c: 29 a5 89 da ; csneg x9, x9, x9, ge  ; x9 = |d3|
+0080: 3f 01 00 eb ; cmp x9, x0
+0084: 20 81 80 9a ; csel x0, x9, x0, hi
+0088: c0 03 5f d6 ; ret

@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "union_op0",
+      "buffers": { "out": "00000000", "a": "0080ff40", "b": "ff4080c0" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 4 },
+        "a": { "buffer": "a", "offset": 0, "len": 4 },
+        "b": { "buffer": "b", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "ff80ffc0" }
+    },
+    {
+      "name": "intersect_op1",
+      "buffers": { "out": "00000000", "a": "0080ff40", "b": "ff4080c0" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 4 },
+        "a": { "buffer": "a", "offset": 0, "len": 4 },
+        "b": { "buffer": "b", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "00408040" }
+    },
+    {
+      "name": "difference_op2",
+      "buffers": { "out": "00000000", "a": "0080ff40", "b": "ff4080c0" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 4 },
+        "a": { "buffer": "a", "offset": 0, "len": 4 },
+        "b": { "buffer": "b", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "00407f00" }
+    },
+    {
+      "name": "xor_op3",
+      "buffers": { "out": "00000000", "a": "0080ff40", "b": "ff4080c0" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 4 },
+        "a": { "buffer": "a", "offset": 0, "len": 4 },
+        "b": { "buffer": "b", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 3
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "ff407f80" }
+    }
+  ]
+}

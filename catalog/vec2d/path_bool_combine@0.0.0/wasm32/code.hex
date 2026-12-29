@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 0a                                                       ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                               ; (i32x5)->i32
+0014: 03 02                                                       ; function section
+0016: 01 00                                                       ; 1 func: type 0
+0018: 05 04                                                       ; memory section
+001a: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001e: 07 1e                                                       ; export section
+0020: 02                                                          ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+002a: 11 70 61 74 68 5f 62 6f 6f 6c 5f 63 6f 6d 62 69 6e 65 00 00 ; export "path_bool_combine" func 0
+003e: 0a d3 01                                                    ; code section (fixed by fmt)
+0041: 01                                                          ; 1 body
+0042: d0 01                                                       ; body size (fixed by fmt)
+0044: 01 07 7f                                                    ; 7 i32 locals: 5=i, 6=po, 7=pa, 8=pb, 9=va, 10=vb, 11=res
+0047: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                         ; guard n >u 4096 -> -1
+0053: 20 04 41 03 4b 04 40 41 7f 0f 0b                            ; guard op >u 3 -> -1
+005e: 02 40 03 40                                                 ; block $done; loop $L
+0062: 20 05 20 03 4f 0d 01                                        ; i >=u n break $done
+0069: 20 00 20 05 6a 22 06 41 80 80 04 4f 04 40 41 7f 0f 0b       ; po = out + i; guard po >=u 65536
+007b: 20 01 20 05 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b       ; pa = a + i; guard pa >=u 65536
+008d: 20 02 20 05 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b       ; pb = b + i; guard pb >=u 65536
+009f: 20 07 2d 00 00 21 09                                        ; va = a[i]
+00a6: 20 08 2d 00 00 21 0a                                        ; vb = b[i]
+00ad: 20 04 45 04 40                                              ; if op == 0 (union)
+00b2: 20 09 20 0a 20 09 20 0a 4b 1b 21 0b                         ; res = va >u vb ? va : vb
+00be: 05 20 04 41 01 46 04 40                                     ; else if op == 1 (intersect)
+00c6: 20 09 20 0a 20 09 20 0a 49 1b 21 0b                         ; res = va <u vb ? va : vb
+00d2: 05 20 04 41 02 46 04 40                                     ; else if op == 2 (diff)
+00da: 20 09 20 0a 6b 41 00 20 09 20 0a 4b 1b 21 0b                ; res = va >u vb ? va-vb : 0
+00e9: 05                                                          ; else (op == 3: xor)
+00ea: 20 09 20 0a 6b 20 0a 20 09 6b 20 09 20 0a 4f 1b 21 0b       ; res = va >=u vb ? va-vb : vb-va
+00fc: 0b 0b 0b                                                    ; end if x3
+00ff: 20 06 20 0b 3a 00 00                                        ; out[i] = res
+0106: 20 05 41 01 6a 21 05 0c 00 0b 0b                            ; i+=1; br $L; end; end
+0111: 41 00 0b                                                    ; return 0, end
