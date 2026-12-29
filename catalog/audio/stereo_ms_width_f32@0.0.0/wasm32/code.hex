@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 08 01 60 03 7f 7f 7f 01 7f                                     ; type: (i32,i32,i32)->i32
+0012: 03 02 01 00                                                       ; func 0: type 0
+0016: 05 04 01 01 01 01                                                 ; mem: min=1 max=1
+001c: 07 20 02                                                          ; export section (32B), 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0028: 13 73 74 65 72 65 6f 5f 6d 73 5f 77 69 64 74 68 5f 66 33 32 00 00 ; export "stereo_ms_width_f32" func 0
+003e: 0a c1 01 01 be 01                                                 ; code section (193B), 1 body (190B)
+0044: 02 02 7f 07 7d                                                    ; locals: 3=i,4=ptr; 5=w,6=gl,7=gr,8=l,9=r,10=m,11=s
+0049: 20 02 45 04 40 41 00 0f 0b                                        ; if frames == 0 return 0
+0052: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                               ; if frames >u 4096 return -1
+005e: 20 01 41 f4 ff 03 4b 04 40 41 7f 0f 0b                            ; if params >u 65524 return -1
+006b: 20 00 41 80 80 04 20 02 41 03 74 6b 4b 04 40 41 7f 0f 0b          ; if samples >u 65536 - frames*8 return -1
+007e: 20 01 2a 02 00 21 05 20 01 2a 02 04 21 06 20 01 2a 02 08 21 07    ; w, gl, gr
+0093: 20 00 21 04                                                       ; ptr = samples
+0097: 03 40                                                             ; loop
+0099: 20 04 41 f8 ff 03 4b 04 40 41 7f 0f 0b                            ; if ptr >u 65528 return -1
+00a6: 20 04 2a 02 00 21 08 20 04 2a 02 04 21 09                         ; l, r
+00b4: 20 08 20 09 92 43 00 00 00 3f 94 21 0a                            ; m = (l+r)*0.5
+00c1: 20 08 20 09 93 43 00 00 00 3f 94 20 05 94 21 0b                   ; s = (l-r)*0.5*w
+00d1: 20 04 20 0a 20 0b 92 20 06 94 38 02 00                            ; store (m+s)*gl
+00de: 20 04 20 0a 20 0b 93 20 07 94 38 02 04                            ; store (m-s)*gr
+00eb: 20 04 41 08 6a 21 04                                              ; ptr += 8
+00f2: 20 03 41 01 6a 22 03 20 02 49 0d 00                               ; i += 1; br_if loop
+00fe: 0b                                                                ; end loop
+00ff: 20 02 0b                                                          ; return frames; end

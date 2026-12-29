@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "doppler_receding_ramp",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000003f000000bf0000803e000040bf"
+        },
+        {
+          "offset": 64,
+          "hex": "cdcc4c3ecdcccc3e9a99193fcdcc4c3fcdccccbecdcc4cbe"
+        },
+        {
+          "offset": 128,
+          "hex": "0000a03f3333b33e0000003f0000804000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:6",
+            "i32:128",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "000080be285c8f3e9a99793f6666263f9099193e"
+        },
+        {
+          "offset": 64,
+          "hex": "0000803f0000003f000000bf0000803e000040bfcdcc4cbe"
+        },
+        {
+          "offset": 128,
+          "hex": "ffff3f403333b33e0000003f0000804005000000"
+        }
+      ]
+    }
+  ]
+}

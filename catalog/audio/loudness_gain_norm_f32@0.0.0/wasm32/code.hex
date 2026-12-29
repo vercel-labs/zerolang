@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                                                     ; magic \0asm
+0004: 01 00 00 00                                                                                     ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                                                                ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                                                     ; func 0: type 0
+0017: 05 04 01 01 01 01                                                                               ; mem: min=1 max=1
+001d: 07 23 02                                                                                        ; export section (35B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                      ; export "memory" mem 0
+0029: 16 6c 6f 75 64 6e 65 73 73 5f 67 61 69 6e 5f 6e 6f 72 6d 5f 66 33 32 00 00                      ; export "loudness_gain_norm_f32" func 0
+0042: 0a ef 01 01 ec 01                                                                               ; code section (239B), 1 body (236B)
+0048: 02 02 7f 07 7d                                                                                  ; locals: 4=i,5=ptr; 6=te,7=ce,8=tgt,9=sma,10=ceil,11=nceil,12=cg
+004d: 20 03 45 04 40 41 00 0f 0b                                                                      ; if count == 0 return 0
+0056: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                                             ; if count >u 4096 return -1
+0062: 20 01 41 e8 ff 03 4b 04 40 41 7f 0f 0b                                                          ; if params >u 65512 return -1
+006f: 20 02 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                          ; if state >u 65532 return -1
+007c: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b                                        ; if samples >u 65536 - count*4 return -1
+008f: 20 01 2a 02 00 21 06 20 01 2a 02 04 21 07                                                       ; te, ce
+009d: 20 07 43 00 00 00 00 5e 20 06 43 00 00 00 00 5e 71 04 7d 20 06 20 07 95 91 05 43 00 00 80 3f 0b ; raw = ce>0&&te>0 ? sqrt(te/ce) : 1
+00bd: 20 01 2a 02 08 97 20 01 2a 02 0c 96 21 08                                                       ; tgt = min(max(raw, min_g), max_g)
+00cb: 20 01 2a 02 10 21 09                                                                            ; smooth_a
+00d2: 20 01 2a 02 14 22 0a 8c 21 0b                                                                   ; ceil, -ceil
+00dc: 20 02 2a 02 00 21 0c                                                                            ; cur_gain
+00e3: 20 00 21 05                                                                                     ; ptr = samples
+00e7: 03 40                                                                                           ; loop
+00e9: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                          ; if ptr >u 65532 return -1
+00f6: 20 0c 20 08 20 0c 93 20 09 94 92 21 0c                                                          ; cg += (tgt - cg)*sma
+0103: 20 05 20 05 2a 02 00 20 0c 94 20 0b 97 20 0a 96 38 02 00                                        ; store clamp(load(ptr)*cg, -ceil, ceil)
+0116: 20 05 41 04 6a 21 05                                                                            ; ptr += 4
+011d: 20 04 41 01 6a 22 04 20 03 49 0d 00                                                             ; i += 1; br_if loop
+0129: 0b                                                                                              ; end loop
+012a: 20 02 20 0c 38 02 00                                                                            ; store cg
+0131: 20 03 0b                                                                                        ; return count; end

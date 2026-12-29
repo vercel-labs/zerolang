@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "linear_center",
+      "buffers": {
+        "dst_stereo": "000000000000000000000000000000000000000000000000",
+        "src_mono": "0000803f000000bf0000803e",
+        "params": "0000003f00000000"
+      },
+      "params": {
+        "dst_stereo": {
+          "buffer": "dst_stereo",
+          "offset": 0,
+          "len": 24
+        },
+        "src_mono": {
+          "buffer": "src_mono",
+          "offset": 0,
+          "len": 12
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 3
+      },
+      "returns": {
+        "processed": 3
+      },
+      "post": {
+        "dst_stereo": "0000003f0000003f000080be000080be0000003e0000003e"
+      }
+    },
+    {
+      "name": "equal_power_center",
+      "buffers": {
+        "dst_stereo": "000000000000000000000000000000000000000000000000",
+        "src_mono": "0000803f000000bf0000803e",
+        "params": "0000003f01000000"
+      },
+      "params": {
+        "dst_stereo": {
+          "buffer": "dst_stereo",
+          "offset": 0,
+          "len": 24
+        },
+        "src_mono": {
+          "buffer": "src_mono",
+          "offset": 0,
+          "len": 12
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 3
+      },
+      "returns": {
+        "processed": 3
+      },
+      "post": {
+        "dst_stereo": "f304353ff304353ff304b5bef304b5bef304353ef304353e"
+      }
+    },
+    {
+      "name": "compromise_4p5db_right",
+      "buffers": {
+        "dst_stereo": "000000000000000000000000000000000000000000000000",
+        "src_mono": "0000803f000000bf0000803e",
+        "params": "0000403f02000000"
+      },
+      "params": {
+        "dst_stereo": {
+          "buffer": "dst_stereo",
+          "offset": 0,
+          "len": 24
+        },
+        "src_mono": {
+          "buffer": "src_mono",
+          "offset": 0,
+          "len": 12
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 3
+      },
+      "returns": {
+        "processed": 3
+      },
+      "post": {
+        "dst_stereo": "f304b53e43514e3ff30435be4351cebef304b53d43514e3e"
+      }
+    }
+  ]
+}

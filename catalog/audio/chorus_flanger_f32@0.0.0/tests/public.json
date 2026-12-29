@@ -1,0 +1,74 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "samples": "0000803f",
+        "ring": "0000003f000080be0000403f000000bf",
+        "state": "0000803f0000c03f0000803e0000003fcdcc4c3f000000200000000000000010"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "ring": {
+          "buffer": "ring",
+          "offset": 0,
+          "len": 16
+        },
+        "ring_len": 4,
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "samples": "0000803f",
+        "state": "0000803f0000c03f0000803e0000003fcdcc4c3f000000200000000000000010"
+      }
+    },
+    {
+      "name": "lfo_modulated_delay",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf0000803e00000000",
+        "ring": "0000003f000080be0000403f000000bf",
+        "state": "0000803f0000c03f0000803e0000003fcdcc4c3f000000200000000000000010"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 20
+        },
+        "ring": {
+          "buffer": "ring",
+          "offset": 0,
+          "len": 16
+        },
+        "ring_len": 4,
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "samples": "cdcc2a3fcd5ced3e982b5e3d9357073fa0732fbc",
+        "ring": "a073afbb0024083fe0b68bbe6024d43e",
+        "state": "0000803f0000c03f0000803e0000003fcdcc4c3f0000002001000000000000b0"
+      }
+    }
+  ]
+}

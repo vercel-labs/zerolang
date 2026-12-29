@@ -1,0 +1,58 @@
+0000: 02 07 00 b4          ; cbz x2,0xe0
+0004: 20 00 40 bd          ; ldr s0,[x1]
+0008: 21 04 40 bd          ; ldr s1,[x1,#4]
+000c: 22 08 40 bd          ; ldr s2,[x1,#8]
+0010: 23 0c 40 bd          ; ldr s3,[x1,#12]
+0014: 04 b2 b7 52          ; movz w4,#0xbd90,lsl #16
+0018: 84 00 27 1e          ; fmov s4,w4
+001c: c4 eb a7 52          ; movz w4,#0x3f5e,lsl #16
+0020: 85 00 27 1e          ; fmov s5,w4
+0024: 04 cd a7 52          ; movz w4,#0x3e68,lsl #16
+0028: 86 00 27 1e          ; fmov s6,w4
+002c: 04 98 b7 52          ; movz w4,#0xbcc0,lsl #16
+0030: 87 00 27 1e          ; fmov s7,w4
+0034: 04 b0 b7 52          ; movz w4,#0xbd80,lsl #16
+0038: 90 00 27 1e          ; fmov s16,w4
+003c: 04 e2 a7 52          ; movz w4,#0x3f10,lsl #16
+0040: 91 00 27 1e          ; fmov s17,w4
+0044: 03 00 80 d2          ; mov x3,#0x0
+0048: 12 78 63 bc          ; ldr s18,[x0,x3,lsl #2]
+004c: 33 c0 20 1e          ; fabs s19,s1
+0050: 63 48 33 1e          ; fmax s3,s3,s19
+0054: 13 08 24 1e          ; fmul s19,s0,s4
+0058: 34 08 25 1e          ; fmul s20,s1,s5
+005c: 73 2a 34 1e          ; fadd s19,s19,s20
+0060: 54 08 26 1e          ; fmul s20,s2,s6
+0064: 73 2a 34 1e          ; fadd s19,s19,s20
+0068: 54 0a 27 1e          ; fmul s20,s18,s7
+006c: 73 2a 34 1e          ; fadd s19,s19,s20
+0070: 73 c2 20 1e          ; fabs s19,s19
+0074: 63 48 33 1e          ; fmax s3,s3,s19
+0078: 13 28 32 1e          ; fadd s19,s0,s18
+007c: 73 0a 30 1e          ; fmul s19,s19,s16
+0080: 34 28 22 1e          ; fadd s20,s1,s2
+0084: 94 0a 31 1e          ; fmul s20,s20,s17
+0088: 73 2a 34 1e          ; fadd s19,s19,s20
+008c: 73 c2 20 1e          ; fabs s19,s19
+0090: 63 48 33 1e          ; fmax s3,s3,s19
+0094: 13 08 27 1e          ; fmul s19,s0,s7
+0098: 34 08 26 1e          ; fmul s20,s1,s6
+009c: 73 2a 34 1e          ; fadd s19,s19,s20
+00a0: 54 08 25 1e          ; fmul s20,s2,s5
+00a4: 73 2a 34 1e          ; fadd s19,s19,s20
+00a8: 54 0a 24 1e          ; fmul s20,s18,s4
+00ac: 73 2a 34 1e          ; fadd s19,s19,s20
+00b0: 73 c2 20 1e          ; fabs s19,s19
+00b4: 63 48 33 1e          ; fmax s3,s3,s19
+00b8: 20 40 20 1e          ; fmov s0,s1
+00bc: 41 40 20 1e          ; fmov s1,s2
+00c0: 42 42 20 1e          ; fmov s2,s18
+00c4: 63 04 00 91          ; add x3,x3,#0x1
+00c8: 7f 00 02 eb          ; cmp x3,x2
+00cc: e3 fb ff 54          ; b.lo 0x48
+00d0: 20 00 00 bd          ; str s0,[x1]
+00d4: 21 04 00 bd          ; str s1,[x1,#4]
+00d8: 22 08 00 bd          ; str s2,[x1,#8]
+00dc: 23 0c 00 bd          ; str s3,[x1,#12]
+00e0: e0 03 02 aa          ; mov x0,x2
+00e4: c0 03 5f d6          ; ret
