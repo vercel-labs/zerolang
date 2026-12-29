@@ -102,3 +102,95 @@ test("evaluateWasmLifecycleGate negative controls refuse unverified start, unwit
   assert.equal(dotCollision.ok, false);
   assert.ok(dotCollision.violations.some((v) => v.code === "wasm-reentrant-or-undeclared-import"));
 });
+
+const MODULE_WITH_TAIL_CALL: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x03, 0x02, 0x00, 0x00,
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x01,
+  0x0a, 0x09, 0x02, 0x02, 0x00, 0x0b, 0x04, 0x00, 0x12, 0x00, 0x0b,
+];
+
+const MODULE_WITH_RETURN_CALL_INDIRECT: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x04, 0x05, 0x01, 0x70, 0x01, 0x01, 0x01,
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x09, 0x01, 0x07, 0x00, 0x41, 0x00, 0x13, 0x00, 0x00, 0x0b,
+];
+
+const MODULE_WITH_MEM64: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x05, 0x04, 0x01, 0x05, 0x01, 0x01,
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+];
+
+const MODULE_WITH_SHARED_MEM: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x05, 0x04, 0x01, 0x03, 0x01, 0x01,
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x04, 0x01, 0x02, 0x00, 0x0b,
+];
+
+const MODULE_WITH_V128_LOCAL: readonly number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+  0x03, 0x02, 0x01, 0x00,
+  0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+  0x0a, 0x06, 0x01, 0x04, 0x01, 0x01, 0x7b, 0x0b,
+];
+
+test("evaluateWasmLifecycleGate forwards simd, memory64, threads, and feature flags fail-closed", () => {
+  // Tail calls stay refused by default and pass once opted in; indirect tail calls remain refused unless tables are allowed.
+  const tcDefault = evaluateWasmLifecycleGate(MODULE_WITH_TAIL_CALL);
+  assert.equal(tcDefault.ok, false);
+  assert.ok(tcDefault.violations.some((v) => v.code === "wasm-decode-or-validate-failed"));
+
+  const tcAllowed = evaluateWasmLifecycleGate(MODULE_WITH_TAIL_CALL, {
+    features: { tailCall: true },
+  });
+  assert.equal(tcAllowed.ok, true, JSON.stringify(tcAllowed.violations));
+
+  const tcIndirectRefused = evaluateWasmLifecycleGate(MODULE_WITH_RETURN_CALL_INDIRECT, {
+    features: { tailCall: true },
+  });
+  assert.equal(tcIndirectRefused.ok, false);
+  assert.ok(tcIndirectRefused.violations.some((v) => v.code === "wasm-dynamic-table-or-funcref"));
+
+  const tcIndirectAllowed = evaluateWasmLifecycleGate(MODULE_WITH_RETURN_CALL_INDIRECT, {
+    features: { tailCall: true },
+    allow_tables_and_elements: true,
+  });
+  assert.equal(tcIndirectAllowed.ok, true, JSON.stringify(tcIndirectAllowed.violations));
+
+  // Memory64 and shared memory stay refused by default and still require store_invariant_witnessed when enabled.
+  assert.equal(evaluateWasmLifecycleGate(MODULE_WITH_MEM64).ok, false);
+  const mem64NoWitness = evaluateWasmLifecycleGate(MODULE_WITH_MEM64, { memory64: true });
+  assert.equal(mem64NoWitness.ok, false);
+  assert.ok(mem64NoWitness.violations.some((v) => v.code === "wasm-multicall-store-invariant-unproved"));
+  const mem64Ok = evaluateWasmLifecycleGate(MODULE_WITH_MEM64, {
+    memory64: true,
+    store_invariant_witnessed: true,
+  });
+  assert.equal(mem64Ok.ok, true, JSON.stringify(mem64Ok.violations));
+
+  assert.equal(evaluateWasmLifecycleGate(MODULE_WITH_SHARED_MEM).ok, false);
+  const sharedOk = evaluateWasmLifecycleGate(MODULE_WITH_SHARED_MEM, {
+    threads: true,
+    store_invariant_witnessed: true,
+  });
+  assert.equal(sharedOk.ok, true, JSON.stringify(sharedOk.violations));
+
+  // SIMD defaults to true and can be disabled explicitly.
+  const simdDefault = evaluateWasmLifecycleGate(MODULE_WITH_V128_LOCAL);
+  assert.equal(simdDefault.ok, true, JSON.stringify(simdDefault.violations));
+  const simdDisabled = evaluateWasmLifecycleGate(MODULE_WITH_V128_LOCAL, { simd: false });
+  assert.equal(simdDisabled.ok, false);
+  assert.ok(simdDisabled.violations.some((v) => v.code === "wasm-decode-or-validate-failed"));
+});
