@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "z": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "one_to_m1",
+      "params": {
+        "z": 1
+      },
+      "returns": {
+        "result": 4294967295
+      }
+    },
+    {
+      "name": "two_to_p1",
+      "params": {
+        "z": 2
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "three_to_m2",
+      "params": {
+        "z": 3
+      },
+      "returns": {
+        "result": 4294967294
+      }
+    },
+    {
+      "name": "four_to_p2",
+      "params": {
+        "z": 4
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "max_even_to_max_i32",
+      "params": {
+        "z": 4294967294
+      },
+      "returns": {
+        "result": 2147483647
+      }
+    },
+    {
+      "name": "max_odd_to_min_i32",
+      "params": {
+        "z": 4294967295
+      },
+      "returns": {
+        "result": 2147483648
+      }
+    }
+  ]
+}

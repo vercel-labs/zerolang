@@ -1,0 +1,8 @@
+; varint-arm64/leb128_is_last (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = 1 if LEB128 continuation bit 7 is clear (b <= 0x7f), else 0
+0000: 1f fc 01 71  ; cmp w0, #0x7f
+0004: 68 00 00 54  ; b.hi ret0
+0008: 20 00 80 d2  ; movz x0, #1
+000c: c0 03 5f d6  ; ret
+0010: 00 00 80 d2  ; ret0: movz x0, #0
+0014: c0 03 5f d6  ; ret

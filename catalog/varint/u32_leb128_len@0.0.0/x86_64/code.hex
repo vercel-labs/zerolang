@@ -1,0 +1,21 @@
+; varint/u32_leb128_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u32) -> rax = exact unsigned LEB128 byte length (1..5)
+0000: b8 01 00 00 00 ; mov eax, 1
+0005: 89 fa          ; mov edx, edi
+0007: c1 ea 15       ; shr edx, 21
+000a: 85 d2          ; test edx, edx
+000c: 74 07          ; je chk14
+000e: 89 d7          ; mov edi, edx
+0010: 83 c0 03       ; add eax, 3
+0013: eb 0e          ; jmp chk7
+0015: 89 fa          ; chk14: mov edx, edi
+0017: c1 ea 0e       ; shr edx, 14
+001a: 85 d2          ; test edx, edx
+001c: 74 05          ; je chk7
+001e: 89 d7          ; mov edi, edx
+0020: 83 c0 02       ; add eax, 2
+0023: c1 ef 07       ; chk7: shr edi, 7
+0026: 85 ff          ; test edi, edi
+0028: 74 03          ; je done
+002a: 83 c0 01       ; add eax, 1
+002d: c3             ; done: ret

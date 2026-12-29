@@ -1,0 +1,21 @@
+; varint-arm64/u64_leb128_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = v (u64) -> x0 = exact unsigned LEB128 byte length (1..10)
+0000: 21 00 80 d2  ; movz x1, #1
+0004: 02 fc 63 d3  ; lsr x2, x0, #35
+0008: 62 00 00 b4  ; cbz x2, k21
+000c: 40 00 00 91  ; add x0, x2, #0
+0010: 21 14 00 91  ; add x1, x1, #5
+0014: 02 fc 55 d3  ; k21: lsr x2, x0, #21
+0018: 82 00 00 b4  ; cbz x2, k14
+001c: 40 00 00 91  ; add x0, x2, #0
+0020: 21 0c 00 91  ; add x1, x1, #3
+0024: 05 00 00 14  ; b k7
+0028: 02 fc 4e d3  ; k14: lsr x2, x0, #14
+002c: 62 00 00 b4  ; cbz x2, k7
+0030: 40 00 00 91  ; add x0, x2, #0
+0034: 21 08 00 91  ; add x1, x1, #2
+0038: 02 fc 47 d3  ; k7: lsr x2, x0, #7
+003c: 42 00 00 b4  ; cbz x2, done
+0040: 21 04 00 91  ; add x1, x1, #1
+0044: 20 00 00 91  ; done: add x0, x1, #0
+0048: c0 03 5f d6  ; ret
