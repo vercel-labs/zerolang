@@ -1,0 +1,28 @@
+; cose-arm64/tag_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (0..65535) -> x0 = RFC 9052 §2 COSE CBOR tag class: 1=Encrypt0(16), 2=Mac0(17), 3=Sign1(18), 4=Encrypt(96), 5=Mac(97), 6=Sign(98), else 0
+0000: 1f 40 00 71  ; cmp w0, #16
+0004: a0 01 00 54  ; b.eq ret1
+0008: 1f 44 00 71  ; cmp w0, #17
+000c: a0 01 00 54  ; b.eq ret2
+0010: 1f 48 00 71  ; cmp w0, #18
+0014: a0 01 00 54  ; b.eq ret3
+0018: 1f 80 01 71  ; cmp w0, #96
+001c: a0 01 00 54  ; b.eq ret4
+0020: 1f 84 01 71  ; cmp w0, #97
+0024: a0 01 00 54  ; b.eq ret5
+0028: 1f 88 01 71  ; cmp w0, #98
+002c: a0 01 00 54  ; b.eq ret6
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 20 00 80 d2  ; ret1: movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 40 00 80 d2  ; ret2: movz x0, #2
+0044: c0 03 5f d6  ; ret
+0048: 60 00 80 d2  ; ret3: movz x0, #3
+004c: c0 03 5f d6  ; ret
+0050: 80 00 80 d2  ; ret4: movz x0, #4
+0054: c0 03 5f d6  ; ret
+0058: a0 00 80 d2  ; ret5: movz x0, #5
+005c: c0 03 5f d6  ; ret
+0060: c0 00 80 d2  ; ret6: movz x0, #6
+0064: c0 03 5f d6  ; ret

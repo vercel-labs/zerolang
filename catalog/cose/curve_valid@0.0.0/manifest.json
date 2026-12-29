@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "cose/curve_valid",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7ab41389ed08b2075ecc732eac86cf22138b5149369ccc7bba20dc0cece49916",
+    "intent.md": "sha256:b2c3f3a0ba2f994a58f15e23bd4e3df1348f7483f737a4f9ca1809f2c142f811",
+    "tests/public.json": "sha256:5c9402c7e098632d2e75591e8f9a7e463d5e8b9b69c034215b668e5a2d5afc88",
+    "x86_64/code.hex": "sha256:c020e64453c23752400012075365e297d227606d4ab9b2ba50be7d18362973d3",
+    "x86_64/convention.md": "sha256:1aaba5800f262c1eb0a6c467ed4727b54bd9ca26eb7ce51d1307f1d825aedbdb",
+    "x86_64/proof-card.md": "sha256:a05b68f1709c7370c51d5f52ac37e659e7d9e05db350a7f62af057ed9b206528"
+  },
+  "bundle_digest": "sha256:d0f3ef59ebe7b0dd8015fe60666d312510810c4c66287aab12092eb9be145594",
+  "tests_digest": "sha256:52dd2c4a82c868bccc979182760c05498f912f62c401d19f4f5cfa3bdd967893"
+}

@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-contract-v1",
+  "id": "cose/tag_kind",
+  "version": "0.0.0",
+  "target": "linux-x86_64",
+  "isa_profile": "zerolang-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:8d1fc5773b31803b460019cdeec1040abc6c92615222c8618ee06b66424f4b59",
+  "code_bytes": 59,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "rdi",
+        "name": "tag",
+        "kind": "int",
+        "width": 16,
+        "signed": false,
+        "min": 0,
+        "max": 65535
+      }
+    ],
+    "returns": [
+      {
+        "reg": "rax",
+        "name": "result",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 6
+      }
+    ],
+    "clobbers": [
+      "rax",
+      "rdx",
+      "flags"
+    ],
+    "preserves": [
+      "rcx",
+      "rsi",
+      "rdi",
+      "r8",
+      "r9",
+      "r10",
+      "r11",
+      "rbx",
+      "rbp",
+      "rsp",
+      "r12",
+      "r13",
+      "r14",
+      "r15"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 8
+  },
+  "memory": {
+    "side_effect_class": "pure",
+    "disjoint_pairs": [],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "straight_line"
+  }
+}

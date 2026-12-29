@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "b0": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "old_fmt_0x99",
+      "params": {
+        "b0": 153
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "new_tag0_0xc0",
+      "params": {
+        "b0": 192
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "new_tag1_0xc1",
+      "params": {
+        "b0": 193
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "new_tag18_0xd2",
+      "params": {
+        "b0": 210
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "new_tag63_0xff",
+      "params": {
+        "b0": 255
+      },
+      "returns": {
+        "result": 1
+      }
+    }
+  ]
+}

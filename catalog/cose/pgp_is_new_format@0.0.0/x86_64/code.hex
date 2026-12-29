@@ -1,0 +1,8 @@
+; cose/pgp_is_new_format (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 1 if valid RFC 4880 §4.2.2 new-format OpenPGP packet header byte (b0 >= 0xc1), else 0
+0000: 81 ff c1 00 00 00 ; cmp edi, 0xc1
+0006: 72 06             ; jb ret0
+0008: b8 01 00 00 00    ; mov eax, 1
+000d: c3                ; ret
+000e: 31 c0             ; ret0: xor eax, eax
+0010: c3                ; ret

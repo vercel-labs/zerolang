@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cose-arm64/pgp_is_new_format",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:9ec6e816bc572fd94ce07b0ea05fefaa20bb95725fb0137dfb281cbfba432d78",
+    "aarch64/proof-card.md": "sha256:e95e70ef1b6bd8cf73995a3e5cb8b90afba70a4dab93e85f539be8d89dffcd9e",
+    "contract.json": "sha256:06c83cd74bacf0cb64633e8b8aa675853c7dabcbd02f9fa178c0c40137d5ec60",
+    "intent.md": "sha256:d66608eacf56f18519c7798e51b2cacce8a7676cde6f21569bfa90e198f8bee1",
+    "src/aarch64/pgp_is_new_format.hex": "sha256:895393d52f4f7a6f4de9abdd53da3c8837340161b3788189d1c63c89d23fec3a",
+    "tests/public.json": "sha256:3325548bacc907ce27e2ac8051a82ab915091aa61db731f20ad0fe6339f67d78"
+  },
+  "bundle_digest": "sha256:cff931c7d77385927db0c05827965c64b9cc267bdf7f023c250c54027d890bb3",
+  "tests_digest": "sha256:a1c0a74f51bd4c2f2782e0ec9d45f9268d4617748da4f86f1832ebb5f71f0f32"
+}

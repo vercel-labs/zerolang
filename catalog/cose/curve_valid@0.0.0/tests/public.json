@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "reserved_0",
+      "params": {
+        "crv": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "p256_1",
+      "params": {
+        "crv": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "x25519_4",
+      "params": {
+        "crv": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "ed25519_6",
+      "params": {
+        "crv": 6
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "ed448_7",
+      "params": {
+        "crv": 7
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "secp256k1_8_not_rfc9053",
+      "params": {
+        "crv": 8
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "max_255",
+      "params": {
+        "crv": 255
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
