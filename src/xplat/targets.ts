@@ -357,6 +357,14 @@ export function hostExecutionCapability(
         note: "verified cores run natively on Apple silicon (non-admin); unverified bytes run in emulator only",
       };
     }
+    if (coreIsa === "x86_64" && isX64Host) {
+      return {
+        mode: "native",
+        unverifiedMode: "unavailable",
+        nativeTarget: "darwin-x86_64",
+        note: "verified cores run natively on Intel macOS (non-admin); unverified x86-64 bytes are refused natively",
+      };
+    }
     if (coreIsa === "aarch64") {
       return {
         mode: "emulated",

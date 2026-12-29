@@ -1104,3 +1104,44 @@ test("AArch64 scalar Advanced SIMD scvtf/ucvtf/fcvtzs/fcvtzu decode with dual-de
     assert.equal(v.code, "opcode-not-allowed");
   }
 });
+
+test("AArch64 SVE rdvl decodes with dual-decoder parity while base leaf profile and non-rdvl SVE words fail closed", () => {
+  // Positive: rdvl x17, #1; rdvl xzr, #-1; rdvl x0, #-32; rdvl x30, #31; ret
+  const seq = wordsToBytes([
+    0x04bf5031,
+    0x04bf57ff,
+    0x04bf5400,
+    0x04bf53fe,
+    0xd65f03c0,
+  ]);
+  const dec = decodeArm64Leaf(seq);
+  assert.equal(dec.ok, true, dec.ok ? "" : dec.message);
+  if (dec.ok) {
+    assert.deepEqual(
+      dec.insns.map((i) => `${i.opClass}:${i.opName}:${i.dstReg ?? ""}:${String(i.immediate ?? "")}`),
+      [
+        "sysreg:rdvl:x17:1",
+        "sysreg:rdvl:xzr:-1",
+        "sysreg:rdvl:x0:-32",
+        "sysreg:rdvl:x30:31",
+        "ret:ret::",
+      ],
+    );
+    const cc = crossCheckArm64(seq, dec.insns);
+    assert.equal(cc.ok, true, cc.ok ? "" : JSON.stringify(cc.disagreements));
+  }
+
+  // Negative 1: strict base leaf profile MUST keep refusing SVE `rdvl` fail-closed.
+  const v = verifyLeaf(seq, LEAF_ARM64_PROFILE);
+  assert.equal(v.ok, false, "strict AArch64 leaf profile must refuse SVE rdvl fail-closed");
+  if (!v.ok) {
+    assert.equal(v.code, "opcode-not-allowed");
+  }
+
+  // Negative 2: adjacent non-rdvl SVE words in op0=2 MUST fail closed in both primary and oracle decoders.
+  for (const badWord of [0x04bf5831, 0x04bf4031, 0x04e0e000]) {
+    const b = wordsToBytes([badWord]);
+    assert.equal(decodeArm64Leaf(b).ok, false, `expected primary decoder to refuse 0x${badWord.toString(16)}`);
+    assert.equal(decodeArm64WithOracle(b).ok, false, `expected oracle decoder to refuse 0x${badWord.toString(16)}`);
+  }
+});
