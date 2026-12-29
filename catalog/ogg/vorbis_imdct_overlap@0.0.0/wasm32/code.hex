@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 0b                                                                               ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                    ; (i32, i32, i32, i32, i32, i32) -> i32
+0015: 03 02                                                                               ; function section
+0017: 01 00                                                                               ; 1 func: type 0
+0019: 05 04                                                                               ; memory section
+001b: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001f: 07 21                                                                               ; export section
+0021: 02                                                                                  ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+002b: 14 76 6f 72 62 69 73 5f 69 6d 64 63 74 5f 6f 76 65 72 6c 61 70 00 00                ; export "vorbis_imdct_overlap" func 0
+0042: 0a 82 02                                                                            ; code section
+0045: 01                                                                                  ; 1 body
+0046: ff 01                                                                               ; body size
+0048: 01 07 7f                                                                            ; 7 i32 locals: 6=i, 7=b4, 8=p0, 9=p1, 10=p2, 11=p3, 12=p4
+004b: 02 40                                                                               ; block $fail
+004d: 20 05 41 80 08 4b 0d 00                                                             ; half_n > 1024
+0055: 20 05 41 02 74 21 07                                                                ; b4 = half_n * 4
+005c: 20 00 41 80 80 04 20 07 6b 4b 0d 00                                                 ; out OOB
+0068: 20 01 41 80 80 04 20 07 6b 4b 0d 00                                                 ; prev OOB
+0074: 20 02 41 80 80 04 20 07 6b 4b 0d 00                                                 ; cur_left OOB
+0080: 20 03 41 80 80 04 20 07 6b 4b 0d 00                                                 ; cur_right OOB
+008c: 20 04 41 80 80 04 20 07 6b 4b 0d 00                                                 ; win OOB
+0098: 02 40                                                                               ; block $done
+009a: 03 40                                                                               ; loop $lp
+009c: 20 06 20 05 4f 0d 01                                                                ; i >= half_n -> break
+00a3: 20 00 20 06 41 02 74 6a 22 08 41 fc ff 03 4b 0d 02                                  ; p0 = out+i*4
+00b4: 20 01 20 06 41 02 74 6a 22 09 41 fc ff 03 4b 0d 02                                  ; p1 = prev+i*4
+00c5: 20 02 20 06 41 02 74 6a 22 0a 41 fc ff 03 4b 0d 02                                  ; p2 = cur_left+i*4
+00d6: 20 04 20 05 41 01 6b 20 06 6b 41 02 74 6a 22 0b 41 fc ff 03 4b 0d 02                ; p3 = win+(half_n-1-i)*4
+00ed: 20 04 20 06 41 02 74 6a 22 0c 41 fc ff 03 4b 0d 02                                  ; p4 = win+i*4
+00fe: 20 08 20 09 2a 00 00 20 0b 2a 00 00 94 20 0a 2a 00 00 20 0c 2a 00 00 94 92 38 00 00 ; out[i] = prev[i]*win[rev] + cur_l[i]*win[i]
+011a: 20 03 20 06 41 02 74 6a 22 0a 41 fc ff 03 4b 0d 02                                  ; p2 = cur_right+i*4
+012b: 20 09 20 0a 28 00 00 36 00 00                                                       ; prev[i] = cur_right[i]
+0135: 20 06 41 01 6a 21 06 0c 00                                                          ; i++; br $lp
+013e: 0b 0b                                                                               ; end loop, end block
+0140: 20 05 0f                                                                            ; return half_n
+0143: 0b                                                                                  ; end $fail
+0144: 41 7f                                                                               ; -1
+0146: 0b                                                                                  ; end

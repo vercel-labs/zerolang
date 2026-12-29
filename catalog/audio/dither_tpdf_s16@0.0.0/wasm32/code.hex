@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 09                                                             ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                        ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                             ; function section
+0015: 01 00                                                             ; 1 func: type 0
+0017: 05 04                                                             ; memory section
+0019: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001d: 07 1c                                                             ; export section
+001f: 02                                                                ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0029: 0f 64 69 74 68 65 72 5f 74 70 64 66 5f 73 31 36 00 00             ; export "dither_tpdf_s16" func 0
+003b: 0a fb 01                                                          ; code section
+003e: 01                                                                ; 1 body
+003f: f8 01                                                             ; body size
+0041: 02 06 7f 02 7d                                                    ; 6 i32 (4=s, 5=i, 6=u1, 7=u2, 8=ps, 9=pd) + 2 f32 (10=x, 11=d)
+0046: 02 40                                                             ; block $fail
+0048: 20 02 41 80 10 4b 0d 00                                           ; count > 2048 (0x800 = 80 10)
+0050: 20 00 41 80 80 04 20 02 41 01 74 6b 4b 0d 00                      ; dst OOB
+005f: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 0d 00                      ; src OOB
+006e: 20 03 41 fc ff 03 4b 0d 00                                        ; rng_state > 65532
+0077: 20 03 28 00 00 21 04                                              ; s = rng_state[0]
+007e: 02 40                                                             ; block $done
+0080: 03 40                                                             ; loop $lp
+0082: 20 05 20 02 4f 0d 01                                              ; i >= count -> break
+0089: 20 04 41 8d cc e5 00 6c 41 df e6 bb e3 03 6a 22 04 41 10 76 21 06 ; s=s*1664525+1013904223; u1=s>>>16
+009f: 20 04 41 8d cc e5 00 6c 41 df e6 bb e3 03 6a 22 04 41 10 76 21 07 ; s=s*1664525+1013904223; u2=s>>>16
+00b5: 20 06 20 07 6b b2 43 00 00 80 37 94 21 0b                         ; d = f32(u1-u2) * 2^-16
+00c3: 20 01 20 05 41 02 74 6a 22 08 41 fc ff 03 4b 0d 02                ; ps = src+i*4
+00d4: 20 00 20 05 41 01 74 6a 22 09 41 fe ff 03 4b 0d 02                ; pd = dst+i*2
+00e5: 20 08 2a 00 00 43 00 fe ff 46 94 20 0b 92 22 0a                   ; x = src[i]*32767.0 + d
+00f5: 43 00 00 00 c7 60 45 04 40 43 00 00 00 c7 21 0a 0b                ; if !(x >= -32768.0): x = -32768.0
+0106: 20 0a 43 00 fe ff 46 5e 04 40 43 00 fe ff 46 21 0a 0b             ; if x > 32767.0: x = 32767.0
+0118: 20 09 20 0a a8 3b 00 00                                           ; i32.store16 dst[i] = i32.trunc_f32_s(x)
+0120: 20 05 41 01 6a 21 05 0c 00                                        ; i++; br $lp
+0129: 0b 0b                                                             ; end loop, end block
+012b: 20 03 20 04 36 00 00                                              ; rng_state[0] = s
+0132: 20 02 0f                                                          ; return count
+0135: 0b                                                                ; end $fail
+0136: 41 7f                                                             ; -1
+0138: 0b                                                                ; end

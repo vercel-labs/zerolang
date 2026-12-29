@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "single_120bpm_two_quarters",
+      "mem_writes": [{ "offset": 16, "hex": "0000000020a10700" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:480", "i32:960", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "40420f0000000000" }]
+    },
+    {
+      "name": "two_segments_120bpm_then_60bpm",
+      "mem_writes": [{ "offset": 16, "hex": "0000000020a10700e001000040420f00" }],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:480", "i32:960", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "60e3160000000000" }]
+    },
+    {
+      "name": "non_monotonic_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "0000000020a107000000000040420f00" }, { "offset": 64, "hex": "aaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:480", "i32:960", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaa" }]
+    }
+  ]
+}

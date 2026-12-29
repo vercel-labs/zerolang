@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "fixed_order2_ramp",
+      "mem_writes": [
+        { "offset": 16, "hex": "0a00000014000000000000000000000000000000" },
+        { "offset": 64, "hex": "02000000ffffffff" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:5", "i32:64", "i32:2", "i32:0"], "expected": "i32:5" }],
+      "mem_checks": [{ "offset": 16, "hex": "0a000000140000001e0000002800000032000000" }]
+    },
+    {
+      "name": "lpc_order2_q11",
+      "mem_writes": [
+        { "offset": 16, "hex": "640000007800000005000000fdffffff" },
+        { "offset": 64, "hex": "000c000000fcffff" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:64", "i32:2", "i32:11"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 16, "hex": "6400000078000000870000008b000000" }]
+    },
+    {
+      "name": "negative_arithmetic_shift",
+      "mem_writes": [
+        { "offset": 16, "hex": "0300000001000000" },
+        { "offset": 64, "hex": "fbffffff" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:1", "i32:1"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 16, "hex": "03000000f9ffffff" }]
+    },
+    {
+      "name": "invalid_order_zero",
+      "mem_writes": [{ "offset": 16, "hex": "0a000000" }, { "offset": 64, "hex": "01000000" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:64", "i32:0", "i32:0"], "expected": "i32:-1" }]
+    }
+  ]
+}

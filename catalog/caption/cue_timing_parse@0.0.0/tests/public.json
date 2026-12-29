@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "srt_cue_exact",
+      "buffers": {
+        "buf": "30303a30303a30312c353030202d2d3e2030303a30303a30342c323530",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 29 },
+        "len": 29,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "consumed": 29 },
+      "post": { "out": "dc050000000000009a10000000000000" }
+    },
+    {
+      "name": "vtt_cue_with_settings",
+      "buffers": {
+        "buf": "30303a30313a30302e303030202d2d3e2030303a30313a30352e30303020616c69676e3a7374617274",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 41 },
+        "len": 41,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "consumed": 29 },
+      "post": { "out": "60ea000000000000e8fd000000000000" }
+    },
+    {
+      "name": "reversed_end_lt_start",
+      "buffers": {
+        "buf": "30303a30303a30352c303030202d2d3e2030303a30303a30342c303030",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 29 },
+        "len": 29,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "mismatched_sep",
+      "buffers": {
+        "buf": "30303a30303a30312c303030202d2d3e2030303a30303a30322e303030",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 29 },
+        "len": 29,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "trailing_garbage",
+      "buffers": {
+        "buf": "30303a30303a30312c303030202d2d3e2030303a30303a30322c30303078",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 30 },
+        "len": 30,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated",
+      "buffers": {
+        "buf": "30303a30303a30312c303030202d2d3e2030303a30303a30322c3030",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 28 },
+        "len": 28,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

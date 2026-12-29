@@ -1,0 +1,360 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "music",
+  "name": "pianoroll_note_ops",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "music/pianoroll_note_ops",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music/pianoroll_note_ops",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ae81e1b4a73520750d6fa273038e403362a5cb951771e73a5e8f0d07379a62f6",
+        "code_bytes": 316,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "notes",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            },
+            {
+              "reg": "rdx",
+              "name": "delta_pitch",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "rcx",
+              "name": "vel_scale_q8",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "r8",
+              "name": "clamp_overlap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "processed",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 32,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:af8f95d4caa09d3bb5b61762b6c3a0701d81ca823bc04d363a54fd61838fd36b",
+        "tests/public.json": "sha256:11fbe1df5aed7a6dc28acc87caac36f9483e9466c37220713095097f59573682",
+        "x86_64/code.hex": "sha256:6e84072551ed4ec664a810b9e1cc5deaf12ebb68cbcd8ff503aa55eb5c603ee7"
+      },
+      "bundle_digest": "sha256:b58d88bda74d240544ac305a7fe1368cdd72a6a07b157024e57559ed2744a35d",
+      "tests_digest": "sha256:60b62d0217a0eb1fbef368ef45e5cac621bd2562e36552a76aead895bd312e8a"
+    },
+    "arm64": {
+      "id": "music-arm64/pianoroll_note_ops",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music-arm64/pianoroll_note_ops",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2feab0d93c1ce5810adc431e29e761f5982d697d55cd8edeb6f5a3927dd653ce",
+        "code_bytes": 320,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "notes",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            },
+            {
+              "reg": "x2",
+              "name": "delta_pitch",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "x3",
+              "name": "vel_scale_q8",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "x4",
+              "name": "clamp_overlap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "processed",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:dce8de388e77f194c2059b7b85d45fc58c54ec5d28036d37111369eb0c8d1f28",
+        "intent.md": "sha256:af8f95d4caa09d3bb5b61762b6c3a0701d81ca823bc04d363a54fd61838fd36b",
+        "tests/public.json": "sha256:11fbe1df5aed7a6dc28acc87caac36f9483e9466c37220713095097f59573682"
+      },
+      "bundle_digest": "sha256:e5442cf2f2062ae4d0e92bffa980a19fa9b4d3087961204cf3fcbf854df09161",
+      "tests_digest": "sha256:60b62d0217a0eb1fbef368ef45e5cac621bd2562e36552a76aead895bd312e8a"
+    },
+    "wasm32": {
+      "id": "music-wasm/pianoroll_note_ops",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "music-wasm/pianoroll_note_ops",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:168d35ad6a3c237bae5f66550868df7bda871416e62bb71d7e61a5819170968d",
+        "code_bytes": 461,
+        "export": "pianoroll_note_ops",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "notes",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "delta_pitch",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "vel_scale_q8",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "clamp_overlap",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "processed",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "files": {
+        "intent.md": "sha256:af8f95d4caa09d3bb5b61762b6c3a0701d81ca823bc04d363a54fd61838fd36b",
+        "wasm32/code.hex": "sha256:f86a429d06a25e75454c1cb6665699295e46656fe245cf5aa3898218a22c29af",
+        "wasm32/tests/public.json": "sha256:80cd77527924266faf684135518029f6e5afee94d79688a7b106b89f26535093"
+      },
+      "bundle_digest": "sha256:af959f634968db71d079c5ef0a727c44fa23c5f40301cbf98fd8a827a25032b0",
+      "tests_digest": "sha256:9d887271758ebbddc49077237e49d44580f9e662292fc13cd8eb18fab97feca3"
+    }
+  }
+}

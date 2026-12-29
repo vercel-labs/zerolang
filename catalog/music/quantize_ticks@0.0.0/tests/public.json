@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "straight_hard_snap",
+      "buffers": { "ticks": "0a00000073000000fa00000063010000" },
+      "params": {
+        "ticks": { "buffer": "ticks", "offset": 0, "len": 16 },
+        "count": 4,
+        "grid": 120,
+        "swing_pct": 50,
+        "strength_q8": 256
+      },
+      "returns": { "quantized": 4 },
+      "post": { "ticks": "0000000078000000f000000068010000" }
+    },
+    {
+      "name": "swing60_half_strength",
+      "buffers": { "ticks": "0000000078000000f000000068010000" },
+      "params": {
+        "ticks": { "buffer": "ticks", "offset": 0, "len": 16 },
+        "count": 4,
+        "grid": 120,
+        "swing_pct": 60,
+        "strength_q8": 128
+      },
+      "returns": { "quantized": 4 },
+      "post": { "ticks": "0000000084000000f000000074010000" }
+    },
+    {
+      "name": "bad_swing_fails_closed",
+      "buffers": { "ticks": "0a000000" },
+      "params": {
+        "ticks": { "buffer": "ticks", "offset": 0, "len": 4 },
+        "count": 1,
+        "grid": 120,
+        "swing_pct": 80,
+        "strength_q8": 256
+      },
+      "returns": { "quantized": -1 },
+      "post": { "ticks": "0a000000" }
+    },
+    {
+      "name": "zero_grid_fails_closed",
+      "buffers": { "ticks": "0a000000" },
+      "params": {
+        "ticks": { "buffer": "ticks", "offset": 0, "len": 4 },
+        "count": 1,
+        "grid": 0,
+        "swing_pct": 50,
+        "strength_q8": 256
+      },
+      "returns": { "quantized": -1 },
+      "post": { "ticks": "0a000000" }
+    }
+  ]
+}

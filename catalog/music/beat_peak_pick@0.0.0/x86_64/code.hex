@@ -1,0 +1,85 @@
+0000: 53                   ; push rbx
+0001: 55                   ; push rbp
+0002: 41 54                ; push r12
+0004: 41 55                ; push r13
+0006: 41 56                ; push r14
+0008: 41 57                ; push r15
+000a: 48 81 fe 00 04 00 00 ; cmp rsi,0x400
+0011: 0f 87 dd 00 00 00    ; ja 0xf4
+0017: 48 81 f9 00 04 00 00 ; cmp rcx,0x400
+001e: 0f 87 d0 00 00 00    ; ja 0xf4
+0024: 45 8b 08             ; mov r9d,DWORD PTR [r8]
+0027: 41 8d 41 ff          ; lea eax,[r9-0x1]
+002b: 83 f8 1f             ; cmp eax,0x1f
+002e: 0f 87 c0 00 00 00    ; ja 0xf4
+0034: 41 8b 40 08          ; mov eax,DWORD PTR [r8+0x8]
+0038: 85 c0                ; test eax,eax
+003a: 0f 84 b4 00 00 00    ; je 0xf4
+0040: 45 31 e4             ; xor r12d,r12d
+0043: 45 31 ed             ; xor r13d,r13d
+0046: 45 31 f6             ; xor r14d,r14d
+0049: 49 39 f6             ; cmp r14,rsi
+004c: 0f 83 94 00 00 00    ; jae 0xe6
+0052: 45 31 ff             ; xor r15d,r15d
+0055: 4d 39 ce             ; cmp r14,r9
+0058: 76 06                ; jbe 0x60
+005a: 4d 89 f7             ; mov r15,r14
+005d: 4d 29 cf             ; sub r15,r9
+0060: 41 81 e7 ff 03 00 00 ; and r15d,0x3ff
+0067: 4b 8d 5c 0e 01       ; lea rbx,[r14+r9*1+0x1]
+006c: 48 39 f3             ; cmp rbx,rsi
+006f: 76 03                ; jbe 0x74
+0071: 48 89 f3             ; mov rbx,rsi
+0074: 45 31 d2             ; xor r10d,r10d
+0077: 41 bb 01 00 00 00    ; mov r11d,0x1
+007d: 4c 89 fd             ; mov rbp,r15
+0080: 48 39 dd             ; cmp rbp,rbx
+0083: 73 19                ; jae 0x9e
+0085: 48 39 f5             ; cmp rbp,rsi
+0088: 73 14                ; jae 0x9e
+008a: 8b 04 af             ; mov eax,DWORD PTR [rdi+rbp*4]
+008d: 49 01 c2             ; add r10,rax
+0090: 42 3b 04 b7          ; cmp eax,DWORD PTR [rdi+r14*4]
+0094: 76 03                ; jbe 0x99
+0096: 45 31 db             ; xor r11d,r11d
+0099: 48 ff c5             ; inc rbp
+009c: eb e2                ; jmp 0x80
+009e: 45 85 db             ; test r11d,r11d
+00a1: 74 3b                ; je 0xde
+00a3: 42 8b 04 b7          ; mov eax,DWORD PTR [rdi+r14*4]
+00a7: 85 c0                ; test eax,eax
+00a9: 74 33                ; je 0xde
+00ab: 48 89 dd             ; mov rbp,rbx
+00ae: 4c 29 fd             ; sub rbp,r15
+00b1: 48 0f af c5          ; imul rax,rbp
+00b5: 45 8b 58 04          ; mov r11d,DWORD PTR [r8+0x4]
+00b9: 4c 0f af dd          ; imul r11,rbp
+00bd: 4d 01 d3             ; add r11,r10
+00c0: 4c 39 d8             ; cmp rax,r11
+00c3: 76 19                ; jbe 0xde
+00c5: 4d 39 ee             ; cmp r14,r13
+00c8: 72 14                ; jb 0xde
+00ca: 49 39 cc             ; cmp r12,rcx
+00cd: 73 0f                ; jae 0xde
+00cf: 46 89 34 a2          ; mov DWORD PTR [rdx+r12*4],r14d
+00d3: 49 ff c4             ; inc r12
+00d6: 41 8b 40 08          ; mov eax,DWORD PTR [r8+0x8]
+00da: 4d 8d 2c 06          ; lea r13,[r14+rax*1]
+00de: 49 ff c6             ; inc r14
+00e1: e9 63 ff ff ff       ; jmp 0x49
+00e6: 4c 89 e0             ; mov rax,r12
+00e9: 41 5f                ; pop r15
+00eb: 41 5e                ; pop r14
+00ed: 41 5d                ; pop r13
+00ef: 41 5c                ; pop r12
+00f1: 5d                   ; pop rbp
+00f2: 5b                   ; pop rbx
+00f3: c3                   ; ret
+00f4: 48 c7 c0 ff ff ff ff ; mov rax,-1
+00fb: 41 5f                ; pop r15
+00fd: 41 5e                ; pop r14
+00ff: 41 5d                ; pop r13
+0101: 41 5c                ; pop r12
+0103: 5d                   ; pop rbp
+0104: 5b                   ; pop rbx
+0105: c3                   ; ret
