@@ -1,0 +1,49 @@
+0000: 48 81 fe a0 02 00 00     ; cmp rsi, 672
+0007: 0f 82 a0 00 00 00        ; jb fail1
+000d: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
+0014: 0f 87 93 00 00 00        ; ja fail1
+001a: 48 81 fa a0 02 00 00     ; cmp rdx, 672 (file_len)
+0021: 0f 82 86 00 00 00        ; jb fail1
+0027: 81 3f 4e 61 6e 6f        ; cmp dword [rdi], 0x6f6e614e ("Nano")
+002d: 0f 85 7a 00 00 00        ; jne fail1
+0033: 81 7f 04 56 44 42 30     ; cmp dword [rdi+4], 0x30424456 ("VDB0")
+003a: 75 71                    ; jne fail1
+003c: 44 8b 47 10              ; mov r8d, dword [rdi+16] (version)
+0040: 44 89 c0                 ; mov eax, r8d
+0043: c1 e8 15                 ; shr eax, 21 (major)
+0046: 83 f8 20                 ; cmp eax, 32
+0049: 75 62                    ; jne fail1
+004b: 44 8b 4f 18              ; mov r9d, dword [rdi+24] (gridIndex)
+004f: 44 8b 57 1c              ; mov r10d, dword [rdi+28] (gridCount)
+0053: 45 85 d2                 ; test r10d, r10d
+0056: 74 55                    ; jz fail1
+0058: 45 39 d1                 ; cmp r9d, r10d
+005b: 73 50                    ; jae fail1
+005d: 83 7f 24 00              ; cmp dword [rdi+36], 0 (gridSize_hi == 0)
+0061: 75 4a                    ; jne fail1
+0063: 44 8b 5f 20              ; mov r11d, dword [rdi+32] (gridSize_lo)
+0067: 49 81 fb a0 02 00 00     ; cmp r11, 672
+006e: 72 3d                    ; jb fail1
+0070: 49 39 d3                 ; cmp r11, rdx
+0073: 77 38                    ; ja fail1
+0075: 8b 87 7c 02 00 00        ; mov eax, dword [rdi+636] (gridType)
+007b: 85 c0                    ; test eax, eax
+007d: 74 36                    ; jz fail2
+007f: 83 f8 0d                 ; cmp eax, 13
+0082: 77 31                    ; ja fail2
+0084: 8b 97 78 02 00 00        ; mov edx, dword [rdi+632] (gridClass)
+008a: 83 fa 05                 ; cmp edx, 5
+008d: 77 26                    ; ja fail2
+008f: 44 89 01                 ; mov [rcx], r8d (version)
+0092: 44 8b 47 14              ; mov r8d, dword [rdi+20] (flags)
+0096: 44 89 41 04              ; mov [rcx+4], r8d
+009a: 44 89 49 08              ; mov [rcx+8], r9d (gridIndex)
+009e: 44 89 51 0c              ; mov [rcx+12], r10d (gridCount)
+00a2: 44 89 59 10              ; mov [rcx+16], r11d (gridSize_lo)
+00a6: 89 41 14                 ; mov [rcx+20], eax (gridType)
+00a9: 89 51 18                 ; mov [rcx+24], edx (gridClass)
+00ac: c3                       ; ret
+00ad: 48 c7 c0 ff ff ff ff     ; fail1: mov rax, -1
+00b4: c3                       ; ret
+00b5: 48 c7 c0 fe ff ff ff     ; fail2: mov rax, -2
+00bc: c3                       ; ret

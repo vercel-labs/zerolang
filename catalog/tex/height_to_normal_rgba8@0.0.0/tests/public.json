@@ -1,0 +1,118 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "flat_4x4",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "80808080808080808080808080808080"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        },
+        "dst_cap": 64,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "wh_packed": 262148,
+        "strength_q8": 256
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "8080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff808080ff80"
+      }
+    },
+    {
+      "name": "ramp_4x4",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "003c78b414508cc82864a0dc3c78b4f0"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        },
+        "dst_cap": 64,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "wh_packed": 262148,
+        "strength_q8": 256
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "6477fb004b78f23c4b78f2786477fbb4646dfa144b6ff2504b6ff28c646dfac8646dfa284b6ff2644b6ff2a0646dfadc6477fb3c4b78f2784b78f2b46477fbf0"
+      }
+    },
+    {
+      "name": "spike_4x4_strong",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "0000000000ff80000040c80000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        },
+        "dst_cap": 64,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "wh_packed": 262148,
+        "strength_q8": 1024
+      },
+      "returns": {
+        "bytes_written": 64
+      },
+      "post": {
+        "dst": "8080ff0080059e00800fb8008080ff0005809e00194db3ffe2349880f180b8002780d90034e29840b3e7b3c8f980a6008080ff0080d9d90080f9a6008080ff00"
+      }
+    },
+    {
+      "name": "reject_small_dst",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "003c78b414508cc82864a0dc3c78b4f0"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 60
+        },
+        "dst_cap": 60,
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "src_len": 16,
+        "wh_packed": 262148,
+        "strength_q8": 256
+      },
+      "returns": {
+        "bytes_written": -1
+      }
+    }
+  ]
+}

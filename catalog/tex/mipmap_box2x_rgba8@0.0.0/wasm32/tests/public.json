@@ -1,0 +1,127 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "downsample_4x4_to_2x2",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 80,
+          "hex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de0328"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16",
+            "i32:80",
+            "i32:64",
+            "i32:4",
+            "i32:4"
+          ],
+          "expected": "i32:16"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "7f64896e678c71969f84a94e87ac5176"
+        }
+      ]
+    },
+    {
+      "name": "downsample_npot_3x3",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 80,
+          "hex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16",
+            "i32:80",
+            "i32:36",
+            "i32:3",
+            "i32:3"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "759a7f64000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "downsample_1x1",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00000000"
+        },
+        {
+          "offset": 80,
+          "hex": "0a141e28"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4",
+            "i32:80",
+            "i32:4",
+            "i32:1",
+            "i32:1"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "0a141e28"
+        }
+      ]
+    },
+    {
+      "name": "reject_dst_cap_small",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000000000000000000000"
+        },
+        {
+          "offset": 80,
+          "hex": "0d32577ca1c6eb10355a7fa4c9ee13385d82a7ccf1163b6085aacff4193e6388add2f71c41668bb0d5fa1f44698eb3d8fd22476c91b6db00254a6f94b9de0328"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:12",
+            "i32:80",
+            "i32:64",
+            "i32:4",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

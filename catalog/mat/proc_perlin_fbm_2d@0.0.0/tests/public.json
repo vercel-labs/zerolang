@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "grid_origin_zero",
+      "params": {
+        "x_q12": 0,
+        "y_q12": 0,
+        "octaves": 1,
+        "seed": 0
+      },
+      "returns": {
+        "noise_q12": 2048
+      }
+    },
+    {
+      "name": "single_octave_mid",
+      "params": {
+        "x_q12": 2048,
+        "y_q12": 2048,
+        "octaves": 1,
+        "seed": 42
+      },
+      "returns": {
+        "noise_q12": 2560
+      }
+    },
+    {
+      "name": "fbm_4_octaves",
+      "params": {
+        "x_q12": 1337,
+        "y_q12": 7919,
+        "octaves": 4,
+        "seed": 305419896
+      },
+      "returns": {
+        "noise_q12": 2418
+      }
+    },
+    {
+      "name": "fbm_6_octaves_neg_coords",
+      "params": {
+        "x_q12": 4294954951,
+        "y_q12": 67890,
+        "octaves": 6,
+        "seed": 3735928559
+      },
+      "returns": {
+        "noise_q12": 1433
+      }
+    },
+    {
+      "name": "reject_octaves_0",
+      "params": {
+        "x_q12": 1000,
+        "y_q12": 2000,
+        "octaves": 0,
+        "seed": 1
+      },
+      "returns": {
+        "noise_q12": -1
+      }
+    },
+    {
+      "name": "reject_octaves_9",
+      "params": {
+        "x_q12": 1000,
+        "y_q12": 2000,
+        "octaves": 9,
+        "seed": 1
+      },
+      "returns": {
+        "noise_q12": -1
+      }
+    }
+  ]
+}

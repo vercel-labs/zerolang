@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "simplex_mid",
+      "params": {
+        "x_q12": 1337,
+        "y_q12": 7919,
+        "mode": 0,
+        "seed": 42
+      },
+      "returns": {
+        "noise_q12": 1332
+      }
+    },
+    {
+      "name": "simplex_neg",
+      "params": {
+        "x_q12": 4294957420,
+        "y_q12": 54321,
+        "mode": 0,
+        "seed": 305419896
+      },
+      "returns": {
+        "noise_q12": 2066
+      }
+    },
+    {
+      "name": "worley_f1",
+      "params": {
+        "x_q12": 1337,
+        "y_q12": 7919,
+        "mode": 1,
+        "seed": 42
+      },
+      "returns": {
+        "noise_q12": 3033
+      }
+    },
+    {
+      "name": "worley_f2_minus_f1",
+      "params": {
+        "x_q12": 4294957420,
+        "y_q12": 54321,
+        "mode": 2,
+        "seed": 3735928559
+      },
+      "returns": {
+        "noise_q12": 862
+      }
+    },
+    {
+      "name": "reject_bad_mode",
+      "params": {
+        "x_q12": 100,
+        "y_q12": 200,
+        "mode": 3,
+        "seed": 1
+      },
+      "returns": {
+        "noise_q12": -1
+      }
+    }
+  ]
+}

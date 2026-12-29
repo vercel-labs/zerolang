@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "tight_vec3_f32",
+      "params": {
+        "component_type": 5126,
+        "type_code": 2,
+        "count": 100,
+        "byte_offset": 0,
+        "byte_stride": 0,
+        "view_len": 1200
+      },
+      "returns": {
+        "effective_stride": 12
+      }
+    },
+    {
+      "name": "interleaved_vec3_f32",
+      "params": {
+        "component_type": 5126,
+        "type_code": 2,
+        "count": 10,
+        "byte_offset": 12,
+        "byte_stride": 32,
+        "view_len": 312
+      },
+      "returns": {
+        "effective_stride": 32
+      }
+    },
+    {
+      "name": "mat3_u8_padded_stride",
+      "params": {
+        "component_type": 5121,
+        "type_code": 5,
+        "count": 4,
+        "byte_offset": 0,
+        "byte_stride": 0,
+        "view_len": 48
+      },
+      "returns": {
+        "effective_stride": 12
+      }
+    },
+    {
+      "name": "mat4_f32",
+      "params": {
+        "component_type": 5126,
+        "type_code": 6,
+        "count": 2,
+        "byte_offset": 64,
+        "byte_stride": 64,
+        "view_len": 192
+      },
+      "returns": {
+        "effective_stride": 64
+      }
+    },
+    {
+      "name": "reject_bad_component",
+      "params": {
+        "component_type": 5124,
+        "type_code": 2,
+        "count": 10,
+        "byte_offset": 0,
+        "byte_stride": 0,
+        "view_len": 1000
+      },
+      "returns": {
+        "effective_stride": -1
+      }
+    },
+    {
+      "name": "reject_unaligned_offset",
+      "params": {
+        "component_type": 5126,
+        "type_code": 2,
+        "count": 10,
+        "byte_offset": 2,
+        "byte_stride": 0,
+        "view_len": 1000
+      },
+      "returns": {
+        "effective_stride": -1
+      }
+    },
+    {
+      "name": "reject_view_overflow",
+      "params": {
+        "component_type": 5126,
+        "type_code": 2,
+        "count": 100,
+        "byte_offset": 0,
+        "byte_stride": 0,
+        "view_len": 1199
+      },
+      "returns": {
+        "effective_stride": -1
+      }
+    }
+  ]
+}
