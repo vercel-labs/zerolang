@@ -1,0 +1,24 @@
+; imap-arm64/irc_line_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = RFC 2812 / IRCv3 line start class: 1='@'(tags), 2=':'(prefix), 3='A'..'Z'(cmd), 4='0'..'9'(numeric), else 0
+0000: 81 01 00 b4  ; cbz x1, ret0
+0004: 02 00 40 39  ; ldrb w2, [x0, #0]
+0008: 5f 00 01 71  ; cmp w2, #0x40
+000c: 60 01 00 54  ; b.eq ret1
+0010: 5f e8 00 71  ; cmp w2, #0x3a
+0014: 60 01 00 54  ; b.eq ret2
+0018: 43 04 01 51  ; sub w3, w2, #0x41
+001c: 7f 64 00 71  ; cmp w3, #25
+0020: 49 01 00 54  ; b.ls ret3
+0024: 43 c0 00 51  ; sub w3, w2, #0x30
+0028: 7f 24 00 71  ; cmp w3, #9
+002c: 29 01 00 54  ; b.ls ret4
+0030: 00 00 80 d2  ; ret0: movz x0, #0
+0034: c0 03 5f d6  ; ret
+0038: 20 00 80 d2  ; ret1: movz x0, #1
+003c: c0 03 5f d6  ; ret
+0040: 40 00 80 d2  ; ret2: movz x0, #2
+0044: c0 03 5f d6  ; ret
+0048: 60 00 80 d2  ; ret3: movz x0, #3
+004c: c0 03 5f d6  ; ret
+0050: 80 00 80 d2  ; ret4: movz x0, #4
+0054: c0 03 5f d6  ; ret
