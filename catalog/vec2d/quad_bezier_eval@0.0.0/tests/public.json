@@ -1,0 +1,30 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "endpoint_t0",
+      "params": { "p0": { "u64": "0xffffffffffffcfc7" }, "p1": 50000, "p2": 99999, "t_q14": 0 },
+      "returns": { "val": -12345 }
+    },
+    {
+      "name": "endpoint_t1",
+      "params": { "p0": { "u64": "0xffffffffffffcfc7" }, "p1": 50000, "p2": 99999, "t_q14": 16384 },
+      "returns": { "val": 99999 }
+    },
+    {
+      "name": "midpoint_parabola",
+      "params": { "p0": 0, "p1": 1000, "p2": 0, "t_q14": 8192 },
+      "returns": { "val": 500 }
+    },
+    {
+      "name": "quarter_signed",
+      "params": { "p0": { "u64": "0xfffffffffffff060" }, "p1": 2000, "p2": 8000, "t_q14": 4096 },
+      "returns": { "val": -1000 }
+    },
+    {
+      "name": "three_quarter_general",
+      "params": { "p0": 100, "p1": 900, "p2": 300, "t_q14": 12288 },
+      "returns": { "val": 513 }
+    }
+  ]
+}

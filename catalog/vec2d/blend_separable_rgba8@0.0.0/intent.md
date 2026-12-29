@@ -1,0 +1,3 @@
+# blend_separable_rgba8@0.0.0
+
+Apply W3C Compositing and Blending Level 1 separable blend mode `mode` (`0=normal`, `1=multiply`, `2=screen`, `3=overlay`, `4=darken`, `5=lighten`, `6=color_dodge`, `7=color_burn`, `8=hard_light`, `9=soft_light`, `10=difference`, `11=exclusion`) to `n` (`0..1024`) RGBA8 pixels from `src[0..4*n)` into disjoint `dst[0..4*n)` in place. RGB channels blend per-channel using exact integer arithmetic (`soft_light` uses Pegtop `(255-cb)*multiply + cb*screen`, `color_dodge`/`color_burn` use exact integer floor quotient clamped to `[0, 255]`), and alpha combines via `sa + (da*(255 - sa) + 127)/255`. Returns `0`.

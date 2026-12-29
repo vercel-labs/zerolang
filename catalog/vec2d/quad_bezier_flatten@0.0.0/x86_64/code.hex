@@ -1,0 +1,53 @@
+0000: 89 d2                 ; mov edx, edx                ; n_segs
+0002: 89 c9                 ; mov ecx, ecx                ; dt_q14
+0004: 8b 06                 ; mov eax, dword [rsi]        ; x0
+0006: 89 07                 ; mov dword [rdi], eax
+0008: 8b 46 04              ; mov eax, dword [rsi+4]      ; y0
+000b: 89 47 04              ; mov dword [rdi+4], eax
+000e: 41 b8 01 00 00 00     ; mov r8d, 1                  ; k = 1
+0014: 49 39 d0              ; loop: cmp r8, rdx
+0017: 0f 83 95 00 00 00     ; jae done                    ; -> 0xb2
+001d: 4d 89 c1              ; mov r9, r8                  ; k
+0020: 4c 0f af c9           ; imul r9, rcx                ; k * dt_q14
+0024: 41 ba 00 40 00 00     ; mov r10d, 16384
+002a: 4d 39 d1              ; cmp r9, r10
+002d: 4d 0f 47 ca           ; cmova r9, r10               ; t = min(16384, k*dt)
+0031: 4d 29 ca              ; sub r10, r9                 ; u = 16384 - t
+0034: 48 63 06              ; movsxd rax, dword [rsi]     ; x0
+0037: 49 0f af c2           ; imul rax, r10
+003b: 49 0f af c2           ; imul rax, r10               ; u*u*x0
+003f: 4c 63 5e 08           ; movsxd r11, dword [rsi+8]   ; x1
+0043: 4d 0f af da           ; imul r11, r10
+0047: 4d 0f af d9           ; imul r11, r9
+004b: 4d 01 db              ; add r11, r11                ; 2*u*t*x1
+004e: 4c 01 d8              ; add rax, r11
+0051: 4c 63 5e 10           ; movsxd r11, dword [rsi+16]  ; x2
+0055: 4d 0f af d9           ; imul r11, r9
+0059: 4d 0f af d9           ; imul r11, r9                ; t*t*x2
+005d: 4c 01 d8              ; add rax, r11
+0060: 48 05 00 00 00 08     ; add rax, 0x08000000
+0066: 48 c1 f8 1c           ; sar rax, 28
+006a: 42 89 04 c7           ; mov dword [rdi+r8*8], eax   ; out[k].x
+006e: 48 63 46 04           ; movsxd rax, dword [rsi+4]   ; y0
+0072: 49 0f af c2           ; imul rax, r10
+0076: 49 0f af c2           ; imul rax, r10               ; u*u*y0
+007a: 4c 63 5e 0c           ; movsxd r11, dword [rsi+12]  ; y1
+007e: 4d 0f af da           ; imul r11, r10
+0082: 4d 0f af d9           ; imul r11, r9
+0086: 4d 01 db              ; add r11, r11                ; 2*u*t*y1
+0089: 4c 01 d8              ; add rax, r11
+008c: 4c 63 5e 14           ; movsxd r11, dword [rsi+20]  ; y2
+0090: 4d 0f af d9           ; imul r11, r9
+0094: 4d 0f af d9           ; imul r11, r9                ; t*t*y2
+0098: 4c 01 d8              ; add rax, r11
+009b: 48 05 00 00 00 08     ; add rax, 0x08000000
+00a1: 48 c1 f8 1c           ; sar rax, 28
+00a5: 42 89 44 c7 04        ; mov dword [rdi+r8*8+4], eax ; out[k].y
+00aa: 49 ff c0              ; inc r8
+00ad: e9 62 ff ff ff        ; jmp loop                    ; 0x14 - 0xb2 = -0x9e = 0xffffff62
+00b2: 8b 46 10              ; done: mov eax, dword [rsi+16] ; x2
+00b5: 89 04 d7              ; mov dword [rdi+rdx*8], eax
+00b8: 8b 46 14              ; mov eax, dword [rsi+20]     ; y2
+00bb: 89 44 d7 04           ; mov dword [rdi+rdx*8+4], eax
+00bf: 48 8d 42 01           ; lea rax, [rdx+1]            ; n_segs + 1
+00c3: c3                    ; ret

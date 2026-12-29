@@ -1,0 +1,3 @@
+# svg_path_parse_num@0.0.0
+
+Parse one SVG path-data number starting at byte index `pos` (`0..4096`) in `src[0..len)` (`len` in `0..4096`) into signed Q8.8 fixed-point (`1.0 = 256`, `|int| <= 32767`), writing `[value_q8, next_pos]` (`2 × i32 = 8` bytes, `align: 4`) to disjoint `out[0..8)`. Skips leading whitespace and at most one optional comma, parses optional `'+'`/`'-'`, integer digits, and optional `'.'` fractional digits (rounded to nearest 1/256 using up to 6 fractional digits), stopping before packed delimiters like `10-20` or `.5.25`. Returns `0` on success, `-1` on syntax error, overflow, or EOF.

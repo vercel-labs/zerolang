@@ -1,0 +1,192 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 89 cc              ; mov r12d, ecx               ; mode
+0009: 45 31 c0              ; xor r8d, r8d                ; i = 0
+000c: 49 39 d0              ; ploop: cmp r8, rdx
+000f: 0f 83 34 02 00 00     ; jae done                    ; -> 0x249
+0015: 45 31 c9              ; xor r9d, r9d                ; c = 0
+0018: 41 83 f9 03           ; cloop: cmp r9d, 3
+001c: 0f 83 f3 01 00 00     ; jae do_alpha                ; -> 0x215
+0022: 4f 8d 2c 81           ; lea r13, [r9+r8*4]          ; byte_off = 4*i + c
+0026: 42 0f b6 04 2f        ; movzx eax, byte [rdi+r13]   ; cb
+002b: 42 0f b6 1c 2e        ; movzx ebx, byte [rsi+r13]   ; cs
+0030: 41 83 fc 00           ; cmp r12d, 0                 ; normal
+0034: 75 07                 ; jne m1                      ; -> 0x3d
+0036: 89 d8                 ; mov eax, ebx
+0038: e9 cc 01 00 00        ; jmp store_ch                ; -> 0x209
+003d: 41 83 fc 01           ; m1: cmp r12d, 1             ; multiply
+0041: 75 17                 ; jne m2                      ; -> 0x5a
+0043: 0f af c3              ; imul eax, ebx
+0046: 83 c0 7f              ; add eax, 127
+0049: 89 c5                 ; mov ebp, eax
+004b: c1 ed 08              ; shr ebp, 8
+004e: 8d 44 28 01           ; lea eax, [rax+rbp+1]
+0052: c1 e8 08              ; shr eax, 8
+0055: e9 af 01 00 00        ; jmp store_ch                ; -> 0x209
+005a: 41 83 fc 02           ; m2: cmp r12d, 2             ; screen
+005e: 75 1d                 ; jne m3                      ; -> 0x7d
+0060: 89 c5                 ; mov ebp, eax
+0062: 0f af eb              ; imul ebp, ebx
+0065: 83 c5 7f              ; add ebp, 127
+0068: 89 e9                 ; mov ecx, ebp
+006a: c1 e9 08              ; shr ecx, 8
+006d: 8d 6c 0d 01           ; lea ebp, [rbp+rcx+1]
+0071: c1 ed 08              ; shr ebp, 8
+0074: 01 d8                 ; add eax, ebx
+0076: 29 e8                 ; sub eax, ebp
+0078: e9 8c 01 00 00        ; jmp store_ch                ; -> 0x209
+007d: 41 83 fc 03           ; m3: cmp r12d, 3             ; overlay = hard_light(cs, cb)
+0081: 75 0b                 ; jne m4                      ; -> 0x8e
+0083: 89 c1                 ; mov ecx, eax
+0085: 89 d8                 ; mov eax, ebx
+0087: 89 cb                 ; mov ebx, ecx
+0089: e9 c7 00 00 00        ; jmp m8_body                 ; -> 0x155
+008e: 41 83 fc 04           ; m4: cmp r12d, 4             ; darken
+0092: 75 0a                 ; jne m5                      ; -> 0x9e
+0094: 39 d8                 ; cmp eax, ebx
+0096: 0f 47 c3              ; cmova eax, ebx
+0099: e9 6b 01 00 00        ; jmp store_ch                ; -> 0x209
+009e: 41 83 fc 05           ; m5: cmp r12d, 5             ; lighten
+00a2: 75 0a                 ; jne m6                      ; -> 0xae
+00a4: 39 d8                 ; cmp eax, ebx
+00a6: 0f 42 c3              ; cmovb eax, ebx
+00a9: e9 5b 01 00 00        ; jmp store_ch                ; -> 0x209
+00ae: 41 83 fc 06           ; m6: cmp r12d, 6             ; color_dodge
+00b2: 75 26                 ; jne m7                      ; -> 0xda
+00b4: 85 c0                 ; test eax, eax
+00b6: 0f 84 4d 01 00 00     ; jz store_ch                 ; -> 0x209
+00bc: 81 fb ff 00 00 00     ; cmp ebx, 255
+00c2: 75 0a                 ; jne dodge_div               ; -> 0xce
+00c4: b8 ff 00 00 00        ; mov eax, 255
+00c9: e9 3b 01 00 00        ; jmp store_ch                ; -> 0x209
+00ce: b9 ff 00 00 00        ; dodge_div: mov ecx, 255
+00d3: 29 d9                 ; sub ecx, ebx                ; den = 255 - cs
+00d5: 45 31 d2              ; xor r10d, r10d              ; inv_flag = 0
+00d8: eb 2d                 ; jmp do_div8                 ; -> 0x107
+00da: 41 83 fc 07           ; m7: cmp r12d, 7             ; color_burn
+00de: 75 6f                 ; jne m8                      ; -> 0x14f
+00e0: 3d ff 00 00 00        ; cmp eax, 255
+00e5: 0f 84 1e 01 00 00     ; je store_ch                 ; -> 0x209
+00eb: 85 db                 ; test ebx, ebx
+00ed: 75 07                 ; jne burn_div                ; -> 0xf6
+00ef: 31 c0                 ; xor eax, eax
+00f1: e9 13 01 00 00        ; jmp store_ch                ; -> 0x209
+00f6: bd ff 00 00 00        ; burn_div: mov ebp, 255
+00fb: 29 c5                 ; sub ebp, eax
+00fd: 89 e8                 ; mov eax, ebp                ; 255 - cb
+00ff: 89 d9                 ; mov ecx, ebx                ; den = cs
+0101: 41 ba 01 00 00 00     ; mov r10d, 1                 ; inv_flag = 1
+0107: 69 c0 ff 00 00 00     ; do_div8: imul eax, eax, 255 ; num = x * 255
+010d: 89 cd                 ; mov ebp, ecx
+010f: c1 e5 08              ; shl ebp, 8                  ; den << 8
+0112: 39 e8                 ; cmp eax, ebp
+0114: 72 07                 ; jb div8_loop_init           ; -> 0x11d
+0116: b8 ff 00 00 00        ; mov eax, 255
+011b: eb 1f                 ; jmp div8_done               ; -> 0x13c
+011d: c1 e1 07              ; div8_loop_init: shl ecx, 7  ; d = den << 7
+0120: 41 bb 08 00 00 00     ; mov r11d, 8                 ; k = 8
+0126: 31 ed                 ; xor ebp, ebp                ; q = 0
+0128: 01 ed                 ; div8_loop: add ebp, ebp
+012a: 39 c8                 ; cmp eax, ecx
+012c: 72 05                 ; jb div8_skip                ; -> 0x133
+012e: 29 c8                 ; sub eax, ecx
+0130: 83 cd 01              ; or ebp, 1
+0133: d1 e9                 ; div8_skip: shr ecx, 1
+0135: 41 ff cb              ; dec r11d
+0138: 75 ee                 ; jnz div8_loop               ; -> 0x128
+013a: 89 e8                 ; mov eax, ebp                ; q
+013c: 45 85 d2              ; div8_done: test r10d, r10d
+013f: 74 09                 ; jz store_ch_near            ; -> 0x14a
+0141: b9 ff 00 00 00        ; mov ecx, 255
+0146: 29 c1                 ; sub ecx, eax
+0148: 89 c8                 ; mov eax, ecx                ; 255 - q
+014a: e9 ba 00 00 00        ; store_ch_near: jmp store_ch ; -> 0x209
+014f: 41 83 fc 08           ; m8: cmp r12d, 8             ; hard_light
+0153: 75 49                 ; jne m9                      ; -> 0x19e
+0155: 83 fb 7f              ; m8_body: cmp ebx, 127
+0158: 77 19                 ; ja hl_hi                    ; -> 0x173
+015a: 0f af c3              ; imul eax, ebx
+015d: 01 c0                 ; add eax, eax                ; 2*cb*cs
+015f: 83 c0 7f              ; add eax, 127
+0162: 89 c5                 ; mov ebp, eax
+0164: c1 ed 08              ; shr ebp, 8
+0167: 8d 44 28 01           ; lea eax, [rax+rbp+1]
+016b: c1 e8 08              ; shr eax, 8
+016e: e9 96 00 00 00        ; jmp store_ch                ; -> 0x209
+0173: b9 ff 00 00 00        ; hl_hi: mov ecx, 255
+0178: 29 c1                 ; sub ecx, eax                ; 255 - cb
+017a: bd ff 00 00 00        ; mov ebp, 255
+017f: 29 dd                 ; sub ebp, ebx                ; 255 - cs
+0181: 0f af cd              ; imul ecx, ebp
+0184: 01 c9                 ; add ecx, ecx
+0186: 83 c1 7f              ; add ecx, 127
+0189: 89 cd                 ; mov ebp, ecx
+018b: c1 ed 08              ; shr ebp, 8
+018e: 8d 4c 29 01           ; lea ecx, [rcx+rbp+1]
+0192: c1 e9 08              ; shr ecx, 8
+0195: b8 ff 00 00 00        ; mov eax, 255
+019a: 29 c8                 ; sub eax, ecx
+019c: eb 6b                 ; jmp store_ch                ; -> 0x209
+019e: 41 83 fc 09           ; m9: cmp r12d, 9             ; soft_light (Pegtop)
+01a2: 75 3d                 ; jne m10                     ; -> 0x1e1
+01a4: 89 c5                 ; mov ebp, eax                ; cb
+01a6: 0f af eb              ; imul ebp, ebx               ; cb*cs
+01a9: 83 c5 7f              ; add ebp, 127
+01ac: 89 e9                 ; mov ecx, ebp
+01ae: c1 e9 08              ; shr ecx, 8
+01b1: 8d 6c 0d 01           ; lea ebp, [rbp+rcx+1]
+01b5: c1 ed 08              ; shr ebp, 8                  ; m = div255(cb*cs+127)
+01b8: 8d 0c 18              ; lea ecx, [rax+rbx]          ; cb + cs
+01bb: 29 e9                 ; sub ecx, ebp                ; scr = cb + cs - m
+01bd: 0f af c8              ; imul ecx, eax               ; cb * scr
+01c0: 41 ba ff 00 00 00     ; mov r10d, 255
+01c6: 41 29 c2              ; sub r10d, eax               ; 255 - cb
+01c9: 44 0f af d5           ; imul r10d, ebp              ; (255 - cb) * m
+01cd: 44 01 d1              ; add ecx, r10d
+01d0: 83 c1 7f              ; add ecx, 127
+01d3: 89 c8                 ; mov eax, ecx
+01d5: c1 e8 08              ; shr eax, 8
+01d8: 8d 44 01 01           ; lea eax, [rcx+rax+1]
+01dc: c1 e8 08              ; shr eax, 8
+01df: eb 28                 ; jmp store_ch                ; -> 0x209
+01e1: 41 83 fc 0a           ; m10: cmp r12d, 10           ; difference
+01e5: 75 08                 ; jne m11                     ; -> 0x1ef
+01e7: 29 d8                 ; sub eax, ebx
+01e9: 73 1e                 ; jnc store_ch                ; -> 0x209
+01eb: f7 d8                 ; neg eax
+01ed: eb 1a                 ; jmp store_ch                ; -> 0x209
+01ef: 89 c5                 ; m11: mov ebp, eax           ; exclusion
+01f1: 0f af eb              ; imul ebp, ebx
+01f4: 01 ed                 ; add ebp, ebp                ; 2*cb*cs
+01f6: 83 c5 7f              ; add ebp, 127
+01f9: 89 e9                 ; mov ecx, ebp
+01fb: c1 e9 08              ; shr ecx, 8
+01fe: 8d 6c 0d 01           ; lea ebp, [rbp+rcx+1]
+0202: c1 ed 08              ; shr ebp, 8
+0205: 01 d8                 ; add eax, ebx
+0207: 29 e8                 ; sub eax, ebp
+0209: 42 88 04 2f           ; store_ch: mov byte [rdi+r13], al
+020d: 49 ff c1              ; inc r9
+0210: e9 03 fe ff ff        ; jmp cloop                   ; -> 0x18
+0215: 42 0f b6 44 86 03     ; do_alpha: movzx eax, byte [rsi+r8*4+3] ; sa
+021b: 42 0f b6 5c 87 03     ; movzx ebx, byte [rdi+r8*4+3]           ; da
+0221: b9 ff 00 00 00        ; mov ecx, 255
+0226: 29 c1                 ; sub ecx, eax                           ; 255 - sa
+0228: 0f af d9              ; imul ebx, ecx
+022b: 83 c3 7f              ; add ebx, 127
+022e: 89 dd                 ; mov ebp, ebx
+0230: c1 ed 08              ; shr ebp, 8
+0233: 8d 5c 2b 01           ; lea ebx, [rbx+rbp+1]
+0237: c1 eb 08              ; shr ebx, 8
+023a: 01 d8                 ; add eax, ebx
+023c: 42 88 44 87 03        ; mov byte [rdi+r8*4+3], al
+0241: 49 ff c0              ; inc r8
+0244: e9 c3 fd ff ff        ; jmp ploop                   ; -> 0x0c
+0249: 31 c0                 ; done: xor eax, eax
+024b: 41 5d                 ; pop r13
+024d: 41 5c                 ; pop r12
+024f: 5d                    ; pop rbp
+0250: 5b                    ; pop rbx
+0251: c3                    ; ret

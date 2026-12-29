@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pad_clamp_and_mid_interp",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "ramp": "00ff00ff01fe00ff02fd01ff03fc01ff04fb02ff05fa02ff06f903ff07f803ff08f704ff09f604ff0af505ff0bf405ff0cf306ff0df206ff0ef107ff0ff007ff10ef08ff11ee08ff12ed09ff13ec09ff14eb0aff15ea0aff16e90bff17e80bff18e70cff19e60cff1ae50dff1be40dff1ce30eff1de20eff1ee10fff1fe00fff20df10ff21de10ff22dd11ff23dc11ff24db12ff25da12ff26d913ff27d813ff28d714ff29d614ff2ad515ff2bd415ff2cd316ff2dd216ff2ed117ff2fd017ff30cf18ff31ce18ff32cd19ff33cc19ff34cb1aff35ca1aff36c91bff37c81bff38c71cff39c61cff3ac51dff3bc41dff3cc31eff3dc21eff3ec11fff3fc01fff40bf20ff41be20ff42bd21ff43bc21ff44bb22ff45ba22ff46b923ff47b823ff48b724ff49b624ff4ab525ff4bb425ff4cb326ff4db226ff4eb127ff4fb027ff50af28ff51ae28ff52ad29ff53ac29ff54ab2aff55aa2aff56a92bff57a82bff58a72cff59a62cff5aa52dff5ba42dff5ca32eff5da22eff5ea12fff5fa02fff609f30ff619e30ff629d31ff639c31ff649b32ff659a32ff669933ff679833ff689734ff699634ff6a9535ff6b9435ff6c9336ff6d9236ff6e9137ff6f9037ff708f38ff718e38ff728d39ff738c39ff748b3aff758a3aff76893bff77883bff78873cff79863cff7a853dff7b843dff7c833eff7d823eff7e813fff7f803fff807f40ff817e40ff827d41ff837c41ff847b42ff857a42ff867943ff877843ff887744ff897644ff8a7545ff8b7445ff8c7346ff8d7246ff8e7147ff8f7047ff906f48ff916e48ff926d49ff936c49ff946b4aff956a4aff96694bff97684bff98674cff99664cff9a654dff9b644dff9c634eff9d624eff9e614fff9f604fffa05f50ffa15e50ffa25d51ffa35c51ffa45b52ffa55a52ffa65953ffa75853ffa85754ffa95654ffaa5555ffab5455ffac5356ffad5256ffae5157ffaf5057ffb04f58ffb14e58ffb24d59ffb34c59ffb44b5affb54a5affb6495bffb7485bffb8475cffb9465cffba455dffbb445dffbc435effbd425effbe415fffbf405fffc03f60ffc13e60ffc23d61ffc33c61ffc43b62ffc53a62ffc63963ffc73863ffc83764ffc93664ffca3565ffcb3465ffcc3366ffcd3266ffce3167ffcf3067ffd02f68ffd12e68ffd22d69ffd32c69ffd42b6affd52a6affd6296bffd7286bffd8276cffd9266cffda256dffdb246dffdc236effdd226effde216fffdf206fffe01f70ffe11e70ffe21d71ffe31c71ffe41b72ffe51a72ffe61973ffe71873ffe81774ffe91674ffea1575ffeb1475ffec1376ffed1276ffee1177ffef1077fff00f78fff10e78fff20d79fff30c79fff40b7afff50a7afff6097bfff7087bfff8077cfff9067cfffa057dfffb047dfffc037efffd027efffe017fffff007fff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "ramp": {
+          "buffer": "ramp",
+          "offset": 0,
+          "len": 1024
+        },
+        "n": 4,
+        "t0_q16": {
+          "u64": "0xfffffffffffffe00"
+        },
+        "dt_q16": 22016,
+        "spread": 0
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "00ff00ff54ab2affaa5555ffff007fff"
+      }
+    },
+    {
+      "name": "repeat_wrap_negative_and_high",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "ramp": "00ff00ff01fe00ff02fd01ff03fc01ff04fb02ff05fa02ff06f903ff07f803ff08f704ff09f604ff0af505ff0bf405ff0cf306ff0df206ff0ef107ff0ff007ff10ef08ff11ee08ff12ed09ff13ec09ff14eb0aff15ea0aff16e90bff17e80bff18e70cff19e60cff1ae50dff1be40dff1ce30eff1de20eff1ee10fff1fe00fff20df10ff21de10ff22dd11ff23dc11ff24db12ff25da12ff26d913ff27d813ff28d714ff29d614ff2ad515ff2bd415ff2cd316ff2dd216ff2ed117ff2fd017ff30cf18ff31ce18ff32cd19ff33cc19ff34cb1aff35ca1aff36c91bff37c81bff38c71cff39c61cff3ac51dff3bc41dff3cc31eff3dc21eff3ec11fff3fc01fff40bf20ff41be20ff42bd21ff43bc21ff44bb22ff45ba22ff46b923ff47b823ff48b724ff49b624ff4ab525ff4bb425ff4cb326ff4db226ff4eb127ff4fb027ff50af28ff51ae28ff52ad29ff53ac29ff54ab2aff55aa2aff56a92bff57a82bff58a72cff59a62cff5aa52dff5ba42dff5ca32eff5da22eff5ea12fff5fa02fff609f30ff619e30ff629d31ff639c31ff649b32ff659a32ff669933ff679833ff689734ff699634ff6a9535ff6b9435ff6c9336ff6d9236ff6e9137ff6f9037ff708f38ff718e38ff728d39ff738c39ff748b3aff758a3aff76893bff77883bff78873cff79863cff7a853dff7b843dff7c833eff7d823eff7e813fff7f803fff807f40ff817e40ff827d41ff837c41ff847b42ff857a42ff867943ff877843ff887744ff897644ff8a7545ff8b7445ff8c7346ff8d7246ff8e7147ff8f7047ff906f48ff916e48ff926d49ff936c49ff946b4aff956a4aff96694bff97684bff98674cff99664cff9a654dff9b644dff9c634eff9d624eff9e614fff9f604fffa05f50ffa15e50ffa25d51ffa35c51ffa45b52ffa55a52ffa65953ffa75853ffa85754ffa95654ffaa5555ffab5455ffac5356ffad5256ffae5157ffaf5057ffb04f58ffb14e58ffb24d59ffb34c59ffb44b5affb54a5affb6495bffb7485bffb8475cffb9465cffba455dffbb445dffbc435effbd425effbe415fffbf405fffc03f60ffc13e60ffc23d61ffc33c61ffc43b62ffc53a62ffc63963ffc73863ffc83764ffc93664ffca3565ffcb3465ffcc3366ffcd3266ffce3167ffcf3067ffd02f68ffd12e68ffd22d69ffd32c69ffd42b6affd52a6affd6296bffd7286bffd8276cffd9266cffda256dffdb246dffdc236effdd226effde216fffdf206fffe01f70ffe11e70ffe21d71ffe31c71ffe41b72ffe51a72ffe61973ffe71873ffe81774ffe91674ffea1575ffeb1475ffec1376ffed1276ffee1177ffef1077fff00f78fff10e78fff20d79fff30c79fff40b7afff50a7afff6097bfff7087bfff8077cfff9067cfffa057dfffb047dfffc037efffd027efffe017fffff007fff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "ramp": {
+          "buffer": "ramp",
+          "offset": 0,
+          "len": 1024
+        },
+        "n": 4,
+        "t0_q16": {
+          "u64": "0xffffffffffffff00"
+        },
+        "dt_q16": 32768,
+        "spread": 1
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "ff007fff7f803fffff007fff7f803fff"
+      }
+    },
+    {
+      "name": "reflect_mirror_across_boundary",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "ramp": "00ff00ff01fe00ff02fd01ff03fc01ff04fb02ff05fa02ff06f903ff07f803ff08f704ff09f604ff0af505ff0bf405ff0cf306ff0df206ff0ef107ff0ff007ff10ef08ff11ee08ff12ed09ff13ec09ff14eb0aff15ea0aff16e90bff17e80bff18e70cff19e60cff1ae50dff1be40dff1ce30eff1de20eff1ee10fff1fe00fff20df10ff21de10ff22dd11ff23dc11ff24db12ff25da12ff26d913ff27d813ff28d714ff29d614ff2ad515ff2bd415ff2cd316ff2dd216ff2ed117ff2fd017ff30cf18ff31ce18ff32cd19ff33cc19ff34cb1aff35ca1aff36c91bff37c81bff38c71cff39c61cff3ac51dff3bc41dff3cc31eff3dc21eff3ec11fff3fc01fff40bf20ff41be20ff42bd21ff43bc21ff44bb22ff45ba22ff46b923ff47b823ff48b724ff49b624ff4ab525ff4bb425ff4cb326ff4db226ff4eb127ff4fb027ff50af28ff51ae28ff52ad29ff53ac29ff54ab2aff55aa2aff56a92bff57a82bff58a72cff59a62cff5aa52dff5ba42dff5ca32eff5da22eff5ea12fff5fa02fff609f30ff619e30ff629d31ff639c31ff649b32ff659a32ff669933ff679833ff689734ff699634ff6a9535ff6b9435ff6c9336ff6d9236ff6e9137ff6f9037ff708f38ff718e38ff728d39ff738c39ff748b3aff758a3aff76893bff77883bff78873cff79863cff7a853dff7b843dff7c833eff7d823eff7e813fff7f803fff807f40ff817e40ff827d41ff837c41ff847b42ff857a42ff867943ff877843ff887744ff897644ff8a7545ff8b7445ff8c7346ff8d7246ff8e7147ff8f7047ff906f48ff916e48ff926d49ff936c49ff946b4aff956a4aff96694bff97684bff98674cff99664cff9a654dff9b644dff9c634eff9d624eff9e614fff9f604fffa05f50ffa15e50ffa25d51ffa35c51ffa45b52ffa55a52ffa65953ffa75853ffa85754ffa95654ffaa5555ffab5455ffac5356ffad5256ffae5157ffaf5057ffb04f58ffb14e58ffb24d59ffb34c59ffb44b5affb54a5affb6495bffb7485bffb8475cffb9465cffba455dffbb445dffbc435effbd425effbe415fffbf405fffc03f60ffc13e60ffc23d61ffc33c61ffc43b62ffc53a62ffc63963ffc73863ffc83764ffc93664ffca3565ffcb3465ffcc3366ffcd3266ffce3167ffcf3067ffd02f68ffd12e68ffd22d69ffd32c69ffd42b6affd52a6affd6296bffd7286bffd8276cffd9266cffda256dffdb246dffdc236effdd226effde216fffdf206fffe01f70ffe11e70ffe21d71ffe31c71ffe41b72ffe51a72ffe61973ffe71873ffe81774ffe91674ffea1575ffeb1475ffec1376ffed1276ffee1177ffef1077fff00f78fff10e78fff20d79fff30c79fff40b7afff50a7afff6097bfff7087bfff8077cfff9067cfffa057dfffb047dfffc037efffd027efffe017fffff007fff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "ramp": {
+          "buffer": "ramp",
+          "offset": 0,
+          "len": 1024
+        },
+        "n": 4,
+        "t0_q16": 49152,
+        "dt_q16": 16384,
+        "spread": 2
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "c03f60ffff007fffc03f60ff807f40ff"
+      }
+    }
+  ]
+}

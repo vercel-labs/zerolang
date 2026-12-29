@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "horizontal_axis_through_center",
+      "buffers": {
+        "out_t": "0000000000000000000000000000000000000000",
+        "params": "0000000000000000100000000000000000100000"
+      },
+      "params": {
+        "out_t": { "buffer": "out_t", "offset": 0, "len": 20 },
+        "params": { "buffer": "params", "offset": 0, "len": 20 },
+        "n": 5
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_t": "0000000000100000002000000030000000400000"
+      }
+    },
+    {
+      "name": "pythagorean_3_4_5_with_inner_radius",
+      "buffers": {
+        "out_t": "000000000000000000000000",
+        "params": "d0ffffff40000000300000002000000000080000"
+      },
+      "params": {
+        "out_t": { "buffer": "out_t", "offset": 0, "len": 12 },
+        "params": { "buffer": "params", "offset": 0, "len": 20 },
+        "n": 3
+      },
+      "returns": { "rc": 0 },
+      "post": {
+        "out_t": "001800000010000000180000"
+      }
+    }
+  ]
+}

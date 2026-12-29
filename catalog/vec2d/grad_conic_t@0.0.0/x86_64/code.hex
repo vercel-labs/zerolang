@@ -1,0 +1,79 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 4c 63 0e              ; movsxd r9, dword [rsi]      ; dx = dx0
+000d: 4c 63 56 04           ; movsxd r10, dword [rsi+4]   ; dy0
+0011: 4c 63 5e 08           ; movsxd r11, dword [rsi+8]   ; dstep_x
+0015: 44 8b 66 0c           ; mov r12d, dword [rsi+12]    ; angle0_q16
+0019: 4d 89 d5              ; mov r13, r10                ; ay = |dy0|
+001c: 4d 85 ed              ; test r13, r13
+001f: 79 03                 ; jns ay_pos
+0021: 49 f7 dd              ; neg r13
+0024: 45 31 c0              ; ay_pos: xor r8d, r8d        ; i = 0
+0027: 49 39 d0              ; ploop: cmp r8, rdx
+002a: 0f 83 b3 00 00 00     ; jae done                    ; -> 0xbb (fixed below)
+0030: 4c 89 c8              ; mov rax, r9                 ; ax = |dx|
+0033: 48 85 c0              ; test rax, rax
+0036: 79 03                 ; jns ax_pos
+0038: 48 f7 d8              ; neg rax
+003b: 48 89 c3              ; ax_pos: mov rbx, rax        ; mn = min(ax, ay)
+003e: 4c 39 eb              ; cmp rbx, r13
+0041: 49 0f 47 dd           ; cmova rbx, r13
+0045: 48 89 c5              ; mov rbp, rax                ; mx = max(ax, ay)
+0048: 4c 39 ed              ; cmp rbp, r13
+004b: 49 0f 42 ed           ; cmovb rbp, r13
+004f: 48 85 ed              ; test rbp, rbp               ; mx == 0?
+0052: 75 04                 ; jnz nonzero
+0054: 31 c0                 ; xor eax, eax                ; ang = 0
+0056: eb 74                 ; jmp apply_off               ; -> 0xa8
+0058: 48 c1 e3 0d           ; nonzero: shl rbx, 13        ; rem = mn << 13
+005c: 48 c1 e5 0d           ; shl rbp, 13                 ; d = mx << 13
+0060: 45 31 f6              ; xor r14d, r14d              ; r = 0
+0063: b9 0e 00 00 00        ; mov ecx, 14                 ; k = 14
+0068: 4d 01 f6              ; rdiv: add r14, r14
+006b: 48 39 eb              ; cmp rbx, rbp
+006e: 72 07                 ; jb rdiv_skip
+0070: 48 29 eb              ; sub rbx, rbp
+0073: 49 83 ce 01           ; or r14, 1
+0077: 48 d1 ed              ; rdiv_skip: shr rbp, 1
+007a: ff c9                 ; dec ecx
+007c: 75 ea                 ; jnz rdiv                    ; 0x68 - 0x7e = -0x16 = 0xea
+007e: b9 00 20 00 00        ; mov ecx, 8192
+0083: 4c 29 f1              ; sub rcx, r14                ; 8192 - r
+0086: 49 0f af ce           ; imul rcx, r14               ; (8192 - r) * r
+008a: 48 c1 e9 0d           ; shr rcx, 13
+008e: 48 69 c9 20 0b 00 00  ; imul rcx, rcx, 2848         ; 0x0b20 = 2848
+0095: 48 c1 e9 0d           ; shr rcx, 13
+0099: 4c 01 f1              ; add rcx, r14                ; WAIT: 4c 01 f1 (REX.W+R, not B)!
+009c: 4c 39 e8              ; cmp rax, r13                ; ax <=> ay (if ay > ax -> 16384 - oct)
+009f: 48 89 c8              ; mov rax, rcx                ; ang = oct
+00a2: 73 08                 ; jae q1_done
+00a4: b8 00 40 00 00        ; mov eax, 16384
+00a9: 48 29 c8              ; sub rax, rcx                ; ang = 16384 - oct
+00ac: 4d 85 c9              ; q1_done: test r9, r9        ; dx < 0?
+00af: 79 0b                 ; jns dx_pos
+00b1: b9 00 80 00 00        ; mov ecx, 32768
+00b6: 48 29 c1              ; sub rcx, rax
+00b9: 48 89 c8              ; mov rax, rcx
+00bc: 4d 85 d2              ; dx_pos: test r10, r10       ; dy0 < 0?
+00bf: 79 0b                 ; jns apply_off
+00c1: b9 00 00 01 00        ; mov ecx, 65536
+00c6: 48 29 c1              ; sub rcx, rax
+00c9: 48 89 c8              ; mov rax, rcx
+00cc: 44 29 e0              ; apply_off: sub eax, r12d    ; ang - angle0_q16
+00cf: 25 ff ff 00 00        ; and eax, 65535
+00d4: 42 89 04 87           ; mov dword [rdi+r8*4], eax
+00d8: 4d 01 d9              ; add r9, r11                 ; dx += dstep_x
+00db: 49 ff c0              ; inc r8
+00de: e9 44 ff ff ff        ; jmp ploop                   ; 0x27 - 0xe3 = -0xbc = 0xffffff44
+00e3: 31 c0                 ; done: xor eax, eax
+00e5: 41 5f                 ; pop r15
+00e7: 41 5e                 ; pop r14
+00e9: 41 5d                 ; pop r13
+00eb: 41 5c                 ; pop r12
+00ed: 5d                    ; pop rbp
+00ee: 5b                    ; pop rbx
+00ef: c3                    ; ret

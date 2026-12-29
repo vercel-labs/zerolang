@@ -1,0 +1,43 @@
+0000: e2 03 02 2a ; mov w2, w2                ; n_segs
+0004: e3 03 03 2a ; mov w3, w3                ; dt_q14
+0008: 25 00 80 b9 ; ldrsw x5, [x1, #0]        ; x0
+000c: 26 04 80 b9 ; ldrsw x6, [x1, #4]        ; y0
+0010: 27 08 80 b9 ; ldrsw x7, [x1, #8]        ; x1
+0014: 28 0c 80 b9 ; ldrsw x8, [x1, #12]       ; y1
+0018: 29 10 80 b9 ; ldrsw x9, [x1, #16]       ; x2
+001c: 2a 14 80 b9 ; ldrsw x10, [x1, #20]      ; y2
+0020: 05 00 00 b9 ; str w5, [x0, #0]          ; out[0].x = x0
+0024: 06 04 00 b9 ; str w6, [x0, #4]          ; out[0].y = y0
+0028: 24 00 80 d2 ; movz x4, #1               ; k = 1
+002c: 0b 00 88 d2 ; movz x11, #0x4000         ; 16384
+0030: 0c 00 a1 d2 ; movz x12, #0x800, lsl #16 ; 1 << 27
+0034: 9f 00 02 eb ; loop: cmp x4, x2
+0038: 02 03 00 54 ; b.hs done                 ; +24 insns -> 0x98
+003c: 8d 7c 03 9b ; mul x13, x4, x3           ; k * dt
+0040: bf 01 0b eb ; cmp x13, x11
+0044: ad 81 8d 9a ; csel x13, x11, x13, hi    ; t = min(16384, k*dt)
+0048: 6e 01 0d cb ; sub x14, x11, x13         ; u = 16384 - t
+004c: cf 7d 0e 9b ; mul x15, x14, x14         ; w0 = u*u
+0050: c1 7d 0d 9b ; mul x1, x14, x13          ; u*t
+0054: 21 00 01 8b ; add x1, x1, x1            ; w1 = 2*u*t
+0058: ae 7d 0d 9b ; mul x14, x13, x13         ; w2 = t*t
+005c: ed 7d 05 9b ; mul x13, x15, x5          ; w0*x0
+0060: 2d 34 07 9b ; madd x13, x1, x7, x13     ; + w1*x1
+0064: cd 35 09 9b ; madd x13, x14, x9, x13    ; + w2*x2
+0068: ad 01 0c 8b ; add x13, x13, x12         ; + 2^27
+006c: ad fd 5c 93 ; asr x13, x13, #28
+0070: 10 0c 04 8b ; add x16, x0, x4, lsl #3   ; po = out + 8*k
+0074: 0d 02 00 b9 ; str w13, [x16, #0]        ; po->x
+0078: ed 7d 06 9b ; mul x13, x15, x6          ; w0*y0
+007c: 2d 34 08 9b ; madd x13, x1, x8, x13     ; + w1*y1
+0080: cd 35 0a 9b ; madd x13, x14, x10, x13   ; + w2*y2
+0084: ad 01 0c 8b ; add x13, x13, x12         ; + 2^27
+0088: ad fd 5c 93 ; asr x13, x13, #28
+008c: 0d 06 00 b9 ; str w13, [x16, #4]        ; po->y
+0090: 84 04 00 91 ; add x4, x4, #1
+0094: e8 ff ff 17 ; b loop                    ; -24 insns -> 0x34
+0098: 10 0c 02 8b ; done: add x16, x0, x2, lsl #3 ; out + 8*n_segs
+009c: 09 02 00 b9 ; str w9, [x16, #0]         ; out[n_segs].x = x2
+00a0: 0a 06 00 b9 ; str w10, [x16, #4]        ; out[n_segs].y = y2
+00a4: 40 04 00 91 ; add x0, x2, #1            ; return n_segs + 1
+00a8: c0 03 5f d6 ; ret

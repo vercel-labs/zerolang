@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "horizontal_axis_through_center",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "0000000000000000100000000000000000100000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:5"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000100000002000000030000000400000" }]
+    },
+    {
+      "name": "pythagorean_3_4_5_with_inner_radius",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "d0ffffff40000000300000002000000000080000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "001800000010000000180000" }]
+    }
+  ]
+}

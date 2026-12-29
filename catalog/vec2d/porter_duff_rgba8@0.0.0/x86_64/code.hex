@@ -1,0 +1,71 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 01 c9                 ; add ecx, ecx                ; sh = mode * 2
+0008: b8 44 cb f8 01        ; mov eax, 0x01f8cb44         ; FS_MAP
+000d: d3 e8                 ; shr eax, cl
+000f: 83 e0 03              ; and eax, 3
+0012: 41 89 c4              ; mov r12d, eax               ; r12d = fs_code
+0015: b8 d0 21 ef 01        ; mov eax, 0x01ef21d0         ; FD_MAP
+001a: d3 e8                 ; shr eax, cl
+001c: 83 e0 03              ; and eax, 3
+001f: 41 89 c5              ; mov r13d, eax               ; r13d = fd_code
+0022: 45 31 c0              ; xor r8d, r8d                ; i = 0
+0025: 49 39 d0              ; loop: cmp r8, rdx
+0028: 0f 83 b2 00 00 00     ; jae done                    ; -> 0xe0
+002e: 46 0f b6 4c 86 03     ; movzx r9d, byte [rsi+r8*4+3] ; sa
+0034: 46 0f b6 54 87 03     ; movzx r10d, byte [rdi+r8*4+3] ; da
+003a: 31 c0                 ; xor eax, eax                ; fs = 0
+003c: bb ff 00 00 00        ; mov ebx, 255
+0041: 41 83 fc 01           ; cmp r12d, 1
+0045: 0f 44 c3              ; cmove eax, ebx              ; code 1 -> 255
+0048: 41 83 fc 02           ; cmp r12d, 2
+004c: 41 0f 44 c2           ; cmove eax, r10d             ; code 2 -> da
+0050: 44 29 d3              ; sub ebx, r10d               ; 255 - da
+0053: 41 83 fc 03           ; cmp r12d, 3
+0057: 0f 44 c3              ; cmove eax, ebx              ; code 3 -> 255 - da
+005a: 89 c5                 ; mov ebp, eax                ; ebp = fs
+005c: 31 c0                 ; xor eax, eax                ; fd = 0
+005e: bb ff 00 00 00        ; mov ebx, 255
+0063: 41 83 fd 01           ; cmp r13d, 1
+0067: 0f 44 c3              ; cmove eax, ebx              ; code 1 -> 255
+006a: 41 83 fd 02           ; cmp r13d, 2
+006e: 41 0f 44 c1           ; cmove eax, r9d              ; code 2 -> sa
+0072: 44 29 cb              ; sub ebx, r9d                ; 255 - sa
+0075: 41 83 fd 03           ; cmp r13d, 3
+0079: 0f 44 c3              ; cmove eax, ebx              ; code 3 -> 255 - sa
+007c: 41 89 c2              ; mov r10d, eax               ; r10d = fd
+007f: 31 c9                 ; xor ecx, ecx                ; c = 0
+0081: 83 f9 04              ; cloop: cmp ecx, 4
+0084: 73 52                 ; jae next_px                 ; -> 0xd8
+0086: 4a 8d 1c 81           ; lea rbx, [rcx+r8*4]         ; byte_off = 4*i + c (REX.W+X=4a, ModRM 1c, SIB 10 000 001 = 81)
+008a: 0f b6 04 1e           ; movzx eax, byte [rsi+rbx]   ; src[4*i+c]
+008e: 0f af c5              ; imul eax, ebp               ; src_c * fs
+0091: 83 c0 7f              ; add eax, 127
+0094: 41 89 c1              ; mov r9d, eax
+0097: 41 c1 e9 08           ; shr r9d, 8
+009b: 42 8d 44 08 01        ; lea eax, [rax+r9+1]
+00a0: c1 e8 08              ; shr eax, 8                  ; sc
+00a3: 44 0f b6 1c 1f        ; movzx r11d, byte [rdi+rbx]  ; dst[4*i+c]
+00a8: 45 0f af da           ; imul r11d, r10d             ; dst_c * fd
+00ac: 41 83 c3 7f           ; add r11d, 127
+00b0: 45 89 d9              ; mov r9d, r11d
+00b3: 41 c1 e9 08           ; shr r9d, 8
+00b7: 47 8d 5c 0b 01        ; lea r11d, [r11+r9+1]
+00bc: 41 c1 eb 08           ; shr r11d, 8                 ; dc
+00c0: 44 01 d8              ; add eax, r11d               ; sc + dc
+00c3: 41 b9 ff 00 00 00     ; mov r9d, 255
+00c9: 44 39 c8              ; cmp eax, r9d
+00cc: 41 0f 47 c1           ; cmova eax, r9d
+00d0: 88 04 1f              ; mov byte [rdi+rbx], al
+00d3: 48 ff c1              ; inc rcx
+00d6: eb a9                 ; jmp cloop                   ; 0x81 - 0xd8 = -0x57 = 0xa9
+00d8: 49 ff c0              ; next_px: inc r8
+00db: e9 45 ff ff ff        ; jmp loop                    ; 0x25 - 0xe0 = -0xbb = 0xffffff45
+00e0: 31 c0                 ; done: xor eax, eax
+00e2: 41 5d                 ; pop r13
+00e4: 41 5c                 ; pop r12
+00e6: 5d                    ; pop rbp
+00e7: 5b                    ; pop rbx
+00e8: c3                    ; ret

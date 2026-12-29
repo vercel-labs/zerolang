@@ -1,0 +1,34 @@
+0000: 23 00 80 b9 ; ldrsw x3, [x1, #0]          ; dx = dx0
+0004: 24 04 80 b9 ; ldrsw x4, [x1, #4]          ; dy0
+0008: 84 7c 04 9b ; mul x4, x4, x4              ; dy2 = dy0*dy0
+000c: 25 08 80 b9 ; ldrsw x5, [x1, #8]          ; dstep_x
+0010: 26 0c 80 b9 ; ldrsw x6, [x1, #12]         ; r0
+0014: 27 10 80 b9 ; ldrsw x7, [x1, #16]         ; inv_dr_q20
+0018: 08 00 80 d2 ; movz x8, #0                 ; i = 0
+001c: 1f 01 02 eb ; ploop: cmp x8, x2
+0020: 02 03 00 54 ; b.hs done                   ; +24 insns -> 0x80
+0024: 69 7c 03 9b ; mul x9, x3, x3              ; dx*dx
+0028: 29 01 04 8b ; add x9, x9, x4              ; s = dx*dx + dy2
+002c: 0a 00 a8 d2 ; movz x10, #0x4000, lsl #16  ; bit = 1 << 30
+0030: 0b 00 80 d2 ; movz x11, #0                ; res = 0
+0034: 0c 02 80 d2 ; movz x12, #16               ; k = 16
+0038: 6d 01 0a 8b ; sloop: add x13, x11, x10    ; tmp = res + bit
+003c: 6b fd 41 d3 ; lsr x11, x11, #1            ; res >>= 1
+0040: 3f 01 0d eb ; cmp x9, x13                 ; s >= tmp?
+0044: 63 00 00 54 ; b.lo sskip                  ; +3 insns -> 0x50
+0048: 29 01 0d cb ; sub x9, x9, x13             ; s -= tmp
+004c: 6b 01 0a 8b ; add x11, x11, x10           ; res += bit
+0050: 4a fd 42 d3 ; sskip: lsr x10, x10, #2     ; bit >>= 2
+0054: 8c 05 00 d1 ; sub x12, x12, #1
+0058: 0c ff ff b5 ; cbnz x12, sloop             ; -8 insns -> 0x38
+005c: 6b 01 06 cb ; sub x11, x11, x6            ; dist - r0
+0060: 6b 7d 07 9b ; mul x11, x11, x7            ; * inv_dr_q20
+0064: 6b 21 00 91 ; add x11, x11, #8
+0068: 6b fd 44 93 ; asr x11, x11, #4            ; >> 4
+006c: 0e 08 08 8b ; add x14, x0, x8, lsl #2     ; &out_t[i]
+0070: cb 01 00 b9 ; str w11, [x14, #0]
+0074: 63 00 05 8b ; add x3, x3, x5              ; dx += dstep_x
+0078: 08 05 00 91 ; add x8, x8, #1
+007c: e8 ff ff 17 ; b ploop                     ; -24 insns -> 0x1c
+0080: 00 00 80 d2 ; done: movz x0, #0           ; (at 0x80! fix b.hs 0020 -> +24 = 02 03 00 54!)
+0084: c0 03 5f d6 ; ret

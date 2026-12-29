@@ -1,0 +1,30 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "endpoint_t0",
+      "params": { "p0": { "u64": "0xfffffffffffffc18" }, "p1": 2000, "p2": 5000, "p3": 9000, "t_q12": 0 },
+      "returns": { "val": -1000 }
+    },
+    {
+      "name": "endpoint_t1",
+      "params": { "p0": { "u64": "0xfffffffffffffc18" }, "p1": 2000, "p2": 5000, "p3": 9000, "t_q12": 4096 },
+      "returns": { "val": 9000 }
+    },
+    {
+      "name": "midpoint_symmetric",
+      "params": { "p0": 0, "p1": 1000, "p2": 1000, "p3": 0, "t_q12": 2048 },
+      "returns": { "val": 750 }
+    },
+    {
+      "name": "quarter_general",
+      "params": { "p0": 0, "p1": 640, "p2": 1280, "p3": 640, "t_q12": 1024 },
+      "returns": { "val": 460 }
+    },
+    {
+      "name": "midpoint_signed",
+      "params": { "p0": { "u64": "0xfffffffffffff060" }, "p1": 0, "p2": 4000, "p3": 8000, "t_q12": 2048 },
+      "returns": { "val": 2000 }
+    }
+  ]
+}

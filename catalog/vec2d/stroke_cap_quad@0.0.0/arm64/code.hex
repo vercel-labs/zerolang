@@ -1,0 +1,82 @@
+0000: 24 00 80 b9 ; ldrsw x4, [x1, #0]          ; x0
+0004: 25 04 80 b9 ; ldrsw x5, [x1, #4]          ; y0
+0008: 26 08 80 b9 ; ldrsw x6, [x1, #8]          ; x1
+000c: 27 0c 80 b9 ; ldrsw x7, [x1, #12]         ; y1
+0010: c8 00 04 cb ; sub x8, x6, x4              ; dx
+0014: e9 00 05 cb ; sub x9, x7, x5              ; dy
+0018: 0a 7d 08 9b ; mul x10, x8, x8             ; dx*dx
+001c: 2a 29 09 9b ; madd x10, x9, x9, x10       ; s = dx*dx + dy*dy
+0020: 0a 09 00 b4 ; cbz x10, ret_zero           ; -> ret_zero (fixed below)
+0024: 0b 00 a8 d2 ; movz x11, #0x4000, lsl #16  ; bit = 1 << 30
+0028: 0c 00 80 d2 ; movz x12, #0                ; len = 0
+002c: 0d 02 80 d2 ; movz x13, #16               ; k = 16
+0030: 8e 01 0b 8b ; sloop: add x14, x12, x11
+0034: 8c fd 41 d3 ; lsr x12, x12, #1
+0038: 5f 01 0e eb ; cmp x10, x14
+003c: 63 00 00 54 ; b.lo sskip                  ; +3 insns -> 0x48
+0040: 4a 01 0e cb ; sub x10, x10, x14
+0044: 8c 01 0b 8b ; add x12, x12, x11
+0048: 6b fd 42 d3 ; sskip: lsr x11, x11, #2
+004c: ad 05 00 d1 ; sub x13, x13, #1
+0050: 0d ff ff b5 ; cbnz x13, sloop             ; -8 insns -> 0x30
+0054: e2 03 02 2a ; mov w2, w2                  ; half_w
+0058: 0a 7d 02 9b ; mul x10, x8, x2             ; dx * half_w
+005c: 4a 0d cc 9a ; sdiv x10, x10, x12          ; tx
+0060: 2b 7d 02 9b ; mul x11, x9, x2             ; dy * half_w
+0064: 6b 0d cc 9a ; sdiv x11, x11, x12          ; ty
+0068: ec 03 0b cb ; neg x12, x11                ; nx = -ty
+006c: ed 03 0a aa ; mov x13, x10                ; ny = +tx
+0070: 7f 04 00 71 ; cmp w3, #1                  ; square cap?
+0074: a1 00 00 54 ; b.ne not_sq                 ; +5 insns -> 0x88
+0078: 84 00 0a cb ; sub x4, x4, x10             ; x0 -= tx
+007c: a5 00 0b cb ; sub x5, x5, x11             ; y0 -= ty
+0080: c6 00 0a 8b ; add x6, x6, x10             ; x1 += tx
+0084: e7 00 0b 8b ; add x7, x7, x11             ; y1 += ty
+0088: 7f 08 00 71 ; not_sq: cmp w3, #2          ; round cap?
+008c: 60 02 00 54 ; b.eq round_cap              ; +19 insns -> 0xd8
+0090: 8e 00 0c cb ; sub x14, x4, x12            ; V0 = (x0-nx, y0-ny)
+0094: 0e 00 00 b9 ; str w14, [x0, #0]
+0098: ae 00 0d cb ; sub x14, x5, x13
+009c: 0e 04 00 b9 ; str w14, [x0, #4]
+00a0: ce 00 0c cb ; sub x14, x6, x12            ; V1 = (x1-nx, y1-ny)
+00a4: 0e 08 00 b9 ; str w14, [x0, #8]
+00a8: ee 00 0d cb ; sub x14, x7, x13
+00ac: 0e 0c 00 b9 ; str w14, [x0, #12]
+00b0: ce 00 0c 8b ; add x14, x6, x12            ; V2 = (x1+nx, y1+ny)
+00b4: 0e 10 00 b9 ; str w14, [x0, #16]
+00b8: ee 00 0d 8b ; add x14, x7, x13
+00bc: 0e 14 00 b9 ; str w14, [x0, #20]
+00c0: 8e 00 0c 8b ; add x14, x4, x12            ; V3 = (x0+nx, y0+ny)
+00c4: 0e 18 00 b9 ; str w14, [x0, #24]
+00c8: ae 00 0d 8b ; add x14, x5, x13
+00cc: 0e 1c 00 b9 ; str w14, [x0, #28]
+00d0: 80 00 80 d2 ; movz x0, #4
+00d4: c0 03 5f d6 ; ret
+00d8: 8e 00 0c cb ; round_cap: sub x14, x4, x12 ; V0
+00dc: 0e 00 00 b9 ; str w14, [x0, #0]
+00e0: ae 00 0d cb ; sub x14, x5, x13
+00e4: 0e 04 00 b9 ; str w14, [x0, #4]
+00e8: ce 00 0c cb ; sub x14, x6, x12            ; V1
+00ec: 0e 08 00 b9 ; str w14, [x0, #8]
+00f0: ee 00 0d cb ; sub x14, x7, x13
+00f4: 0e 0c 00 b9 ; str w14, [x0, #12]
+00f8: ce 00 0a 8b ; add x14, x6, x10            ; V2 = (x1+tx, y1+ty)
+00fc: 0e 10 00 b9 ; str w14, [x0, #16]
+0100: ee 00 0b 8b ; add x14, x7, x11
+0104: 0e 14 00 b9 ; str w14, [x0, #20]
+0108: ce 00 0c 8b ; add x14, x6, x12            ; V3 = (x1+nx, y1+ny)
+010c: 0e 18 00 b9 ; str w14, [x0, #24]
+0110: ee 00 0d 8b ; add x14, x7, x13
+0114: 0e 1c 00 b9 ; str w14, [x0, #28]
+0118: 8e 00 0c 8b ; add x14, x4, x12            ; V4 = (x0+nx, y0+ny)
+011c: 0e 20 00 b9 ; str w14, [x0, #32]
+0120: ae 00 0d 8b ; add x14, x5, x13
+0124: 0e 24 00 b9 ; str w14, [x0, #36]
+0128: 8e 00 0a cb ; sub x14, x4, x10            ; V5 = (x0-tx, y0-ty)
+012c: 0e 28 00 b9 ; str w14, [x0, #40]
+0130: ae 00 0b cb ; sub x14, x5, x11
+0134: 0e 2c 00 b9 ; str w14, [x0, #44]
+0138: c0 00 80 d2 ; movz x0, #6
+013c: c0 03 5f d6 ; ret
+0140: 00 00 80 d2 ; ret_zero: movz x0, #0       ; (0x140 - 0x20 = 0x120 = 72 insns -> 72<<5 = 0x900 -> 0a 09 00 b4!)
+0144: c0 03 5f d6 ; ret

@@ -1,0 +1,154 @@
+0000: e4 1f 80 52 ; movz w4, #255               ; 255 const
+0004: 05 00 80 d2 ; movz x5, #0                 ; i = 0
+0008: bf 00 02 eb ; ploop: cmp x5, x2
+000c: a2 12 00 54 ; b.hs done                   ; -> done (fixed after disasm)
+0010: 06 08 05 8b ; add x6, x0, x5, lsl #2      ; pd
+0014: 27 08 05 8b ; add x7, x1, x5, lsl #2      ; ps
+0018: c8 00 40 39 ; ldrb w8, [x6, #0]           ; dr
+001c: c9 04 40 39 ; ldrb w9, [x6, #1]           ; dg
+0020: ca 08 40 39 ; ldrb w10, [x6, #2]          ; db
+0024: eb 00 40 39 ; ldrb w11, [x7, #0]          ; sr
+0028: ec 04 40 39 ; ldrb w12, [x7, #1]          ; sg
+002c: ed 08 40 39 ; ldrb w13, [x7, #2]          ; sb
+0030: 7f 0c 00 71 ; cmp w3, #3                  ; mode == 3 (luminosity)?
+0034: 41 01 00 54 ; b.ne not_m3                 ; +10 insns -> 0x5c
+0038: ae 09 80 52 ; movz w14, #77               ; l_tgt = Lum(src)
+003c: 6e 7d 0e 1b ; mul w14, w11, w14
+0040: cf 12 80 52 ; movz w15, #150
+0044: 8e 39 0f 1b ; madd w14, w12, w15, w14
+0048: af 03 80 52 ; movz w15, #29
+004c: ae 39 0f 1b ; madd w14, w13, w15, w14
+0050: ce 01 02 11 ; add w14, w14, #128
+0054: ce 7d 08 53 ; lsr w14, w14, #8            ; w14 = l_tgt
+0058: 3e 00 00 14 ; b set_lum                   ; -> 0x140
+005c: ae 09 80 52 ; not_m3: movz w14, #77       ; l_tgt = Lum(dst)
+0060: 0e 7d 0e 1b ; mul w14, w8, w14
+0064: cf 12 80 52 ; movz w15, #150
+0068: 2e 39 0f 1b ; madd w14, w9, w15, w14
+006c: af 03 80 52 ; movz w15, #29
+0070: 4e 39 0f 1b ; madd w14, w10, w15, w14
+0074: ce 01 02 11 ; add w14, w14, #128
+0078: ce 7d 08 53 ; lsr w14, w14, #8            ; w14 = l_tgt = lum_d
+007c: 7f 04 00 71 ; cmp w3, #1                  ; mode == 1 (saturation)?
+0080: 80 02 00 54 ; b.eq mode1_sat              ; +20 insns -> 0xd0
+0084: 7f 08 00 71 ; cmp w3, #2                  ; mode == 2 (color)?
+0088: a1 00 00 54 ; b.ne mode0_hue              ; +5 insns -> 0x9c
+008c: e8 03 0b 2a ; mov w8, w11                 ; mode 2: base = src
+0090: e9 03 0c 2a ; mov w9, w12
+0094: ea 03 0d 2a ; mov w10, w13
+0098: 2e 00 00 14 ; b set_lum                   ; -> 0x140
+009c: 1f 01 09 6b ; mode0_hue: cmp w8, w9       ; s_tgt = Sat(dst)
+00a0: 0f 31 89 1a ; csel w15, w8, w9, lo
+00a4: ff 01 0a 6b ; cmp w15, w10
+00a8: ef 31 8a 1a ; csel w15, w15, w10, lo      ; min(dst)
+00ac: 1f 01 09 6b ; cmp w8, w9
+00b0: 10 81 89 1a ; csel w16, w8, w9, hi
+00b4: 1f 02 0a 6b ; cmp w16, w10
+00b8: 10 82 8a 1a ; csel w16, w16, w10, hi      ; max(dst)
+00bc: 0f 02 0f 4b ; sub w15, w16, w15           ; w15 = s_tgt
+00c0: e8 03 0b 2a ; mov w8, w11                 ; base = src
+00c4: e9 03 0c 2a ; mov w9, w12
+00c8: ea 03 0d 2a ; mov w10, w13
+00cc: 0a 00 00 14 ; b do_set_sat                ; +10 insns -> 0xf4
+00d0: 7f 01 0c 6b ; mode1_sat: cmp w11, w12     ; s_tgt = Sat(src)
+00d4: 6f 31 8c 1a ; csel w15, w11, w12, lo
+00d8: ff 01 0d 6b ; cmp w15, w13
+00dc: ef 31 8d 1a ; csel w15, w15, w13, lo
+00e0: 7f 01 0c 6b ; cmp w11, w12
+00e4: 70 81 8c 1a ; csel w16, w11, w12, hi
+00e8: 1f 02 0d 6b ; cmp w16, w13
+00ec: 10 82 8d 1a ; csel w16, w16, w13, hi
+00f0: 0f 02 0f 4b ; sub w15, w16, w15           ; w15 = s_tgt
+00f4: 1f 01 09 6b ; do_set_sat: cmp w8, w9      ; cmin/cmax of base (w8,w9,w10)
+00f8: 0b 31 89 1a ; csel w11, w8, w9, lo
+00fc: 7f 01 0a 6b ; cmp w11, w10
+0100: 6b 31 8a 1a ; csel w11, w11, w10, lo      ; w11 = cmin
+0104: 1f 01 09 6b ; cmp w8, w9
+0108: 0c 81 89 1a ; csel w12, w8, w9, hi
+010c: 9f 01 0a 6b ; cmp w12, w10
+0110: 8c 81 8a 1a ; csel w12, w12, w10, hi      ; w12 = cmax
+0114: 8c 01 0b 4b ; sub w12, w12, w11           ; w12 = span
+0118: ac 00 00 35 ; cbnz w12, sat_scale         ; +5 insns -> 0x12c
+011c: 08 00 80 52 ; movz w8, #0
+0120: 09 00 80 52 ; movz w9, #0
+0124: 0a 00 80 52 ; movz w10, #0
+0128: 0a 00 00 14 ; b set_lum                   ; -> 0x150
+012c: 08 01 0b 4b ; sat_scale: sub w8, w8, w11  ; r = ((r - cmin)*s_tgt)/span
+0130: 08 7d 0f 1b ; mul w8, w8, w15
+0134: 08 09 cc 1a ; udiv w8, w8, w12
+0138: 29 01 0b 4b ; sub w9, w9, w11             ; g
+013c: 29 7d 0f 1b ; mul w9, w9, w15
+0140: 29 09 cc 1a ; udiv w9, w9, w12
+0144: 4a 01 0b 4b ; sub w10, w10, w11           ; b
+0148: 4a 7d 0f 1b ; mul w10, w10, w15
+014c: 4a 09 cc 1a ; udiv w10, w10, w12
+0150: ab 09 80 52 ; set_lum: movz w11, #77      ; cur_lum
+0154: 0b 7d 0b 1b ; mul w11, w8, w11
+0158: cc 12 80 52 ; movz w12, #150
+015c: 2b 2d 0c 1b ; madd w11, w9, w12, w11
+0160: ac 03 80 52 ; movz w12, #29
+0164: 4b 2d 0c 1b ; madd w11, w10, w12, w11
+0168: 6b 01 02 11 ; add w11, w11, #128
+016c: 6b 7d 08 53 ; lsr w11, w11, #8            ; cur_lum
+0170: cb 01 0b 4b ; sub w11, w14, w11           ; d = l_tgt - cur_lum
+0174: 08 01 0b 0b ; add w8, w8, w11             ; r += d
+0178: 29 01 0b 0b ; add w9, w9, w11             ; g += d
+017c: 4a 01 0b 0b ; add w10, w10, w11           ; b += d
+0180: 1f 01 09 6b ; cmp w8, w9                  ; n = min(r,g,b) signed
+0184: 0b b1 89 1a ; csel w11, w8, w9, lt
+0188: 7f 01 0a 6b ; cmp w11, w10
+018c: 6b b1 8a 1a ; csel w11, w11, w10, lt      ; w11 = n
+0190: 7f 01 00 71 ; cmp w11, #0                 ; n < 0?
+0194: 8a 00 00 54 ; b.ge check_hi               ; +4 insns -> 0x1a4
+0198: ef 03 0e 2a ; mov w15, w14                ; scale = l_tgt
+019c: cc 01 0b 4b ; sub w12, w14, w11           ; den = l_tgt - n
+01a0: 09 00 00 14 ; b do_clip                   ; +8 insns -> 0x1c0
+01a4: 1f 01 09 6b ; check_hi: cmp w8, w9        ; x = max(r,g,b) signed
+01a8: 0b c1 89 1a ; csel w11, w8, w9, gt
+01ac: 7f 01 0a 6b ; cmp w11, w10
+01b0: 6b c1 8a 1a ; csel w11, w11, w10, gt      ; w11 = x
+01b4: 7f fd 03 71 ; cmp w11, #255               ; x > 255?
+01b8: ed 01 00 54 ; b.le clamp_store            ; -> 0x1e4 (11 insns -> 6d 01 00 54!)
+01bc: 8f 00 0e 4b ; sub w15, w4, w14            ; scale = 255 - l_tgt
+01c0: 6c 01 0e 4b ; sub w12, w11, w14           ; den = x - l_tgt (do_clip at 0x1c4!)
+01c4: 08 01 0e 4b ; do_clip: sub w8, w8, w14    ; r = l_tgt + sdiv((r-l)*scale, den)
+01c8: 08 7d 0f 1b ; mul w8, w8, w15
+01cc: 08 0d cc 1a ; sdiv w8, w8, w12
+01d0: 08 01 0e 0b ; add w8, w8, w14
+01d4: 29 01 0e 4b ; sub w9, w9, w14             ; g
+01d8: 29 7d 0f 1b ; mul w9, w9, w15
+01dc: 29 0d cc 1a ; sdiv w9, w9, w12
+01e0: 29 01 0e 0b ; add w9, w9, w14
+01e4: 4a 01 0e 4b ; sub w10, w10, w14           ; b
+01e8: 4a 7d 0f 1b ; mul w10, w10, w15
+01ec: 4a 0d cc 1a ; sdiv w10, w10, w12
+01f0: 4a 01 0e 0b ; add w10, w10, w14
+01f4: 1f 01 00 71 ; clamp_store: cmp w8, #0     ; clamp [0..255]
+01f8: 08 a1 9f 1a ; csel w8, w8, wzr, ge
+01fc: 1f 01 04 6b ; cmp w8, w4
+0200: 88 c0 88 1a ; csel w8, w4, w8, gt
+0204: 3f 01 00 71 ; cmp w9, #0
+0208: 29 a1 9f 1a ; csel w9, w9, wzr, ge
+020c: 3f 01 04 6b ; cmp w9, w4
+0210: 89 c0 89 1a ; csel w9, w4, w9, gt
+0214: 5f 01 00 71 ; cmp w10, #0
+0218: 4a a1 9f 1a ; csel w10, w10, wzr, ge
+021c: 5f 01 04 6b ; cmp w10, w4
+0220: 8a c0 8a 1a ; csel w10, w4, w10, gt
+0224: c8 00 00 39 ; strb w8, [x6, #0]
+0228: c9 04 00 39 ; strb w9, [x6, #1]
+022c: ca 08 00 39 ; strb w10, [x6, #2]
+0230: e8 0c 40 39 ; ldrb w8, [x7, #3]           ; sa
+0234: c9 0c 40 39 ; ldrb w9, [x6, #3]           ; da
+0238: 8a 00 08 4b ; sub w10, w4, w8             ; 255 - sa
+023c: 29 7d 0a 1b ; mul w9, w9, w10
+0240: 29 fd 01 11 ; add w9, w9, #127
+0244: 29 21 49 0b ; add w9, w9, w9, lsr #8
+0248: 29 05 00 11 ; add w9, w9, #1
+024c: 29 7d 08 53 ; lsr w9, w9, #8
+0250: 08 01 09 0b ; add w8, w8, w9
+0254: c8 0c 00 39 ; strb w8, [x6, #3]
+0258: a5 04 00 91 ; add x5, x5, #1
+025c: 6b ff ff 17 ; b ploop                     ; -149 insns -> 0x08
+0260: 00 00 80 d2 ; done: movz x0, #0
+0264: c0 03 5f d6 ; ret

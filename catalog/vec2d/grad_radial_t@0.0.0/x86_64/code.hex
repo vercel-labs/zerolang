@@ -1,0 +1,46 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 4c 63 0e              ; movsxd r9, dword [rsi]      ; dx = dx0
+000d: 4c 63 56 04           ; movsxd r10, dword [rsi+4]   ; dy0
+0011: 4d 0f af d2           ; imul r10, r10               ; dy2 = dy0*dy0
+0015: 4c 63 5e 08           ; movsxd r11, dword [rsi+8]   ; dstep_x
+0019: 4c 63 66 0c           ; movsxd r12, dword [rsi+12]  ; r0
+001d: 4c 63 6e 10           ; movsxd r13, dword [rsi+16]  ; inv_dr_q20
+0021: 45 31 c0              ; xor r8d, r8d                ; i = 0
+0024: 49 39 d0              ; ploop: cmp r8, rdx
+0027: 73 4c                 ; jae done                    ; -> 0x75
+0029: 4c 89 c8              ; mov rax, r9                 ; dx
+002c: 48 0f af c0           ; imul rax, rax               ; dx*dx
+0030: 4c 01 d0              ; add rax, r10                ; s = dx*dx + dy2
+0033: 41 be 00 00 00 40     ; mov r14d, 0x40000000        ; bit = 1 << 30
+0039: 31 db                 ; xor ebx, ebx                ; res = 0
+003b: b9 10 00 00 00        ; mov ecx, 16                 ; k = 16
+0040: 4a 8d 2c 33           ; sloop: lea rbp, [rbx+r14]   ; tmp = res + bit
+0044: 48 d1 eb              ; shr rbx, 1                  ; res >>= 1
+0047: 48 39 e8              ; cmp rax, rbp                ; s >= tmp?
+004a: 72 06                 ; jb sskip
+004c: 48 29 e8              ; sub rax, rbp                ; s -= tmp
+004f: 4c 01 f3              ; add rbx, r14                ; res += bit
+0052: 49 c1 ee 02           ; sskip: shr r14, 2           ; bit >>= 2
+0056: ff c9                 ; dec ecx
+0058: 75 e6                 ; jnz sloop                   ; 0x40 - 0x5a = -0x1a = 0xe6
+005a: 4c 29 e3              ; sub rbx, r12                ; dist - r0
+005d: 49 0f af dd           ; imul rbx, r13               ; * inv_dr_q20
+0061: 48 83 c3 08           ; add rbx, 8
+0065: 48 c1 fb 04           ; sar rbx, 4                  ; >> 4
+0069: 42 89 1c 87           ; mov dword [rdi+r8*4], ebx
+006d: 4d 01 d9              ; add r9, r11                 ; dx += dstep_x
+0070: 49 ff c0              ; inc r8
+0073: eb af                 ; jmp ploop                   ; 0x24 - 0x75 = -0x51 = 0xaf
+0075: 31 c0                 ; done: xor eax, eax          ; (at 0x75! fix jae 0027 -> 0x4c!)
+0077: 41 5f                 ; pop r15
+0079: 41 5e                 ; pop r14
+007b: 41 5d                 ; pop r13
+007d: 41 5c                 ; pop r12
+007f: 5d                    ; pop rbp
+0080: 5b                    ; pop rbx
+0081: c3                    ; ret
