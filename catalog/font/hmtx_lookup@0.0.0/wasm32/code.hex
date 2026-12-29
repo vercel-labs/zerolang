@@ -1,0 +1,32 @@
+; font-wasm/hmtx_lookup (wasm32-browser, zerolang-wasm32-browser-v1)
+; (buf: i32, len: i32, nhm: i32, gid: i32) -> i64 ((adv<<16)|lsb) or -1
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 09                                                                      ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7e                                                 ; (i32, i32, i32, i32) -> i64
+0013: 03 02                                                                      ; func section
+0015: 01 00                                                                      ; 1 func: type 0
+0017: 05 04                                                                      ; memory section
+0019: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001d: 07 18                                                                      ; export section
+001f: 02                                                                         ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0029: 0b 68 6d 74 78 5f 6c 6f 6f 6b 75 70 00 00                                  ; export "hmtx_lookup" func 0
+0037: 0a eb 01                                                                   ; code section (fixed by zero fmt --fix-sizes)
+003a: 01                                                                         ; 1 body
+003b: e8 01                                                                      ; body size
+003d: 01 05 7f                                                                   ; 5 i32 locals: 4=nhm4, 5=off, 6=ptr, 7=adv, 8=lsb
+0040: 20 01 41 80 80 04 4b 20 00 41 80 80 04 20 01 6b 4b 72 20 02 45 72 20 02 41 ff ff 03 4b 72 20 03 41 ff ff 03 4b 72 04 40 42 7f 0f 0b ; validate args -> -1
+006c: 20 02 41 02 74 22 04 20 01 4b 04 40 42 7f 0f 0b                            ; nhm4 = nhm<<2; nhm4 >u len -> -1
+007c: 20 03 20 02 49 04 40                                                       ; if gid <u nhm
+0083: 20 00 20 03 41 02 74 6a 22 06 41 fc ff 03 4b 04 40 42 7f 0f 0b             ; ptr = buf + (gid<<2); ptr >u 65532 -> -1
+0098: 20 06 2d 00 00 41 08 74 20 06 2d 00 01 72 21 07                            ; adv = be16(ptr)
+00a8: 20 06 2d 00 02 41 08 74 20 06 2d 00 03 72 21 08                            ; lsb = be16(ptr+2)
+00b8: 05                                                                         ; else (gid >= nhm)
+00b9: 20 00 20 04 41 04 6b 6a 22 06 41 fe ff 03 4b 04 40 42 7f 0f 0b             ; ptr = buf + nhm4 - 4; ptr >u 65534 -> -1
+00ce: 20 06 2d 00 00 41 08 74 20 06 2d 00 01 72 21 07                            ; adv = be16(ptr)
+00de: 20 04 20 03 20 02 6b 41 01 74 6a 22 05 41 02 6a 20 01 4b 04 40 42 7f 0f 0b ; off = nhm4 + ((gid-nhm)<<1); off+2 >u len -> -1
+00f7: 20 00 20 05 6a 22 06 41 fe ff 03 4b 04 40 42 7f 0f 0b                      ; ptr = buf + off; ptr >u 65534 -> -1
+0109: 20 06 2d 00 00 41 08 74 20 06 2d 00 01 72 21 08                            ; lsb = be16(ptr)
+0119: 0b                                                                         ; end if
+011a: 20 07 ad 42 10 86 20 08 ad 84 0b                                           ; (i64(adv) << 16) | i64(lsb)

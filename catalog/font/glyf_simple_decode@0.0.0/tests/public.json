@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "triangle_3pts_short_and_repeat",
+      "buffers": {
+        "out": "000000000000000000000000000000000000000000000000",
+        "buf": "000100000000006400c800020002b0003f012300643200c8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 24 },
+        "out_cap": 3,
+        "buf": { "buffer": "buf", "offset": 0, "len": 24 },
+        "len": 24
+      },
+      "returns": { "num_pts": 3 },
+      "post": { "out": "000000003f0000006400c8003f0000003200c80023000000" }
+    },
+    {
+      "name": "i16_deltas_and_neg_coords",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "buf": "0001fed4ff9c012c0190000100000110fed4ff9c01f4"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "out_cap": 2,
+        "buf": { "buffer": "buf", "offset": 0, "len": 22 },
+        "len": 22
+      },
+      "returns": { "num_pts": 2 },
+      "post": { "out": "d4fe9cff01000000d4fe900110000000" }
+    },
+    {
+      "name": "reject_compound_glyph",
+      "buffers": {
+        "out": "0000000000000000",
+        "buf": "ffff000000000100010000000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 1,
+        "buf": { "buffer": "buf", "offset": 0, "len": 14 },
+        "len": 14
+      },
+      "returns": { "num_pts": -1 }
+    },
+    {
+      "name": "reject_small_out_cap",
+      "buffers": {
+        "out": "0000000000000000",
+        "buf": "000100000000006400c800020002b0003f012300643200c8"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 1,
+        "buf": { "buffer": "buf", "offset": 0, "len": 24 },
+        "len": 24
+      },
+      "returns": { "num_pts": -1 }
+    },
+    {
+      "name": "reject_truncated_y",
+      "buffers": {
+        "out": "000000000000000000000000000000000000000000000000",
+        "buf": "000100000000006400c800020002b0003f012300643200"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 24 },
+        "out_cap": 3,
+        "buf": { "buffer": "buf", "offset": 0, "len": 23 },
+        "len": 23
+      },
+      "returns": { "num_pts": -1 }
+    }
+  ]
+}

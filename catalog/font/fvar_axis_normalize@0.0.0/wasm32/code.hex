@@ -1,0 +1,25 @@
+; font-wasm/fvar_axis_normalize (wasm32-browser, zerolang-wasm32-browser-v1)
+; (val: i32, min_val: i32, def_val: i32, max_val: i32) -> i32 F2DOT14 (-16384..16384) or -32769
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 09                                                                      ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                 ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                      ; func section
+0015: 01 00                                                                      ; 1 func: type 0
+0017: 05 04                                                                      ; memory section
+0019: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001d: 07 20                                                                      ; export section
+001f: 02                                                                         ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0029: 13 66 76 61 72 5f 61 78 69 73 5f 6e 6f 72 6d 61 6c 69 7a 65 00 00          ; export "fvar_axis_normalize" func 0
+003f: 0a 77                                                                      ; code section (fixed by zero fmt --fix-sizes)
+0041: 01                                                                         ; 1 body
+0042: 75                                                                         ; body size
+0043: 01 04 7e                                                                   ; 4 i64 locals: 4=v, 5=mn, 6=df, 7=mx
+0046: 20 00 ac 21 04 20 01 ac 21 05 20 02 ac 21 06 20 03 ac 21 07                ; sign-extend args to i64
+005a: 20 05 20 06 55 20 06 20 07 55 72 04 40 41 ff ff 7d 0f 0b                   ; mn > df || df > mx -> -32769 (sleb128 -32769 = ff ff 7d)
+006d: 20 04 20 05 53 04 40 20 05 21 04 0b                                        ; if v < mn { v = mn }
+0079: 20 04 20 07 55 04 40 20 07 21 04 0b                                        ; if v > mx { v = mx }
+0085: 20 04 20 06 51 04 40 41 00 0f 0b                                           ; if v == df -> 0
+0090: 20 04 20 06 55 04 40 20 04 20 06 7d 42 0e 86 20 07 20 06 7d 7f a7 0f 0b    ; if v > df -> i32(((v - df) << 14) / (mx - df))
+00a8: 20 04 20 06 7d 42 0e 86 20 06 20 05 7d 7f a7 0b                            ; else -> i32(((v - df) << 14) / (df - mn))

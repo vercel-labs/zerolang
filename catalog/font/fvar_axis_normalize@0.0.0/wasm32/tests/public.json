@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "wght_default_400", "mem_writes": [], "steps": [{ "args": ["i32:26214400", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:0" }] },
+    { "name": "wght_max_900", "mem_writes": [], "steps": [{ "args": ["i32:58982400", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:16384" }] },
+    { "name": "wght_min_100", "mem_writes": [], "steps": [{ "args": ["i32:6553600", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:-16384" }] },
+    { "name": "wght_650_half_pos", "mem_writes": [], "steps": [{ "args": ["i32:42598400", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:8192" }] },
+    { "name": "wght_250_half_neg", "mem_writes": [], "steps": [{ "args": ["i32:16384000", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:-8192" }] },
+    { "name": "clamp_above_max", "mem_writes": [], "steps": [{ "args": ["i32:65536000", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:16384" }] },
+    { "name": "clamp_below_min", "mem_writes": [], "steps": [{ "args": ["i32:0", "i32:6553600", "i32:26214400", "i32:58982400"], "expected": "i32:-16384" }] },
+    { "name": "slnt_negative_axis", "mem_writes": [], "steps": [{ "args": ["i32:-393216", "i32:-786432", "i32:0", "i32:0"], "expected": "i32:-8192" }] },
+    { "name": "degenerate_min_eq_max", "mem_writes": [], "steps": [{ "args": ["i32:65536", "i32:65536", "i32:65536", "i32:65536"], "expected": "i32:0" }] },
+    { "name": "invalid_min_gt_def", "mem_writes": [], "steps": [{ "args": ["i32:100", "i32:200", "i32:100", "i32:300"], "expected": "i32:-32769" }] },
+    { "name": "invalid_def_gt_max", "mem_writes": [], "steps": [{ "args": ["i32:100", "i32:0", "i32:400", "i32:300"], "expected": "i32:-32769" }] }
+  ]
+}

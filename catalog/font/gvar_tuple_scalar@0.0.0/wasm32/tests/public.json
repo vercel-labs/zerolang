@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "peak_zero_uninvolved", "mem_writes": [], "steps": [{ "args": ["i32:8192", "i32:0", "i32:0", "i32:0"], "expected": "i32:16384" }] },
+    { "name": "at_peak_pos", "mem_writes": [], "steps": [{ "args": ["i32:16384", "i32:16384", "i32:0", "i32:16384"], "expected": "i32:16384" }] },
+    { "name": "halfway_up_ramp", "mem_writes": [], "steps": [{ "args": ["i32:8192", "i32:16384", "i32:0", "i32:16384"], "expected": "i32:8192" }] },
+    { "name": "quarter_up_ramp", "mem_writes": [], "steps": [{ "args": ["i32:4096", "i32:16384", "i32:0", "i32:16384"], "expected": "i32:4096" }] },
+    { "name": "halfway_down_ramp", "mem_writes": [], "steps": [{ "args": ["i32:12288", "i32:8192", "i32:0", "i32:16384"], "expected": "i32:8192" }] },
+    { "name": "outside_below_start", "mem_writes": [], "steps": [{ "args": ["i32:0", "i32:16384", "i32:0", "i32:16384"], "expected": "i32:0" }] },
+    { "name": "outside_above_end", "mem_writes": [], "steps": [{ "args": ["i32:16384", "i32:8192", "i32:0", "i32:12288"], "expected": "i32:0" }] },
+    { "name": "negative_region_half", "mem_writes": [], "steps": [{ "args": ["i32:-8192", "i32:-16384", "i32:-16384", "i32:0"], "expected": "i32:8192" }] },
+    { "name": "invalid_start_gt_peak", "mem_writes": [], "steps": [{ "args": ["i32:0", "i32:4096", "i32:8192", "i32:16384"], "expected": "i32:-1" }] },
+    { "name": "invalid_oob_coord", "mem_writes": [], "steps": [{ "args": ["i32:20000", "i32:16384", "i32:0", "i32:16384"], "expected": "i32:-1" }] }
+  ]
+}

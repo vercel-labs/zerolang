@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "find_cmap_first",
+      "buffers": { "buf": "000100000002002000010000636d6170112233440000010000000040676c7966556677880000020000000080" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 44 }, "len": 44, "tag_be": 1668112752 },
+      "returns": { "span": 1099511627840 }
+    },
+    {
+      "name": "find_glyf_second",
+      "buffers": { "buf": "000100000002002000010000636d6170112233440000010000000040676c7966556677880000020000000080" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 44 }, "len": 44, "tag_be": 1735162214 },
+      "returns": { "span": 2199023255680 }
+    },
+    {
+      "name": "missing_hmtx",
+      "buffers": { "buf": "000100000002002000010000636d6170112233440000010000000040676c7966556677880000020000000080" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 44 }, "len": 44, "tag_be": 1752003704 },
+      "returns": { "span": -1 }
+    },
+    {
+      "name": "truncated_directory_fail",
+      "buffers": { "buf": "000100000002002000010000636d6170112233440000010000000040" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 28 }, "len": 28, "tag_be": 1668112752 },
+      "returns": { "span": -1 }
+    },
+    {
+      "name": "zero_tables_fail",
+      "buffers": { "buf": "000100000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 12 }, "len": 12, "tag_be": 1668112752 },
+      "returns": { "span": -1 }
+    },
+    {
+      "name": "short_header_fail",
+      "buffers": { "buf": "000100000001" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6, "tag_be": 1668112752 },
+      "returns": { "span": -1 }
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+; font/latin_ligature_sub (linux-x86_64, zerolang-func-v2)
+; rdi=out, rsi=out_cap(<=256), rdx=inp, rcx=in_len(<=256), r8=rules(u32[4]*), r9=num_rules(<=32) -> rax=out_len or -1
+0000: 53                      ; push rbx
+0001: 41 54                   ; push r12
+0003: 48 81 fe 00 01 00 00    ; cmp rsi, 256
+000a: 0f 87 b3 00 00 00       ; ja fail
+0010: 48 81 f9 00 01 00 00    ; cmp rcx, 256
+0017: 0f 87 a6 00 00 00       ; ja fail
+001d: 49 83 f9 20             ; cmp r9, 32
+0021: 0f 87 9c 00 00 00       ; ja fail
+0027: 49 c1 e1 02             ; shl r9, 2
+002b: 45 31 d2                ; xor r10d, r10d
+002e: 45 31 db                ; xor r11d, r11d
+0031: 49 39 ca                ; outer: cmp r10, rcx
+0034: 0f 83 82 00 00 00       ; jae done
+003a: 49 39 f3                ; cmp r11, rsi
+003d: 0f 83 80 00 00 00       ; jae fail
+0043: 46 8b 24 92             ; mov r12d, dword [rdx + r10*4]
+0047: 31 db                   ; xor ebx, ebx
+0049: 4c 39 cb                ; inner: cmp rbx, r9
+004c: 73 5f                   ; jae no_match
+004e: 45 39 24 98             ; cmp dword [r8 + rbx*4], r12d
+0052: 75 53                   ; jne next_rule
+0054: 49 8d 42 01             ; lea rax, [r10 + 1]
+0058: 48 39 c8                ; cmp rax, rcx
+005b: 73 4a                   ; jae next_rule
+005d: 8b 04 82                ; mov eax, dword [rdx + rax*4]
+0060: 41 39 44 98 04          ; cmp dword [r8 + rbx*4 + 4], eax
+0065: 75 40                   ; jne next_rule
+0067: 41 8b 44 98 08          ; mov eax, dword [r8 + rbx*4 + 8]
+006c: 85 c0                   ; test eax, eax
+006e: 74 25                   ; jz match2
+0070: 49 8d 42 02             ; lea rax, [r10 + 2]
+0074: 48 39 c8                ; cmp rax, rcx
+0077: 73 2e                   ; jae next_rule
+0079: 8b 04 82                ; mov eax, dword [rdx + rax*4]
+007c: 41 39 44 98 08          ; cmp dword [r8 + rbx*4 + 8], eax
+0081: 75 24                   ; jne next_rule
+0083: 41 8b 44 98 0c          ; match3: mov eax, dword [r8 + rbx*4 + 12]
+0088: 42 89 04 9f             ; mov dword [rdi + r11*4], eax
+008c: 49 ff c3                ; inc r11
+008f: 49 83 c2 03             ; add r10, 3
+0093: eb 9c                   ; jmp outer
+0095: 41 8b 44 98 0c          ; match2: mov eax, dword [r8 + rbx*4 + 12]
+009a: 42 89 04 9f             ; mov dword [rdi + r11*4], eax
+009e: 49 ff c3                ; inc r11
+00a1: 49 83 c2 02             ; add r10, 2
+00a5: eb 8a                   ; jmp outer
+00a7: 48 83 c3 04             ; next_rule: add rbx, 4
+00ab: eb 9c                   ; jmp inner
+00ad: 46 89 24 9f             ; no_match: mov dword [rdi + r11*4], r12d
+00b1: 49 ff c3                ; inc r11
+00b4: 49 ff c2                ; inc r10
+00b7: e9 75 ff ff ff          ; jmp outer
+00bc: 4c 89 d8                ; done: mov rax, r11
+00bf: 41 5c                   ; pop r12
+00c1: 5b                      ; pop rbx
+00c2: c3                      ; ret
+00c3: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
+00ca: 41 5c                   ; pop r12
+00cc: 5b                      ; pop rbx
+00cd: c3                      ; ret

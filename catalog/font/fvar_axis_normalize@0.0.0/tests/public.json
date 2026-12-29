@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "wght_default_400", "params": { "val": 26214400, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": 0 } },
+    { "name": "wght_max_900", "params": { "val": 58982400, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": 16384 } },
+    { "name": "wght_min_100", "params": { "val": 6553600, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": -16384 } },
+    { "name": "wght_650_half_pos", "params": { "val": 42598400, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": 8192 } },
+    { "name": "wght_250_half_neg", "params": { "val": 16384000, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": -8192 } },
+    { "name": "clamp_above_max", "params": { "val": 65536000, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": 16384 } },
+    { "name": "clamp_below_min", "params": { "val": 0, "min_val": 6553600, "def_val": 26214400, "max_val": 58982400 }, "returns": { "norm": -16384 } },
+    { "name": "slnt_negative_axis", "params": { "val": { "u64": "0xfffffffffffA0000" }, "min_val": { "u64": "0xfffffffffff40000" }, "def_val": 0, "max_val": 0 }, "returns": { "norm": -8192 } },
+    { "name": "degenerate_min_eq_max", "params": { "val": 65536, "min_val": 65536, "def_val": 65536, "max_val": 65536 }, "returns": { "norm": 0 } },
+    { "name": "invalid_min_gt_def", "params": { "val": 100, "min_val": 200, "def_val": 100, "max_val": 300 }, "returns": { "norm": -32769 } },
+    { "name": "invalid_def_gt_max", "params": { "val": 100, "min_val": 0, "def_val": 400, "max_val": 300 }, "returns": { "norm": -32769 } }
+  ]
+}

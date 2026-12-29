@@ -1,0 +1,80 @@
+; font-arm64/latin_shape_positions (linux-aarch64, zerolang-func-arm64-v2)
+; x0=out_x, x1=gids, x2=advances, x3=count(<=256), x4=kern_buf, x5=kern_len(<=4096) -> x0=pen_x or -2147483648
+0000: 7f 00 04 f1  ; cmp x3, #256
+0004: 48 09 00 54  ; b.hi fail
+0008: bf 04 40 f1  ; cmp x5, #4096
+000c: 08 09 00 54  ; b.hi fail
+0010: 06 00 80 d2  ; movz x6, #0
+0014: a5 01 00 b4  ; cbz x5, start_loop
+0018: bf 20 00 f1  ; cmp x5, #8
+001c: 83 08 00 54  ; b.lo fail
+0020: 86 00 40 39  ; ldrb w6, [x4, #0]
+0024: 87 04 40 39  ; ldrb w7, [x4, #1]
+0028: e6 20 06 2a  ; orr w6, w7, w6, lsl #8
+002c: df 00 04 f1  ; cmp x6, #256
+0030: e8 07 00 54  ; b.hi fail
+0034: c7 04 06 8b  ; add x7, x6, x6, lsl #1
+0038: e7 f8 7f d3  ; lsl x7, x7, #1
+003c: e7 20 00 91  ; add x7, x7, #8
+0040: ff 00 05 eb  ; cmp x7, x5
+0044: 48 07 00 54  ; b.hi fail
+0048: 07 00 80 d2  ; start_loop: movz x7, #0
+004c: 08 00 80 d2  ; movz x8, #0
+0050: ff 00 03 eb  ; outer: cmp x7, x3
+0054: 82 06 00 54  ; b.hs done
+0058: 08 78 27 b8  ; str w8, [x0, x7, lsl #2]
+005c: 49 78 a7 b8  ; ldrsw x9, [x2, x7, lsl #2]
+0060: 08 01 09 8b  ; add x8, x8, x9
+0064: c6 05 00 b4  ; cbz x6, next_i
+0068: e9 04 00 91  ; add x9, x7, #1
+006c: 3f 01 03 eb  ; cmp x9, x3
+0070: 62 05 00 54  ; b.hs next_i
+0074: 2a 78 67 b8  ; ldr w10, [x1, x7, lsl #2]
+0078: 2b 78 69 b8  ; ldr w11, [x1, x9, lsl #2]
+007c: 6b 3d 00 12  ; and w11, w11, #0xffff
+0080: 69 41 0a 2a  ; orr w9, w11, w10, lsl #16
+0084: 0a 00 80 d2  ; movz x10, #0
+0088: 0b 01 80 d2  ; movz x11, #8
+008c: 5f 01 06 eb  ; inner: cmp x10, x6
+0090: 62 04 00 54  ; b.hs next_i
+0094: 7f 01 05 eb  ; cmp x11, x5
+0098: a2 04 00 54  ; b.hs fail
+009c: 8c 68 6b 38  ; ldrb w12, [x4, x11]
+00a0: 6b 05 00 91  ; add x11, x11, #1
+00a4: 7f 01 05 eb  ; cmp x11, x5
+00a8: 22 04 00 54  ; b.hs fail
+00ac: 8d 68 6b 38  ; ldrb w13, [x4, x11]
+00b0: ac 21 0c 2a  ; orr w12, w13, w12, lsl #8
+00b4: 6b 05 00 91  ; add x11, x11, #1
+00b8: 7f 01 05 eb  ; cmp x11, x5
+00bc: 82 03 00 54  ; b.hs fail
+00c0: 8d 68 6b 38  ; ldrb w13, [x4, x11]
+00c4: ac 21 0c 2a  ; orr w12, w13, w12, lsl #8
+00c8: 6b 05 00 91  ; add x11, x11, #1
+00cc: 7f 01 05 eb  ; cmp x11, x5
+00d0: e2 02 00 54  ; b.hs fail
+00d4: 8d 68 6b 38  ; ldrb w13, [x4, x11]
+00d8: ac 21 0c 2a  ; orr w12, w13, w12, lsl #8
+00dc: 6b 05 00 91  ; add x11, x11, #1
+00e0: 9f 01 09 6b  ; cmp w12, w9
+00e4: 80 00 00 54  ; b.eq k_hit
+00e8: 6b 09 00 91  ; add x11, x11, #2
+00ec: 4a 05 00 91  ; add x10, x10, #1
+00f0: e7 ff ff 17  ; b inner
+00f4: 7f 01 05 eb  ; k_hit: cmp x11, x5
+00f8: a2 01 00 54  ; b.hs fail
+00fc: 8c 68 6b 38  ; ldrb w12, [x4, x11]
+0100: 6b 05 00 91  ; add x11, x11, #1
+0104: 7f 01 05 eb  ; cmp x11, x5
+0108: 22 01 00 54  ; b.hs fail
+010c: 8d 68 6b 38  ; ldrb w13, [x4, x11]
+0110: ac 21 0c 2a  ; orr w12, w13, w12, lsl #8
+0114: 8c 3d 40 93  ; sxth x12, w12
+0118: 08 01 0c 8b  ; add x8, x8, x12
+011c: e7 04 00 91  ; next_i: add x7, x7, #1
+0120: cc ff ff 17  ; b outer
+0124: e0 03 08 aa  ; done: mov x0, x8
+0128: c0 03 5f d6  ; ret
+012c: 00 00 b0 52  ; fail: movz w0, #0x8000, lsl #16
+0130: 00 7c 40 93  ; sxtw x0, w0
+0134: c0 03 5f d6  ; ret
