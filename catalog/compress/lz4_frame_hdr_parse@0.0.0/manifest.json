@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress/lz4_frame_hdr_parse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:dff8ca89636c480a37724c76412c6bf77547c11b4d7a720bad8bb19effa97416",
+    "intent.md": "sha256:89db45decb8a6e80c3e82e380ea28191667eababeee99fe12294f30c20f50f28",
+    "src/x86_64/lz4_frame_hdr_parse.hex": "sha256:2f38fbba5313cdd75812b0282120b62abc46cce91140a5af1f43ee380b98d79c",
+    "tests/public.json": "sha256:c7831df26e73e2e103c7f391a29f3f88ac5daff9f42da8e3f1001eac23faff0c",
+    "x86_64/convention.md": "sha256:06c3e1bb863bdc43f8c346dd63fc5f56280f2960da8f792aef77cfc38f59718e",
+    "x86_64/proof-card.md": "sha256:4c0263060c74f48cae370c12f22d6083e30d64baf710e2dad8b4948f0405f032"
+  },
+  "bundle_digest": "sha256:e49ac141807aff12b3ddd95e60b8129fb54c487f0fb4253760bbaa17fc8204fc",
+  "tests_digest": "sha256:f11d76baeff6f9a313e1c511e2a7eba33393d45bcdefaeea8fbc4ac42414e019"
+}

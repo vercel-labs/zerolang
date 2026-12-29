@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress/lz4_ext_len_decode",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8cc0d74ae8d6b930505c8c0440eb22bf99950f1402e09b8a09720ff215931a9f",
+    "intent.md": "sha256:e900b1ec3c2c0b80aa223c61b5008e99d4eeda8682232c28b06f49ac777cfaa2",
+    "src/x86_64/lz4_ext_len_decode.hex": "sha256:264775801807675ac9435c95dba2eab72e9966fa0328bca7e939ba28a67ace16",
+    "tests/public.json": "sha256:a535937182807a93b0896a0de6be8e4b64a508de6cb11d6303578d46a5b4d835",
+    "x86_64/convention.md": "sha256:691a7b092da94993d88b97c496bccb0e6d8899ffc443924500753335d764056b",
+    "x86_64/proof-card.md": "sha256:e65b4a62d0854a88da780aba5ee7691ff7cba8408105c211ad5656d037aa252b"
+  },
+  "bundle_digest": "sha256:c2f76ca5ccf7bb9cd10a2756764cc3acd690da669b10776ab385892ea9ba21fb",
+  "tests_digest": "sha256:91bc4e774dec9b41edfe617cd0c9251e8f516a8c61ae6e7d36a2f2d67c1a5842"
+}

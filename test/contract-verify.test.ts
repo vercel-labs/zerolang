@@ -627,6 +627,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "regex/group_end_off", code: "capacity-overflow" },
   { id: "png/unfilter_row", code: "capacity-overflow" },
   { id: "png/ihdr_parse_dims", code: "capacity-overflow" },
+  { id: "compress/lz4_block_decompress", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
