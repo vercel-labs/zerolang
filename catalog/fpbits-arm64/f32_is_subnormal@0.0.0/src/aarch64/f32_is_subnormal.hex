@@ -1,0 +1,12 @@
+; fpbits-arm64/f32_is_subnormal (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = bits (u32) -> x0 = 1 if IEEE 754 binary32 bits represent a subnormal (1 <= (bits & 0x7fffffff) <= 0x007fffff), else 0
+0000: 01 78 00 12  ; and w1, w0, #0x7fffffff
+0004: 21 04 00 51  ; sub w1, w1, #1
+0008: c2 ff 9f 52  ; movz w2, #0xfffe
+000c: e2 0f a0 72  ; movk w2, #0x007f, lsl #16
+0010: 3f 00 02 6b  ; cmp w1, w2
+0014: 68 00 00 54  ; b.hi ret0
+0018: 20 00 80 d2  ; movz x0, #1
+001c: c0 03 5f d6  ; ret
+0020: 00 00 80 d2  ; ret0: movz x0, #0
+0024: c0 03 5f d6  ; ret

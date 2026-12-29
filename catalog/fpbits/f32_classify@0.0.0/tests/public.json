@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pos_zero",
+      "params": {
+        "bits": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "neg_zero",
+      "params": {
+        "bits": 2147483648
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "min_subnormal",
+      "params": {
+        "bits": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "neg_max_subnormal",
+      "params": {
+        "bits": 2155872255
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "min_normal",
+      "params": {
+        "bits": 8388608
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "one",
+      "params": {
+        "bits": 1065353216
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "neg_flt_max",
+      "params": {
+        "bits": 4286578687
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "pos_inf",
+      "params": {
+        "bits": 2139095040
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "neg_inf",
+      "params": {
+        "bits": 4286578688
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "snan",
+      "params": {
+        "bits": 2139095041
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "neg_qnan",
+      "params": {
+        "bits": 4290772992
+      },
+      "returns": {
+        "result": 4
+      }
+    }
+  ]
+}
