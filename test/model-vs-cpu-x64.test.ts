@@ -542,6 +542,61 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "imul/3op_r64_r64_imm", hex: "48 6b c3 80", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryUnary(64) },
     { formId: "imul/3op_r_m_imm", hex: "48 6b 07 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
     {
+      formId: "div/r32",
+      hex: "f7 f3", // div ebx
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "idiv",
+      width: 32,
+      buildCases: () => {
+        const cases: CpuInputCase[] = [];
+        const dividends: readonly number[] = [
+          0, 1, 7, 255, 256, 65535, 65536, 0x7fffffff, 0x80000000, 0xfffffffe, 0xffffffff,
+        ];
+        const divisors: readonly number[] = [
+          1, 2, 3, 7, 16, 255, 256, 65535, 65536, 0x7fffffff, 0x80000000, 0xffffffff,
+        ];
+        for (const num of dividends) {
+          for (const den of divisors) {
+            const regs = baseRegs();
+            regs[gprIndex("rax")] = u64FromLoHi(num >>> 0, 0xdeadbeef);
+            regs[gprIndex("rdx")] = u64FromLoHi(0, 0xcafebabe);
+            regs[gprIndex("rbx")] = u64FromLoHi(den >>> 0, 0);
+            cases.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
+          }
+        }
+        return cases;
+      },
+    },
+    {
+      formId: "div/r64",
+      hex: "48 f7 f3", // div rbx
+      mode: "linear",
+      requiredFeatures: LM,
+      flagPolicy: "idiv",
+      width: 64,
+      buildCases: () => {
+        const cases: CpuInputCase[] = [];
+        const dividends: readonly bigint[] = [
+          0n, 1n, 7n, 16384n, 0x7fffffffn, 0x80000000n, 0xffffffffn,
+          0x100000000n, 0x123456789abcdefn, (1n << 63n) - 1n, 1n << 63n, (1n << 64n) - 1n,
+        ];
+        const divisors: readonly bigint[] = [
+          1n, 2n, 3n, 7n, 256n, 65535n, 0x7fffffffn, 0x80000000n, 0x100000001n, (1n << 63n) - 1n, (1n << 64n) - 1n,
+        ];
+        for (const num of dividends) {
+          for (const den of divisors) {
+            const regs = baseRegs();
+            regs[gprIndex("rax")] = u64FromLoHi(Number(num & 0xffffffffn), Number((num >> 32n) & 0xffffffffn));
+            regs[gprIndex("rdx")] = u64FromLoHi(0, 0);
+            regs[gprIndex("rbx")] = u64FromLoHi(Number(den & 0xffffffffn), Number((den >> 32n) & 0xffffffffn));
+            cases.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
+          }
+        }
+        return cases;
+      },
+    },
+    {
       formId: "idiv/r64",
       hex: "48 f7 fb", // idiv rbx
       mode: "linear",
