@@ -56,6 +56,7 @@ type FlagCheckPolicy =
   | "all" // CF, PF, ZF, SF, DF, OF all defined or preserved
   | "incdec" // PF, ZF, SF, DF, OF defined; CF preserved (same as "all")
   | "imul" // CF, OF defined, DF preserved; PF/ZF/SF undefined per Intel SDM
+  | "div" // DF preserved; CF/PF/ZF/SF/OF undefined per Intel SDM Vol. 2A DIV/IDIV
   | "bitscan" // ZF defined, DF preserved; CF/OF/SF/PF undefined per Intel SDM (dst undefined on zero source)
   | "tzlzcnt" // CF, ZF defined, DF preserved; SF/OF/PF undefined per Intel SDM (deterministic on zero source)
   | "bmi" // CF, ZF, SF, OF defined, DF preserved; PF undefined per Intel SDM
@@ -245,6 +246,68 @@ function buildBoundaryUnary(width: 8 | 16 | 32 | 64, high8 = false): CpuInputCas
       regs[gprIndex("rbx")] = v;
       out.push({ regs, flags, mem });
     }
+  }
+  return out;
+}
+
+function buildDivCases(width: 32 | 64, signed: boolean): CpuInputCase[] {
+  const out: CpuInputCase[] = [];
+  const tuples: readonly [U64Word, U64Word, U64Word][] =
+    width === 32
+      ? signed
+        ? [
+            // [rdx, rax, rbx] — valid non-overflowing signed 64/32 divisions
+            [u64FromLoHi(0, 0xaaaa0001), u64FromLoHi(0, 0xbbbb0002), u64FromLoHi(1, 0xcccc0003)],
+            [u64FromLoHi(0, 0), u64FromLoHi(100, 0), u64FromLoHi(7, 0)],
+            [u64FromLoHi(0xffffffff, 0), u64FromLoHi(0xffffff9c, 0), u64FromLoHi(7, 0)], // -100 / 7
+            [u64FromLoHi(0, 0), u64FromLoHi(100, 0), u64FromLoHi(0xfffffff9, 0)], // 100 / -7
+            [u64FromLoHi(0xffffffff, 0), u64FromLoHi(0xffffff9c, 0), u64FromLoHi(0xfffffff9, 0)], // -100 / -7
+            [u64FromLoHi(0, 0), u64FromLoHi(0x7fffffff, 0), u64FromLoHi(1, 0)],
+            [u64FromLoHi(0xffffffff, 0), u64FromLoHi(0x80000000, 0), u64FromLoHi(2, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(0x7fffffff, 0), u64FromLoHi(0xffffffff, 0)], // INT32_MAX / -1
+            [u64FromLoHi(0x00000003, 0), u64FromLoHi(0x12345678, 0), u64FromLoHi(0x00010000, 0)], // high rdx > 0
+            [u64FromLoHi(0xfffffffc, 0), u64FromLoHi(0xedcba988, 0), u64FromLoHi(0x00010000, 0)], // high rdx < 0
+          ]
+        : [
+            // [rdx, rax, rbx] — valid non-overflowing unsigned 64/32 divisions (rdx < rbx)
+            [u64FromLoHi(0, 0xaaaa0001), u64FromLoHi(0, 0xbbbb0002), u64FromLoHi(1, 0xcccc0003)],
+            [u64FromLoHi(0, 0), u64FromLoHi(100, 0), u64FromLoHi(7, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0), u64FromLoHi(1, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0), u64FromLoHi(0xffffffff, 0)],
+            [u64FromLoHi(0x00000005, 0), u64FromLoHi(0x12345678, 0), u64FromLoHi(0x00000007, 0)],
+            [u64FromLoHi(0xfffffffe, 0), u64FromLoHi(0xffffffff, 0), u64FromLoHi(0xffffffff, 0)], // max quotient
+            [u64FromLoHi(0x7fffffff, 0), u64FromLoHi(0x80000001, 0), u64FromLoHi(0x80000000, 0)],
+          ]
+      : signed
+        ? [
+            // [rdx, rax, rbx] — valid non-overflowing signed 128/64 divisions
+            [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(1000, 0), u64FromLoHi(13, 0)],
+            [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xfffffc18, 0xffffffff), u64FromLoHi(13, 0)], // -1000 / 13
+            [u64FromLoHi(0, 0), u64FromLoHi(1000, 0), u64FromLoHi(0xfffffff3, 0xffffffff)], // 1000 / -13
+            [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xfffffc18, 0xffffffff), u64FromLoHi(0xfffffff3, 0xffffffff)], // -1000 / -13
+            [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0x7fffffff), u64FromLoHi(1, 0)],
+            [u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0x00000000, 0x80000000), u64FromLoHi(2, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0x7fffffff), u64FromLoHi(0xffffffff, 0xffffffff)], // INT64_MAX / -1
+            [u64FromLoHi(0x00000005, 0), u64FromLoHi(0x87654321, 0x12345678), u64FromLoHi(0x00000000, 0x00010000)],
+            [u64FromLoHi(0xfffffffb, 0xffffffff), u64FromLoHi(0x789abcdf, 0xedcba987), u64FromLoHi(0x00000000, 0x00010000)],
+          ]
+        : [
+            // [rdx, rax, rbx] — valid non-overflowing unsigned 128/64 divisions (rdx < rbx)
+            [u64FromLoHi(0, 0), u64FromLoHi(0, 0), u64FromLoHi(1, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(1000, 0), u64FromLoHi(13, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(1, 0)],
+            [u64FromLoHi(0, 0), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff)],
+            [u64FromLoHi(0x00000005, 0), u64FromLoHi(0x87654321, 0x12345678), u64FromLoHi(0x00000007, 0)],
+            [u64FromLoHi(0xfffffffe, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff), u64FromLoHi(0xffffffff, 0xffffffff)],
+            [u64FromLoHi(0xffffffff, 0x7fffffff), u64FromLoHi(0x00000001, 0x80000000), u64FromLoHi(0x00000000, 0x80000000)],
+          ];
+  for (const [rdx, rax, rbx] of tuples) {
+    const regs = baseRegs();
+    regs[gprIndex("rdx")] = rdx;
+    regs[gprIndex("rax")] = rax;
+    regs[gprIndex("rbx")] = rbx;
+    out.push({ regs, flags: ZERO_FLAGS, mem: emptyMem() });
   }
   return out;
 }
@@ -540,6 +603,12 @@ function buildFormCatalog(): FormSpec[] {
     { formId: "imul/3op_r32_r32_imm", hex: "69 c3 cd cc 00 00", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 32, buildCases: () => buildBoundaryUnary(32) },
     { formId: "imul/3op_r64_r64_imm", hex: "48 6b c3 80", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryUnary(64) },
     { formId: "imul/3op_r_m_imm", hex: "48 6b 07 07", mode: "linear", requiredFeatures: LM, flagPolicy: "imul", width: 64, buildCases: () => buildBoundaryMemOps(64) },
+
+    // DIV / IDIV (register forms)
+    { formId: "div/r32", hex: "f7 f3", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 32, buildCases: () => buildDivCases(32, false) },
+    { formId: "div/r64", hex: "48 f7 f3", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 64, buildCases: () => buildDivCases(64, false) },
+    { formId: "idiv/r32", hex: "f7 fb", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 32, buildCases: () => buildDivCases(32, true) },
+    { formId: "idiv/r64", hex: "48 f7 fb", mode: "linear", requiredFeatures: LM, flagPolicy: "div", width: 64, buildCases: () => buildDivCases(64, true) },
 
     // CMOVcc / SETcc
     { formId: "cmovcc/r16_r16", hex: "66 0f 44 c3", mode: "linear", requiredFeatures: LM_CMOV, flagPolicy: "all", width: 16, buildCases: () => all32FlagCombos().map((flags) => ({ regs: baseRegs(), flags, mem: emptyMem() })) },
@@ -1173,6 +1242,11 @@ function compareFlags(
     // Per Intel SDM Vol. 2A `IMUL`: CF and OF are defined; SF/ZF/PF/AF are undefined.
     if (modelFlags.cf !== cpuFlags.cf) return `CF model=${String(modelFlags.cf)} cpu=${String(cpuFlags.cf)}`;
     if (modelFlags.of !== cpuFlags.of) return `OF model=${String(modelFlags.of)} cpu=${String(cpuFlags.of)}`;
+    return null;
+  }
+
+  if (spec.flagPolicy === "div") {
+    // Per Intel SDM Vol. 2A `DIV`/`IDIV`: CF, OF, SF, ZF, AF, PF are all undefined; DF is preserved.
     return null;
   }
 
