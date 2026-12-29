@@ -3203,6 +3203,23 @@ export function decodeArm64Word(word: number, offset: number, bytes: readonly nu
     return decodeSimdFp(word, offset, bytes);
   }
 
+  // SVE (`op0 === 0010`): exact `RDVL <Xd>, #<imm6>` (`0000 0100 1011 1111 0101 0 imm6[5:0] Rd[4:0]`).
+  // Used by pinned SVE-gated startup envelopes to probe vector length; remains gated behind
+  // `ARM64_FEAT_SVE` and `opClass: "sysreg"` so base leaf profiles refuse it fail-closed.
+  if (op0 === 0x2 && ((word & 0xfffff800) >>> 0) === 0x04bf5000) {
+    const rd = bits(word, 4, 0);
+    const imm6 = signExtend(bits(word, 10, 5), 6);
+    const dst = arm64GprName(rd, true, false);
+    return makeInsn(offset, bytes, "sysreg", "rdvl", {
+      dstReg: dst,
+      writesRegs: [dst],
+      immediate: imm6,
+      opWidth: 64,
+      srcWidth: 64,
+      formKey: "sve:rdvl:imm",
+    });
+  }
+
   return fail("undecodable", offset, bytes, `unallocated A64 op0=${op0}`);
 }
 
