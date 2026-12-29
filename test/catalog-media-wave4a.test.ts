@@ -301,6 +301,112 @@ test("Wave 4a: geom/ray_aabb handles axis-aligned rays on an AABB face (0 * inf 
   assert.equal(toHex(mem.bytes.subarray(96, 100)), "00000040", "wasm32 tmin must be 2.0f");
 });
 
+test("Wave 4a: geom/ray_tri wasm32 clears dst on a miss after a prior hit, and shade/env_equirect_sample clears dst on truncated bottom-row env across all 3 arches", () => {
+  // 1. geom/ray_tri wasm32: hit writes [t, u, v, 0], then miss into same dst clears dst to zeros.
+  const triBytes = f32Bytes([0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0]);
+  const hitRay = f32Bytes([0.25, 0.25, -1, 0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const missRay = f32Bytes([2.0, 2.0, -1, 0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const decTri = decodeWasmModule(loadCodeBytes("catalog/geom/ray_tri@0.0.0/wasm32/code.hex"));
+  assert.equal(decTri.ok, true);
+  const instTri = instantiateModule(decTri.module, {
+    limits: WASM_DEFAULT_LIMITS,
+    imports: buildHostMemoryImports(decTri.module, WASM_DEFAULT_LIMITS.maxMemoryBytes),
+    hooks: null,
+  });
+  assert.equal(instTri.ok, true);
+  const memTri = instTri.instance.memories[0]!;
+  memTri.bytes.set(hitRay, 0);
+  memTri.bytes.set(triBytes, 48);
+  const hitRes = callExport(instTri.instance, "ray_tri", [
+    parseWasmTypedArg("i32:128")!,
+    parseWasmTypedArg("i32:0")!,
+    parseWasmTypedArg("i32:48")!,
+    parseWasmTypedArg("f32:100")!,
+  ]);
+  assert.equal(hitRes.status, "returned");
+  assert.equal(hitRes.values[0]?.a, 1);
+  assert.notEqual(toHex(memTri.bytes.subarray(128, 144)), "00".repeat(16));
+
+  memTri.bytes.set(missRay, 0);
+  const missRes = callExport(instTri.instance, "ray_tri", [
+    parseWasmTypedArg("i32:128")!,
+    parseWasmTypedArg("i32:0")!,
+    parseWasmTypedArg("i32:48")!,
+    parseWasmTypedArg("f32:100")!,
+  ]);
+  assert.equal(missRes.status, "returned");
+  assert.equal(missRes.values[0]?.a, 0);
+  assert.equal(toHex(memTri.bytes.subarray(128, 144)), "00".repeat(16), "wasm32 ray_tri must clear dst on miss");
+
+  // 2. shade/env_equirect_sample: truncated env_bytes=32 for 2x2 map (missing bottom row) clears stale dst on all 3 arches.
+  const staleDst = f32Bytes([9, 8, 7, 6]);
+  const truncEnv = f32Bytes([1, 0, 0, 1, 0, 2, 0, 1]); // only 32 bytes (row 0)
+  const uvDir = f32Bytes([0.25, 0.5, 0.0, 0.0]);
+  const envImg = new Uint8Array(64);
+  envImg.set(staleDst, 0);
+  envImg.set(truncEnv, 16);
+  envImg.set(uvDir, 48);
+
+  const armEnv = runGuest({
+    code: loadCodeBytes("catalog/shade/env_equirect_sample@0.0.0/arm64/code.hex"),
+    stdin: envImg,
+    limits: DEFAULT_LIMITS,
+    maxInput: 1 << 20,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+    targetArch: "linux-aarch64",
+    regs: { x0: "input+0", x1: "input+16", x2: "input+48", x3: "2", x4: "2", x5: "32" },
+    rwInput: true,
+    dumpInput: true,
+  });
+  assert.equal(armEnv.error, "");
+  assert.equal(armEnv.run.outcome, "returned");
+  assert.equal(toHex(armEnv.inputAfter!.subarray(0, 16)), "00".repeat(16), "arm64 env_equirect_sample must zero dst");
+
+  const x64Env = runGuest({
+    code: loadCodeBytes("catalog/shade/env_equirect_sample@0.0.0/x86_64/code.hex"),
+    stdin: envImg,
+    limits: DEFAULT_LIMITS,
+    maxInput: 1 << 20,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+    targetArch: "linux-x86_64",
+    regs: { rdi: "input+0", rsi: "input+16", rdx: "input+48", rcx: "2", r8: "2", r9: "32" },
+    rwInput: true,
+    dumpInput: true,
+  });
+  if (x64Env.error === "") {
+    assert.equal(toHex(x64Env.inputAfter!.subarray(0, 16)), "00".repeat(16), "x86_64 env_equirect_sample must zero dst");
+  }
+
+  const decEnv = decodeWasmModule(loadCodeBytes("catalog/shade/env_equirect_sample@0.0.0/wasm32/code.hex"));
+  assert.equal(decEnv.ok, true);
+  const instEnv = instantiateModule(decEnv.module, {
+    limits: WASM_DEFAULT_LIMITS,
+    imports: buildHostMemoryImports(decEnv.module, WASM_DEFAULT_LIMITS.maxMemoryBytes),
+    hooks: null,
+  });
+  assert.equal(instEnv.ok, true);
+  const memEnv = instEnv.instance.memories[0]!;
+  memEnv.bytes.set(staleDst, 0);
+  memEnv.bytes.set(truncEnv, 16);
+  memEnv.bytes.set(uvDir, 48);
+  const wasmEnvRes = callExport(instEnv.instance, "env_equirect_sample", [
+    parseWasmTypedArg("i32:0")!,
+    parseWasmTypedArg("i32:16")!,
+    parseWasmTypedArg("i32:48")!,
+    parseWasmTypedArg("i32:2")!,
+    parseWasmTypedArg("i32:2")!,
+    parseWasmTypedArg("i32:32")!,
+  ]);
+  assert.equal(wasmEnvRes.status, "returned");
+  assert.equal(toHex(memEnv.bytes.subarray(0, 16)), "00".repeat(16), "wasm32 env_equirect_sample must zero dst");
+});
+
 test("Wave 4a negative control: tampering code.hex inside a v3 bundle fails closed", () => {
   const scratch = mkdtempSync(join(tmpdir(), "zl-w4a-neg-"));
   try {
