@@ -8,7 +8,7 @@
 0016: 77 11                            ; ja +17
 0018: 44 8d 46 ff                      ; lea r8d, [rsi-1]
 001c: 44 0f af c2                      ; imul r8d, edx
-0020: 47 8d 04 00                      ; lea r8d, [r8+r8]
+0020: 41 c1 e0 01                      ; shl r8d, 1
 0024: 49 39 c8                         ; cmp r8, rcx
 0027: 76 06                            ; jbe +6
 0029: b8 01 00 00 00                   ; mov eax, 1

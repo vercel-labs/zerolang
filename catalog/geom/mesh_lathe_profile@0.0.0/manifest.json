@@ -199,7 +199,7 @@
           {
             "id": "geom/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:b8776c54e6c8de6cb0b3b5f09e4334e92426841b047e9bc0bc07fda3fd489e97"
+            "bundle_digest": "sha256:b873ca52c912306688adeeed27824bcb771e35e5460734586712bfcd9adee745"
           }
         ]
       },
@@ -209,7 +209,7 @@
         "tests/public.json": "sha256:6013aed932ab6562ceaf055d3b80936a9c0bd501a43c58097390f6746cfd26a6",
         "x86_64/code.hex": "sha256:add41b67f7b9a971760af7d09c3030f03106fd64e36a5d2c22154ae808a8dd7b"
       },
-      "bundle_digest": "sha256:60b86e38a1f7121643446b298e91638377e1d5bf81ed69ede94afe51b203a66a",
+      "bundle_digest": "sha256:744bd8547245dcb081e2ba9ecde513e356dab671af143182673ceb12947dd68a",
       "tests_digest": "sha256:582e86e18a5a522404d2127ae5d811b2fef68e697cafcc2c81fc4f0679668899"
     },
     "arm64": {
