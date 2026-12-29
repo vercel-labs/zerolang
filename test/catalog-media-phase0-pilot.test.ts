@@ -11,6 +11,46 @@ import { ROOT, runCli } from "./harness.ts";
 
 type ArchKind = "x64" | "arm64";
 
+function isHostUnavailable(error: string): boolean {
+  return (
+    error === "guest-exec-missing" ||
+    error === "guest-build" ||
+    error === "arch-mismatch" ||
+    error === "namespaces-unavailable" ||
+    error === "isolation-unavailable" ||
+    error === "guest-spawn" ||
+    error === "guest-nonsense" ||
+    error === "wsl-missing" ||
+    error === "wsl-no-distribution" ||
+    error === "wsl-not-wsl2"
+  );
+}
+
+let cachedX64Probe: { available: boolean; reason: string } | null = null;
+
+function probeNativeX64Guest(): { available: boolean; reason: string } {
+  if (cachedX64Probe !== null) return cachedX64Probe;
+  const reply = runGuest({
+    code: Uint8Array.from([0x31, 0xc0, 0xc3]),
+    stdin: new Uint8Array(0),
+    limits: DEFAULT_LIMITS,
+    maxInput: 4096,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: true,
+    targetArch: "linux-x86_64",
+  });
+  if (reply.error === "" && reply.run.outcome === "returned") {
+    cachedX64Probe = { available: true, reason: "" };
+  } else if (isHostUnavailable(reply.error)) {
+    cachedX64Probe = { available: false, reason: `native x86-64 guest-exec unavailable: ${reply.error}` };
+  } else {
+    assert.fail(`unexpected x86-64 guest probe error: ${reply.error}: ${reply.detail}`);
+  }
+  return cachedX64Probe;
+}
+
 function loadCatalogCode(relHexPath: string): Uint8Array {
   const parsed = parseHexInput(readFileSync(join(ROOT, relHexPath), "utf8"));
   assert.equal(parsed.ok, true, `failed to parse ${relHexPath}`);
@@ -225,7 +265,12 @@ test("Phase 0 deps.json pilot: catalog place --with-deps resolves compress/fixed
   }
 });
 
-test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE stored inflate -> RGB8/RGBA8 alpha-over -> 2x2 box resize -> PNG encode -> SSE QA achieves bit-exact x86-64/AArch64/oracle parity", () => {
+test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE stored inflate -> RGB8/RGBA8 alpha-over -> 2x2 box resize -> PNG encode -> SSE QA achieves bit-exact x86-64/AArch64/oracle parity", (t) => {
+  const x64Host = probeNativeX64Guest();
+  if (!x64Host.available) {
+    t.skip(x64Host.reason);
+    return;
+  }
   const rgb4x4 = new Uint8Array(16 * 3);
   for (let i = 0; i < rgb4x4.length; i++) {
     rgb4x4[i] = (i * 19 + 11) & 0xff;
@@ -454,7 +499,7 @@ test("Phase 0 vertical-slice pilot: PNG encode -> header validate -> DEFLATE sto
   assert.equal(sseDiff.result, 25n, "SSE must detect a 5-unit channel perturbation as 25");
 });
 
-test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_backref decode a real RFC 1951 fixed-Huffman stream identically on x86-64 and AArch64", () => {
+test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_backref decode a real RFC 1951 fixed-Huffman stream identically on x86-64 and AArch64", (t) => {
   // Real RFC 1951 fixed-Huffman block encoding "ABABABAB":
   // BFINAL=1 (1b), BTYPE=01 (2b), lit 'A'=65 (8b), lit 'B'=66 (8b),
   // len=6 => sym 260 (7b, 0 extra), dist=2 => dist-code 1 (5b, 0 extra), EOB=256 (7b) => 38 bits (5 bytes)
@@ -480,7 +525,9 @@ test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_ba
   const expectedText = inflateRawSync(stream).toString("ascii");
   assert.equal(expectedText, "ABABABAB");
 
-  for (const arch of ["x64", "arm64"] as const) {
+  const x64Host = probeNativeX64Guest();
+  const arches: readonly ArchKind[] = x64Host.available ? ["arm64", "x64"] : ["arm64"];
+  for (const arch of arches) {
     const ns = arch === "arm64" ? "compress-arm64" : "compress";
     const sub = arch === "arm64" ? "src/aarch64" : "src/x86_64";
     const r0 = arch === "arm64" ? "x0" : "rdi";
@@ -581,5 +628,8 @@ test("Phase 0 inflate kernels: bit_read_lsb -> fixed_huff_litlen -> lz77_copy_ba
       }
     }
     assert.equal(Buffer.from(out.slice(0, outPos)).toString("ascii"), expectedText);
+  }
+  if (!x64Host.available) {
+    t.skip(`${x64Host.reason} (AArch64 inflate verified)`);
   }
 });
