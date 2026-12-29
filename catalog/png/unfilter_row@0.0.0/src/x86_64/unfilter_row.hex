@@ -1,0 +1,78 @@
+0000: 53                    ; push rbx
+0001: 41 54                 ; push r12
+0003: 41 55                 ; push r13
+0005: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+000c: 49 83 f8 04           ; cmp r8, 4
+0010: 0f 87 d2 00 00 00     ; ja exit
+0016: 48 85 c9              ; test rcx, rcx
+0019: 0f 84 c9 00 00 00     ; jz exit
+001f: 48 83 f9 08           ; cmp rcx, 8
+0023: 0f 87 bf 00 00 00     ; ja exit
+0029: 31 c0                 ; xor eax, eax
+002b: 4d 85 c0              ; test r8, r8
+002e: 0f 84 b2 00 00 00     ; jz ret_zero
+0034: 45 31 c9              ; xor r9d, r9d
+0037: 49 39 d1              ; loop: cmp r9, rdx
+003a: 0f 83 a6 00 00 00     ; jae ret_zero
+0040: 46 0f b6 1c 0e        ; movzx r11d, byte [rsi+r9]
+0045: 45 31 d2              ; xor r10d, r10d
+0048: 45 31 e4              ; xor r12d, r12d
+004b: 49 39 c9              ; cmp r9, rcx
+004e: 72 1b                 ; jb dispatch
+0050: 4c 89 cb              ; mov rbx, r9
+0053: 48 29 cb              ; sub rbx, rcx
+0056: 81 e3 ff 0f 00 00     ; and ebx, 0xfff
+005c: 48 39 d3              ; cmp rbx, rdx
+005f: 73 0a                 ; jae dispatch
+0061: 44 0f b6 14 1f        ; movzx r10d, byte [rdi+rbx]
+0066: 44 0f b6 24 1e        ; movzx r12d, byte [rsi+rbx]
+006b: 49 83 f8 01           ; dispatch: cmp r8, 1
+006f: 75 05                 ; jne check_up
+0071: 44 89 d3              ; mov ebx, r10d
+0074: eb 58                 ; jmp apply
+0076: 49 83 f8 02           ; check_up: cmp r8, 2
+007a: 75 05                 ; jne check_avg
+007c: 44 89 db              ; mov ebx, r11d
+007f: eb 4d                 ; jmp apply
+0081: 49 83 f8 03           ; check_avg: cmp r8, 3
+0085: 75 08                 ; jne do_paeth
+0087: 43 8d 1c 1a           ; lea ebx, [r10+r11]
+008b: d1 eb                 ; shr ebx, 1
+008d: eb 3f                 ; jmp apply
+008f: 44 89 db              ; do_paeth: mov ebx, r11d
+0092: 44 29 e3              ; sub ebx, r12d
+0095: 45 89 d5              ; mov r13d, r10d
+0098: 45 29 e5              ; sub r13d, r12d
+009b: 42 8d 04 2b           ; lea eax, [rbx+r13]
+009f: 85 db                 ; test ebx, ebx
+00a1: 79 02                 ; jns +2
+00a3: f7 db                 ; neg ebx
+00a5: 45 85 ed              ; test r13d, r13d
+00a8: 79 03                 ; jns +3
+00aa: 41 f7 dd              ; neg r13d
+00ad: 85 c0                 ; test eax, eax
+00af: 79 02                 ; jns +2
+00b1: f7 d8                 ; neg eax
+00b3: 44 39 eb              ; cmp ebx, r13d
+00b6: 7f 09                 ; jg paeth_b
+00b8: 39 c3                 ; cmp ebx, eax
+00ba: 7f 05                 ; jg paeth_b
+00bc: 44 89 d3              ; mov ebx, r10d
+00bf: eb 0d                 ; jmp apply
+00c1: 41 39 c5              ; paeth_b: cmp r13d, eax
+00c4: 7f 05                 ; jg paeth_c
+00c6: 44 89 db              ; mov ebx, r11d
+00c9: eb 03                 ; jmp apply
+00cb: 44 89 e3              ; paeth_c: mov ebx, r12d
+00ce: 49 39 d1              ; apply: cmp r9, rdx
+00d1: 73 13                 ; jae ret_zero
+00d3: 42 0f b6 04 0f        ; movzx eax, byte [rdi+r9]
+00d8: 01 d8                 ; add eax, ebx
+00da: 42 88 04 0f           ; mov byte [rdi+r9], al
+00de: 49 ff c1              ; inc r9
+00e1: e9 51 ff ff ff        ; jmp loop
+00e6: 31 c0                 ; ret_zero: xor eax, eax
+00e8: 41 5d                 ; exit: pop r13
+00ea: 41 5c                 ; pop r12
+00ec: 5b                    ; pop rbx
+00ed: c3                    ; ret

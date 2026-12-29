@@ -1,0 +1,26 @@
+0000: 49 89 f0              ; mov r8, rsi
+0003: 49 29 d0              ; sub r8, rdx
+0006: 49 89 f9              ; mov r9, rdi
+0009: 49 29 d1              ; sub r9, rdx
+000c: 4f 8d 14 08           ; lea r10, [r8+r9]
+0010: 4d 85 c0              ; test r8, r8
+0013: 79 03                 ; jns +3
+0015: 49 f7 d8              ; neg r8
+0018: 4d 85 c9              ; test r9, r9
+001b: 79 03                 ; jns +3
+001d: 49 f7 d9              ; neg r9
+0020: 4d 85 d2              ; test r10, r10
+0023: 79 03                 ; jns +3
+0025: 49 f7 da              ; neg r10
+0028: 4d 39 c8              ; cmp r8, r9
+002b: 7f 09                 ; jg check_b
+002d: 4d 39 d0              ; cmp r8, r10
+0030: 7f 04                 ; jg check_b
+0032: 48 89 f8              ; mov rax, rdi
+0035: c3                    ; ret
+0036: 4d 39 d1              ; check_b: cmp r9, r10
+0039: 7f 04                 ; jg ret_c
+003b: 48 89 f0              ; mov rax, rsi
+003e: c3                    ; ret
+003f: 48 89 d0              ; ret_c: mov rax, rdx
+0042: c3                    ; ret
