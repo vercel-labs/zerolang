@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "white_zero_seed_reseeded",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000",
+        "params": "0000003f00000000",
+        "state": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 20
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "dst": "8c18a23e568dfebd1e73f73e5ad4c13b9764cebd",
+        "state": "1f6d33e6000000000000000000000000"
+      }
+    },
+    {
+      "name": "pink_kellet_3pole",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000",
+        "params": "0000803f01000000",
+        "state": "78563412000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 20
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "dst": "aca0c4bedc4c27be1f9dd23d5a2abbbe2029053e",
+        "state": "88073a704ce9fdbc7c0780bd773de73e"
+      }
+    }
+  ]
+}

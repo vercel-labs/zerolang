@@ -64,6 +64,17 @@ const XPLAT_COMMANDS: readonly string[] = [
   "xplat-app-run",
 ];
 
+const PROVE_COMMANDS: readonly string[] = [
+  "prove",
+  "prove-all",
+  "spec-check",
+  "spec-fmt",
+  "spec-parse",
+  "spec-eval",
+  "scaffold",
+  "verify-receipt",
+];
+
 async function runPromotedXplatCommand(command: string, rest: readonly string[]): Promise<number> {
   const mod = await import("./xplat/cli-xplat.ts");
   const out =
@@ -125,37 +136,25 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
     process.stderr.write(cmdHelp.stderr);
     return cmdHelp.status;
   }
-  if (features.length > 0) {
-    if (command === "coverage") {
-      const covMod = await import("./experimental/prove/coverage-bridge.ts");
-      if (covMod.hasProofCoverageFlags(argv.slice(3))) {
-        let hasProve = false;
-        for (let i = 0; i < features.length; i++) {
-          if (features[i]!.name === "prove") {
-            hasProve = true;
-            break;
-          }
-        }
-        if (hasProve) {
-          const pRes = covMod.runExperimentalProofCoverage(argv.slice(3));
-          process.stdout.write(pRes.stdout);
-          process.stderr.write(pRes.stderr);
-          return pRes.status;
-        }
-      }
+  if (command === "coverage") {
+    const covMod = await import("./experimental/prove/coverage-bridge.ts");
+    if (covMod.hasProofCoverageFlags(argv.slice(3))) {
+      const pRes = covMod.runExperimentalProofCoverage(argv.slice(3));
+      process.stdout.write(pRes.stdout);
+      process.stderr.write(pRes.stderr);
+      return pRes.status;
     }
-    if (command === "lsp") {
-      let hasProve = false;
-      for (let i = 0; i < features.length; i++) {
-        if (features[i]!.name === "prove") {
-          hasProve = true;
-          break;
-        }
+  }
+  if (command === "lsp") {
+    const lspArgs = argv.slice(3);
+    if (lspArgs.indexOf("--with-proofs") >= 0) {
+      const unknownFlag = unknownFlagMessage("lsp", lspArgs);
+      if (unknownFlag !== null) {
+        process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
+        return EXPERIMENTAL_USAGE_STATUS;
       }
-      if (hasProve) {
-        const lspMod = await import("./experimental/prove/lsp-bridge.ts");
-        return lspMod.runExperimentalProveLsp(argv.slice(3), VERSION);
-      }
+      const lspMod = await import("./experimental/prove/lsp-bridge.ts");
+      return lspMod.runExperimentalProveLsp(lspArgs, VERSION);
     }
   }
   if (command === "mcp") {
@@ -169,6 +168,18 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
     return mcpMod.serveMcp(VERSION);
   }
   const rest = argv.slice(3);
+  if (PROVE_COMMANDS.indexOf(command) >= 0) {
+    const unknownFlag = unknownFlagMessage(command, rest);
+    if (unknownFlag !== null) {
+      process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
+      return EXPERIMENTAL_USAGE_STATUS;
+    }
+    const proveMod = await import("./experimental/prove/cli.ts");
+    const proveRes = await proveMod.runPromotedProveCommand(command, rest);
+    process.stdout.write(proveRes.stdout);
+    process.stderr.write(proveRes.stderr);
+    return proveRes.status;
+  }
   if (XPLAT_COMMANDS.indexOf(command) >= 0) {
     return runPromotedXplatCommand(command, rest);
   }
@@ -228,6 +239,11 @@ async function main(): Promise<void> {
     process.stderr.write(prepared.error + "\n");
     process.exitCode = EXPERIMENTAL_USAGE_STATUS;
   } else {
+    if (prepared.warnings !== undefined) {
+      for (let i = 0; i < prepared.warnings.length; i++) {
+        process.stderr.write(prepared.warnings[i] as string);
+      }
+    }
     process.exitCode = await dispatch(prepared.argv, prepared.features);
   }
 }

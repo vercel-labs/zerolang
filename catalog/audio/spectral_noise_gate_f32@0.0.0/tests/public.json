@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "gate_four_bins",
+      "buffers": {
+        "fft_complex": "cdcc4c3ecdcccc3d000000400000803f0000003f000000bfcdcc4c3dcdcc4c3d",
+        "noise_floor": "0000003f0000003fcdcccc3e00000000",
+        "params": "00000040cdcccc3d0000803f"
+      },
+      "params": {
+        "fft_complex": {
+          "buffer": "fft_complex",
+          "offset": 0,
+          "len": 32
+        },
+        "noise_floor": {
+          "buffer": "noise_floor",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "bins": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "fft_complex": "0bd7a33c0bd7233c000000400000803f0000a03e0000a0becdcc4c3dcdcc4c3d"
+      }
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "inverse_dist_with_air_lp",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000003f000000bf0000803e"
+        },
+        {
+          "offset": 64,
+          "hex": "0000a0400000803f000020410000803f0000803e"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:128",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "9a99193e6766e63d000040bd3433d33c"
+        },
+        {
+          "offset": 128,
+          "hex": "3433d33c"
+        }
+      ]
+    }
+  ]
+}

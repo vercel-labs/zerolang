@@ -1,0 +1,56 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "transpose_up12_vel_half_clamp_overlap",
+      "buffers": {
+        "notes": "00000000e00100003c64000000000000f0000000e00100003c64000000000000"
+      },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 32 },
+        "count": 2,
+        "delta_pitch": 12,
+        "vel_scale_q8": 128,
+        "clamp_overlap": 1
+      },
+      "returns": { "processed": 2 },
+      "post": {
+        "notes": "00000000f00000004832000000000000f0000000e00100004832000000000000"
+      }
+    },
+    {
+      "name": "transpose_down12_clamp_pitch_vel",
+      "buffers": {
+        "notes": "00000000780000000564010000000000"
+      },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 16 },
+        "count": 1,
+        "delta_pitch": 4294967284,
+        "vel_scale_q8": 384,
+        "clamp_overlap": 0
+      },
+      "returns": { "processed": 1 },
+      "post": {
+        "notes": "0000000078000000007f010000000000"
+      }
+    },
+    {
+      "name": "invalid_delta_pitch_fails_closed",
+      "buffers": {
+        "notes": "00000000780000003c64000000000000"
+      },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 16 },
+        "count": 1,
+        "delta_pitch": 200,
+        "vel_scale_q8": 256,
+        "clamp_overlap": 0
+      },
+      "returns": { "processed": -1 },
+      "post": {
+        "notes": "00000000780000003c64000000000000"
+      }
+    }
+  ]
+}

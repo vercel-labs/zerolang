@@ -1244,7 +1244,7 @@ apply:
 
 ## 14. Proof receipt layout bindings (`zerolang-proof-receipt-v2`)
 
-Every `zerolang-proof-receipt-v2` JSON payload emitted by `zero --experimental=prove prove`
+Every `zerolang-proof-receipt-v2` JSON payload emitted by `zero prove`
 records six layout and constant-data binding fields alongside `code_sha256`, `contract_sha256`,
 `spec_sha256`, `hints_sha256`, and `vc_set_sha256`:
 
@@ -1361,7 +1361,7 @@ refused as `cov-empty-target`.
 - `zero coverage show --project <dir> --counters <file-or-dir>... [--only-uncovered] [--context N]`
   renders an annotated hex listing marking uncovered executable lines with `#####`,
   non-executable lines with `-`, and inline branch taken/fallthrough counts.
-- Under `--experimental=prove`, `zero --experimental=prove coverage (report|show|export)`
+- `zero coverage (report|show|export)` with `--with-proofs` or `--proof`
   overlays verified `zerolang-proof-receipt-v2` attestations (`--proof`, `--spec`, `--min-proved`,
   `--min-covered`, `--proved-out`) onto machine-code coverage maps. Gate-grade `proved` status
   requires `solver_trusted: true` (evaluator-owned solver config, never bare `PATH`), a valid

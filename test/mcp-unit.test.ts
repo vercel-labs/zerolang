@@ -313,7 +313,6 @@ test("toolArgv builds expected argv for all seven tools and handles experimental
       fragment_exit: ["0x10", "-4"],
     }),
     [
-      "--experimental=prove",
       "prove",
       "--target=linux-x86_64",
       "--hex=a.hex",
@@ -586,7 +585,7 @@ test("generated argv runs cleanly against the live zero CLI for read-only fixtur
   assert.equal(proveJson["ok"], false);
   assert.equal(proveJson["verdict"], "UNPROVED");
   assert.equal(proveJson["code"], "prove-no-solver");
-  assert.equal(proveJson["experimental"], "prove");
+  assert.equal("experimental" in proveJson, false);
 
   // Flag-shaped file path stays a literal file path, never triggers Usage help text
   const hostileRes = runCli(toolArgv(requireTool("zero_lint"), { file: "--help" }));
@@ -639,7 +638,6 @@ test("MCP tool registry accepts every CLI wasm64 target, arch, and ct-model whil
         solver: "none",
       }),
       [
-        "--experimental=prove",
         "prove",
         "--target=wasm64",
         "--arch=wasm64",

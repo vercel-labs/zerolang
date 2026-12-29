@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "single_byte_0x7f",
+      "buffers": { "buf": "7f", "out": "00000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1, "out": { "buffer": "out", "offset": 0, "len": 4 } },
+      "returns": { "consumed": 1 },
+      "post": { "out": "7f000000" }
+    },
+    {
+      "name": "two_bytes_0x81_0x00_is_128",
+      "buffers": { "buf": "8100", "out": "00000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2, "out": { "buffer": "out", "offset": 0, "len": 4 } },
+      "returns": { "consumed": 2 },
+      "post": { "out": "80000000" }
+    },
+    {
+      "name": "four_bytes_max_0x0fffffff",
+      "buffers": { "buf": "ffffff7f", "out": "00000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4, "out": { "buffer": "out", "offset": 0, "len": 4 } },
+      "returns": { "consumed": 4 },
+      "post": { "out": "ffffff0f" }
+    },
+    {
+      "name": "five_bytes_fails_closed",
+      "buffers": { "buf": "8180808000", "out": "aaaaaaaa" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5, "out": { "buffer": "out", "offset": 0, "len": 4 } },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaa" }
+    },
+    {
+      "name": "truncated_continuation",
+      "buffers": { "buf": "8180", "out": "aaaaaaaa" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2, "out": { "buffer": "out", "offset": 0, "len": 4 } },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaa" }
+    },
+    {
+      "name": "empty_fails_closed",
+      "buffers": { "buf": "", "out": "aaaaaaaa" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0, "out": { "buffer": "out", "offset": 0, "len": 4 } },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaa" }
+    }
+  ]
+}

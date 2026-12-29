@@ -40,7 +40,7 @@ on the built-in interpreter.
 | `zero lint-offsets` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers and branch comments against the bytes, read-only |
 | `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
-| `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews for a hex document over stdio |
+| `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews over stdio (default is buffer-only, `--with-proofs` enables read-only proof status) |
 | `zero mcp` | | [MCP server](/docs/cli/mcp) | Serves verify, prove, test, lint, offset propose, and hex-index search and slice as MCP tools over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
@@ -63,24 +63,33 @@ on the built-in interpreter.
 | `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, Memory64, or Threads/Atomics module against a target and profile |
 | `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32`, `wasm64`, or WebAssembly Threads `.wasm` module on the built-in interpreter |
 | `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32`, `wasm64`, or module-only WebAssembly Threads module under a profile |
-| `zero coverage` | | [Coverage (experimental)](/docs/cli/coverage) | Experimental: reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters |
+| `zero coverage` | | [Coverage (experimental)](/docs/cli/coverage) | Reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters, with optional `--with-proofs` proof coverage |
 | `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
+| `zero prove` | | [Proving routines](/docs/prove) | Emits SMT-LIB2 VCs and discharges functional-correctness or side-channel proofs over machine code |
+| `zero prove-all` | | [Proving routines](/docs/prove) | Proves a call-graph DAG of routines bottom-up in one process (`--manifest` or `--dir`) |
+| `zero spec-check` | | [Proving routines](/docs/prove) | Parses and typechecks a `zerolang-spec-v1` file |
+| `zero spec-fmt` | | [Proving routines](/docs/prove) | Renders a `zerolang-spec-v1` file in infix form or `--compact` bijective JSON |
+| `zero spec-parse` | | [Proving routines](/docs/prove) | Parses compact bijective expressions or a compact spec back into canonical `zerolang-spec-v1` JSON |
+| `zero spec-eval` | | [Proving routines](/docs/prove) | Concretely evaluates a `zerolang-spec-v1` file against known-answer cases |
+| `zero scaffold` | | [Proving routines](/docs/prove) | Emits a read-only `zerolang-proof-hints-v1` template with ABI bindings and loop cutpoints |
+| `zero verify-receipt` | | [Proving routines](/docs/prove) | Verifies a sealed `zerolang-proof-receipt-v2` file against its HMAC key and bound artifacts |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 Passing `--help` or `-h` to any command (or running `zero help <command> [<subcommand>]`) prints
-that command's usage lines and accepted flags without executing it; adding `--json` prints a
+that command's usage lines and accepted flags without executing it, and adding `--json` prints a
 single-line `{ ok, command, usage, flags }` report.
 `create` also answers to `init`, and `observe` also answers to `read`.
 
 ### Experimental commands (opt-in)
 
-Two experimental feature sets ship behind `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>`.
+Opt-in experimental feature sets ship behind `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>`.
 Without an opt-in, they are inactive and exit 2 as unknown commands. Experimental commands may
-change or be removed without a major release.
+change or be removed without a major release. `--experimental=prove` is accepted as a deprecated
+no-op for one release because proof commands are now on the main CLI.
 
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
-| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, ELF64 symbols (`--elf --symbol`), `wasm32`, `wasm64`, and `wasm32-threads` / `wasm64-threads` (unshared by default, opt-in shared-memory trap-safety under `--concurrency-model interference-havoc`) ([Proving routines](/docs/prove)) |
+| `--experimental=clobbers` | `zero clobbers` | Standalone read-only register liveness and clobber analysis for `.hex` and ELF64 symbols |
 
 ## Exit codes
 
@@ -146,7 +155,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.20.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","disassemble","index","search","slice","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
+{"name":"zero","version":"0.20.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","disassemble","index","search","slice","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols","prove","prove-all","spec-check","spec-fmt","spec-parse","spec-eval","scaffold","verify-receipt"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.20.0 (linux-x86_64)`, where the value

@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mpeg1_l3_128k_44100_stereo",
+      "mem_writes": [{ "offset": 16, "hex": "fffb9000" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:64"], "expected": "i32:417" }],
+      "mem_checks": [{ "offset": 64, "hex": "03000000030000008000000044ac000002000000a1010000" }]
+    },
+    {
+      "name": "mpeg1_l3_320k_48000_mono_padded",
+      "mem_writes": [{ "offset": 16, "hex": "fffbe6c0" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:64"], "expected": "i32:961" }],
+      "mem_checks": [{ "offset": 64, "hex": "03000000030000004001000080bb000001000000c1030000" }]
+    },
+    {
+      "name": "mpeg2_l3_64k_22050_stereo",
+      "mem_writes": [{ "offset": 16, "hex": "fff38000" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:64"], "expected": "i32:208" }],
+      "mem_checks": [{ "offset": 64, "hex": "0200000003000000400000002256000002000000d0000000" }]
+    },
+    {
+      "name": "bad_bitrate_15",
+      "mem_writes": [{ "offset": 16, "hex": "fffbf000" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

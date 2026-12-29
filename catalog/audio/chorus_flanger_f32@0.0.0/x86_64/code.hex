@@ -1,0 +1,95 @@
+0000: 4d 85 c0             ; test r8,r8
+0003: 0f 84 81 01 00 00    ; je 0x18a
+0009: 48 83 fa 02          ; cmp rdx,0x2
+000d: 0f 82 77 01 00 00    ; jb 0x18a
+0013: f3 0f 10 01          ; movss xmm0,DWORD PTR [rcx]
+0017: f3 0f 10 49 04       ; movss xmm1,DWORD PTR [rcx+0x4]
+001c: f3 0f 10 51 08       ; movss xmm2,DWORD PTR [rcx+0x8]
+0021: f3 0f 10 59 0c       ; movss xmm3,DWORD PTR [rcx+0xc]
+0026: f3 0f 10 61 10       ; movss xmm4,DWORD PTR [rcx+0x10]
+002b: 4c 8d 52 ff          ; lea r10,[rdx-0x1]
+002f: f3 49 0f 2a ea       ; cvtsi2ss xmm5,r10
+0034: 0f 57 f6             ; xorps xmm6,xmm6
+0037: 41 ba 00 00 00 30    ; mov r10d,0x30000000
+003d: 66 41 0f 6e fa       ; movd xmm7,r10d
+0042: 41 ba ff ff ff 7f    ; mov r10d,0x7fffffff
+0048: 66 45 0f 6e c2       ; movd xmm8,r10d
+004d: 41 ba 00 00 80 40    ; mov r10d,0x40800000
+0053: 66 45 0f 6e ca       ; movd xmm9,r10d
+0058: 41 ba 00 00 80 c0    ; mov r10d,0xc0800000
+005e: 66 45 0f 6e d2       ; movd xmm10,r10d
+0063: 44 8b 49 18          ; mov r9d,DWORD PTR [rcx+0x18]
+0067: 49 39 d1             ; cmp r9,rdx
+006a: 72 03                ; jb 0x6f
+006c: 45 31 c9             ; xor r9d,r9d
+006f: 44 8b 51 1c          ; mov r10d,DWORD PTR [rcx+0x1c]
+0073: 66 45 0f 6e fa       ; movd xmm15,r10d
+0078: 45 0f 57 db          ; xorps xmm11,xmm11
+007c: 31 c0                ; xor eax,eax
+; loop @ 0x7e:
+007e: 66 45 0f 7e fa       ; movd r10d,xmm15
+0083: f3 45 0f 2a da       ; cvtsi2ss xmm11,r10d
+0088: f3 44 0f 59 df       ; mulss xmm11,xmm7
+008d: 45 0f 54 d8          ; andps xmm11,xmm8
+0091: f3 44 0f 59 d9       ; mulss xmm11,xmm1
+0096: f3 44 0f 58 d8       ; addss xmm11,xmm0
+009b: f3 44 0f 5f de       ; maxss xmm11,xmm6
+00a0: f3 44 0f 5d dd       ; minss xmm11,xmm5
+00a5: f3 45 0f 2c d3       ; cvttss2si r10d,xmm11
+00aa: 45 89 d2             ; mov r10d,r10d
+00ad: 49 39 d2             ; cmp r10,rdx
+00b0: 0f 83 d4 00 00 00
+00b6: f3 45 0f 2a e2       ; cvtsi2ss xmm12,r10d
+00bb: f3 45 0f 5c dc       ; subss xmm11,xmm12
+00c0: 4d 39 d1             ; cmp r9,r10
+00c3: 72 08
+00c5: 4d 89 cb             ; mov r11,r9
+00c8: 4d 29 d3             ; sub r11,r10
+00cb: eb 09
+00cd: 49 89 d3             ; mov r11,rdx
+00d0: 4d 29 d3             ; sub r11,r10
+00d3: 4d 01 cb             ; add r11,r9
+00d6: 45 89 db             ; mov r11d,r11d
+00d9: 49 39 d3             ; cmp r11,rdx
+00dc: 0f 83 a8 00 00 00
+00e2: 4d 85 db             ; test r11,r11
+00e5: 75 06
+00e7: 4c 8d 52 ff          ; lea r10,[rdx-0x1]
+00eb: eb 04
+00ed: 4d 8d 53 ff          ; lea r10,[r11-0x1]
+00f1: 45 89 d2             ; mov r10d,r10d
+00f4: 49 39 d2             ; cmp r10,rdx
+00f7: 0f 83 8d 00 00 00
+00fd: 49 39 d1             ; cmp r9,rdx
+0100: 0f 83 84 00 00 00
+0106: f3 46 0f 10 24 9e    ; movss xmm12,DWORD PTR [rsi+r11*4]
+010c: f3 46 0f 10 2c 96    ; movss xmm13,DWORD PTR [rsi+r10*4]
+0112: f3 45 0f 5c ec       ; subss xmm13,xmm12
+0117: f3 45 0f 59 eb       ; mulss xmm13,xmm11
+011c: f3 45 0f 58 e5       ; addss xmm12,xmm13
+0121: f3 44 0f 10 2c 87    ; movss xmm13,DWORD PTR [rdi+rax*4]
+0127: 45 0f 28 f4          ; movaps xmm14,xmm12
+012b: f3 44 0f 59 f2       ; mulss xmm14,xmm2
+0130: f3 45 0f 58 f5       ; addss xmm14,xmm13
+0135: f3 45 0f 5f f2       ; maxss xmm14,xmm10
+013a: f3 45 0f 5d f1       ; minss xmm14,xmm9
+013f: f3 46 0f 11 34 8e    ; movss DWORD PTR [rsi+r9*4],xmm14
+0145: f3 44 0f 59 ec       ; mulss xmm13,xmm4
+014a: f3 44 0f 59 e3       ; mulss xmm12,xmm3
+014f: f3 45 0f 58 ec       ; addss xmm13,xmm12
+0154: f3 44 0f 11 2c 87    ; movss DWORD PTR [rdi+rax*4],xmm13
+015a: 49 ff c1             ; inc r9
+015d: 49 39 d1             ; cmp r9,rdx
+0160: 72 03
+0162: 45 31 c9             ; xor r9d,r9d
+0165: 66 45 0f 7e fa       ; movd r10d,xmm15
+016a: 44 03 51 14          ; add r10d,DWORD PTR [rcx+0x14]
+016e: 66 45 0f 6e fa       ; movd xmm15,r10d
+0173: 48 ff c0             ; inc rax
+0176: 4c 39 c0             ; cmp rax,r8
+0179: 0f 82 ff fe ff ff
+017f: 44 89 49 18          ; mov DWORD PTR [rcx+0x18],r9d
+0183: 66 44 0f 7e 79 1c    ; movd DWORD PTR [rcx+0x1c],xmm15
+0189: c3                   ; ret
+018a: 31 c0                ; xor eax,eax
+018c: c3                   ; ret

@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "dst": "00001041",
+        "src": "0000803f",
+        "params": "f304353ff304353f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "dst": "00001041"
+      }
+    },
+    {
+      "name": "eight_point_hann",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000000000000000000000000000",
+        "src": "0000803f0000803f0000803f0000803f0000803f0000803f0000803f0000803f",
+        "params": "f304353ff304353f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 32
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 32
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 8
+      },
+      "returns": {
+        "processed": 8
+      },
+      "post": {
+        "dst": "000000001af6153e0000003f79825a3fffff7f3f79825a3f0000003f1cf6153e"
+      }
+    }
+  ]
+}

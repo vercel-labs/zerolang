@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09 01 60 04 7f 7f 7f 7f 01 7f                               ; type: (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                    ; func 0: type 0
+0017: 05 04 01 01 01 01                                              ; mem: min=1 max=1
+001d: 07 1d 02                                                       ; export section (29B), 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 10 63 6f 6d 70 5f 6c 69 6d 69 74 65 72 5f 66 33 32 00 00       ; export "comp_limiter_f32" func 0
+003c: 0a ff 01 01 fc 01                                              ; code section (255B), 1 body (252B)
+0042: 02 02 7f 0b 7d                                                 ; locals: 4=i,5=ptr; 6=th,7=ir,8=atk,9=rel,10=mk,11=ceil,12=-ceil,13=env,14=x,15=ax,16=g
+0047: 20 03 45 04 40 41 00 0f 0b                                     ; if count == 0 return 0
+0050: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                            ; if count >u 4096 return -1
+005c: 20 01 41 e8 ff 03 4b 04 40 41 7f 0f 0b                         ; if params >u 65512 return -1
+0069: 20 02 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if state >u 65532 return -1
+0076: 20 00 41 80 80 04 20 03 41 02 74 6b 4b 04 40 41 7f 0f 0b       ; if samples >u 65536 - count*4 return -1
+0089: 20 01 2a 02 00 21 06                                           ; thresh
+0090: 20 01 2a 02 04 21 07                                           ; inv_ratio
+0097: 20 01 2a 02 08 21 08                                           ; attack_a
+009e: 20 01 2a 02 0c 21 09                                           ; release_a
+00a5: 20 01 2a 02 10 21 0a                                           ; makeup
+00ac: 20 01 2a 02 14 22 0b 8c 21 0c                                  ; ceil, -ceil
+00b6: 20 02 2a 02 00 21 0d                                           ; env
+00bd: 20 00 21 05                                                    ; ptr = samples
+00c1: 03 40                                                          ; loop
+00c3: 20 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if ptr >u 65532 return -1
+00d0: 20 05 2a 02 00 22 0e 8b 21 0f                                  ; x = load(ptr), ax = abs(x)
+00da: 20 0d 20 0f 20 0d 93 20 08 20 09 20 0f 20 0d 5e 1b 94 92 21 0d ; env = env + (ax - env) * select(atk, rel, ax > env)
+00ef: 20 0d 20 06 5e 04 7d                                           ; if env > thresh -> f32
+00f6: 20 06 20 0d 20 06 93 20 07 94 92 20 0d 95                      ; (thresh + (env - thresh) * inv_ratio) / env
+0104: 05 43 00 00 80 3f 0b 21 10                                     ; else 1.0f; g = ...
+010d: 20 05 20 0e 20 10 94 20 0a 94 20 0c 97 20 0b 96 38 02 00       ; store min(max(x * g * makeup, -ceil), ceil)
+0120: 20 05 41 04 6a 21 05                                           ; ptr += 4
+0127: 20 04 41 01 6a 22 04 20 03 49 0d 00                            ; i += 1; br_if loop (i <u count)
+0133: 0b                                                             ; end loop
+0134: 20 02 20 0d 38 02 00                                           ; store env
+013b: 20 03 0b                                                       ; return count; end

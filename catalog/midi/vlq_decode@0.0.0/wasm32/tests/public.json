@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "single_byte_0x7f",
+      "mem_writes": [{ "offset": 16, "hex": "7f" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:64"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 64, "hex": "7f000000" }]
+    },
+    {
+      "name": "four_bytes_max_0x0fffffff",
+      "mem_writes": [{ "offset": 16, "hex": "ffffff7f" }],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:64"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 64, "hex": "ffffff0f" }]
+    },
+    {
+      "name": "five_bytes_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "8180808000" }, { "offset": 64, "hex": "aaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:5", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaa" }]
+    },
+    {
+      "name": "truncated_continuation",
+      "mem_writes": [{ "offset": 16, "hex": "8180" }],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

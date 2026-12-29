@@ -1,22 +1,24 @@
-# Experimental `prove`
+# Proving routines (`zero prove`)
 
-`--experimental=prove` adds read-only checking, infix rendering, bounded concrete
-evaluation, and x86-64, aarch64, wasm32, and wasm64 SMT functional-correctness proofs for portable
-`zerolang-spec-v1` routine specifications (`spec.json`) and per-arch
-`zerolang-proof-hints-v1` files.
-
-Without `--experimental=prove` (or `ZERO_EXPERIMENTAL=prove`), the stable CLI surface
-and exit codes are unchanged.
+Note: proof commands have graduated to the main `zero` CLI. See `docs/content/docs/prove.mdx` for
+the current reference covering all eight proof commands (`prove`, `prove-all`, `spec-check`,
+`spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`), `zero coverage --with-proofs`,
+and `zero lsp --with-proofs`. `--experimental=prove` and `ZERO_EXPERIMENTAL=prove` remain accepted
+as deprecated no-ops for one release. `--smt-only` is deprecated and produces unsealed receipts.
 
 ## Commands
 
 ```sh
-zero --experimental=prove spec-check --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads]
-zero --experimental=prove spec-fmt   --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads]
-zero --experimental=prove spec-eval  --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads] [--max-iters <n>]
-zero --experimental=prove prove      (--hex <path> [--offset <hex> --length <n>] | --elf <path> --symbol <name> [--symbol-va <va>]) --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--callee <spec>] [--callee-tail <spec>] [--fragment-exit <off>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
-zero --experimental=prove prove      --target linux-aarch64 (--hex <path> [--offset <hex> --length <n>] | --elf <path> --symbol <name> [--symbol-va <va>]) --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--fragment-exit <off>] [--mode full|functional|side-channel] [--ct-model aarch64-dit-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
-zero --experimental=prove prove      --target wasm32|wasm64|wasm32-threads|wasm64-threads (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--concurrency-model single-thread-atomics|interference-havoc] [--blocking-context main|worker] [--mode full|functional|side-channel] [--ct-model wasm32-ct-v1|wasm32-ct-strict-v1|wasm64-ct-v1|wasm64-ct-strict-v1|wasm32-threads-ct-v1|wasm64-threads-ct-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero spec-check     --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads]
+zero spec-fmt       --spec <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads] [--compact]
+zero spec-parse     (--expr <text> | --input <path>) [--spec <path>] [--contract <path>] [--target <id>]
+zero spec-eval      --spec <path> --cases <path> [--contract <path>] [--target linux-x86_64|linux-aarch64|wasm32|wasm64|wasm32-threads|wasm64-threads] [--max-iters <n>]
+zero scaffold       (--hex <path> | --dir <bundle>) [--spec <path>] [--contract <path>] [--target <id>]
+zero prove          (--hex <path> [--offset <hex> --length <n>] | --elf <path> --symbol <name> [--symbol-va <va>]) --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--callee <spec>] [--callee-tail <spec>] [--fragment-exit <off>] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero prove          --target linux-aarch64 (--hex <path> [--offset <hex> --length <n>] | --elf <path> --symbol <name> [--symbol-va <va>]) --spec <path> [--contract <path>] [--hints <path>] [--profile <id> | --smt-only] [--fragment-exit <off>] [--mode full|functional|side-channel] [--ct-model aarch64-dit-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero prove          --target wasm32|wasm64|wasm32-threads|wasm64-threads (--wasm <path> | --hex <path>) --func <name|index> --spec <path> [--hints <path>] [--concurrency-model single-thread-atomics|interference-havoc] [--blocking-context main|worker] [--mode full|functional|side-channel] [--ct-model wasm32-ct-v1|wasm32-ct-strict-v1|wasm64-ct-v1|wasm64-ct-strict-v1|wasm32-threads-ct-v1|wasm64-threads-ct-v1] [--emit-smt2 <dir>] [--solver none|z3|bitwuzla|portfolio|auto] [--timeout-ms <n>] [--rlimit <n>]
+zero prove-all      (--manifest <path> | --dir <path>) [--jobs <n>] [--format json|ndjson] [--solver none|z3|bitwuzla|portfolio|auto]
+zero verify-receipt --receipt <path> (--hex <path> | --wasm <path> | --dir <bundle>) --spec <path> [--key <path>]
 ```
 
 - `prove` (`linux-x86_64`, `linux-aarch64`, `wasm32`, or `wasm64`): for `linux-x86_64`, verifies the routine
