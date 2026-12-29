@@ -35,7 +35,7 @@ test("tcb-manifest produces deterministic runtime closure and trusted-blob censu
     0,
     "every startup envelope digest must resolve",
   );
-  assert.equal(m1.trustedBlobs.portableShims.length, 4, "all 4 portable OS shims must be censused");
+  assert.equal(m1.trustedBlobs.portableShims.length, 5, "all 5 portable OS shims must be censused");
   assert.ok(
     m1.trustedBlobs.auditedSyscallPrimitives.length >= 30,
     "audited_syscall_primitive catalog bundles must be censused",
