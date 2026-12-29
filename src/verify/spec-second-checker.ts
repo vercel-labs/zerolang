@@ -338,6 +338,15 @@ function checkX64OracleStream(
           insns.length,
         );
       }
+      if (target <= insn.offset) {
+        return reject(
+          statementId,
+          imageSha256,
+          "spec2-non-terminating-cfg",
+          `backward/cyclic x86-64 branch '${mnem} ${ops}' at 0x${insn.offset.toString(16)} is forbidden (unbounded loop)`,
+          insns.length,
+        );
+      }
     } else if (!X64_READ_ONLY_MNEMONICS.has(mnem) && ops.length > 0) {
       const parts = ops.split(",");
       const dst0 = parts[0]!.trim();
@@ -500,6 +509,15 @@ function checkArm64OracleStream(
           imageSha256,
           "spec2-self-infinite-loop",
           `unconditional self-loop at 0x${insn.offset.toString(16)} is forbidden`,
+          insns.length,
+        );
+      }
+      if (target <= insn.offset) {
+        return reject(
+          statementId,
+          imageSha256,
+          "spec2-non-terminating-cfg",
+          `backward/cyclic AArch64 branch '${mnem} ${ops}' at 0x${insn.offset.toString(16)} is forbidden (unbounded loop)`,
           insns.length,
         );
       }

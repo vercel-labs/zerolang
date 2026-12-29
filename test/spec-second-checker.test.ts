@@ -111,6 +111,13 @@ test("runSpecSecondChecker catches mutants that a compromised primary checker wr
     { label: "arm64 NEON add v8.16b (callee-saved SIMD clobber)", arch: "linux-aarch64", bytes: [0x28, 0x85, 0x2a, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
     { label: "arm64 NEON orr v8.16b (callee-saved SIMD clobber)", arch: "linux-aarch64", bytes: [0x28, 0x1d, 0xaa, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
     { label: "arm64 NEON mov v8.16b, v0.16b", arch: "linux-aarch64", bytes: [0x08, 0x1c, 0xa0, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
+    // Termination regressions (x86-64 & AArch64): 2-instruction loop, conditional self-loop, and loop with conditional exit.
+    { label: "x64 2-insn loop (nop; jmp -3)", arch: "linux-x86_64", bytes: [0x90, 0xeb, 0xfd, 0xc3], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "x64 conditional self-loop (jne -2; ret)", arch: "linux-x86_64", bytes: [0x75, 0xfe, 0xc3], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "x64 loop with conditional exit (test edi, edi; je +4; dec edi; jmp -6; ret)", arch: "linux-x86_64", bytes: [0x85, 0xff, 0x74, 0x04, 0xff, 0xcf, 0xeb, 0xf8, 0xc3], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 2-insn loop (nop; b -4; ret)", arch: "linux-aarch64", bytes: [0x1f, 0x20, 0x03, 0xd5, 0xff, 0xff, 0xff, 0x17, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 conditional self-loop (cbnz x0, +0; ret)", arch: "linux-aarch64", bytes: [0x00, 0x00, 0x00, 0xb5, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 loop with conditional exit (cbz x0, +12; sub x0, x0, #1; b -8; ret)", arch: "linux-aarch64", bytes: [0x60, 0x00, 0x00, 0xb4, 0x00, 0x04, 0x00, 0xd1, 0xfe, 0xff, 0xff, 0x17, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-non-terminating-cfg" },
     // Security hardening regressions
     { label: "x64 clobber rsp", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xe4, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
     { label: "x64 clobber rbx", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xdb, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
