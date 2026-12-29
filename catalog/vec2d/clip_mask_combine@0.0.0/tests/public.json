@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "intersect_op0",
+      "buffers": { "dst": "ff804000", "src": "8080ff80" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "80404000" }
+    },
+    {
+      "name": "union_op1",
+      "buffers": { "dst": "ff804000", "src": "8080ff80" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "ffc0ff80" }
+    },
+    {
+      "name": "subtract_op2",
+      "buffers": { "dst": "ff804000", "src": "8080ff80" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "7f400000" }
+    },
+    {
+      "name": "replace_op3",
+      "buffers": { "dst": "ff804000", "src": "12345678" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 4,
+        "op": 3
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "12345678" }
+    }
+  ]
+}

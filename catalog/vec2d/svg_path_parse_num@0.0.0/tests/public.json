@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "packed_sign_first_num",
+      "buffers": { "out": "0000000000000000", "src": "31302d3230" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5,
+        "pos": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "000a000002000000" }
+    },
+    {
+      "name": "packed_sign_second_num",
+      "buffers": { "out": "0000000000000000", "src": "31302d3230" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5,
+        "pos": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "00ecffff05000000" }
+    },
+    {
+      "name": "packed_dot_first_num",
+      "buffers": { "out": "0000000000000000", "src": "2e352e3235" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5,
+        "pos": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "8000000002000000" }
+    },
+    {
+      "name": "packed_dot_second_num",
+      "buffers": { "out": "0000000000000000", "src": "2e352e3235" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5,
+        "pos": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "4000000005000000" }
+    },
+    {
+      "name": "comma_ws_negative_decimal",
+      "buffers": { "out": "0000000000000000", "src": "202c202d31322e31323520" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 11 },
+        "len": 11,
+        "pos": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "out": "e0f3ffff0a000000" }
+    },
+    {
+      "name": "bare_dot_rejected",
+      "buffers": { "out": "0000000000000000", "src": "202c202e20" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 8 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5,
+        "pos": 0
+      },
+      "returns": { "rc": -1 },
+      "post": { "out": "0000000000000000" }
+    }
+  ]
+}

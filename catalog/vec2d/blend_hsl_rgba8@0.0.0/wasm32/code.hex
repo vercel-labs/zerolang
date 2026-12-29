@@ -1,0 +1,95 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 09                                                                                        ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                   ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                                                        ; function section
+0015: 01 00                                                                                        ; 1 func: type 0
+0017: 05 04                                                                                        ; memory section
+0019: 01 01 01 01                                                                                  ; 1 mem: min=1 max=1
+001d: 07 1c                                                                                        ; export section
+001f: 02                                                                                           ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0029: 0f 62 6c 65 6e 64 5f 68 73 6c 5f 72 67 62 61 38 00 00                                        ; export "blend_hsl_rgba8"
+003b: 0a f3 07                                                                                     ; code section (fixed by fmt)
+003e: 01                                                                                           ; 1 body
+003f: f0 07                                                                                        ; body size (fixed by fmt)
+0041: 01 16 7f                                                                                     ; 22 i32 locals: 4=i,5=pd,6=ps,7=dr,8=dg,9=db,10=sr,11=sg,12=sb,13=r,14=g,15=b,16=ltgt,17=stgt,18=cmin,19=span,20=scale,21=den,22=ch,23=k,24=q,25=num
+0044: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                                          ; guard n >u 1024 -> -1
+0050: 20 03 41 03 4b 04 40 41 7f 0f 0b                                                             ; guard mode >u 3 -> -1
+005b: 02 40 03 40                                                                                  ; block $done; loop $L
+005f: 20 04 20 02 4f 0d 01                                                                         ; i >=u n break $done
+0066: 20 00 20 04 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; pd = dst + 4*i
+007b: 20 01 20 04 41 02 74 6a 22 06 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; ps = src + 4*i
+0090: 20 05 2d 00 00 21 07 20 05 2d 00 01 21 08 20 05 2d 00 02 21 09                               ; dr, dg, db
+00a5: 20 06 2d 00 00 21 0a 20 06 2d 00 01 21 0b 20 06 2d 00 02 21 0c                               ; sr, sg, sb
+00ba: 20 03 41 03 46 04 40                                                                         ; if mode == 3 (luminosity)
+00c1: 20 07 21 0d 20 08 21 0e 20 09 21 0f                                                          ; base = dst
+00cd: 20 0a 41 cd 00 6c 20 0b 41 96 01 6c 6a 20 0c 41 1d 6c 6a 41 80 01 6a 41 08 76 21 10          ; ltgt = Lum(src)
+00e9: 05                                                                                           ; else (mode 0, 1, 2)
+00ea: 20 07 41 cd 00 6c 20 08 41 96 01 6c 6a 20 09 41 1d 6c 6a 41 80 01 6a 41 08 76 21 10          ; ltgt = Lum(dst)
+0106: 20 03 41 02 46 04 40                                                                         ; if mode == 2 (color)
+010d: 20 0a 21 0d 20 0b 21 0e 20 0c 21 0f                                                          ; base = src
+0119: 05                                                                                           ; else (mode 0 or 1: need SetSat)
+011a: 20 03 45 04 40                                                                               ; if mode == 0 (hue): base=src, stgt=Sat(dst)
+011f: 20 0a 21 0d 20 0b 21 0e 20 0c 21 0f
+012b: 20 07 20 08 20 07 20 08 4b 1b 22 11 20 09 20 11 20 09 4b 1b 21 11                            ; max(dst)
+0141: 20 07 20 08 20 07 20 08 49 1b 22 12 20 09 20 12 20 09 49 1b 21 12                            ; min(dst)
+0157: 20 11 20 12 6b 21 11                                                                         ; stgt = max - min
+015e: 05                                                                                           ; else (mode 1: saturation): base=dst, stgt=Sat(src)
+015f: 20 07 21 0d 20 08 21 0e 20 09 21 0f
+016b: 20 0a 20 0b 20 0a 20 0b 4b 1b 22 11 20 0c 20 11 20 0c 4b 1b 21 11                            ; max(src)
+0181: 20 0a 20 0b 20 0a 20 0b 49 1b 22 12 20 0c 20 12 20 0c 49 1b 21 12                            ; min(src)
+0197: 20 11 20 12 6b 21 11                                                                         ; stgt = max - min
+019e: 0b                                                                                           ; end if
+019f: 20 0d 20 0e 20 0d 20 0e 49 1b 22 12 20 0f 20 12 20 0f 49 1b 21 12                            ; cmin(base)
+01b5: 20 0d 20 0e 20 0d 20 0e 4b 1b 22 13 20 0f 20 13 20 0f 4b 1b 20 12 6b 21 13                   ; span = cmax - cmin
+01ce: 20 13 45 04 40                                                                               ; if span == 0
+01d3: 41 00 21 0d 41 00 21 0e 41 00 21 0f                                                          ; r=g=b=0
+01df: 05                                                                                           ; else (SetSat 3-ch loop via 9-bit div)
+01e0: 41 00 21 16                                                                                  ; ch = 0
+01e4: 02 40 03 40 20 16 41 03 4f 0d 01                                                             ; block; loop (ch < 3)
+01ef: 20 0d 20 12 6b 20 11 6c 21 19                                                                ; num = (r - cmin) * stgt
+01f9: 20 13 41 08 74 21 15                                                                         ; den = span << 8
+0200: 41 00 21 18 41 00 21 17                                                                      ; q = 0; k = 0
+0208: 02 40 03 40 20 17 41 09 4f 0d 01                                                             ; block; loop (k < 9)
+0213: 20 18 41 01 74 21 18                                                                         ; q <<= 1
+021a: 20 19 20 15 4f 04 40 20 19 20 15 6b 21 19 20 18 41 01 72 21 18 0b                            ; if num>=den
+0230: 20 15 41 01 76 21 15 20 17 41 01 6a 21 17 0c 00 0b 0b                                        ; den>>=1; k+=1
+0242: 20 0e 21 0d 20 0f 21 0e 20 18 21 0f                                                          ; rotate (r=g, g=b, b=q)
+024e: 20 16 41 01 6a 21 16 0c 00 0b 0b                                                             ; ch+=1
+0259: 0b 0b 0b                                                                                     ; end if x3
+025c: 20 10 20 0d 41 cd 00 6c 20 0e 41 96 01 6c 6a 20 0f 41 1d 6c 6a 41 80 01 6a 41 08 76 6b 21 14 ; d = ltgt - Lum(r,g,b)
+027b: 20 0d 20 14 6a 21 0d 20 0e 20 14 6a 21 0e 20 0f 20 14 6a 21 0f                               ; r+=d, g+=d, b+=d
+0290: 20 0d 20 0e 20 0d 20 0e 48 1b 22 12 20 0f 20 12 20 0f 48 1b 21 12                            ; n = min_s(r,g,b)
+02a6: 20 0d 20 0e 20 0d 20 0e 4a 1b 22 13 20 0f 20 13 20 0f 4a 1b 21 13                            ; x = max_s(r,g,b)
+02bc: 41 00 21 15                                                                                  ; den = 0 (no clip)
+02c0: 20 12 41 00 48 04 40                                                                         ; if n <s 0
+02c7: 20 10 21 14 20 10 20 12 6b 21 15                                                             ; scale = ltgt; den = ltgt - n
+02d2: 05 20 13 41 ff 01 4a 04 40                                                                   ; else if x >s 255
+02db: 41 ff 01 20 10 6b 21 14 20 13 20 10 6b 21 15                                                 ; scale = 255 - ltgt; den = x - ltgt
+02ea: 0b 0b                                                                                        ; end if x2
+02ec: 20 15 41 00 4a 04 40                                                                         ; if den >s 0 (ClipColor 3-ch loop!)
+02f3: 41 00 21 16                                                                                  ; ch = 0
+02f7: 02 40 03 40 20 16 41 03 4f 0d 01                                                             ; block; loop (ch < 3)
+0302: 20 0d 20 10 6b 20 14 6c 22 19                                                                ; num = (r - ltgt) * scale
+030c: 41 00 48 21 12                                                                               ; neg_flag = num <s 0
+0311: 20 12 04 40 41 00 20 19 6b 21 19 0b                                                          ; if neg_flag num = -num
+031d: 20 15 41 08 74 21 13                                                                         ; d_sh = den << 8
+0324: 41 00 21 18 41 00 21 17                                                                      ; q = 0; k = 0
+032c: 02 40 03 40 20 17 41 09 4f 0d 01                                                             ; block; loop (k < 9)
+0337: 20 18 41 01 74 21 18                                                                         ; q <<= 1
+033e: 20 19 20 13 4f 04 40 20 19 20 13 6b 21 19 20 18 41 01 72 21 18 0b                            ; if num >=u d_sh
+0354: 20 13 41 01 76 21 13 20 17 41 01 6a 21 17 0c 00 0b 0b                                        ; d_sh >>= 1; k += 1
+0366: 20 12 04 40 41 00 20 18 6b 21 18 0b                                                          ; if neg_flag q = -q
+0372: 20 10 20 18 6a 21 18                                                                         ; q = ltgt + q
+0379: 20 0e 21 0d 20 0f 21 0e 20 18 21 0f                                                          ; rotate
+0385: 20 16 41 01 6a 21 16 0c 00 0b 0b 0b                                                          ; ch+=1; end; end; end if
+0391: 20 0d 41 00 20 0d 41 00 4e 1b 22 0d 41 ff 01 20 0d 41 ff 01 4c 1b 21 0d                      ; clamp r [0..255]
+03a9: 20 0e 41 00 20 0e 41 00 4e 1b 22 0e 41 ff 01 20 0e 41 ff 01 4c 1b 21 0e                      ; clamp g [0..255]
+03c1: 20 0f 41 00 20 0f 41 00 4e 1b 22 0f 41 ff 01 20 0f 41 ff 01 4c 1b 21 0f                      ; clamp b [0..255]
+03d9: 20 05 20 0d 3a 00 00 20 05 20 0e 3a 00 01 20 05 20 0f 3a 00 02                               ; store r, g, b
+03ee: 20 06 2d 00 03 21 0a 20 05 2d 00 03 21 07                                                    ; sa, da
+03fc: 20 07 41 ff 01 20 0a 6b 6c 41 ff 00 6a 22 14 20 14 41 08 76 6a 41 01 6a 41 08 76 20 0a 6a 21 14
+041c: 20 05 20 14 3a 00 03                                                                         ; store a
+0423: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                             ; i+=1; br $L; end; end
+042e: 41 00 0b                                                                                     ; return 0, end

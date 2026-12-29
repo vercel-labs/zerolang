@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "hue_mode0",
+      "mem_writes": [{ "offset": 16, "hex": "c86464ff" }, { "offset": 32, "hex": "00c864ff" }],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:1", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "42a674ff" }]
+    },
+    {
+      "name": "saturation_desaturate_mode1",
+      "mem_writes": [{ "offset": 16, "hex": "c86464ff" }, { "offset": 32, "hex": "808080ff" }],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:1", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "828282ff" }]
+    },
+    {
+      "name": "color_clip_high_mode2",
+      "mem_writes": [{ "offset": 16, "hex": "808080ff" }, { "offset": 32, "hex": "0000ffff" }],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:1", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "7070ffff" }]
+    },
+    {
+      "name": "luminosity_clip_high_mode3",
+      "mem_writes": [{ "offset": 16, "hex": "ff0000ff" }, { "offset": 32, "hex": "808080ff" }],
+      "steps": [{ "args": ["i32:16", "i32:32", "i32:1", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "ff4a4aff" }]
+    }
+  ]
+}

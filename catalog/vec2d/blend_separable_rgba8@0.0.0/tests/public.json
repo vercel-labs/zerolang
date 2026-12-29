@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "multiply_mode1",
+      "buffers": { "dst": "80ff40ff", "src": "808080ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "408020ff" }
+    },
+    {
+      "name": "screen_mode2",
+      "buffers": { "dst": "800040ff", "src": "808080ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "c080a0ff" }
+    },
+    {
+      "name": "overlay_mode3",
+      "buffers": { "dst": "40c080ff", "src": "808040ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 3
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "40c041ff" }
+    },
+    {
+      "name": "color_dodge_mode6",
+      "buffers": { "dst": "0064c8ff", "src": "8080c8ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 6
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "00c8ffff" }
+    },
+    {
+      "name": "color_burn_mode7",
+      "buffers": { "dst": "ff9b37ff", "src": "808037ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 7
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "ff3800ff" }
+    },
+    {
+      "name": "soft_light_mode9",
+      "buffers": { "dst": "0080ffff", "src": "80c040ff" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 9
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "00a0ffff" }
+    },
+    {
+      "name": "difference_and_exclusion_modes10_11",
+      "buffers": { "dst": "c8328080", "src": "64968080" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "n": 1,
+        "mode": 10
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "646400c0" }
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 09                                                                   ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                              ; (i32,i32,i32,i32)->i32
+0013: 03 02                                                                   ; function section
+0015: 01 00                                                                   ; 1 func: type 0
+0017: 05 04                                                                   ; memory section
+0019: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001d: 07 1f                                                                   ; export section
+001f: 02                                                                      ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0029: 12 73 76 67 5f 70 61 74 68 5f 70 61 72 73 65 5f 6e 75 6d 00 00          ; export "svg_path_parse_num"
+003e: 0a bd 04                                                                ; code section (fixed by fmt)
+0041: 01                                                                      ; 1 body
+0042: ba 04                                                                   ; body size (fixed by fmt)
+0044: 02 08 7f 06 7e                                                          ; locals: i32(4=i,5=comma,6=neg,7=seen,8=fdig,9=b,10=p,11=k), i64(12=ival,13=fval,14=fscale,15=num,16=d,17=q)
+0049: 20 00 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                  ; guard out >u 65528 -> -1
+0056: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                     ; guard len >u 4096 -> -1
+0062: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                     ; guard pos >u 4096 -> -1
+006e: 20 03 21 04                                                             ; i = pos
+0072: 02 40 03 40                                                             ; block $ws_done; loop $WS
+0076: 20 04 20 02 4f 0d 01                                                    ; i >=u len break
+007d: 20 01 20 04 6a 22 0a 41 80 80 04 4f 04 40 41 7f 0f 0b                   ; p = src + i
+008f: 20 0a 2d 00 00 22 09                                                    ; b = src[i]
+0096: 41 20 46 20 09 41 09 46 72 20 09 41 0a 46 72 20 09 41 0d 46 72 45 04 40 ; if !is_ws
+00ae: 20 09 41 2c 46 04 40                                                    ; if b == ','
+00b5: 20 05 04 40 41 7f 0f 0b                                                 ; if comma return -1
+00bd: 41 01 21 05                                                             ; comma = 1
+00c1: 05 0c 03                                                                ; else break $ws_done (depth 3: if, if, loop, block!)
+00c4: 0b 0b                                                                   ; end if x2
+00c6: 20 04 41 01 6a 21 04 0c 00 0b 0b                                        ; i+=1; br $WS; end; end
+00d1: 20 04 20 02 4f 04 40 41 7f 0f 0b                                        ; if i >=u len return -1
+00dc: 20 01 20 04 6a 22 0a 41 80 80 04 4f 04 40 41 7f 0f 0b                   ; p = src + i
+00ee: 20 0a 2d 00 00 22 09 41 2d 46 04 40                                     ; if b == '-'
+00fa: 41 01 21 06 20 04 41 01 6a 21 04                                        ; neg=1; i+=1
+0105: 05 20 09 41 2b 46 04 40 20 04 41 01 6a 21 04 0b 0b                      ; else if '+' i+=1
+0116: 02 40 03 40                                                             ; block $int_done; loop $INT
+011a: 20 04 20 02 4f 0d 01                                                    ; i >=u len break
+0121: 20 01 20 04 6a 22 0a 41 80 80 04 4f 04 40 41 7f 0f 0b
+0133: 20 0a 2d 00 00 41 30 6b 22 09 41 09 4b 0d 01                            ; d = src[i] - '0'; if d >u 9 break $int_done
+0142: 41 01 21 07                                                             ; seen = 1
+0146: 20 0c 42 0a 7e 20 09 ad 7c 22 0c 42 ff ff 01 56 04 40 41 7f 0f 0b       ; ival = ival*10+d; if > 32767 return -1
+015c: 20 04 41 01 6a 21 04 0c 00 0b 0b                                        ; i+=1; br $INT; end; end
+0167: 42 00 21 0d 42 01 21 0e                                                 ; fval = 0; fscale = 1
+016f: 20 04 20 02 49 04 40                                                    ; if i <u len
+0176: 20 01 20 04 6a 22 0a 41 80 80 04 4f 04 40 41 7f 0f 0b
+0188: 20 0a 2d 00 00 41 2e 46 04 40                                           ; if src[i] == '.'
+0192: 20 04 41 01 6a 21 04                                                    ; i += 1
+0199: 02 40 03 40                                                             ; block $f_done; loop $FRAC
+019d: 20 04 20 02 4f 0d 01                                                    ; i >=u len break
+01a4: 20 01 20 04 6a 22 0a 41 80 80 04 4f 04 40 41 7f 0f 0b
+01b6: 20 0a 2d 00 00 41 30 6b 22 09 41 09 4b 0d 01                            ; d = src[i]-'0'; if d >u 9 break
+01c5: 41 01 21 07                                                             ; seen = 1
+01c9: 20 08 41 06 49 04 40                                                    ; if fdig <u 6
+01d0: 20 0d 42 0a 7e 20 09 ad 7c 21 0d                                        ; fval = fval*10 + d
+01db: 20 0e 42 0a 7e 21 0e 20 08 41 01 6a 21 08 0b                            ; fscale *= 10; fdig += 1
+01ea: 20 04 41 01 6a 21 04 0c 00 0b 0b                                        ; i+=1; br $FRAC; end; end
+01f5: 0b 0b                                                                   ; end if x2
+01f7: 20 07 45 04 40 41 7f 0f 0b                                              ; if !seen return -1
+0200: 20 0d 42 08 86 20 0e 42 01 88 7c 21 0f                                  ; num = (fval << 8) + (fscale >> 1)
+020d: 20 0e 42 08 86 21 10 42 00 21 11 41 00 21 0b                            ; d = fscale << 8; q = 0; k = 0
+021c: 02 40 03 40 20 0b 41 09 4f 0d 01                                        ; 9-bit div loop
+0227: 20 11 42 01 86 21 11
+022e: 20 0f 20 10 5a 04 40 20 0f 20 10 7d 21 0f 20 11 42 01 84 21 11 0b
+0244: 20 10 42 01 88 21 10 20 0b 41 01 6a 21 0b 0c 00 0b 0b
+0256: 20 0c 42 08 86 20 11 7c 21 0c                                           ; val = (ival << 8) + q
+0260: 20 06 04 40 42 00 20 0c 7d 21 0c 0b                                     ; if neg: val = -val
+026c: 20 00 20 0c a7 36 02 00 20 00 20 04 36 02 04                            ; out[0]=val, out[1]=i
+027b: 41 00 0b                                                                ; return 0, end

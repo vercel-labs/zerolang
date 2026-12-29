@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "upper_half_cardinals_and_diagonals",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "f6ffffff0a0000000a00000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "006000000040000000200000" }]
+    },
+    {
+      "name": "lower_half_with_45deg_offset",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "f6fffffff6ffffff0a00000000200000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0080000000a0000000c00000" }]
+    },
+    {
+      "name": "interior_octant_ratio_half",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "140000000a000000ecffffff00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "c812000000400000" }]
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+0000: 53                    ; push rbx
+0001: 48 63 4e 08           ; movsxd rcx, dword [rsi+8]   ; ax1
+0005: 48 63 06              ; movsxd rax, dword [rsi]     ; ax0
+0008: 48 29 c1              ; sub rcx, rax                ; dax
+000b: 48 63 56 0c           ; movsxd rdx, dword [rsi+12]  ; ay1
+000f: 48 63 46 04           ; movsxd rax, dword [rsi+4]   ; ay0
+0013: 48 29 c2              ; sub rdx, rax                ; day
+0016: 4c 63 46 18           ; movsxd r8, dword [rsi+24]   ; bx1
+001a: 48 63 46 10           ; movsxd rax, dword [rsi+16]  ; bx0
+001e: 49 29 c0              ; sub r8, rax                 ; dbx
+0021: 4c 63 4e 1c           ; movsxd r9, dword [rsi+28]   ; by1
+0025: 48 63 46 14           ; movsxd rax, dword [rsi+20]  ; by0
+0029: 49 29 c1              ; sub r9, rax                 ; dby
+002c: 49 89 ca              ; mov r10, rcx                ; dax
+002f: 4d 0f af d1           ; imul r10, r9                ; dax*dby
+0033: 49 89 d3              ; mov r11, rdx                ; day
+0036: 4d 0f af d8           ; imul r11, r8                ; day*dbx
+003a: 4d 29 da              ; sub r10, r11                ; r10 = d
+003d: 4c 63 5e 10           ; movsxd r11, dword [rsi+16]  ; bx0
+0041: 48 63 06              ; movsxd rax, dword [rsi]     ; ax0
+0044: 49 29 c3              ; sub r11, rax                ; r11 = abx
+0047: 48 63 46 14           ; movsxd rax, dword [rsi+20]  ; by0
+004b: 48 63 5e 04           ; movsxd rbx, dword [rsi+4]   ; ay0
+004f: 48 29 d8              ; sub rax, rbx                ; rax = aby
+0052: 4c 89 db              ; mov rbx, r11                ; abx
+0055: 49 0f af d9           ; imul rbx, r9                ; abx*dby
+0059: 4c 0f af c0           ; imul r8, rax                ; dbx*aby
+005d: 4c 29 c3              ; sub rbx, r8                 ; tn
+0060: 49 89 d8              ; mov r8, rbx                 ; r8 = tn
+0063: 4d 89 d9              ; mov r9, r11                 ; abx
+0066: 4c 0f af ca           ; imul r9, rdx                ; abx*day
+006a: 48 0f af c8           ; imul rcx, rax               ; dax*aby
+006e: 49 29 c9              ; sub r9, rcx                 ; r9 = un
+0071: 4d 85 d2              ; test r10, r10
+0074: 74 3f                 ; jz parallel                 ; -> 0xb5
+0076: b9 01 00 00 00        ; mov ecx, 1                  ; sign = +1
+007b: 79 10                 ; jns store_np                ; -> 0x8d
+007d: 49 f7 da              ; neg r10
+0080: 49 f7 d8              ; neg r8
+0083: 49 f7 d9              ; neg r9
+0086: 48 c7 c1 ff ff ff ff  ; mov rcx, -1                 ; sign = -1
+008d: 4c 89 07              ; store_np: mov [rdi], r8     ; out[0] = tn'
+0090: 4c 89 57 08           ; mov [rdi+8], r10            ; out[1] = den
+0094: 4c 89 4f 10           ; mov [rdi+16], r9            ; out[2] = un'
+0098: 48 89 4f 18           ; mov [rdi+24], rcx           ; out[3] = sign
+009c: 4d 39 d0              ; cmp r8, r10                 ; uint64(tn') <= den
+009f: 0f 87 98 00 00 00     ; ja ret_zero                 ; -> 0x13d
+00a5: 4d 39 d1              ; cmp r9, r10                 ; uint64(un') <= den
+00a8: 0f 87 8f 00 00 00     ; ja ret_zero                 ; -> 0x13d
+00ae: b8 01 00 00 00        ; mov eax, 1
+00b3: 5b                    ; pop rbx
+00b4: c3                    ; ret
+00b5: 31 c0                 ; parallel: xor eax, eax
+00b7: 48 89 07              ; mov [rdi], rax
+00ba: 48 89 47 08           ; mov [rdi+8], rax
+00be: 48 89 47 10           ; mov [rdi+16], rax
+00c2: 48 89 47 18           ; mov [rdi+24], rax
+00c6: 4d 09 c8              ; or r8, r9
+00c9: 75 72                 ; jnz ret_zero                ; -> 0x13d
+00cb: 4c 63 06              ; movsxd r8, dword [rsi]      ; ax0
+00ce: 4c 63 4e 08           ; movsxd r9, dword [rsi+8]    ; ax1
+00d2: 4d 39 c8              ; cmp r8, r9
+00d5: 7e 09                 ; jle +9
+00d7: 4c 89 c1              ; mov rcx, r8
+00da: 4d 89 c8              ; mov r8, r9
+00dd: 49 89 c9              ; mov r9, rcx
+00e0: 4c 63 56 10           ; movsxd r10, dword [rsi+16]  ; bx0
+00e4: 4c 63 5e 18           ; movsxd r11, dword [rsi+24]  ; bx1
+00e8: 4d 39 da              ; cmp r10, r11
+00eb: 7e 09                 ; jle +9
+00ed: 4c 89 d1              ; mov rcx, r10
+00f0: 4d 89 da              ; mov r10, r11
+00f3: 49 89 cb              ; mov r11, rcx
+00f6: 4d 39 d8              ; cmp r8, r11                 ; minA > maxB?
+00f9: 7f 42                 ; jg ret_zero                 ; -> 0x13d
+00fb: 4d 39 ca              ; cmp r10, r9                 ; minB > maxA?
+00fe: 7f 3d                 ; jg ret_zero                 ; -> 0x13d
+0100: 4c 63 46 04           ; movsxd r8, dword [rsi+4]    ; ay0
+0104: 4c 63 4e 0c           ; movsxd r9, dword [rsi+12]   ; ay1
+0108: 4d 39 c8              ; cmp r8, r9
+010b: 7e 09                 ; jle +9
+010d: 4c 89 c1              ; mov rcx, r8
+0110: 4d 89 c8              ; mov r8, r9
+0113: 49 89 c9              ; mov r9, rcx
+0116: 4c 63 56 14           ; movsxd r10, dword [rsi+20]  ; by0
+011a: 4c 63 5e 1c           ; movsxd r11, dword [rsi+28]  ; by1
+011e: 4d 39 da              ; cmp r10, r11
+0121: 7e 09                 ; jle +9
+0123: 4c 89 d1              ; mov rcx, r10
+0126: 4d 89 da              ; mov r10, r11
+0129: 49 89 cb              ; mov r11, rcx
+012c: 4d 39 d8              ; cmp r8, r11
+012f: 7f 0c                 ; jg ret_zero                 ; -> 0x13d
+0131: 4d 39 ca              ; cmp r10, r9
+0134: 7f 07                 ; jg ret_zero                 ; -> 0x13d
+0136: b8 02 00 00 00        ; mov eax, 2
+013b: 5b                    ; pop rbx
+013c: c3                    ; ret
+013d: 31 c0                 ; ret_zero: xor eax, eax      ; (at 0x13d! Fix jumps below!)
+013f: 5b                    ; pop rbx
+0140: c3                    ; ret

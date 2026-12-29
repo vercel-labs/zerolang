@@ -1,0 +1,146 @@
+0000: 53                            ; push rbx
+0001: 55                            ; push rbp
+0002: 41 54                         ; push r12
+0004: 41 55                         ; push r13
+0006: 41 56                         ; push r14
+0008: 41 57                         ; push r15
+000a: 4c 63 5e 08                   ; movsxd r11, dword [rsi+8]   ; x1
+000e: 48 63 06                      ; movsxd rax, dword [rsi]     ; x0
+0011: 49 29 c3                      ; sub r11, rax                ; delta_x
+0014: 4c 63 66 0c                   ; movsxd r12, dword [rsi+12]  ; y1
+0018: 48 63 46 04                   ; movsxd rax, dword [rsi+4]   ; y0
+001c: 49 29 c4                      ; sub r12, rax                ; dy
+001f: 4d 89 dd                      ; mov r13, r11
+0022: 4d 0f af ed                   ; imul r13, r13               ; delta_x^2
+0026: 4d 89 e6                      ; mov r14, r12
+0029: 4d 0f af f6                   ; imul r14, r14               ; dy*dy
+002d: 4d 01 f5                      ; add r13, r14                ; s = delta_x^2 + dy^2
+0030: 4d 85 ed                      ; test r13, r13
+0033: 0f 84 75 01 00 00             ; jz ret_zero                 ; -> 0x1ae
+0039: 49 be 00 00 00 00 00 00 00 40 ; mov r14, 0x4000000000000000 ; bit = 1 << 62
+0043: 31 db                         ; xor ebx, ebx                ; len = 0
+0045: 41 bf 20 00 00 00             ; mov r15d, 32                ; k = 32
+004b: 4a 8d 2c 33                   ; sloop: lea rbp, [rbx+r14]
+004f: 48 d1 eb                      ; shr rbx, 1
+0052: 49 39 ed                      ; cmp r13, rbp
+0055: 72 06                         ; jb sskip
+0057: 49 29 ed                      ; sub r13, rbp
+005a: 4c 01 f3                      ; add rbx, r14
+005d: 49 c1 ee 02                   ; sskip: shr r14, 2
+0061: 41 ff cf                      ; dec r15d
+0064: 75 e5                         ; jnz sloop                   ; -> 0x47
+0066: 89 d2                         ; mov edx, edx                ; half_w (len > 0)
+0068: 41 b8 02 00 00 00             ; mov r8d, 2                  ; 2 axes (r11=dx, r12=dy -> r11=tx, r12=ty)
+006e: 4c 89 d8                      ; aloop: mov rax, r11         ; v
+0071: 45 31 c9                      ; xor r9d, r9d                ; neg_flag = 0
+0074: 48 85 c0                      ; test rax, rax
+0077: 79 09                         ; jns v_pos
+0079: 48 f7 d8                      ; neg rax
+007c: 41 b9 01 00 00 00             ; mov r9d, 1
+0082: 48 0f af c2                   ; v_pos: imul rax, rdx        ; |v| * half_w
+0086: 48 89 dd                      ; mov rbp, rbx                ; len
+0089: 48 c1 e5 0e                   ; shl rbp, 14                 ; d = len << 14
+008d: 45 31 f6                      ; xor r14d, r14d              ; q = 0
+0090: 41 bf 0f 00 00 00             ; mov r15d, 15                ; k = 15
+0096: 4d 01 f6                      ; dloop: add r14, r14
+0099: 48 39 e8                      ; cmp rax, rbp
+009c: 72 07                         ; jb dskip
+009e: 48 29 e8                      ; sub rax, rbp
+00a1: 49 83 ce 01                   ; or r14, 1
+00a5: 48 d1 ed                      ; dskip: shr rbp, 1
+00a8: 41 ff cf                      ; dec r15d
+00ab: 75 e9                         ; jnz dloop                   ; 0x92 - 0xa9 = -0x17 = 0xe9
+00ad: 45 85 c9                      ; test r9d, r9d
+00b0: 74 03                         ; jz q_pos
+00b2: 49 f7 de                      ; neg r14
+00b5: 4d 89 e3                      ; q_pos: mov r11, r12         ; rotate (r11, r12)
+00b8: 4d 89 f4                      ; mov r12, r14
+00bb: 41 ff c8                      ; dec r8d
+00be: 75 ae                         ; jnz aloop                   ; 0x6a - 0xbc = -0x52 = 0xae
+00c0: 4d 89 e5                      ; mov r13, r12                ; r11=tx, r12=ty
+00c3: 49 f7 dd                      ; neg r13                     ; r13 = nx = -ty
+00c6: 4d 89 de                      ; mov r14, r11                ; r14 = ny = +tx
+00c9: 48 63 06                      ; movsxd rax, dword [rsi]     ; x0
+00cc: 4c 63 46 04                   ; movsxd r8, dword [rsi+4]    ; y0
+00d0: 4c 63 4e 08                   ; movsxd r9, dword [rsi+8]    ; x1
+00d4: 4c 63 56 0c                   ; movsxd r10, dword [rsi+12]  ; y1
+00d8: 83 f9 01                      ; cmp ecx, 1                  ; square cap?
+00db: 75 0c                         ; jne not_sq
+00dd: 4c 29 d8                      ; sub rax, r11                ; x0 -= tx
+00e0: 4d 29 e0                      ; sub r8, r12                 ; y0 -= ty
+00e3: 4d 01 d9                      ; add r9, r11                 ; x1 += tx
+00e6: 4d 01 e2                      ; add r10, r12                ; y1 += ty
+00e9: 83 f9 02                      ; not_sq: cmp ecx, 2          ; round cap?
+00ec: 74 4e                         ; je round_cap                ; -> 0x127
+00ee: 48 89 c3                      ; mov rbx, rax                ; butt/square: 4 verts
+00f1: 4c 29 eb                      ; sub rbx, r13                ; x0 - nx
+00f4: 89 1f                         ; mov dword [rdi], ebx
+00f6: 4c 89 c3                      ; mov rbx, r8
+00f9: 4c 29 f3                      ; sub rbx, r14                ; y0 - ny
+00fc: 89 5f 04                      ; mov dword [rdi+4], ebx
+00ff: 4c 89 cb                      ; mov rbx, r9
+0102: 4c 29 eb                      ; sub rbx, r13                ; x1 - nx
+0105: 89 5f 08                      ; mov dword [rdi+8], ebx
+0108: 4c 89 d3                      ; mov rbx, r10
+010b: 4c 29 f3                      ; sub rbx, r14                ; y1 - ny
+010e: 89 5f 0c                      ; mov dword [rdi+12], ebx
+0111: 4c 89 cb                      ; mov rbx, r9
+0114: 4c 01 eb                      ; add rbx, r13                ; x1 + nx
+0117: 89 5f 10                      ; mov dword [rdi+16], ebx
+011a: 4c 89 d3                      ; mov rbx, r10
+011d: 4c 01 f3                      ; add rbx, r14                ; y1 + ny
+0120: 89 5f 14                      ; mov dword [rdi+20], ebx
+0123: 48 89 c3                      ; mov rbx, rax
+0126: 4c 01 eb                      ; add rbx, r13                ; x0 + nx
+0129: 89 5f 18                      ; mov dword [rdi+24], ebx
+012c: 4c 89 c3                      ; mov rbx, r8
+012f: 4c 01 f3                      ; add rbx, r14                ; y0 + ny
+0132: 89 5f 1c                      ; mov dword [rdi+28], ebx
+0135: b8 04 00 00 00                ; mov eax, 4
+013a: eb 74                         ; jmp epilogue                ; (fixed below)
+013c: 48 89 c3                      ; round_cap: mov rbx, rax     ; 6 verts (at 0x138! fix je 00e8 -> 0x4e!)
+013f: 4c 29 eb                      ; sub rbx, r13                ; V0 = (x0-nx, y0-ny)
+0142: 89 1f                         ; mov dword [rdi], ebx
+0144: 4c 89 c3                      ; mov rbx, r8
+0147: 4c 29 f3                      ; sub rbx, r14
+014a: 89 5f 04                      ; mov dword [rdi+4], ebx
+014d: 4c 89 cb                      ; mov rbx, r9                 ; V1 = (x1-nx, y1-ny)
+0150: 4c 29 eb                      ; sub rbx, r13
+0153: 89 5f 08                      ; mov dword [rdi+8], ebx
+0156: 4c 89 d3                      ; mov rbx, r10
+0159: 4c 29 f3                      ; sub rbx, r14
+015c: 89 5f 0c                      ; mov dword [rdi+12], ebx
+015f: 4c 89 cb                      ; mov rbx, r9                 ; V2 = (x1+tx, y1+ty) end apex
+0162: 4c 01 db                      ; add rbx, r11
+0165: 89 5f 10                      ; mov dword [rdi+16], ebx
+0168: 4c 89 d3                      ; mov rbx, r10
+016b: 4c 01 e3                      ; add rbx, r12
+016e: 89 5f 14                      ; mov dword [rdi+20], ebx
+0171: 4c 89 cb                      ; mov rbx, r9                 ; V3 = (x1+nx, y1+ny)
+0174: 4c 01 eb                      ; add rbx, r13
+0177: 89 5f 18                      ; mov dword [rdi+24], ebx
+017a: 4c 89 d3                      ; mov rbx, r10
+017d: 4c 01 f3                      ; add rbx, r14
+0180: 89 5f 1c                      ; mov dword [rdi+28], ebx
+0183: 48 89 c3                      ; mov rbx, rax                ; V4 = (x0+nx, y0+ny)
+0186: 4c 01 eb                      ; add rbx, r13
+0189: 89 5f 20                      ; mov dword [rdi+32], ebx
+018c: 4c 89 c3                      ; mov rbx, r8
+018f: 4c 01 f3                      ; add rbx, r14
+0192: 89 5f 24                      ; mov dword [rdi+36], ebx
+0195: 48 89 c3                      ; mov rbx, rax                ; V5 = (x0-tx, y0-ty) start apex
+0198: 4c 29 db                      ; sub rbx, r11
+019b: 89 5f 28                      ; mov dword [rdi+40], ebx
+019e: 4c 89 c3                      ; mov rbx, r8
+01a1: 4c 29 e3                      ; sub rbx, r12
+01a4: 89 5f 2c                      ; mov dword [rdi+44], ebx
+01a7: b8 06 00 00 00                ; mov eax, 6
+01ac: eb 02                         ; jmp epilogue                ; -> 0x1ac
+01ae: 31 c0                         ; ret_zero: xor eax, eax
+01b0: 41 5f                         ; epilogue: pop r15
+01b2: 41 5e                         ; pop r14
+01b4: 41 5d                         ; pop r13
+01b6: 41 5c                         ; pop r12
+01b8: 5d                            ; pop rbp
+01b9: 5b                            ; pop rbx
+01ba: c3                            ; ret
