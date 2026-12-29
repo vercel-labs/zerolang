@@ -17,6 +17,7 @@ import {
 } from "../verify/syscall-catalog.ts";
 import { HOST_ABI_SLOTS, resolveAllowedHostSlots } from "./host-abi.ts";
 import { deriveLinuxPortableSyscallAllowlist } from "./host-summaries.ts";
+import { deriveLinuxArm64PortableSyscallAllowlist } from "./linux-arm64-abi-seam.ts";
 import {
   buildDarwinSeatbeltProfile,
   isSafeSeatbeltPath,
@@ -388,14 +389,10 @@ export function resolveXplatCapabilityPolicy(
   }
 
   if (desc.os === "linux") {
-    if (desc.isa !== "x86_64") {
-      return {
-        ok: false,
-        code: "target-policy-unsupported",
-        message: `Linux target '${input.target}' does not have a verified portable shim syscall allowlist (only linux-x86_64 is supported)`,
-      };
-    }
-    const allow = deriveLinuxPortableSyscallAllowlist(resolved.canonicalNames);
+    const allow =
+      desc.isa === "aarch64"
+        ? deriveLinuxArm64PortableSyscallAllowlist(resolved.canonicalNames)
+        : deriveLinuxPortableSyscallAllowlist(resolved.canonicalNames);
     if (!allow.ok) {
       return { ok: false, code: allow.code, message: allow.message };
     }
@@ -427,7 +424,7 @@ export function resolveXplatCapabilityPolicy(
       }
       const execPolicy = resolveExecutionPolicy({
         command: "run-elf",
-        arch: "linux-x86_64",
+        arch: desc.isa === "aarch64" ? "linux-aarch64" : "linux-x86_64",
         runner: "guest-exec",
         provedSyscalls: allow.names,
         operatorGrants: policyGrants,
