@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "icmp_1",
+      "params": {
+        "proto": 1
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "tcp_6",
+      "params": {
+        "proto": 6
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "udp_17",
+      "params": {
+        "proto": 17
+      },
+      "returns": {
+        "result": 3
+      }
+    },
+    {
+      "name": "gre_47",
+      "params": {
+        "proto": 47
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "esp_50",
+      "params": {
+        "proto": 50
+      },
+      "returns": {
+        "result": 5
+      }
+    },
+    {
+      "name": "ah_51",
+      "params": {
+        "proto": 51
+      },
+      "returns": {
+        "result": 5
+      }
+    },
+    {
+      "name": "icmpv6_58",
+      "params": {
+        "proto": 58
+      },
+      "returns": {
+        "result": 6
+      }
+    },
+    {
+      "name": "hopopt_0",
+      "params": {
+        "proto": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "sctp_132",
+      "params": {
+        "proto": 132
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "reserved_255",
+      "params": {
+        "proto": 255
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

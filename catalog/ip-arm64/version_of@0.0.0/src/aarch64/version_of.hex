@@ -1,0 +1,5 @@
+; ip-arm64/version_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b0 (0..255) -> x0 = 4-bit IP header version nibble ((b0 >> 4) & 0x0f: 4=IPv4, 6=IPv6)
+0000: 00 7c 04 53  ; lsr w0, w0, #4
+0004: 00 0c 00 12  ; and w0, w0, #0x0f
+0008: c0 03 5f d6  ; ret
