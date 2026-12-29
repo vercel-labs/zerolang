@@ -1,0 +1,100 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 48 83 f9 10           ; cmp rcx, 16
+000e: 0f 87 05 01 00 00     ; ja fail
+0014: 48 85 d2              ; test rdx, rdx
+0017: 0f 84 ef 00 00 00     ; jz ok
+001d: 4c 8d 62 ff           ; lea r12, [rdx-1] (n - 1)
+0021: 4d 6b ec 0c           ; imul r13, r12, 12 (span_max = 12*(n-1))
+0025: 4c 8d 74 09 01        ; lea r14, [rcx+rcx+1] (win = 2*r + 1)
+002a: 45 31 c0              ; xor r8d, r8d (i = 0)
+002d: 49 81 f8 00 01 00 00  ; i_loop: cmp r8, 256
+0034: 0f 83 d2 00 00 00     ; jae ok
+003a: 4d 39 e0              ; cmp r8, r12 (i > n - 1)
+003d: 0f 87 c9 00 00 00     ; ja ok
+0043: 45 31 c9              ; xor r9d, r9d (s0)
+0046: 45 31 d2              ; xor r10d, r10d (s1)
+0049: 45 31 db              ; xor r11d, r11d (s2)
+004c: 45 31 ff              ; xor r15d, r15d (u = 0)
+004f: 4d 39 f7              ; u_loop: cmp r15, r14 (u >= win)
+0052: 73 3c                 ; jae do_div
+0054: 4b 8d 04 38           ; lea rax, [r8+r15] (i + u)
+0058: 48 29 c8              ; sub rax, rcx (idx = i + u - r)
+005b: 48 85 c0              ; test rax, rax
+005e: 79 02                 ; jns chk_hi
+0060: 31 c0                 ; xor eax, eax
+0062: 4c 39 e0              ; chk_hi: cmp rax, r12 (idx > n - 1)
+0065: 76 03                 ; jbe load_s
+0067: 4c 89 e0              ; mov rax, r12
+006a: 48 6b c0 0c           ; load_s: imul rax, rax, 12
+006e: 4c 39 e8              ; cmp rax, r13 (off > span_max)
+0071: 77 1d                 ; ja do_div
+0073: 48 8d 1c 06           ; lea rbx, [rsi+rax]
+0077: 48 63 2b              ; movsxd rbp, dword [rbx]
+007a: 49 01 e9              ; add r9, rbp
+007d: 48 63 6b 04           ; movsxd rbp, dword [rbx+4]
+0081: 49 01 ea              ; add r10, rbp
+0084: 48 63 6b 08           ; movsxd rbp, dword [rbx+8]
+0088: 49 01 eb              ; add r11, rbp
+008b: 49 ff c7              ; inc r15
+008e: eb bf                 ; jmp u_loop
+0090: 4c 89 c8              ; do_div: mov rax, r9
+0093: 48 85 c0              ; test rax, rax
+0096: 78 05                 ; js d0_neg
+0098: 48 01 c8              ; add rax, rcx
+009b: eb 03                 ; jmp d0_go
+009d: 48 29 c8              ; d0_neg: sub rax, rcx
+00a0: 48 89 c2              ; d0_go: mov rdx, rax
+00a3: 48 c1 fa 3f           ; sar rdx, 63
+00a7: 49 f7 fe              ; idiv r14
+00aa: 49 89 c1              ; mov r9, rax
+00ad: 4c 89 d0              ; mov rax, r10
+00b0: 48 85 c0              ; test rax, rax
+00b3: 78 05                 ; js d1_neg
+00b5: 48 01 c8              ; add rax, rcx
+00b8: eb 03                 ; jmp d1_go
+00ba: 48 29 c8              ; d1_neg: sub rax, rcx
+00bd: 48 89 c2              ; d1_go: mov rdx, rax
+00c0: 48 c1 fa 3f           ; sar rdx, 63
+00c4: 49 f7 fe              ; idiv r14
+00c7: 49 89 c2              ; mov r10, rax
+00ca: 4c 89 d8              ; mov rax, r11
+00cd: 48 85 c0              ; test rax, rax
+00d0: 78 05                 ; js d2_neg
+00d2: 48 01 c8              ; add rax, rcx
+00d5: eb 03                 ; jmp d2_go
+00d7: 48 29 c8              ; d2_neg: sub rax, rcx
+00da: 48 89 c2              ; d2_go: mov rdx, rax
+00dd: 48 c1 fa 3f           ; sar rdx, 63
+00e1: 49 f7 fe              ; idiv r14
+00e4: 49 89 c3              ; mov r11, rax
+00e7: 49 6b c0 0c           ; imul rax, r8, 12
+00eb: 25 ff 0f 00 00        ; and eax, 0xfff
+00f0: 4c 39 e8              ; cmp rax, r13
+00f3: 77 17                 ; ja ok
+00f5: 48 8d 1c 07           ; lea rbx, [rdi+rax]
+00f9: 44 89 0b              ; mov dword [rbx], r9d
+00fc: 44 89 53 04           ; mov dword [rbx+4], r10d
+0100: 44 89 5b 08           ; mov dword [rbx+8], r11d
+0104: 49 ff c0              ; inc r8
+0107: e9 21 ff ff ff        ; jmp i_loop
+010c: 31 c0                 ; ok: xor eax, eax
+010e: 41 5f                 ; pop r15
+0110: 41 5e                 ; pop r14
+0112: 41 5d                 ; pop r13
+0114: 41 5c                 ; pop r12
+0116: 5d                    ; pop rbp
+0117: 5b                    ; pop rbx
+0118: c3                    ; ret
+0119: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+0120: 41 5f                 ; pop r15
+0122: 41 5e                 ; pop r14
+0124: 41 5d                 ; pop r13
+0126: 41 5c                 ; pop r12
+0128: 5d                    ; pop rbp
+0129: 5b                    ; pop rbx
+012a: c3                    ; ret

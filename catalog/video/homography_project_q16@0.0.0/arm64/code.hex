@@ -1,0 +1,42 @@
+0000: 04 00 80 d2 ; movz x4, #0 (valid)
+0004: e3 04 00 b4 ; loop: cbz x3, done
+0008: 25 00 80 b9 ; ldrsw x5, [x1, #0] (x)
+000c: 26 04 80 b9 ; ldrsw x6, [x1, #4] (y)
+0010: 47 18 80 b9 ; ldrsw x7, [x2, #24] (h6)
+0014: e7 7c 05 9b ; mul x7, x7, x5
+0018: 48 1c 80 b9 ; ldrsw x8, [x2, #28] (h7)
+001c: 07 1d 06 9b ; madd x7, x8, x6, x7
+0020: 48 20 80 b9 ; ldrsw x8, [x2, #32] (h8)
+0024: e7 40 08 8b ; add x7, x7, x8, lsl #16
+0028: e7 fc 50 93 ; asr x7, x7, #16 (w)
+002c: 67 00 00 b5 ; cbnz x7, not_zero
+0030: 1f 00 00 f9 ; str xzr, [x0, #0]
+0034: 17 00 00 14 ; b next
+0038: 48 00 80 b9 ; not_zero: ldrsw x8, [x2, #0] (h0)
+003c: 08 7d 05 9b ; mul x8, x8, x5
+0040: 49 04 80 b9 ; ldrsw x9, [x2, #4] (h1)
+0044: 28 21 06 9b ; madd x8, x9, x6, x8
+0048: 49 08 80 b9 ; ldrsw x9, [x2, #8] (h2)
+004c: 08 41 09 8b ; add x8, x8, x9, lsl #16 (nx)
+0050: 49 0c 80 b9 ; ldrsw x9, [x2, #12] (h3)
+0054: 29 7d 05 9b ; mul x9, x9, x5
+0058: 4a 10 80 b9 ; ldrsw x10, [x2, #16] (h4)
+005c: 49 25 06 9b ; madd x9, x10, x6, x9
+0060: 4a 14 80 b9 ; ldrsw x10, [x2, #20] (h5)
+0064: 29 41 0a 8b ; add x9, x9, x10, lsl #16 (ny)
+0068: ff 00 00 f1 ; cmp x7, #0
+006c: 8a 00 00 54 ; b.ge div_pos
+0070: e7 03 07 cb ; neg x7, x7
+0074: e8 03 08 cb ; neg x8, x8
+0078: e9 03 09 cb ; neg x9, x9
+007c: 08 0d c7 9a ; div_pos: sdiv x8, x8, x7
+0080: 29 0d c7 9a ; sdiv x9, x9, x7
+0084: 08 00 00 b9 ; str w8, [x0, #0]
+0088: 09 04 00 b9 ; str w9, [x0, #4]
+008c: 84 04 00 91 ; add x4, x4, #1
+0090: 21 20 00 91 ; next: add x1, x1, #8
+0094: 00 20 00 91 ; add x0, x0, #8
+0098: 63 04 00 d1 ; sub x3, x3, #1
+009c: da ff ff 17 ; b loop
+00a0: e0 03 04 aa ; done: mov x0, x4
+00a4: c0 03 5f d6 ; ret

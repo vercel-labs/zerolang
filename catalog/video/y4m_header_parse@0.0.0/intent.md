@@ -1,0 +1,3 @@
+# y4m_header_parse@0.0.0
+
+Parse a YUV4MPEG2 (`"YUV4MPEG2 ..."`) stream header terminated by `'\n'` from `src[0..len)` (`len` in `0..4096`). Validates the 10-byte `"YUV4MPEG2 "` signature and scans space-delimited header tags (`W<width>`, `H<height>`, optional `F<num>:<den>`, optional `C<420|422|444|mono|...>` defaulting to `420`, skipping unknown tags such as `I`, `A`, `X`). Requires non-zero `width` and `height` (`<= 65535`), `fps_num/fps_den <= 10000000`, and a terminating `'\n'` within `len`. Writes `[width_u32, height_u32, fps_num_u32, fps_den_u32, hdr_len_u32, chroma_code_u32]` (24 bytes LE) to `out[0..24)` and returns `0`, or `-1` on error.

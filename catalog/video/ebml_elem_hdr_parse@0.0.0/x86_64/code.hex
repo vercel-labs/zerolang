@@ -1,0 +1,72 @@
+0000: 53                    ; push rbx
+0001: 48 83 fa 02           ; cmp rdx, 2
+0005: 0f 82 e8 00 00 00     ; jb fail
+000b: 0f b6 06              ; movzx eax, byte [rsi]
+000e: a8 f0                 ; test al, 0xf0
+0010: 0f 84 dd 00 00 00     ; jz fail
+0016: 41 b8 01 00 00 00     ; mov r8d, 1
+001c: a8 80                 ; test al, 0x80
+001e: 75 1a                 ; jnz id_got
+0020: 41 b8 02 00 00 00     ; mov r8d, 2
+0026: a8 40                 ; test al, 0x40
+0028: 75 10                 ; jnz id_got
+002a: 41 b8 03 00 00 00     ; mov r8d, 3
+0030: a8 20                 ; test al, 0x20
+0032: 75 06                 ; jnz id_got
+0034: 41 b8 04 00 00 00     ; mov r8d, 4
+003a: 49 39 d0              ; id_got: cmp r8, rdx
+003d: 0f 83 b0 00 00 00     ; jae fail
+0043: 41 b9 01 00 00 00     ; mov r9d, 1
+0049: 4d 39 c1              ; id_loop: cmp r9, r8
+004c: 73 1a                 ; jae id_done
+004e: 49 39 d1              ; cmp r9, rdx
+0051: 0f 83 9c 00 00 00     ; jae fail
+0057: 48 c1 e0 08           ; shl rax, 8
+005b: 46 0f b6 14 0e        ; movzx r10d, byte [rsi+r9]
+0060: 4c 09 d0              ; or rax, r10
+0063: 49 ff c1              ; inc r9
+0066: eb e1                 ; jmp id_loop
+0068: 48 89 c3              ; id_done: mov rbx, rax
+006b: 42 0f b6 04 06        ; movzx eax, byte [rsi+r8]
+0070: 85 c0                 ; test eax, eax
+0072: 0f 84 7b 00 00 00     ; jz fail
+0078: 41 b9 01 00 00 00     ; mov r9d, 1
+007e: 41 ba 80 00 00 00     ; mov r10d, 0x80
+0084: 44 85 d0              ; sz_find: test eax, r10d
+0087: 75 12                 ; jnz sz_got
+0089: 49 83 f9 08           ; cmp r9, 8
+008d: 0f 83 60 00 00 00     ; jae fail
+0093: 41 d1 ea              ; shr r10d, 1
+0096: 49 ff c1              ; inc r9
+0099: eb e9                 ; jmp sz_find
+009b: 4f 8d 1c 08           ; sz_got: lea r11, [r8+r9]
+009f: 49 39 d3              ; cmp r11, rdx
+00a2: 77 4f                 ; ja fail
+00a4: 41 ff ca              ; dec r10d
+00a7: 44 21 d0              ; and eax, r10d
+00aa: 49 ff c0              ; inc r8
+00ad: 4d 39 d8              ; sz_loop: cmp r8, r11
+00b0: 73 16                 ; jae sz_done
+00b2: 49 39 d0              ; cmp r8, rdx
+00b5: 73 3c                 ; jae fail
+00b7: 48 c1 e0 08           ; shl rax, 8
+00bb: 46 0f b6 14 06        ; movzx r10d, byte [rsi+r8]
+00c0: 4c 09 d0              ; or rax, r10
+00c3: 49 ff c0              ; inc r8
+00c6: eb e5                 ; jmp sz_loop
+00c8: 41 6b c9 07           ; sz_done: imul ecx, r9d, 7
+00cc: 41 ba 01 00 00 00     ; mov r10d, 1
+00d2: 49 d3 e2              ; shl r10, cl
+00d5: 49 ff ca              ; dec r10
+00d8: 4c 39 d0              ; cmp rax, r10
+00db: 75 07                 ; jne store
+00dd: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+00e4: 48 89 1f              ; store: mov qword [rdi], rbx
+00e7: 48 89 47 08           ; mov qword [rdi+8], rax
+00eb: 4c 89 5f 10           ; mov qword [rdi+16], r11
+00ef: 31 c0                 ; xor eax, eax
+00f1: 5b                    ; pop rbx
+00f2: c3                    ; ret
+00f3: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+00fa: 5b                    ; pop rbx
+00fb: c3                    ; ret

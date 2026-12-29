@@ -1,0 +1,3 @@
+# stab_smooth_transforms_q16@0.0.0
+
+Smooth a video stabilization camera trajectory of `n` (`0..256`) 2D rigid/affine transforms `(dx_q16, dy_q16, da_q16)` (`3 * i32` LE = 12 bytes/frame) from `src[0..12*n)` into `dst[0..12*n)` using a symmetric clamped moving-average window of radius `radius` (`0..16`, window length `win = 2*radius + 1`; returns `-1` if `radius > 16`). For each frame `i` and channel `c in {0, 1, 2}`, sums `src[clamp(i + k, 0, n - 1)][c]` over `k in [-radius..+radius]` in exact 64-bit signed arithmetic and divides by `win` with symmetric round-half-away-from-zero (`(sum >= 0 ? sum + radius : sum - radius) / win`). Disjoint buffers. Returns `0`.

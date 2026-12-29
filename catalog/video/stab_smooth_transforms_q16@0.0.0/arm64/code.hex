@@ -1,0 +1,69 @@
+0000: 7f 40 00 f1 ; cmp x3, #16
+0004: 48 08 00 54 ; b.hi fail
+0008: e2 07 00 b4 ; cbz x2, ok
+000c: 44 04 00 d1 ; sub x4, x2, #1 (n - 1)
+0010: 85 01 80 d2 ; movz x5, #12
+0014: 85 7c 05 9b ; mul x5, x4, x5 (span_max = 12*(n-1))
+0018: 66 00 03 8b ; add x6, x3, x3
+001c: c6 04 00 91 ; add x6, x6, #1 (win = 2*r + 1)
+0020: 07 00 80 d2 ; movz x7, #0 (i = 0)
+0024: ff 00 02 eb ; i_loop: cmp x7, x2
+0028: e2 06 00 54 ; b.hs ok
+002c: 08 00 80 d2 ; movz x8, #0 (s0)
+0030: 09 00 80 d2 ; movz x9, #0 (s1)
+0034: 0a 00 80 d2 ; movz x10, #0 (s2)
+0038: 0b 00 80 d2 ; movz x11, #0 (u = 0)
+003c: 7f 01 06 eb ; u_loop: cmp x11, x6
+0040: c2 02 00 54 ; b.hs do_div
+0044: ec 00 0b 8b ; add x12, x7, x11
+0048: 8c 01 03 cb ; sub x12, x12, x3 (idx)
+004c: 9f 01 00 f1 ; cmp x12, #0
+0050: ec b3 8c 9a ; csel x12, xzr, x12, lt
+0054: 9f 01 04 eb ; cmp x12, x4
+0058: 8c c0 8c 9a ; csel x12, x4, x12, gt
+005c: 8d 01 80 d2 ; movz x13, #12
+0060: 8c 7d 0d 9b ; mul x12, x12, x13 (off = 12*idx)
+0064: 8c 2d 40 92 ; and x12, x12, #0xfff
+0068: 9f 01 05 eb ; cmp x12, x5
+006c: 68 01 00 54 ; b.hi do_div
+0070: 2d 68 ac b8 ; ldrsw x13, [x1, x12]
+0074: 08 01 0d 8b ; add x8, x8, x13
+0078: 8e 11 00 91 ; add x14, x12, #4
+007c: 2d 68 ae b8 ; ldrsw x13, [x1, x14]
+0080: 29 01 0d 8b ; add x9, x9, x13
+0084: 8e 21 00 91 ; add x14, x12, #8
+0088: 2d 68 ae b8 ; ldrsw x13, [x1, x14]
+008c: 4a 01 0d 8b ; add x10, x10, x13
+0090: 6b 05 00 91 ; add x11, x11, #1
+0094: ea ff ff 17 ; b u_loop
+0098: 0c 01 03 8b ; do_div: add x12, x8, x3
+009c: 0d 01 03 cb ; sub x13, x8, x3
+00a0: 1f 01 00 f1 ; cmp x8, #0
+00a4: 88 a1 8d 9a ; csel x8, x12, x13, ge
+00a8: 08 0d c6 9a ; sdiv x8, x8, x6
+00ac: 2c 01 03 8b ; add x12, x9, x3
+00b0: 2d 01 03 cb ; sub x13, x9, x3
+00b4: 3f 01 00 f1 ; cmp x9, #0
+00b8: 89 a1 8d 9a ; csel x9, x12, x13, ge
+00bc: 29 0d c6 9a ; sdiv x9, x9, x6
+00c0: 4c 01 03 8b ; add x12, x10, x3
+00c4: 4d 01 03 cb ; sub x13, x10, x3
+00c8: 5f 01 00 f1 ; cmp x10, #0
+00cc: 8a a1 8d 9a ; csel x10, x12, x13, ge
+00d0: 4a 0d c6 9a ; sdiv x10, x10, x6
+00d4: 8c 01 80 d2 ; movz x12, #12
+00d8: ec 7c 0c 9b ; mul x12, x7, x12
+00dc: 8c 2d 40 92 ; and x12, x12, #0xfff
+00e0: 9f 01 05 eb ; cmp x12, x5
+00e4: 08 01 00 54 ; b.hi ok
+00e8: 08 68 2c b8 ; str w8, [x0, x12]
+00ec: 8e 11 00 91 ; add x14, x12, #4
+00f0: 09 68 2e b8 ; str w9, [x0, x14]
+00f4: 8e 21 00 91 ; add x14, x12, #8
+00f8: 0a 68 2e b8 ; str w10, [x0, x14]
+00fc: e7 04 00 91 ; add x7, x7, #1
+0100: c9 ff ff 17 ; b i_loop
+0104: 00 00 80 d2 ; ok: movz x0, #0
+0108: c0 03 5f d6 ; ret
+010c: 00 00 80 92 ; fail: movn x0, #0
+0110: c0 03 5f d6 ; ret

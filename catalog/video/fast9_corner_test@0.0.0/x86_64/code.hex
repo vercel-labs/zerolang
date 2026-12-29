@@ -1,0 +1,57 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 0f b6 47 18           ; movzx eax, byte [rdi+24]
+0006: 8d 1c 30              ; lea ebx, [rax+rsi]
+0009: 89 c5                 ; mov ebp, eax
+000b: 29 f5                 ; sub ebp, esi
+000d: 45 31 c0              ; xor r8d, r8d (k = 0)
+0010: 45 31 c9              ; xor r9d, r9d (bright = 0)
+0013: 45 31 d2              ; xor r10d, r10d (dark = 0)
+0016: 49 83 f8 19           ; loop: cmp r8, 25
+001a: 73 6c                 ; jae ret0
+001c: 44 89 c1              ; mov ecx, r8d
+001f: 83 e1 0f              ; and ecx, 15
+0022: 83 f9 08              ; cmp ecx, 8
+0025: 73 12                 ; jae hi_half
+0027: c1 e1 03              ; shl ecx, 3
+002a: 48 b8 03 04 0c 14 1b 22 28 2e ; mov rax, RING_LO
+0034: 48 d3 e8              ; shr rax, cl
+0037: eb 13                 ; jmp mask_off
+0039: 83 e9 08              ; hi_half: sub ecx, 8
+003c: c1 e1 03              ; shl ecx, 3
+003f: 48 b8 2d 2c 24 1c 15 0e 08 02 ; mov rax, RING_HI
+0049: 48 d3 e8              ; shr rax, cl
+004c: 83 e0 3f              ; mask_off: and eax, 0x3f
+004f: 48 83 f8 31           ; cmp rax, 49
+0053: 73 33                 ; jae ret0
+0055: 0f b6 04 07           ; movzx eax, byte [rdi+rax]
+0059: 39 d8                 ; cmp eax, ebx
+005b: 7e 0e                 ; jle chk_dark
+005d: 41 ff c1              ; inc r9d
+0060: 45 31 d2              ; xor r10d, r10d
+0063: 41 83 f9 09           ; cmp r9d, 9
+0067: 73 24                 ; jae ret1
+0069: eb 18                 ; jmp next
+006b: 39 e8                 ; chk_dark: cmp eax, ebp
+006d: 7d 0e                 ; jge reset_runs
+006f: 41 ff c2              ; inc r10d
+0072: 45 31 c9              ; xor r9d, r9d
+0075: 41 83 fa 09           ; cmp r10d, 9
+0079: 73 1a                 ; jae ret2
+007b: eb 06                 ; jmp next
+007d: 45 31 c9              ; reset_runs: xor r9d, r9d
+0080: 45 31 d2              ; xor r10d, r10d
+0083: 49 ff c0              ; next: inc r8
+0086: eb 8e                 ; jmp loop
+0088: 31 c0                 ; ret0: xor eax, eax
+008a: 5d                    ; pop rbp
+008b: 5b                    ; pop rbx
+008c: c3                    ; ret
+008d: b8 01 00 00 00        ; ret1: mov eax, 1
+0092: 5d                    ; pop rbp
+0093: 5b                    ; pop rbx
+0094: c3                    ; ret
+0095: b8 02 00 00 00        ; ret2: mov eax, 2
+009a: 5d                    ; pop rbp
+009b: 5b                    ; pop rbx
+009c: c3                    ; ret

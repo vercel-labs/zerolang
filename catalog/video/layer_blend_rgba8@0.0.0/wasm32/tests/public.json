@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "multiply_mode0",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "598b27ff1ca945ff" }]
+    },
+    {
+      "name": "screen_mode1",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "a1d36fff98fbe7ff" }]
+    },
+    {
+      "name": "overlay_mode2",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "81c237ff38f6cfff" }]
+    },
+    {
+      "name": "darken_mode3",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "649632ff3cb450ff" }]
+    },
+    {
+      "name": "lighten_mode4",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "96c864ff78f0dcff" }]
+    },
+    {
+      "name": "add_mode5",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:5"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "b2e47dffb4ffffff" }]
+    },
+    {
+      "name": "diff_mode6",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff3cb4dcc8" }, { "offset": 64, "hex": "c864968078f050ff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:6"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "64964bff3c3c8cff" }]
+    },
+    {
+      "name": "invalid_mode7",
+      "mem_writes": [{ "offset": 16, "hex": "64c832ff" }, { "offset": 64, "hex": "c8649680" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1", "i32:7"], "expected": "i32:-1" }]
+    }
+  ]
+}

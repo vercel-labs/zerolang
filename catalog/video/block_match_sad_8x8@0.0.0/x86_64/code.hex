@@ -1,0 +1,71 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 48 83 f9 08           ; cmp rcx, 8
+000e: 0f 87 a5 00 00 00     ; ja fail
+0014: 41 bc ff ff 00 00     ; mov r12d, 65535 (best_sad)
+001a: 45 31 ed              ; xor r13d, r13d (best_dx)
+001d: 45 31 f6              ; xor r14d, r14d (best_dy)
+0020: bb 08 00 00 00        ; mov ebx, 8
+0025: 29 cb                 ; sub ebx, ecx (lo = 8 - r)
+0027: bd 08 00 00 00        ; mov ebp, 8
+002c: 01 cd                 ; add ebp, ecx (hi = 8 + r)
+002e: 49 89 d8              ; mov r8, rbx (y0 = lo)
+0031: 49 39 e8              ; y_loop: cmp r8, rbp
+0034: 77 6b                 ; ja done
+0036: 49 89 d9              ; mov r9, rbx (x0 = lo)
+0039: 49 39 e9              ; x_loop: cmp r9, rbp
+003c: 77 5e                 ; ja y_next
+003e: 45 31 db              ; xor r11d, r11d (sad = 0)
+0041: 45 31 d2              ; xor r10d, r10d (k = 0)
+0044: 49 83 fa 40           ; k_loop: cmp r10, 64
+0048: 73 3d                 ; jae chk_best
+004a: 4c 89 d0              ; mov rax, r10
+004d: 48 c1 e8 03           ; shr rax, 3 (by)
+0051: 4c 01 c0              ; add rax, r8 (y0 + by)
+0054: 48 6b c0 18           ; imul rax, rax, 24
+0058: 4d 89 d7              ; mov r15, r10
+005b: 41 83 e7 07           ; and r15d, 7 (bx)
+005f: 4d 01 cf              ; add r15, r9 (x0 + bx)
+0062: 49 01 c7              ; add r15, rax (ref_idx)
+0065: 49 81 ff 40 02 00 00  ; cmp r15, 576
+006c: 73 19                 ; jae chk_best
+006e: 42 0f b6 04 3e        ; movzx eax, byte [rsi+r15]
+0073: 46 0f b6 3c 12        ; movzx r15d, byte [rdx+r10]
+0078: 44 29 f8              ; sub eax, r15d
+007b: 79 02                 ; jns abs_ok
+007d: f7 d8                 ; neg eax
+007f: 41 01 c3              ; abs_ok: add r11d, eax
+0082: 49 ff c2              ; inc r10
+0085: eb bd                 ; jmp k_loop
+0087: 45 39 e3              ; chk_best: cmp r11d, r12d
+008a: 73 0b                 ; jae x_next
+008c: 45 89 dc              ; mov r12d, r11d
+008f: 45 8d 69 f8           ; lea r13d, [r9-8]
+0093: 45 8d 70 f8           ; lea r14d, [r8-8]
+0097: 49 ff c1              ; x_next: inc r9
+009a: eb 9d                 ; jmp x_loop
+009c: 49 ff c0              ; y_next: inc r8
+009f: eb 90                 ; jmp y_loop
+00a1: 44 89 2f              ; done: mov dword [rdi], r13d
+00a4: 44 89 77 04           ; mov dword [rdi+4], r14d
+00a8: 44 89 67 08           ; mov dword [rdi+8], r12d
+00ac: 31 c0                 ; xor eax, eax
+00ae: 41 5f                 ; pop r15
+00b0: 41 5e                 ; pop r14
+00b2: 41 5d                 ; pop r13
+00b4: 41 5c                 ; pop r12
+00b6: 5d                    ; pop rbp
+00b7: 5b                    ; pop rbx
+00b8: c3                    ; ret
+00b9: 48 c7 c0 ff ff ff ff  ; fail: mov rax, -1
+00c0: 41 5f                 ; pop r15
+00c2: 41 5e                 ; pop r14
+00c4: 41 5d                 ; pop r13
+00c6: 41 5c                 ; pop r12
+00c8: 5d                    ; pop rbp
+00c9: 5b                    ; pop rbx
+00ca: c3                    ; ret

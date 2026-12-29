@@ -1,0 +1,3 @@
+# perspective_warp_u8@0.0.0
+
+Inverse-homography perspective warp of a `w x h` (`w, h` in `0..64`) 8-bit grayscale/alpha image from `src[0..w*h)` into `dst[0..w*h)` using 3x3 Q16.16 inverse homography `mat_h[0..36)` (9 signed `i32` LE entries `h0..h8` mapping destination coordinates to source coordinates). For each `(dx, dy)`, projects `x = dx << 16, y = dy << 16` via `nx = h0*x + h1*y + (h2 << 16)`, `ny = h3*x + h4*y + (h5 << 16)`, `w_den = (h6*x + h7*y + (h8 << 16)) >> 16`. When `w_den == 0` writes `0`; otherwise normalizes `w_den > 0`, rounds nearest source pixel `ix = (nx / w_den + 32768) >> 16`, `iy = (ny / w_den + 32768) >> 16`, and copies `src[iy*w + ix]` if `0 <= ix < w` and `0 <= iy < h`, else `0`. Disjoint `dst` from `src` and `mat_h`. Returns `0`.

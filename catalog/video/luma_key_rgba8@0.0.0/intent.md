@@ -1,0 +1,3 @@
+# luma_key_rgba8@0.0.0
+
+Apply BT.709 luma keying in place on `npixels` (`0..1024`) packed RGBA8 pixels in `buf[0..4*npixels)`. Parameter `invert` (`0` = key darks below threshold, `1` = key brights above threshold; returns `-1` if `invert > 1`), `low_high = (high << 8) | low` (`high > low`, else returns `-1`). Computes `Y = (54*R + 183*G + 19*B + 128) >> 8`, maps `Y <= low -> 0`, `Y >= high -> 255`, linearly interpolates `((Y - low) * 255 + ((high - low) >> 1)) / (high - low)` in between, inverts `matte = 255 - matte` when `invert == 1`, and scales alpha by `matte / 255` (exact rounded `/255`). Returns `0`.

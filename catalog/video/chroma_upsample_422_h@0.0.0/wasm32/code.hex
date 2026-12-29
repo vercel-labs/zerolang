@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 08                                                                   ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                 ; (i32, i32, i32) -> i32
+0012: 03 02                                                                   ; function section
+0014: 01 00                                                                   ; 1 func: type 0
+0016: 05 04                                                                   ; memory section
+0018: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001c: 07 22                                                                   ; export section
+001e: 02                                                                      ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0028: 15 63 68 72 6f 6d 61 5f 75 70 73 61 6d 70 6c 65 5f 34 32 32 5f 68 00 00 ; export "chroma_upsample_422_h" func 0
+0040: 0a 8e 01                                                                ; code section
+0043: 01                                                                      ; 1 body
+0044: 8b 01                                                                   ; body size
+0046: 01 04 7f                                                                ; locals: 3=i, 4=a, 5=b, 6=dp
+0049: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                                  ; if dst >u 32768 return -1
+0056: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                                  ; if src >u 32768 return -1
+0063: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                     ; if n_in >u 1024 return -1
+006f: 02 40 03 40                                                             ; block $done; loop $px
+0073: 20 03 20 02 4f 0d 01                                                    ; if i >=u n_in br $done
+007a: 20 03 41 80 08 4f 0d 01                                                 ; if i >=u 1024 br $done
+0082: 20 01 20 03 6a 2d 00 00 22 04 21 05                                     ; a = b = src[i]
+008e: 20 03 41 01 6a 20 02 49 04 40                                           ; if i + 1 <u n_in
+0098: 20 01 20 03 6a 2d 00 01 21 05                                           ; b = src[i + 1]
+00a2: 0b                                                                      ; end if
+00a3: 20 00 20 03 41 01 74 6a 22 06                                           ; dp = dst + 2*i
+00ad: 20 04 3a 00 00                                                          ; dp[0] = a
+00b2: 20 06 20 04 20 05 6a 41 01 6a 41 01 76 3a 00 01                         ; dp[1] = (a + b + 1) >>u 1
+00c2: 20 03 41 01 6a 21 03                                                    ; i += 1
+00c9: 0c 00 0b 0b                                                             ; br $px; end loop; end block
+00cd: 41 00 0f                                                                ; return 0
+00d0: 0b                                                                      ; end

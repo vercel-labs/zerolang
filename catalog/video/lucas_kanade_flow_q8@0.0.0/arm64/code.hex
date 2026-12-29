@@ -1,0 +1,63 @@
+0000: 04 00 80 d2 ; movz x4, #0 (Sxx)
+0004: 05 00 80 d2 ; movz x5, #0 (Syy)
+0008: 06 00 80 d2 ; movz x6, #0 (Sxy)
+000c: 07 00 80 d2 ; movz x7, #0 (Sxt)
+0010: 08 00 80 d2 ; movz x8, #0 (Syt)
+0014: 09 00 80 d2 ; movz x9, #0 (r = 0)
+0018: 3f 15 00 f1 ; r_loop: cmp x9, #5
+001c: 22 04 00 54 ; b.hs solve
+0020: 0a 00 80 d2 ; movz x10, #0 (c = 0)
+0024: 5f 15 00 f1 ; c_loop: cmp x10, #5
+0028: 82 03 00 54 ; b.hs r_next
+002c: eb 00 80 d2 ; movz x11, #7
+0030: 2b 29 0b 9b ; madd x11, x9, x11, x10 (base = 7*r + c)
+0034: 6b 15 40 92 ; and x11, x11, #0x3f
+0038: 7f 81 00 f1 ; cmp x11, #32
+003c: e8 02 00 54 ; b.hi r_next
+0040: 6c 25 00 91 ; add x12, x11, #9
+0044: 2c 68 6c 38 ; ldrb w12, [x1, x12]
+0048: 6d 1d 00 91 ; add x13, x11, #7
+004c: 2d 68 6d 38 ; ldrb w13, [x1, x13]
+0050: 8c 01 0d cb ; sub x12, x12, x13 (Ix)
+0054: 6d 3d 00 91 ; add x13, x11, #15
+0058: 2d 68 6d 38 ; ldrb w13, [x1, x13]
+005c: 6e 05 00 91 ; add x14, x11, #1
+0060: 2e 68 6e 38 ; ldrb w14, [x1, x14]
+0064: ad 01 0e cb ; sub x13, x13, x14 (Iy)
+0068: 6e 21 00 91 ; add x14, x11, #8
+006c: 4f 68 6e 38 ; ldrb w15, [x2, x14]
+0070: 2e 68 6e 38 ; ldrb w14, [x1, x14]
+0074: ee 01 0e cb ; sub x14, x15, x14
+0078: ce 01 0e 8b ; add x14, x14, x14 (It)
+007c: 84 11 0c 9b ; madd x4, x12, x12, x4 (Sxx)
+0080: a5 15 0d 9b ; madd x5, x13, x13, x5 (Syy)
+0084: 86 19 0d 9b ; madd x6, x12, x13, x6 (Sxy)
+0088: 87 1d 0e 9b ; madd x7, x12, x14, x7 (Sxt)
+008c: a8 21 0e 9b ; madd x8, x13, x14, x8 (Syt)
+0090: 4a 05 00 91 ; add x10, x10, #1
+0094: e4 ff ff 17 ; b c_loop
+0098: 29 05 00 91 ; r_next: add x9, x9, #1
+009c: df ff ff 17 ; b r_loop
+00a0: 8b 7c 05 9b ; solve: mul x11, x4, x5
+00a4: cb ac 06 9b ; msub x11, x6, x6, x11 (det)
+00a8: 7f 01 00 f1 ; cmp x11, #0
+00ac: 0d 02 00 54 ; b.le singular
+00b0: 7f 01 03 eb ; cmp x11, x3
+00b4: cd 01 00 54 ; b.le singular
+00b8: cc 7c 08 9b ; mul x12, x6, x8 (Sxy*Syt)
+00bc: ac b0 07 9b ; msub x12, x5, x7, x12 (-Syy*Sxt + Sxy*Syt)
+00c0: 8c dd 78 d3 ; lsl x12, x12, #8
+00c4: 8c 0d cb 9a ; sdiv x12, x12, x11
+00c8: 0c 00 00 b9 ; str w12, [x0, #0]
+00cc: cd 7c 07 9b ; mul x13, x6, x7 (Sxy*Sxt)
+00d0: 8d b4 08 9b ; msub x13, x4, x8, x13 (Sxy*Sxt - Sxx*Syt)
+00d4: ad dd 78 d3 ; lsl x13, x13, #8
+00d8: ad 0d cb 9a ; sdiv x13, x13, x11
+00dc: 0d 04 00 b9 ; str w13, [x0, #4]
+00e0: 0b 04 00 f9 ; str x11, [x0, #8]
+00e4: 00 00 80 d2 ; movz x0, #0
+00e8: c0 03 5f d6 ; ret
+00ec: 1f 00 00 f9 ; singular: str xzr, [x0, #0]
+00f0: 0b 04 00 f9 ; str x11, [x0, #8]
+00f4: 20 00 80 d2 ; movz x0, #1
+00f8: c0 03 5f d6 ; ret
