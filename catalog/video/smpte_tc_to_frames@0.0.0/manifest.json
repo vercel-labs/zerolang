@@ -1,0 +1,278 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "video",
+  "name": "smpte_tc_to_frames",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "video/smpte_tc_to_frames",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "video/smpte_tc_to_frames",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:b9ed3259f1080af6867bdbb8467b0fc4b2f23adb6a7e7a0a2eb2ab21e1a29448",
+        "code_bytes": 273,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "packed_tc",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rsi",
+              "name": "fps",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            },
+            {
+              "reg": "rdx",
+              "name": "drop_frame",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "frames",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 6000000
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rsi",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:343a9717b9657aa270b439e6420528c851c46742c98ab1cb0a79a899cb490351",
+        "tests/public.json": "sha256:d55762da8fb15eb40af41c239f671e078c955550ea88b095a168f057e7fdb5b6",
+        "x86_64/code.hex": "sha256:d7b4f18cd9280cc2414f6ee565f3b6ff26aa823e918051290b25df1c60de2e3e"
+      },
+      "bundle_digest": "sha256:d4f504640036d21dada6bdbc812d8276a50f2b60a684366648898a429d0d9880",
+      "tests_digest": "sha256:3e2d4d6751b16eaf82df70402868c8e1feaa726c5da0dc398771d27a4fcfbd1d"
+    },
+    "arm64": {
+      "id": "video-arm64/smpte_tc_to_frames",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "video-arm64/smpte_tc_to_frames",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:061243842729243d95f71783e1fb213a7d6d3b920523c3348341650829c9a4bb",
+        "code_bytes": 208,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "packed_tc",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x1",
+              "name": "fps",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            },
+            {
+              "reg": "x2",
+              "name": "drop_frame",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "frames",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 6000000
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:d0b1d283ff13e852d66c3de2433a0a3fd98bc94d2fb74733a1a358c72bc95fb7",
+        "intent.md": "sha256:343a9717b9657aa270b439e6420528c851c46742c98ab1cb0a79a899cb490351",
+        "tests/public.json": "sha256:d55762da8fb15eb40af41c239f671e078c955550ea88b095a168f057e7fdb5b6"
+      },
+      "bundle_digest": "sha256:6e39cf1ae9892d6636cf4c6d67c1d251a3eac9de2d2292cc1148d48ef6820407",
+      "tests_digest": "sha256:3e2d4d6751b16eaf82df70402868c8e1feaa726c5da0dc398771d27a4fcfbd1d"
+    },
+    "wasm32": {
+      "id": "video-wasm/smpte_tc_to_frames",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "video-wasm/smpte_tc_to_frames",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d181dff768b76cc873fa89f5744c639f51c5c6de4a5ff076fa7eeb6b9d7081cb",
+        "code_bytes": 302,
+        "export": "smpte_tc_to_frames",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "packed_tc",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "fps",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "drop_frame",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "frames",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:343a9717b9657aa270b439e6420528c851c46742c98ab1cb0a79a899cb490351",
+        "wasm32/code.hex": "sha256:a4e38bd3243a5ee22d39dacf709c00b06a06f60cdcca8cefab83d0cdbf9efa48",
+        "wasm32/tests/public.json": "sha256:895f877407ec665414bfa78b5b27af27577457913da500f438b1d5a8d9deec10"
+      },
+      "bundle_digest": "sha256:4cb6b5eebb4dfb26af8219c471031b0024f70652e2547ff173133bc405fe5d53",
+      "tests_digest": "sha256:6ddcf5514ce4ab83f4a44692262003ab6709155384c2af1a2b96e89797b13fbd"
+    }
+  }
+}

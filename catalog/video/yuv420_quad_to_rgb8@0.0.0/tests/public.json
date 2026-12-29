@@ -1,0 +1,58 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bt2020_two_quads",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "src": "10eb803f80803fad64c866f0"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 24 },
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "nquads": 2,
+        "std": 2
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000000ffffff828282373737f30000ff737fff1e2aff929f" }
+    },
+    {
+      "name": "bt601_neutral_quad",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "10eb10eb8080"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 6 },
+        "nquads": 1,
+        "std": 0
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "000000ffffff000000ffffff" }
+    },
+    {
+      "name": "invalid_std",
+      "buffers": { "dst": "000000000000000000000000", "src": "10eb10eb8080" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 12 },
+        "src": { "buffer": "src", "offset": 0, "len": 6 },
+        "nquads": 1,
+        "std": 3
+      },
+      "returns": { "rc": -1 }
+    },
+    {
+      "name": "empty",
+      "buffers": { "dst": "", "src": "" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 },
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "nquads": 0,
+        "std": 1
+      },
+      "returns": { "rc": 0 },
+      "post": { "dst": "" }
+    }
+  ]
+}

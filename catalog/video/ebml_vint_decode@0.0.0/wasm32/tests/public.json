@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "elem_id_ebml_4bytes",
+      "mem_writes": [{ "offset": 64, "hex": "1a45dfa39f" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:5", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "a3df451a000000000400000000000000" }]
+    },
+    {
+      "name": "data_size_1byte_31",
+      "mem_writes": [{ "offset": 64, "hex": "9f" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "1f000000000000000100000000000000" }]
+    },
+    {
+      "name": "data_size_2bytes_500",
+      "mem_writes": [{ "offset": 64, "hex": "41f4" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "f4010000000000000200000000000000" }]
+    },
+    {
+      "name": "invalid_zero_lead",
+      "mem_writes": [{ "offset": 64, "hex": "00112233" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:1"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "truncated_vint",
+      "mem_writes": [{ "offset": 64, "hex": "1a45df" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:3", "i32:0"], "expected": "i32:-1" }]
+    }
+  ]
+}

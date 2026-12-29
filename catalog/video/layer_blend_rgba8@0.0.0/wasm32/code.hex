@@ -1,0 +1,59 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 09                                                                               ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                          ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                               ; function section
+0015: 01 00                                                                               ; 1 func: type 0
+0017: 05 04                                                                               ; memory section
+0019: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001d: 07 1e                                                                               ; export section
+001f: 02                                                                                  ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0029: 11 6c 61 79 65 72 5f 62 6c 65 6e 64 5f 72 67 62 61 38 00 00                         ; export "layer_blend_rgba8" func 0
+003d: 0a f1 03                                                                            ; code section
+0040: 01                                                                                  ; 1 body
+0041: ee 03                                                                               ; body size
+0043: 01 0a 7f                                                                            ; locals: 4=i,5=sp,6=dp,7=sa,8=inva,9=c,10=s,11=d,12=b,13=t
+0046: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                                              ; if dst >u 32768 return -1
+0053: 20 01 41 80 80 02 4b 04 40 41 7f 0f 0b                                              ; if src >u 32768 return -1
+0060: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                                 ; if npixels >u 1024 return -1
+006c: 20 03 41 06 4b 04 40 41 7f 0f 0b                                                    ; if mode >u 6 return -1
+0077: 02 40 03 40                                                                         ; block $done; loop $px
+007b: 20 04 20 02 4f 0d 01                                                                ; if i >=u npixels br $done
+0082: 20 04 41 80 08 4f 0d 01                                                             ; if i >=u 1024 br $done
+008a: 20 01 20 04 41 02 74 6a 21 05                                                       ; sp = src + 4*i
+0094: 20 00 20 04 41 02 74 6a 21 06                                                       ; dp = dst + 4*i
+009e: 20 05 2d 00 03 22 07                                                                ; sa = sp[3]
+00a5: 41 ff 01 20 07 6b 21 08                                                             ; inva = 255 - sa
+00ad: 41 00 21 09                                                                         ; c = 0
+00b1: 02 40 03 40                                                                         ; block $cd; loop $ch
+00b5: 20 09 41 03 4f 0d 01                                                                ; if c >=u 3 br $cd
+00bc: 20 05 20 09 6a 2d 00 00 21 0a                                                       ; s = sp[c]
+00c6: 20 06 20 09 6a 2d 00 00 21 0b                                                       ; d = dp[c]
+00d0: 20 03 45 04 40                                                                      ; mode 0: mul
+00d5: 20 0a 20 0b 6c 41 80 01 6a 22 0d 20 0d 41 08 76 6a 41 08 76 21 0c
+00eb: 05 20 03 41 01 46 04 40                                                             ; mode 1: screen
+00f3: 41 ff 01 20 0a 6b 41 ff 01 20 0b 6b 6c 41 80 01 6a 22 0d 20 0d 41 08 76 6a 41 08 76 21 0d 41 ff 01 20 0d 6b 21 0c
+0119: 05 20 03 41 02 46 04 40                                                             ; mode 2: overlay
+0121: 20 0b 41 80 01 49 04 40
+0129: 20 0a 20 0b 6c 41 01 74 41 80 01 6a 22 0d 20 0d 41 08 76 6a 41 08 76 21 0c
+0142: 05
+0143: 41 ff 01 20 0a 6b 41 ff 01 20 0b 6b 6c 41 01 74 41 80 01 6a 22 0d 20 0d 41 08 76 6a 41 08 76 21 0d 41 ff 01 20 0d 6b 21 0c
+016c: 0b
+016d: 05 20 03 41 03 46 04 40                                                             ; mode 3: darken
+0175: 20 0a 20 0b 20 0a 20 0b 49 1b 21 0c                                                 ; select(s, d, s <u d)
+0181: 05 20 03 41 04 46 04 40                                                             ; mode 4: lighten
+0189: 20 0a 20 0b 20 0a 20 0b 4b 1b 21 0c                                                 ; select(s, d, s >u d)
+0195: 05 20 03 41 05 46 04 40                                                             ; mode 5: add
+019d: 20 0a 20 0b 6a 22 0c 41 ff 01 4b 04 40 41 ff 01 21 0c 0b
+01b0: 05                                                                                  ; mode 6: diff
+01b1: 20 0a 20 0b 4f 04 40 20 0a 20 0b 6b 21 0c 05 20 0b 20 0a 6b 21 0c 0b
+01c8: 0b 0b 0b 0b 0b 0b                                                                   ; end 6 ifs
+01ce: 20 0c 20 07 6c 20 0b 20 08 6c 6a 41 80 01 6a 22 0d 20 0d 41 08 76 6a 41 08 76 21 0d ; mix
+01ea: 20 06 20 09 6a 20 0d 3a 00 00                                                       ; dp[c] = mixed
+01f4: 20 09 41 01 6a 21 09 0c 00 0b 0b                                                    ; c+=1; br $ch; end; end
+01ff: 20 06 2d 00 03 20 08 6c 41 80 01 6a 22 0d 20 0d 41 08 76 6a 41 08 76 20 07 6a 21 0d ; out_a
+021b: 20 06 20 0d 3a 00 03                                                                ; dp[3] = out_a
+0222: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                    ; i+=1; br $px; end; end
+022d: 41 00 0f                                                                            ; return 0
+0230: 0b                                                                                  ; end
