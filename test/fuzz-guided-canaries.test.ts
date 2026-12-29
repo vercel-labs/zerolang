@@ -114,4 +114,29 @@ test("runGuidedFuzz uses edge feedback to climb multi-stage branches, catch hidd
   });
   assert.equal(badOpts.ok, false);
   assert.equal(badOpts.code, "invalid-options");
+
+  // 5. Tight maxCorpusSize=2 MUST still evict lowest-energy entries to retain newly discovered edge inputs!
+  const capped = runGuidedFuzz({
+    seed: 777,
+    iterations: 6000,
+    maxInput: 6,
+    maxCorpusSize: 2,
+    initialSeeds: [[0x00, 0x00, 0x00]],
+    execute: (input) => {
+      const edges: string[] = ["e0"];
+      if (input.length >= 1 && input[0] === 0x11) {
+        edges.push("e1");
+        if (input.length >= 2 && input[1] === 0x22) {
+          edges.push("e2");
+          if (input.length >= 3 && input[2] === 0x33) {
+            edges.push("e3");
+          }
+        }
+      }
+      return { crashed: false, coverageEdges: edges };
+    },
+  });
+  assert.equal(capped.ok, true);
+  assert.equal(capped.corpusSize, 2);
+  assert.equal(capped.uniqueEdges, 4, `tight maxCorpusSize=2 must still climb all 4 edges, got ${String(capped.uniqueEdges)}`);
 });

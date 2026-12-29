@@ -351,6 +351,18 @@ export function runGuidedFuzz(opts: GuidedFuzzOptions): GuidedFuzzReport {
       milestones.push({ iteration: iter, uniqueEdges: visitedEdges.size });
       if (corpus.length < maxCorpusSize) {
         corpus.push({ bytes: input.slice(), energy: 48 });
+      } else if (corpus.length > 0) {
+        // Evict the lowest-energy (oldest on tie) corpus entry so newly discovered edge-reaching
+        // inputs are never discarded once the corpus hits maxCorpusSize (`#discussion_r5088688504`).
+        let evictIdx = 0;
+        let minEnergy = corpus[0]!.energy;
+        for (let ci = 1; ci < corpus.length; ci++) {
+          if (corpus[ci]!.energy < minEnergy) {
+            minEnergy = corpus[ci]!.energy;
+            evictIdx = ci;
+          }
+        }
+        corpus[evictIdx] = { bytes: input.slice(), energy: 48 };
       }
       enqueueSweep(input);
     }
