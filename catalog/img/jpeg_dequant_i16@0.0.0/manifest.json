@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "img/jpeg_dequant_i16",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f1d9f463929197f2392877d14e174c77b682bd9947a0758844a9d570c28fe62e",
+    "intent.md": "sha256:d1dd75aa80e817c69c366540328bb7c8a982a9d23532f265d2e3ae6a5498c37b",
+    "src/x86_64/jpeg_dequant_i16.hex": "sha256:90f85e8c7c5915fe8e3102fb3831102dc9dff0dafeac3f63844e9f5e9a68c8d2",
+    "tests/public.json": "sha256:8323c8052ca140ec8e152548a32a0bf89160cb94e59d82f610a8a0de82fbcae5",
+    "x86_64/convention.md": "sha256:340207c59d0fe019e6e0adec81ce773cbc58893edcf6660953e74ea5d112e8cf",
+    "x86_64/proof-card.md": "sha256:22cc3ad25931bef6dc549bb4bd7436537572dfad50e9aa1ec2c6185bd57687d5"
+  },
+  "bundle_digest": "sha256:e4f7311656d1519aada7cfd8703a8292ccc87a78a4931633b780b3d3fe191d2d",
+  "tests_digest": "sha256:ea4ffcdc0a44332e386731fc6297dd65c9f0ef3ffda238806c8542cb64eec97c"
+}

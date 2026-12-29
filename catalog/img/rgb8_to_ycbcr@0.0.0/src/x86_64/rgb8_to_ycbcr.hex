@@ -1,0 +1,56 @@
+0000: 53                    ; push rbx
+0001: 41 54                 ; push r12
+0003: 45 31 c0              ; xor r8d, r8d
+0006: b9 ff 00 00 00        ; mov ecx, 255
+000b: 45 31 db              ; xor r11d, r11d
+000e: 49 39 d0              ; loop: cmp r8, rdx
+0011: 0f 83 b9 00 00 00     ; jae ok
+0017: 44 0f b6 0e           ; movzx r9d, byte [rsi]
+001b: 44 0f b6 56 01        ; movzx r10d, byte [rsi+1]
+0020: 0f b6 5e 02           ; movzx ebx, byte [rsi+2]
+0024: 41 69 c1 23 13 00 00  ; imul eax, r9d, 4899
+002b: 45 69 e2 91 25 00 00  ; imul r12d, r10d, 9617
+0032: 44 01 e0              ; add eax, r12d
+0035: 44 69 e3 4c 07 00 00  ; imul r12d, ebx, 1868
+003c: 44 01 e0              ; add eax, r12d
+003f: 05 00 20 00 00        ; add eax, 8192
+0044: c1 f8 0e              ; sar eax, 14
+0047: 85 c0                 ; test eax, eax
+0049: 41 0f 48 c3           ; cmovs eax, r11d
+004d: 39 c8                 ; cmp eax, ecx
+004f: 0f 4f c1              ; cmovg eax, ecx
+0052: 88 07                 ; mov byte [rdi], al
+0054: 41 69 c1 34 f5 ff ff  ; imul eax, r9d, -2764
+005b: 45 69 e2 cc ea ff ff  ; imul r12d, r10d, -5428
+0062: 44 01 e0              ; add eax, r12d
+0065: 44 69 e3 00 20 00 00  ; imul r12d, ebx, 8192
+006c: 44 01 e0              ; add eax, r12d
+006f: 05 00 20 00 00        ; add eax, 8192
+0074: c1 f8 0e              ; sar eax, 14
+0077: 05 80 00 00 00        ; add eax, 128
+007c: 85 c0                 ; test eax, eax
+007e: 41 0f 48 c3           ; cmovs eax, r11d
+0082: 39 c8                 ; cmp eax, ecx
+0084: 0f 4f c1              ; cmovg eax, ecx
+0087: 88 47 01              ; mov byte [rdi+1], al
+008a: 41 69 c1 00 20 00 00  ; imul eax, r9d, 8192
+0091: 45 69 e2 34 e5 ff ff  ; imul r12d, r10d, -6860
+0098: 44 01 e0              ; add eax, r12d
+009b: 44 69 e3 cc fa ff ff  ; imul r12d, ebx, -1332
+00a2: 44 01 e0              ; add eax, r12d
+00a5: 05 00 20 00 00        ; add eax, 8192
+00aa: c1 f8 0e              ; sar eax, 14
+00ad: 05 80 00 00 00        ; add eax, 128
+00b2: 85 c0                 ; test eax, eax
+00b4: 41 0f 48 c3           ; cmovs eax, r11d
+00b8: 39 c8                 ; cmp eax, ecx
+00ba: 0f 4f c1              ; cmovg eax, ecx
+00bd: 88 47 02              ; mov byte [rdi+2], al
+00c0: 48 83 c6 03           ; add rsi, 3
+00c4: 48 83 c7 03           ; add rdi, 3
+00c8: 49 ff c0              ; inc r8
+00cb: e9 3e ff ff ff        ; jmp loop
+00d0: 31 c0                 ; ok: xor eax, eax
+00d2: 41 5c                 ; pop r12
+00d4: 5b                    ; pop rbx
+00d5: c3                    ; ret
