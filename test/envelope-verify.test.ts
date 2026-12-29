@@ -7,18 +7,24 @@ import {
   verifyStartupEnvelope,
 } from "../src/verify/envelope-verify.ts";
 
-test("verifyAllPinnedStartupEnvelopes proves all decodable x86-64/AArch64 pinned startup envelopes and reports unproved SVE-gated ones honestly", () => {
+test("verifyAllPinnedStartupEnvelopes proves all 15 x86-64/AArch64 pinned startup envelopes including SVE-gated rdvl probes", () => {
   const report = verifyAllPinnedStartupEnvelopes();
   assert.equal(report.totalEnvelopes, 15);
-  assert.equal(report.provedEnvelopes, 13);
-  assert.equal(report.unprovedEnvelopes, 2);
-  assert.ok(report.provedExecBytes > 0 && report.provedExecBytes < report.totalExecBytes);
+  assert.equal(report.provedEnvelopes, 15);
+  assert.equal(report.unprovedEnvelopes, 0);
+  assert.equal(report.provedExecBytes, report.totalExecBytes);
+  assert.ok(report.provedExecBytes > 0);
 
-  // Core x86-64 and AArch64 PIE envelopes MUST be proved.
-  const x64Pie = report.items.find((x) => x.id === "linux-x86_64:elf64-pie");
-  assert.ok(x64Pie !== undefined && x64Pie.ok);
-  const armPie = report.items.find((x) => x.id === "linux-aarch64:elf64-pie-arm64");
-  assert.ok(armPie !== undefined && armPie.ok);
+  // Core x86-64, AArch64 PIE, and SVE-gated AArch64 envelopes MUST all be proved.
+  for (const id of [
+    "linux-x86_64:elf64-pie",
+    "linux-aarch64:elf64-pie-arm64",
+    "linux-aarch64:elf64-pie-gated-arm64",
+    "linux-aarch64:elf64-pie-bti-gated-arm64",
+  ]) {
+    const item = report.items.find((x) => x.id === id);
+    assert.ok(item !== undefined && item.ok, `expected ${id} to be proved: ${JSON.stringify(item)}`);
+  }
 });
 
 test("verifyStartupEnvelope negative controls reject disallowed syscall, wrong handoff target, indirect jump, and fallthrough", () => {

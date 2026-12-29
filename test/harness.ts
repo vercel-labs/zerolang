@@ -1,10 +1,224 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  bundleSharedDir,
+  discoverCatalogBundleDirs,
+  isAreaArchDirName,
+  resolveBundleFileOnDisk,
+  resolveCatalogBundleDir,
+  resolveV3BundleContext,
+} from "../src/catalog/layout.ts";
+import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+
+/** Reads the contract JSON object for either a v3 arch dir or a legacy flat bundle dir. */
+export function readCatalogContract<T = Record<string, unknown>>(bundleDir: string): T {
+  const v3 = resolveV3BundleContext(bundleDir);
+  if (v3 !== null) {
+    const m = JSON.parse(readFileSync(v3.manifestPath, "utf8")) as {
+      arches: Record<string, { contract: T }>;
+    };
+    const entry = m.arches[v3.archKey];
+    if (!entry) throw new Error(`missing arches.${v3.archKey} in ${v3.manifestPath}`);
+    return entry.contract;
+  }
+  return JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as T;
+}
+
+/** Reads the normalized manifest summary for either a v3 arch dir or a legacy flat bundle dir. */
+export function readCatalogManifestEntry(bundleDir: string): {
+  id: string;
+  version: string;
+  bundle_digest: string;
+  tests_digest: string | null;
+  files: Record<string, string>;
+} {
+  const v3 = resolveV3BundleContext(bundleDir);
+  if (v3 !== null) {
+    const m = JSON.parse(readFileSync(v3.manifestPath, "utf8")) as {
+      version: string;
+      arches: Record<string, {
+        id: string;
+        bundle_digest: string;
+        tests_digest?: string | null;
+        files: Record<string, string>;
+      }>;
+    };
+    const entry = m.arches[v3.archKey];
+    if (!entry) throw new Error(`missing arches.${v3.archKey} in ${v3.manifestPath}`);
+    return {
+      id: entry.id,
+      version: m.version,
+      bundle_digest: entry.bundle_digest,
+      tests_digest: entry.tests_digest ?? null,
+      files: entry.files,
+    };
+  }
+  const m = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
+    id: string;
+    version: string;
+    bundle_digest: string;
+    tests_digest?: string | null;
+    files: Record<string, string>;
+  };
+  return {
+    id: m.id,
+    version: m.version,
+    bundle_digest: m.bundle_digest,
+    tests_digest: m.tests_digest ?? null,
+    files: m.files,
+  };
+}
+
+/**
+ * Copies one catalog bundle directory to `dstDir`, materializing a self-contained sealed
+ * standalone bundle (with `manifest.json`, `contract.json`, `tests/public.json`, `intent.md`,
+ * `code.hex`, etc.) so temp tamper/cache/deps tests work uniformly on both v3 and legacy bundles.
+ */
+export function copyCatalogBundle(srcDir: string, dstDir: string): void {
+  const v3 = resolveV3BundleContext(srcDir);
+  if (v3 !== null) {
+    mkdirSync(dstDir, { recursive: true });
+    const m = JSON.parse(readFileSync(v3.manifestPath, "utf8")) as {
+      kind?: string;
+      version: string;
+      arches: Record<string, {
+        id: string;
+        contract: Record<string, unknown>;
+        deps?: Record<string, unknown>;
+        files: Record<string, string>;
+      }>;
+    };
+    const archEntry = m.arches[v3.archKey];
+    if (!archEntry) throw new Error(`copyCatalogBundle: missing arches.${v3.archKey} in ${v3.manifestPath}`);
+    const contractText = JSON.stringify(archEntry.contract, null, 2) + "\n";
+    writeFileSync(join(dstDir, "contract.json"), contractText, "utf8");
+    const newFiles: Record<string, string> = {
+      "contract.json": sha256Buffer(Buffer.from(contractText, "utf8")),
+    };
+    if (archEntry.deps !== undefined) {
+      const depsText = JSON.stringify(archEntry.deps, null, 2) + "\n";
+      writeFileSync(join(dstDir, "deps.json"), depsText, "utf8");
+      newFiles["deps.json"] = sha256Buffer(Buffer.from(depsText, "utf8"));
+    }
+    const archPrefix = v3.archKey + "/";
+    const isWasm = String(archEntry.contract["target"] ?? "").startsWith("wasm");
+    const isaSub = v3.archKey === "arm64" ? "aarch64" : v3.archKey;
+    const routineName = archEntry.id.includes("/") ? archEntry.id.slice(archEntry.id.indexOf("/") + 1) : "code";
+    const useV2Anatomy = isWasm || v3.archKey === "arm64" || routineName === "validate";
+    for (const [rel, sha] of Object.entries(archEntry.files)) {
+      const srcPath = join(v3.bundleRoot, rel);
+      const stripped = rel.startsWith(archPrefix) ? rel.slice(archPrefix.length) : rel;
+      let dstRel = stripped;
+      if (stripped === "code.hex") {
+        dstRel = useV2Anatomy ? `src/${isaSub}/${routineName}.hex` : `${isaSub}/code.hex`;
+      } else if (stripped === "rodata.hex") {
+        dstRel = `${isaSub}/rodata.hex`;
+      } else if (stripped === "proof.json") {
+        dstRel = `proof/${isaSub}/proof.json`;
+      }
+      const dstPath = join(dstDir, dstRel);
+      mkdirSync(join(dstPath, ".."), { recursive: true });
+      cpSync(srcPath, dstPath);
+      newFiles[dstRel] = sha;
+    }
+    if (!useV2Anatomy) {
+      const convRel = `${isaSub}/convention.md`;
+      const cardRel = `${isaSub}/proof-card.md`;
+      const convBuf = Buffer.from(`# ${archEntry.id} convention\n`, "utf8");
+      const cardBuf = Buffer.from(`# ${archEntry.id} proof card\n`, "utf8");
+      mkdirSync(join(dstDir, isaSub), { recursive: true });
+      writeFileSync(join(dstDir, convRel), convBuf);
+      writeFileSync(join(dstDir, cardRel), cardBuf);
+      newFiles[convRel] = sha256Buffer(convBuf);
+      newFiles[cardRel] = sha256Buffer(cardBuf);
+    }
+    const entries = Object.keys(newFiles)
+      .sort()
+      .map((p) => ({ path: p, sha256: newFiles[p]! }));
+    const kind = (m.kind ?? "routine") as "routine" | "set" | "data" | "program";
+    const sortedFiles: Record<string, string> = {};
+    for (const e of entries) sortedFiles[e.path] = e.sha256;
+    const standaloneManifest: Record<string, unknown> = useV2Anatomy
+      ? {
+          schema: "zerolang-manifest-v2",
+          kind,
+          id: archEntry.id,
+          version: m.version,
+          files: sortedFiles,
+          bundle_digest: computeBundleDigest(entries, kind),
+        }
+      : {
+          schema: "zerolang-manifest-v1",
+          id: archEntry.id,
+          version: m.version,
+          files: sortedFiles,
+          bundle_digest: computeBundleDigest(entries),
+        };
+    const td = computeTestsDigest(entries);
+    if (td !== null) standaloneManifest["tests_digest"] = td;
+    writeFileSync(join(dstDir, "manifest.json"), JSON.stringify(standaloneManifest, null, 2) + "\n", "utf8");
+    return;
+  }
+
+  cpSync(srcDir, dstDir, { recursive: true, force: true });
+  const shared = bundleSharedDir(srcDir);
+  if (shared !== null && existsSync(shared)) {
+    for (const entry of readdirSync(shared)) {
+      if (isAreaArchDirName(entry)) continue;
+      const srcEntry = join(shared, entry);
+      const dstEntry = join(dstDir, entry);
+      if (existsSync(dstEntry)) {
+        if (statSync(srcEntry).isDirectory() && statSync(dstEntry).isDirectory()) {
+          cpSync(srcEntry, dstEntry, { recursive: true, force: false });
+        }
+        continue;
+      }
+      cpSync(srcEntry, dstEntry, { recursive: true });
+    }
+  }
+}
+
+/** Resolves a canonical catalog bundle ref `<domain>/<name>@<version>` (or area/arch rel path) to its on-disk path. */
+export function resolveCatalogRef(ref: string, catalogRootDir: string = join(ROOT, "catalog")): string {
+  const clean = ref.replace(/^catalog\//, "");
+  const direct = join(catalogRootDir, clean);
+  if (resolveV3BundleContext(direct) !== null) {
+    return direct;
+  }
+  if (existsSync(join(direct, "manifest.json")) && existsSync(join(direct, "contract.json"))) {
+    return direct;
+  }
+  const at = clean.indexOf("@");
+  if (at > 0 && at < clean.length - 1) {
+    const id = clean.slice(0, at);
+    const version = clean.slice(at + 1);
+    const resolved = resolveCatalogBundleDir(catalogRootDir, id, version);
+    if (resolved !== null) return resolved;
+  }
+  return direct;
+}
+
+/**
+ * Reads a catalog bundle's `intent.md`, slicing out the target `## <arch>` section when
+ * a multi-arch v3 bundle shares one root `intent.md` with per-arch subsections.
+ */
+export function readCatalogIntentForArch(bundleDir: string): string {
+  const resolved = resolveBundleFileOnDisk(bundleDir, "intent.md");
+  const full = readFileSync(resolved !== null ? resolved.path : join(bundleDir, "intent.md"), "utf8");
+  const arch = basename(bundleDir);
+  if (!isAreaArchDirName(arch)) return full;
+  const heading = `\n## ${arch}\n`;
+  const start = full.indexOf(heading);
+  if (start < 0) return full;
+  const bodyStart = start + heading.length;
+  const next = full.indexOf("\n## ", bodyStart);
+  return next >= 0 ? full.slice(bodyStart, next) : full.slice(bodyStart);
+}
 
 /** Decodes a committed instruction-framed `.hex` file into raw bytes. */
 export function readHexFile(filePath: string): Buffer {
@@ -23,40 +237,48 @@ export function readHexFile(filePath: string): Buffer {
 export function withTempDecodedCatalog<T>(fn: (tempRoot: string) => T, relDirs?: readonly string[]): T {
   const tempRoot = mkdtempSync(join(tmpdir(), "zerolang-decoded-"));
   try {
-    const dirs: string[] = [];
+    const catRoot = join(ROOT, "catalog");
+    const items: { rel: string; src: string }[] = [];
     if (relDirs !== undefined) {
-      for (const r of relDirs) dirs.push(r.replace(/^catalog\//, ""));
+      for (const r of relDirs) {
+        const clean = r.replace(/^catalog\//, "");
+        items.push({ rel: clean, src: resolveCatalogRef(clean, catRoot) });
+      }
     } else {
-      const catRoot = join(ROOT, "catalog");
-      for (const domain of readdirSync(catRoot)) {
-        const dp = join(catRoot, domain);
-        if (!statSync(dp).isDirectory()) continue;
-        for (const bundle of readdirSync(dp)) {
-          const bp = join(dp, bundle);
-          if (statSync(bp).isDirectory() && existsSync(join(bp, "x86_64", "code.hex"))) {
-            dirs.push(join(domain, bundle));
+      for (const b of discoverCatalogBundleDirs(catRoot)) {
+        const hasX64Code =
+          (b.archDir === "x86_64" && existsSync(join(b.absDir, "code.hex"))) ||
+          existsSync(join(b.absDir, "x86_64", "code.hex"));
+        if (hasX64Code) {
+          items.push({ rel: b.relDir, src: b.absDir });
+          if (b.archDir === "x86_64") {
+            items.push({ rel: `${b.area}/${b.bundleName}`, src: b.absDir });
           }
         }
       }
     }
-    for (const rel of dirs) {
-      const bundleSrc = join(ROOT, "catalog", rel);
-      const srcDir = join(bundleSrc, "x86_64");
-      const dstDir = join(tempRoot, "catalog", rel, "x86_64");
+    for (const item of items) {
+      const bundleSrc = item.src;
+      const flatCode = join(bundleSrc, "code.hex");
+      const codeHexPath = existsSync(flatCode) ? flatCode : join(bundleSrc, "x86_64", "code.hex");
+      const dstDir = join(tempRoot, "catalog", item.rel, "x86_64");
       mkdirSync(dstDir, { recursive: true });
-      writeFileSync(join(dstDir, "code.bin"), readHexFile(join(srcDir, "code.hex")));
-      const roHex = join(srcDir, "rodata.hex");
+      writeFileSync(join(dstDir, "code.bin"), readHexFile(codeHexPath));
+      const flatRo = join(bundleSrc, "rodata.hex");
+      const roHex = existsSync(flatRo) ? flatRo : join(bundleSrc, "x86_64", "rodata.hex");
       if (existsSync(roHex)) {
         writeFileSync(join(dstDir, "rodata.bin"), readHexFile(roHex));
       }
-      const pubSrc = join(bundleSrc, "tests", "public.json");
-      if (existsSync(pubSrc)) {
-        mkdirSync(join(tempRoot, "catalog", rel, "tests"), { recursive: true });
-        writeFileSync(join(tempRoot, "catalog", rel, "tests", "public.json"), readFileSync(pubSrc));
+      const pubRes = resolveBundleFileOnDisk(bundleSrc, "tests/public.json");
+      if (pubRes !== null) {
+        mkdirSync(join(tempRoot, "catalog", item.rel, "tests"), { recursive: true });
+        writeFileSync(join(tempRoot, "catalog", item.rel, "tests", "public.json"), readFileSync(pubRes.path));
       }
-      const conSrc = join(bundleSrc, "contract.json");
-      if (existsSync(conSrc)) {
-        writeFileSync(join(tempRoot, "catalog", rel, "contract.json"), readFileSync(conSrc));
+      try {
+        const contractObj = readCatalogContract(bundleSrc);
+        writeFileSync(join(tempRoot, "catalog", item.rel, "contract.json"), JSON.stringify(contractObj, null, 2) + "\n");
+      } catch {
+        // ignore missing contract
       }
     }
     return fn(tempRoot);
@@ -147,8 +369,8 @@ export const CASES: readonly (readonly string[])[] = [
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "01 00 00 d4 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "bf 3f 03 d5 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", "20 84 0c 0f c0 03 5f d6"],
-  ["catalog", "validate", "--dir", "catalog/sys-arm64/exit@0.0.0", "--json"],
-  ["catalog", "verify", "--dir", "catalog/sys-arm64/exit@0.0.0", "--json"],
+  ["catalog", "validate", "--dir", "catalog/sys/exit@0.0.0/arm64", "--json"],
+  ["catalog", "verify", "--dir", "catalog/sys/exit@0.0.0/arm64", "--json"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "00 00 40 39 c0 03 5f d6"],
   ["verify-leaf", "--target", "linux-aarch64", "--hex", "ff 23 00 d1 e0 03 40 f9 ff 23 00 91 c0 03 5f d6"],
   [

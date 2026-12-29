@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const POOL64_BUNDLES = [
   "arena/pool64_init@0.0.0",
@@ -25,7 +26,7 @@ const POOL64_BUNDLES = [
 
 test("all 10 fixed-size pool64 slot-allocator bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of POOL64_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 fixed-size pool64 slot-allocator bundles validate, verify, and pass
 });
 
 test("calling arena/pool64_free enforces 24-byte writable aligned pool_hdr_v1 (short or read-only fails closed)", () => {
-  const loaded = readBundle(join("catalog", "arena/pool64_free@0.0.0"));
+  const loaded = readBundle(join("catalog", "arena/pool64_free@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 3; call arena/pool64_free@0x401100; ret`

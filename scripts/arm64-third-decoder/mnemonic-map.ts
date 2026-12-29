@@ -125,7 +125,7 @@ export function classifyLlvmArm64Mnemonic(mnemonic: string, operands: string): s
   if (m === "bti") return "bti";
   if (m === "paciasp" || m === "autiasp" || m === "pacibsp" || m === "autibsp" || m === "xpaclri") return "pac";
   if (m === "dmb" || m === "dsb" || m === "isb" || m === "ssbb" || m === "pssbb" || m === "dfb") return "barrier";
-  if (m === "mrs") return "sysreg";
+  if (m === "mrs" || m === "rdvl") return "sysreg";
   if (m === "svc") return "syscall";
   if (m === "adr" || m === "adrp") return "adr";
   if (m.startsWith("b.") || m === "cbz" || m === "cbnz" || m === "tbz" || m === "tbnz") return "jcc";

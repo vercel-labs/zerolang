@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const TIME_ISO_WEEK_BUNDLES = [
   "time/iso_weekday_from_days@0.0.0",
@@ -27,7 +28,7 @@ const TIME_ISO_WEEK_BUNDLES = [
 
 test("all 12 time ISO-week/calendar bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of TIME_ISO_WEEK_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -50,7 +51,7 @@ test("all 12 time ISO-week/calendar bundles validate, verify with live cases, an
 });
 
 test("calling time/iso_weeks_in_year via FUNC_V2_PROFILE enforces year bound and [52, 53] postcondition", () => {
-  const loaded = readBundle(join("catalog", "time/iso_weeks_in_year@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/iso_weeks_in_year@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`
@@ -96,7 +97,7 @@ test("calling time/iso_weeks_in_year via FUNC_V2_PROFILE enforces year bound and
 });
 
 test("calling time/civil_cmp via FUNC_V2_PROFILE enforces two 12-byte readable structs", () => {
-  const loaded = readBundle(join("catalog", "time/civil_cmp@0.0.0"));
+  const loaded = readBundle(join("catalog", "time/civil_cmp@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   const callerBytes = [0xe8, 0xfb, 0x00, 0x00, 0x00, 0xc3];

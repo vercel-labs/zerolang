@@ -4,9 +4,9 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ROOT } from "./harness.ts";
+import { ROOT, readCatalogManifestEntry, copyCatalogBundle } from "./harness.ts";
 import { parseJson } from "../src/catalog/json.ts";
-import { validateManifest, type ManifestFileEntry } from "../src/catalog/schema.ts";
+import { validateManifest, validateV3ArchManifest, type ManifestFileEntry } from "../src/catalog/schema.ts";
 import {
   computeBundleDigest,
   computeTestsDigest,
@@ -14,10 +14,10 @@ import {
   validateBundleDir,
 } from "../src/catalog/validate.ts";
 
-const BUNDLE = join(ROOT, "catalog/arena/alloc@0.0.0");
+const BUNDLE = join(ROOT, "catalog/arena/alloc@0.0.0/x86_64");
 
 function entriesOf(dir: string): ManifestFileEntry[] {
-  const raw = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")) as {
+  const raw = readCatalogManifestEntry(dir) as {
     files: Record<string, string>;
   };
   return Object.keys(raw.files).map((path) => ({ path, sha256: raw.files[path] as string }));
@@ -28,7 +28,7 @@ test("catalog seal excludes test fixtures and still binds code, rodata, contract
   const base = computeBundleDigest(entries);
   assert.equal(computeBundleDigest(entries), base, "the seal is deterministic");
 
-  const sealedPaths = ["contract.json", "intent.md", "x86_64/code.hex", "x86_64/convention.md", "x86_64/proof-card.md"];
+  const sealedPaths = ["intent.md", "x86_64/code.hex"];
   for (const path of sealedPaths) {
     const mutated = entries.map((e) => (e.path === path ? { path, sha256: sha256Buffer(Buffer.from("mutated " + path, "utf8")) } : e));
     assert.notEqual(computeBundleDigest(mutated), base, `${path} must change bundle_digest`);
@@ -62,7 +62,7 @@ test("catalog seal keeps the v2 kind line and the sorted canonical form", () => 
 test("catalog validate fails closed when tests_digest is stale or missing", () => {
   const dir = mkdtempSync(join(tmpdir(), "zl-seal-"));
   try {
-    cpSync(BUNDLE, dir, { recursive: true });
+    copyCatalogBundle(BUNDLE, dir);
     const ok = validateBundleDir(dir);
     assert.equal(ok.ok, true, ok.ok ? "" : `${ok.code}: ${ok.message}`);
 
@@ -92,18 +92,18 @@ test("catalog validate fails closed when tests_digest is stale or missing", () =
 });
 
 test("catalog manifest records tests_digest and refuses a malformed one", () => {
-  const raw = JSON.parse(readFileSync(join(BUNDLE, "manifest.json"), "utf8")) as Record<string, unknown>;
-  const parsed = parseJson(JSON.stringify(raw));
+  const rootManifestText = readFileSync(join(BUNDLE, "..", "manifest.json"), "utf8");
+  const parsed = parseJson(rootManifestText);
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
-  const manifest = validateManifest(parsed.value);
+  const manifest = validateV3ArchManifest(parsed.value, "x86_64");
   assert.equal(manifest.ok, true, manifest.ok ? "" : JSON.stringify(manifest.errors));
   if (!manifest.ok) return;
-  assert.ok(manifest.value.tests_digest !== null, "arena/alloc records a tests_digest");
+  assert.ok(manifest.value.manifest.tests_digest !== null, "arena/alloc records a tests_digest");
 
-  const malformed: Record<string, unknown> = JSON.parse(JSON.stringify(raw));
-  malformed["tests_digest"] = "sha256:not-hex";
+  const malformed = JSON.parse(rootManifestText) as { arches: { x86_64: { tests_digest: string } } };
+  malformed.arches.x86_64.tests_digest = "sha256:not-hex";
   const reParsed = parseJson(JSON.stringify(malformed));
   assert.equal(reParsed.ok, true);
-  if (reParsed.ok) assert.equal(validateManifest(reParsed.value).ok, false);
+  if (reParsed.ok) assert.equal(validateV3ArchManifest(reParsed.value, "x86_64").ok, false);
 });

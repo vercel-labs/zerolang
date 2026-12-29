@@ -268,9 +268,17 @@ test("proof coverage requires --experimental=prove, enforces all 5 trust rules, 
     const specSha = "sha256:" + createHash("sha256").update(specText, "utf8").digest("hex");
 
     // 1. Main-CLI `zero coverage --with-proofs` / `--proof` runs without `--experimental=prove`
-    //    (passing an unsealed/non-receipt file still fails closed with exit 1, not usage exit 2).
+    //    (an unsealed/non-receipt file is audited as rejected with 0 proved routines and no experimental stamp).
     const mainCov = runCli(["coverage", "report", "--project", projDir, "--with-proofs", "--proof", specPath]);
-    assert.equal(mainCov.status, 1);
+    assert.equal(mainCov.status, 0, mainCov.stdout + mainCov.stderr);
+    const mainCovJson = JSON.parse(mainCov.stdout) as {
+      experimental?: string;
+      proved: { routines: { covered: number } };
+      audits: Array<{ status: string }>;
+    };
+    assert.equal("experimental" in mainCovJson, false);
+    assert.equal(mainCovJson.proved.routines.covered, 0);
+    assert.equal(mainCovJson.audits.some((a) => a.status === "rejected"), true);
 
     // 2. Valid entry-witness receipt covering 9/10 insns + 4 feasible arms + 1 infeasible-under-spec arm
     const allOffsets = routine.insns.map((x) => x.image_offset);

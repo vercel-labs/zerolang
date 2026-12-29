@@ -162,8 +162,8 @@ permission denied returns `126`. Read the complete mapping before checking its f
 From the repository root with Z3 on `PATH`:
 
 ```sh
-routine=catalog/cli/exit_status_from_err@0.0.0
-zero spec-fmt --spec "$routine/spec.json" --contract "$routine/contract.json"
+routine=catalog/cli/exit_status_from_err@0.0.0/x86_64
+zero spec-fmt --spec catalog/cli/exit_status_from_err@0.0.0/spec.json --contract "$routine"
 zero prove --dir "$routine" --solver z3
 ```
 

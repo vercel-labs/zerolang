@@ -20,7 +20,9 @@ import {
   isProofTarget,
   type ProofTarget,
 } from "../../arch/targets.ts";
-import { MAX_JSON_CHARS, parseJson } from "../../catalog/json.ts";
+import { MAX_JSON_CHARS, canonicalJsonValue, parseJson } from "../../catalog/json.ts";
+import { resolveV3BundleContext } from "../../catalog/layout.ts";
+import { readBundleContractJson } from "../../catalog/validate.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
@@ -1589,6 +1591,41 @@ function readBoundedUtf8(path: string, label: string): { ok: true; text: string 
   }
 }
 
+function readBoundedContractUtf8(
+  contractPath: string,
+  targetHint?: string | null,
+): { ok: true; text: string } | { ok: false; result: ExperimentalResult } {
+  const v3Ctx = resolveV3BundleContext(contractPath);
+  if (v3Ctx !== null) {
+    const res = readBundleContractJson(contractPath, targetHint);
+    if (!res.ok) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-read-error", message: res.message })),
+      };
+    }
+    return { ok: true, text: canonicalJsonValue(res.value) };
+  }
+  const raw = readBoundedUtf8(contractPath, "contract");
+  if (!raw.ok) return raw;
+  const parsed = parseJson(raw.text);
+  if (parsed.ok && parsed.value.kind === "obj") {
+    const schemaIdx = parsed.value.keys.indexOf("schema");
+    const schemaVal = schemaIdx >= 0 ? parsed.value.values[schemaIdx] : undefined;
+    if (schemaVal !== undefined && schemaVal.kind === "str" && schemaVal.value === "zerolang-manifest-v3") {
+      const res = readBundleContractJson(contractPath, targetHint);
+      if (!res.ok) {
+        return {
+          ok: false,
+          result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-read-error", message: res.message })),
+        };
+      }
+      return { ok: true, text: canonicalJsonValue(res.value) };
+    }
+  }
+  return raw;
+}
+
 function parseMaxIters(raw: string | null): { ok: true; value: number } | { ok: false; result: ExperimentalResult } {
   if (raw === null) return { ok: true, value: DEFAULT_QUANTIFIER_CAP };
   if (!/^[0-9]+$/.test(raw)) {
@@ -1635,7 +1672,7 @@ function loadSpecFromFlags(
   const contractPath = flagValue(flags, "contract");
   let contractText: string | null = null;
   if (contractPath !== null && contractPath.length > 0) {
-    const cFile = readBoundedUtf8(contractPath, "contract");
+    const cFile = readBoundedContractUtf8(contractPath, targetRes.target);
     if (!cFile.ok) return cFile;
     contractText = cFile.text;
   }
@@ -1770,7 +1807,7 @@ function runSpecParse(args: readonly string[]): ExperimentalResult {
   let contractText: string | null = null;
   const contractParamNames: string[] = [];
   if (contractPath !== null && contractPath.length > 0) {
-    const cFile = readBoundedUtf8(contractPath, "contract");
+    const cFile = readBoundedContractUtf8(contractPath, flagValue(flags, "target"));
     if (!cFile.ok) return cFile.result;
     contractText = cFile.text;
     const cj = parseJson(cFile.text);
@@ -2459,7 +2496,7 @@ function prepareProve(
   let contractText: string | null = null;
   let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
-    const cFile = readBoundedUtf8(contractPath, "contract");
+    const cFile = readBoundedContractUtf8(contractPath, target);
     if (!cFile.ok) return donePrep(cFile.result);
     contractText = cFile.text;
   }
@@ -5024,7 +5061,7 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
   let contractText: string | null = null;
   let parsedContract: RoutineContract | null = null;
   if (contractPath !== null && contractPath.length > 0) {
-    const cf = readBoundedUtf8(contractPath, "contract");
+    const cf = readBoundedContractUtf8(contractPath, flagValue(flags, "target"));
     if (!cf.ok) return cf.result;
     contractText = cf.text;
     const cj = parseJson(cf.text);

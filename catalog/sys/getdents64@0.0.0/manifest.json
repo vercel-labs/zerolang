@@ -1,15 +1,239 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "sys/getdents64",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sys",
+  "name": "getdents64",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:65863073c33b5f92751e88506a854b98d5371f499c248fdd37fac153cbc1d2ae",
-    "intent.md": "sha256:6da3268bd4ce1b558d0a809f58bf3791022ef98de471def656d23a704e8e7738",
-    "tests/public.json": "sha256:90e72a3cf27a38dd3b0fbd96639ac44c88c37871c3911e5b5b1b5bdf4114053e",
-    "x86_64/code.hex": "sha256:5bd423b89e803120a175eee1c1a251c225ba41d7ad59c7ba0a7da7694a1de3e5",
-    "x86_64/convention.md": "sha256:e57c62e9f6654ee6cd8b4a8d7f9d1bfd3df4123f457495fbdfe22b450910ffce",
-    "x86_64/proof-card.md": "sha256:d399a46fefb502b7b3feeff6e5ecba565ebcc914a9849ba09d721ae9f81ad83f"
-  },
-  "bundle_digest": "sha256:72f19ec0d597e8a19be3befb4a9590edb65e9f0dd90890472ab682bad72b6c9b",
-  "tests_digest": "sha256:6f25b46693954426006519f7007d7e4603b65795219eafd941372fdaa3556b3b"
+  "arches": {
+    "x86_64": {
+      "id": "sys/getdents64",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sys/getdents64",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-catalog-v1",
+        "verification_mode": "audited_syscall_primitive",
+        "code_sha256": "sha256:1031cd0df5219d15fb323d63c374c2466230a01a2ce4d505facadd5162e7d227",
+        "code_bytes": 8,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "fd",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2147483647
+            },
+            {
+              "reg": "rsi",
+              "name": "dirp",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rdx"
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "bytes_read",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -4095,
+              "max": "profile.max_input_bytes",
+              "max_param": "rdx"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "syscall:read",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "os_blocking",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1bd99a437327a5736d8c75085999b797958dcabb9bb93d4c82833899ef51f3b2",
+        "x86_64/code.hex": "sha256:5bd423b89e803120a175eee1c1a251c225ba41d7ad59c7ba0a7da7694a1de3e5",
+        "x86_64/tests/public.json": "sha256:90e72a3cf27a38dd3b0fbd96639ac44c88c37871c3911e5b5b1b5bdf4114053e"
+      },
+      "bundle_digest": "sha256:3a8b90ed248f228008785db63463d5b5dc087e37129a8d58055339f7582b0770",
+      "tests_digest": "sha256:1071b3f6886ce58f06374b4e69d4d6fdcd46442c3ae6e757ce53fe952974afde"
+    },
+    "arm64": {
+      "id": "sys-arm64/getdents64",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sys-arm64/getdents64",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "audited_syscall_primitive",
+        "code_sha256": "sha256:0a6fff9276c40ead9a0f70bfae6b099f61dc8182b5fd937e5221a42a2b8635cb",
+        "code_bytes": 12,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "fd",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2147483647
+            },
+            {
+              "reg": "x1",
+              "name": "dirp",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x2"
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "bytes_read",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -4095,
+              "max": "profile.max_input_bytes",
+              "max_param": "x2"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x8",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "syscall:read",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "os_blocking",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:a9e8cd6e4bfb404bf76426aa1586cab0e594beb4fd654d4c1b6f061084b7cead",
+        "arm64/tests/public.json": "sha256:d0efa4d85684d74ad9b9c0d5815cb9335a436b47f9898f0a7e813ce8d7f15800",
+        "intent.md": "sha256:1bd99a437327a5736d8c75085999b797958dcabb9bb93d4c82833899ef51f3b2"
+      },
+      "bundle_digest": "sha256:01017891ab7b653636db39dc76a853754c102329bbc9217663a48f36f2a220f5",
+      "tests_digest": "sha256:4ee9f7a9ccf4e7bdc0f90d09243c130a55c0bdb0696de4c33ae37ee7d21fa723"
+    }
+  }
 }

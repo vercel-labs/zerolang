@@ -27,7 +27,7 @@ test("buildTrustedBlobCensus inventories startup envelopes, native runtimes, and
   }
 
   // Syscall bundle bytes and SHA-256 MUST match decoded executable bytes, not annotated code.hex text.
-  const writeEntry = r1.blobs.find((b) => b.id === "catalog/sys/write@0.0.0");
+  const writeEntry = r1.blobs.find((b) => b.id === "catalog/sys/write@0.0.0/x86_64");
   assert.ok(writeEntry !== undefined);
   const writeHex = readFileSync(join(REPO_ROOT, "catalog/sys/write@0.0.0/x86_64/code.hex"), "utf8");
   const parsedWrite = parseHexSource(writeHex);

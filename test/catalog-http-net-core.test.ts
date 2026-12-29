@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const HTTP_NET_CORE_BUNDLES = [
   "http/is_tchar@0.0.0",
@@ -25,7 +26,7 @@ const HTTP_NET_CORE_BUNDLES = [
 
 test("all 10 http/net core bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of HTTP_NET_CORE_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 http/net core bundles validate, verify with live cases, and pass xp
 });
 
 test("calling http/find_crlf enforces buffer span >= len (positive 16B passes, negative 8B fails closed)", () => {
-  const loaded = readBundle(join("catalog", "http/find_crlf@0.0.0"));
+  const loaded = readBundle(join("catalog", "http/find_crlf@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `mov esi, 16; call find_crlf@0x401100; ret`

@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const SIPHASH_BUNDLES = [
   "hash/siphash_init@0.0.0",
@@ -25,7 +26,7 @@ const SIPHASH_BUNDLES = [
 
 test("all 10 SipHash-2-4, XXH64 avalanche, and Jenkins OAAT bundles validate, verify, and pass xplat-qualify", () => {
   for (const rel of SIPHASH_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -43,7 +44,7 @@ test("all 10 SipHash-2-4, XXH64 avalanche, and Jenkins OAAT bundles validate, ve
 });
 
 test("calling hash/siphash_step_a enforces 32-byte writable aligned sip_state_v1 (short 24-byte or read-only fails closed)", () => {
-  const loaded = readBundle(join("catalog", "hash/siphash_step_a@0.0.0"));
+  const loaded = readBundle(join("catalog", "hash/siphash_step_a@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`): `call hash/siphash_step_a@0x401100; ret`

@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { copyVerifiedBundleSource, searchCatalog, showCatalogRoutine } from "../src/catalog/search.ts";
 import { computeBundleDigest, computeTestsDigest, validateBundleDir } from "../src/catalog/validate.ts";
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle } from "./harness.ts";
 
 type DiscoveryQuery = {
   id: string;
@@ -133,13 +133,13 @@ function sha256Of(buf: Buffer | string): string {
 test("catalog search and show fail closed on tampered source/contract and support v2 bundles sealing contracts/<name>.json", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zl-search-seal-"));
   try {
-    const srcBundle = join(ROOT, "catalog/utf8/validate@0.0.0");
+    const srcBundle = join(ROOT, "catalog/utf8/validate@0.0.0/x86_64");
     const destDomain = join(tmp, "utf8");
     mkdirSync(destDomain, { recursive: true });
 
     // 1. Tampered source hex without updating seals: excluded from search and refused by show.
     const tamperedDir = join(destDomain, "validate@0.0.0");
-    cpSync(srcBundle, tamperedDir, { recursive: true });
+    copyCatalogBundle(srcBundle, tamperedDir);
     const hexPath = join(tamperedDir, "src/x86_64/validate.hex");
     writeFileSync(hexPath, readFileSync(hexPath, "utf8") + "\n; tampered\n", "utf8");
 
@@ -163,7 +163,7 @@ test("catalog search and show fail closed on tampered source/contract and suppor
 
     // 2. Tampered contract.json without updating seals: also excluded and refused.
     rmSync(tamperedDir, { recursive: true, force: true });
-    cpSync(srcBundle, tamperedDir, { recursive: true });
+    copyCatalogBundle(srcBundle, tamperedDir);
     const cPath = join(tamperedDir, "contract.json");
     writeFileSync(cPath, readFileSync(cPath, "utf8") + "\n", "utf8");
     const searchTamperedContract = searchCatalog({
@@ -184,7 +184,7 @@ test("catalog search and show fail closed on tampered source/contract and suppor
 
     // 3. Valid v2 bundle sealing its contract under `contracts/validate.json` (no top-level contract.json).
     rmSync(tamperedDir, { recursive: true, force: true });
-    cpSync(srcBundle, tamperedDir, { recursive: true });
+    copyCatalogBundle(srcBundle, tamperedDir);
     mkdirSync(join(tamperedDir, "contracts"), { recursive: true });
     const contractText = readFileSync(join(tamperedDir, "contract.json"), "utf8");
     unlinkSync(join(tamperedDir, "contract.json"));
@@ -227,7 +227,7 @@ test("catalog search and show fail closed on tampered source/contract and suppor
     if (showNested.ok) {
       assert.equal(showNested.id, "utf8/validate");
       assert.equal(showNested.code_bytes, 201);
-      assert.equal(showNested.hex, readFileSync(join(srcBundle, "src/x86_64/validate.hex"), "utf8"));
+      assert.equal(showNested.hex, readFileSync(join(srcBundle, "code.hex"), "utf8"));
     }
 
     // 4. `catalog show --out <path>` validates + verifies and writes verbatim hex; refuses symlink targets.
@@ -240,7 +240,7 @@ test("catalog search and show fail closed on tampered source/contract and suppor
     assert.equal(showOut.ok, true, showOut.ok ? "" : showOut.message);
     if (showOut.ok) {
       assert.equal(showOut.wrote, outFile);
-      assert.equal(readFileSync(outFile, "utf8"), readFileSync(join(srcBundle, "src/x86_64/validate.hex"), "utf8"));
+      assert.equal(readFileSync(outFile, "utf8"), readFileSync(join(srcBundle, "code.hex"), "utf8"));
     }
     const symOut = join(tmp, "link.hex");
     symlinkSync(outFile, symOut);
@@ -284,7 +284,7 @@ test("catalog show --out copies the source the verifier approves and refuses a b
     // sorts first among the sealed paths and holds bytes that were never verified.
     const dest = join(tmp, "wasm/tune_threads@0.0.0");
     mkdirSync(join(tmp, "wasm"), { recursive: true });
-    cpSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0"), dest, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/wasm/tune_threads@0.0.0/wasm32"), dest);
     sealExtraFile(dest, "src/wasm32/alpha.wasm", "not-hex-bytes\n");
     const canonicalInCopy = readFileSync(join(dest, "src/wasm32/tune_threads.hex"), "utf8");
     const extraOut = join(tmp, "extra.hex");
@@ -322,7 +322,7 @@ test("catalog show --out copies the source the verifier approves and refuses a b
 
     // One source: the copy is exactly the verified bytes.
     mkdirSync(join(cleanRoot, "wasm"), { recursive: true });
-    cpSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0"), join(cleanRoot, "wasm/tune_threads@0.0.0"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/wasm/tune_threads@0.0.0/wasm32"), join(cleanRoot, "wasm/tune_threads@0.0.0"));
     const canonical = readFileSync(join(cleanRoot, "wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex"), "utf8");
     const cleanOut = join(tmp, "clean.hex");
     const copied = showCatalogRoutine("wasm/tune_threads@0.0.0", {
@@ -342,10 +342,10 @@ test("catalog show --out copies the source the verifier approves and refuses a b
     assert.equal(cli.status, 0, cli.stdout + cli.stderr);
     assert.equal(
       readFileSync(realOut, "utf8"),
-      readFileSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex"), "utf8"),
+      readFileSync(join(ROOT, "catalog/wasm/tune_threads@0.0.0/wasm32/code.hex"), "utf8"),
     );
     const cliJson = JSON.parse(cli.stdout) as { wrote: string; source_hex: string };
-    assert.equal(cliJson.source_hex, "wasm/tune_threads@0.0.0/src/wasm32/tune_threads.hex");
+    assert.equal(cliJson.source_hex, "wasm/tune_threads@0.0.0/wasm32/code.hex");
     assert.equal(cliJson.wrote, realOut);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
@@ -371,7 +371,7 @@ test("catalog show --out refuses a planted symlink, its own bundle, a traversal 
     assert.equal(readFileSync(victim, "utf8"), "keep me\n", "a symlinked target must never be written through");
     assert.equal(lstatSync(link).isSymbolicLink(), true, "the planted link stays a link");
 
-    const bundleSource = join(ROOT, "catalog/utf8/validate@0.0.0/src/x86_64/validate.hex");
+    const bundleSource = join(ROOT, "catalog/utf8/validate@0.0.0/x86_64/code.hex");
     const before = readFileSync(bundleSource, "utf8");
     const overBundle = showCatalogRoutine("utf8/validate@0.0.0", {
       catalogDir: join(ROOT, "catalog"),
@@ -419,7 +419,7 @@ test("catalog show --out refuses a planted symlink, its own bundle, a traversal 
 
     // A symlinked parent directory pointing into the copied bundle must also be refused.
     const parentLink = join(tmp, "bundle-parent-link");
-    symlinkSync(join(ROOT, "catalog/utf8/validate@0.0.0"), parentLink);
+    symlinkSync(join(ROOT, "catalog/utf8/validate@0.0.0/x86_64"), parentLink);
     const viaParentLink = showCatalogRoutine("utf8/validate@0.0.0", {
       catalogDir: join(ROOT, "catalog"),
       target: "linux-x86_64",
@@ -427,7 +427,7 @@ test("catalog show --out refuses a planted symlink, its own bundle, a traversal 
     });
     assert.equal(viaParentLink.ok, false, "--out must refuse writing through a symlinked parent into the copied bundle");
     if (!viaParentLink.ok) assert.equal(viaParentLink.code, "usage");
-    assert.equal(existsSync(join(ROOT, "catalog/utf8/validate@0.0.0/injected.hex")), false);
+    assert.equal(existsSync(join(ROOT, "catalog/utf8/validate@0.0.0/x86_64/injected.hex")), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -436,17 +436,17 @@ test("catalog show --out refuses a planted symlink, its own bundle, a traversal 
 test("unversioned catalog show skips a corrupted older version when a valid matching version exists", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zl-multi-ver-"));
   try {
-    const srcBundle = join(ROOT, "catalog/utf8/validate@0.0.0");
+    const srcBundle = join(ROOT, "catalog/utf8/validate@0.0.0/x86_64");
     mkdirSync(join(tmp, "utf8"), { recursive: true });
 
     // Corrupted 0.0.0 (sorts before 0.0.1)
     const oldDir = join(tmp, "utf8/validate@0.0.0");
-    cpSync(srcBundle, oldDir, { recursive: true });
+    copyCatalogBundle(srcBundle, oldDir);
     writeFileSync(join(oldDir, "src/x86_64/validate.hex"), "0000: 31 c0 ; tampered\n0002: c3 ; ret\n", "utf8");
 
     // Valid 0.0.1
     const newDir = join(tmp, "utf8/validate@0.0.1");
-    cpSync(srcBundle, newDir, { recursive: true });
+    copyCatalogBundle(srcBundle, newDir);
     const cObj = JSON.parse(readFileSync(join(newDir, "contract.json"), "utf8")) as { version: string };
     cObj.version = "0.0.1";
     const cText = JSON.stringify(cObj, null, 2) + "\n";
@@ -489,7 +489,7 @@ test("catalog show --out verifies and writes one in-memory buffer even if the on
     // 1. Native bundle: swap canonical hex file on disk immediately after verifyCatalogBundleWithSource returns.
     const nativeDir = join(tmp, "utf8/validate@0.0.0");
     mkdirSync(join(tmp, "utf8"), { recursive: true });
-    cpSync(join(ROOT, "catalog/utf8/validate@0.0.0"), nativeDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/utf8/validate@0.0.0/x86_64"), nativeDir);
     const nativeHexPath = join(nativeDir, "src/x86_64/validate.hex");
     const nativeOriginal = readFileSync(nativeHexPath, "utf8");
     const nativeOut = join(tmp, "native-copied.hex");
@@ -505,7 +505,7 @@ test("catalog show --out verifies and writes one in-memory buffer even if the on
     // 2. Wasm bundle: same swap test on a v2 wasm bundle.
     const wasmDir = join(tmp, "wasm/bounded_wait32@0.0.0");
     mkdirSync(join(tmp, "wasm"), { recursive: true });
-    cpSync(join(ROOT, "catalog/wasm/bounded_wait32@0.0.0"), wasmDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/wasm/bounded_wait32@0.0.0/wasm32"), wasmDir);
     const wasmHexPath = join(wasmDir, "src/wasm32/bounded_wait32.hex");
     const wasmOriginal = readFileSync(wasmHexPath, "utf8");
     const wasmOut = join(tmp, "wasm-copied.hex");
@@ -563,12 +563,12 @@ test("prefix match on an ID token cannot outrank an exact Rosetta alias hit even
   try {
     const coreDir = join(tmp, "core-arm64", "fmt_u64_dec@0.0.0");
     mkdirSync(join(tmp, "core-arm64"), { recursive: true });
-    cpSync(join(ROOT, "catalog/core-arm64/fmt_u64_dec@0.0.0"), coreDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/fmt_u64_dec@0.0.0/arm64"), coreDir);
 
     // Competing bundle whose ID contains token "format", which is a prefix of alias query "formatuint".
     const competeDir = join(tmp, "demo-arm64", "format_iso_date@0.0.0");
     mkdirSync(join(tmp, "demo-arm64"), { recursive: true });
-    cpSync(join(ROOT, "catalog/core-arm64/fmt_u64_dec@0.0.0"), competeDir, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/fmt_u64_dec@0.0.0/arm64"), competeDir);
     const contract = JSON.parse(readFileSync(join(competeDir, "contract.json"), "utf8")) as { id: string };
     contract.id = "demo-arm64/format_iso_date";
     writeFileSync(join(competeDir, "contract.json"), JSON.stringify(contract, null, 2) + "\n", "utf8");
@@ -662,13 +662,11 @@ test("canonical ID abbreviations keep cli/opt_split_eq ranked #1 on Q06 even whe
   const tmp = mkdtempSync(join(tmpdir(), "zl-search-q06-rank-"));
   try {
     mkdirSync(join(tmp, "cli"), { recursive: true });
-    cpSync(join(ROOT, "catalog/cli/opt_split_eq@0.0.0"), join(tmp, "cli/opt_split_eq@0.0.0"), { recursive: true });
-    cpSync(join(ROOT, "catalog/cli/env_split_eq@0.0.0"), join(tmp, "cli/env_split_eq@0.0.0"), { recursive: true });
-    cpSync(join(ROOT, "catalog/cli/env_key_prefix_match@0.0.0"), join(tmp, "cli/env_key_prefix_match@0.0.0"), {
-      recursive: true,
-    });
+    copyCatalogBundle(join(ROOT, "catalog/cli/opt_split_eq@0.0.0/x86_64"), join(tmp, "cli/opt_split_eq@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/cli/env_split_eq@0.0.0/x86_64"), join(tmp, "cli/env_split_eq@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/cli/env_key_prefix_match@0.0.0/x86_64"), join(tmp, "cli/env_key_prefix_match@0.0.0"));
     mkdirSync(join(tmp, "rng"), { recursive: true });
-    cpSync(join(ROOT, "catalog/rng/splitmix64@0.0.0"), join(tmp, "rng/splitmix64@0.0.0"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/rng/splitmix64@0.0.0/x86_64"), join(tmp, "rng/splitmix64@0.0.0"));
 
     // Add 30 unrelated split_* bundles to push idf("split") well below idf("key").
     const splitDomain = join(tmp, "extra");
@@ -727,10 +725,8 @@ test("exact id/name matches always outrank alias+IDF matches even when catalog s
   const tmp = mkdtempSync(join(tmpdir(), "zl-search-exact-tier-"));
   try {
     mkdirSync(join(tmp, "core-wasm"), { recursive: true });
-    cpSync(join(ROOT, "catalog/core-wasm/memcmp@0.0.0"), join(tmp, "core-wasm/memcmp@0.0.0"), { recursive: true });
-    cpSync(join(ROOT, "catalog/core-wasm/memcmp_simd128@0.0.0"), join(tmp, "core-wasm/memcmp_simd128@0.0.0"), {
-      recursive: true,
-    });
+    copyCatalogBundle(join(ROOT, "catalog/core/memcmp@0.0.0/wasm32"), join(tmp, "core-wasm/memcmp@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/core/memcmp_simd128@0.0.0/wasm32"), join(tmp, "core-wasm/memcmp_simd128@0.0.0"));
 
     // Pad past the old N >= 1861 IDF crossover where alias (60) + 6*idf + 0.5 exceeded 100.
     const fillerDomain = join(tmp, "pad");

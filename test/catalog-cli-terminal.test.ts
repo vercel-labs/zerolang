@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const CLI_TERMINAL_BUNDLES = [
   "cli/ansi_csi_len@0.0.0",
@@ -27,7 +28,7 @@ const CLI_TERMINAL_BUNDLES = [
 
 test("all 12 cli-terminal bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of CLI_TERMINAL_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -45,7 +46,7 @@ test("all 12 cli-terminal bundles validate, verify with live cases, and pass xpl
 });
 
 test("calling cli/strip_ansi_csi enforces writable disjoint dst and span bounds under FUNC_V2_PROFILE", () => {
-  const loaded = readBundle(join("catalog", "cli/strip_ansi_csi@0.0.0"));
+  const loaded = readBundle(join("catalog", "cli/strip_ansi_csi@0.0.0/x86_64"));
   if (loaded.ok === false) assert.fail(loaded.message);
 
   // Caller (`0x401000`) calls `cli/strip_ansi_csi` (`0x401100`): `call +0xfb; ret` -> `e8 fb 00 00 00 c3`

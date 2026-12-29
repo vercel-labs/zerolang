@@ -1,5 +1,7 @@
 # sys/write_all@0.0.0
 
+## x86_64
+
 ## Behavior
 
 Writes all `count` bytes from `buf` to `fd` by looping over Linux x86-64 `write(2)` (`__NR_write = 1`):
@@ -19,3 +21,7 @@ Writes all `count` bytes from `buf` to `fd` by looping over Linux x86-64 `write(
 
 - Ruling on stalled zero-byte write: returning `-EIO` (`-5`) guarantees callers never observe a silent short write as success and guarantees forward progress on non-interrupted iterations.
 - Immutable syscall primitive (`audited_syscall_primitive`). Uses zero stack bytes and preserves `rdi` and all callee-saved registers.
+
+## arm64
+
+Write all `count` bytes from `buf` to file descriptor `fd` via repeated Linux AArch64 `write` (`SYS_write = 64`) syscalls, retrying `-EINTR` (`-4`) and returning `-EIO` (`-5`) on zero-length progress.

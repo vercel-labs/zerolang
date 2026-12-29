@@ -1,5 +1,7 @@
 # sys/spawn_worker@0.0.0
 
+## x86_64
+
 ## Behavior
 
 Starts one thread that runs `worker` in the caller's address space, on a stack this routine maps with a guard page at each end.
@@ -32,3 +34,7 @@ The worker owns the thread once it starts. It ends the thread with `exit(60)` fr
 - A failure of `clone` returns the kernel's code. The mapped stack is not unmapped in that case, because another thread may already hold it.
 - The contract allows `stack_bytes` in `[4096, 1048576]`. A caller asks for at least the total stack budget the thread will use, and the routine rounds the request up to whole pages.
 - Termination is `os_blocking`, the kind every audited syscall bundle declares, because `mmap`, `munmap` and `clone` enter the kernel.
+
+## arm64
+
+Allocate a guard-bracketed worker stack with `mmap` (`SYS_mmap = 222`) and spawn a worker thread with `clone` (`SYS_clone = 220`), releasing the reservation via `munmap` (`SYS_munmap = 215`) on failure.

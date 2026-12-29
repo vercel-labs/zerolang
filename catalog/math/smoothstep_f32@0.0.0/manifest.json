@@ -1,15 +1,111 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "math/smoothstep_f32",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "math",
+  "name": "smoothstep_f32",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:be718798b970211509976ab1afcbcda71be2c9bf825be92ebe931f1655c066a7",
-    "intent.md": "sha256:7bacb6690b8308b0b2cece9aceffb40fbd01595c2f191b8075ff99fc208a0a3b",
-    "tests/public.json": "sha256:fe3550231bfb6402d018ecad07004f4d549ebdda050b9a99ef5a466fbb055312",
-    "x86_64/code.hex": "sha256:a4976848eec5eff0658c5d7ff2463b80432f2d070696e3de7d0e0702daf84641",
-    "x86_64/convention.md": "sha256:cb3fde3583d202a90bfd94e1204f68dcffe008dfd8b27f18958d6972e63b97a5",
-    "x86_64/proof-card.md": "sha256:728a284235ffbda72fd97e44c5d118bdfec7b14c9eb35cdc073e31fe284ca0f9"
-  },
-  "bundle_digest": "sha256:a014cd6ea294800525f3e096322a93a25b0b6db4a153ec118c044d816e3f8580",
-  "tests_digest": "sha256:f48394bab78c976ee62bdc8f7429ef016c95da413dfdd242e02f7d45c7d6348d"
+  "arches": {
+    "x86_64": {
+      "id": "math/smoothstep_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math/smoothstep_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0592268b0004087514069158586c0c23dedd22da30b40b1d1c7f99da40b84bb4",
+        "code_bytes": 84,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "xmm0",
+              "name": "edge0",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm1",
+              "name": "edge1",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "xmm2",
+              "name": "x",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "xmm0",
+              "name": "result",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "- Oracle verification: measured max absolute error `4.21e-7` across 2,007 ascending, descending, clamped, and degenerate inputs. - Benchmark vs `clang -O3` (2M calls, Linux x86-64): `2.62 ns/call` vs `2.66 ns/call` (`1.01× faster`).",
+      "files": {
+        "intent.md": "sha256:7bacb6690b8308b0b2cece9aceffb40fbd01595c2f191b8075ff99fc208a0a3b",
+        "tests/public.json": "sha256:fe3550231bfb6402d018ecad07004f4d549ebdda050b9a99ef5a466fbb055312",
+        "x86_64/code.hex": "sha256:a4976848eec5eff0658c5d7ff2463b80432f2d070696e3de7d0e0702daf84641"
+      },
+      "bundle_digest": "sha256:072c791d84cd1789e53dddcec5bd268905a2bef7b5e890f94c628e26818fdace",
+      "tests_digest": "sha256:f48394bab78c976ee62bdc8f7429ef016c95da413dfdd242e02f7d45c7d6348d"
+    }
+  }
 }

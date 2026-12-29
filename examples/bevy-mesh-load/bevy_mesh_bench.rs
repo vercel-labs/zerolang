@@ -478,22 +478,22 @@ fn load_optional_kernel(path: &PathBuf) -> Result<Option<(*const u8, usize)>, As
 impl ZeroKernels {
     fn load(root: &PathBuf) -> Result<Self, AssetError> {
         #[cfg(target_arch = "x86_64")]
-        let (dom, sub) = ("geom", "x86_64/code.hex");
+        let arch_dir = "x86_64";
         #[cfg(target_arch = "aarch64")]
-        let (dom, sub) = ("geom-arm64", "aarch64/code.hex");
+        let arch_dir = "arm64";
 
         let mut total_bytes = 0usize;
         let mut loaded_count = 0usize;
 
-        let aabb = match load_optional_kernel(&root.join(format!("catalog/{dom}/mesh_aabb@0.0.0/{sub}")))? {
+        let aabb = match load_optional_kernel(&root.join(format!("catalog/geom/mesh_aabb@0.0.0/{arch_dir}/code.hex")))? {
             Some((p, n)) => { total_bytes += n; loaded_count += 1; Some(unsafe { std::mem::transmute(p) }) }
             None => None,
         };
-        let normals = match load_optional_kernel(&root.join(format!("catalog/{dom}/mesh_smooth_normals@0.0.0/{sub}")))? {
+        let normals = match load_optional_kernel(&root.join(format!("catalog/geom/mesh_smooth_normals@0.0.0/{arch_dir}/code.hex")))? {
             Some((p, n)) => { total_bytes += n; loaded_count += 1; Some(unsafe { std::mem::transmute(p) }) }
             None => None,
         };
-        let tan_accum = match load_optional_kernel(&root.join(format!("catalog/{dom}/mesh_tangents_accum@0.0.0/{sub}")))? {
+        let tan_accum = match load_optional_kernel(&root.join(format!("catalog/geom/mesh_tangents_accum@0.0.0/{arch_dir}/code.hex")))? {
             Some((p, n)) => { total_bytes += n; loaded_count += 1; Some(unsafe { std::mem::transmute(p) }) }
             None => None,
         };

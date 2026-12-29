@@ -5,12 +5,13 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { buildProveDag, executeProveAllDag, type ProveAllTargetSpec } from "../../src/experimental/prove/prove-all.ts";
+import { resolveBundleFileOnDisk } from "../../src/catalog/layout.ts";
 import { ROOT, runCli } from "../harness.ts";
 
 test("CLI: side-channel-only proof emits a sealed zerolang-proof-receipt-v2 with solver not_applicable verified by verify-receipt", () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-sc-seal-"));
   try {
-    const routine = "catalog/crypto/ct_is_zero@0.0.0";
+    const routine = "catalog/crypto/ct_is_zero@0.0.0/x86_64";
     const prove = runCli([
       "--experimental=prove", "prove",
       "--dir", routine,
@@ -43,17 +44,29 @@ test("CLI: side-channel-only proof emits a sealed zerolang-proof-receipt-v2 with
     assert.equal(vJson.ok, true);
     assert.equal(vJson.seal_verified, true);
 
+    // Passing the unified v3 manifest.json directly via --contract must verify the same receipt.
+    const verifiedViaManifest = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", recPath,
+      "--hex", join(routine, "code.hex"),
+      "--spec", resolveBundleFileOnDisk(join(ROOT, routine), "spec.json")!.path,
+      "--contract", "catalog/crypto/ct_is_zero@0.0.0/manifest.json",
+      "--hints", join(routine, "proof.json"),
+    ]);
+    assert.equal(verifiedViaManifest.status, 0, verifiedViaManifest.stdout + verifiedViaManifest.stderr);
+    assert.equal((JSON.parse(verifiedViaManifest.stdout) as { ok: boolean }).ok, true);
+
     // Negative: mutating 1 byte of the hex file fails verify-receipt closed.
     const mutatedHex = join(tmpDir, "mutated.hex");
-    const origHex = readFileSync(join(ROOT, routine, "src", "x86_64", "ct_is_zero.hex"), "utf8");
+    const origHex = readFileSync(join(ROOT, routine, "code.hex"), "utf8");
     writeFileSync(mutatedHex, origHex + "\n90 ; extra nop\n", "utf8");
     const badVerify = runCli([
       "--experimental=prove", "verify-receipt",
       "--receipt", recPath,
       "--hex", mutatedHex,
-      "--spec", join(routine, "spec.json"),
-      "--contract", join(routine, "contract.json"),
-      "--hints", join(routine, "proof", "x86_64", "proof.json"),
+      "--spec", resolveBundleFileOnDisk(join(ROOT, routine), "spec.json")!.path,
+      "--contract", routine,
+      "--hints", join(routine, "proof.json"),
     ]);
     assert.equal(badVerify.status, 1, badVerify.stdout);
   } finally {
@@ -67,7 +80,7 @@ test("prove-all rejects unsealed, schemaless, or solver=none SIDE_CHANNEL_PROVED
       id: "ct_unsealed",
       dependsOn: [],
       target: "linux-x86_64",
-      dir: "catalog/crypto/ct_is_zero@0.0.0",
+      dir: "catalog/crypto/ct_is_zero@0.0.0/x86_64",
       arch: null,
       routine: null,
       hex: null,

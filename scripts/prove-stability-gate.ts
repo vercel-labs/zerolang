@@ -208,7 +208,7 @@ export function buildStabilitySuiteCases(): StabilitySuiteCase[] {
         "--hex", join(REPO_ROOT, "catalog/core/memchr@0.0.0/x86_64/code.hex"),
         "--spec", join(FIXTURES, "core-memchr.spec.json"),
         "--hints", join(FIXTURES, "core-memchr.x86_64.proof.json"),
-        "--contract", join(REPO_ROOT, "catalog/core/memchr@0.0.0/contract.json"),
+        "--contract", join(REPO_ROOT, "catalog/core/memchr@0.0.0/x86_64"),
       ],
     },
     // x86-64 constant-time + functional

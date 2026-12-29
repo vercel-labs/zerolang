@@ -18,6 +18,7 @@ import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseProofHints } from "../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
 import { emitWasm32ProofVcs } from "../src/experimental/prove/smt-wasm32.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = resolve(".");
 
@@ -80,7 +81,7 @@ function makeContract(
 }
 
 function loadArenaAllocContract(): RoutineContract {
-  const raw = readFileSync(join(ROOT, "catalog/arena/alloc@0.0.0/contract.json"), "utf8");
+  const raw = JSON.stringify(readCatalogContract(join(ROOT, "catalog/arena/alloc@0.0.0/x86_64")));
   const parsed = parseJson(raw);
   assert.equal(parsed.ok, true);
   const val = validateContract(parsed.value);

@@ -1,15 +1,185 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "snowflake/next_seq",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "snowflake",
+  "name": "next_seq",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:ffd73adb3351058bf3f8c2b4ce9476095683f127fcb63ad8ea40f1c9114db131",
-    "intent.md": "sha256:073427d9fdf08e4ba1b3889fc7ccb3acf2c9452dc00e4ad734b3d5ceaf124329",
-    "tests/public.json": "sha256:1b6ba32c9c909ca8fde00570ee98acc90a08f7712d8839e737a4f75a8ad16b72",
-    "x86_64/code.hex": "sha256:9f142f5dd910913aa0bfdce7f87c3b96d2d93028a3fc9ab6c3b287d51e5ebc30",
-    "x86_64/convention.md": "sha256:192dca6e3f7723fa397f3ccda28ed32bdf7d77c81bad0a6b34e01027ceb9ea88",
-    "x86_64/proof-card.md": "sha256:29a62dc49775cb891b726d61b91b99e4dc31b7f883ff4de9d290ac6548cbefd9"
-  },
-  "bundle_digest": "sha256:f277d0973d30436c19c301e98f0278f773af4cdd1ee54a78af67d09254668f66",
-  "tests_digest": "sha256:37868d027bc9335728842513493067b377a3a75bf1cb86ca206fe33776313fa2"
+  "arches": {
+    "x86_64": {
+      "id": "snowflake/next_seq",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "snowflake/next_seq",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4d4d31fd51f33574b772f3299253b7de9602af3849b05e297d83a68786160b3d",
+        "code_bytes": 33,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "id",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "next_id",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:073427d9fdf08e4ba1b3889fc7ccb3acf2c9452dc00e4ad734b3d5ceaf124329",
+        "tests/public.json": "sha256:1b6ba32c9c909ca8fde00570ee98acc90a08f7712d8839e737a4f75a8ad16b72",
+        "x86_64/code.hex": "sha256:9f142f5dd910913aa0bfdce7f87c3b96d2d93028a3fc9ab6c3b287d51e5ebc30"
+      },
+      "bundle_digest": "sha256:cb3d4707893ae6187e579b42ba3c28bf74b91f908efc10a3d40ebf1de6cc548c",
+      "tests_digest": "sha256:37868d027bc9335728842513493067b377a3a75bf1cb86ca206fe33776313fa2"
+    },
+    "arm64": {
+      "id": "snowflake-arm64/next_seq",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "snowflake-arm64/next_seq",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c6d056e537286245d9bdb77ec72c9d0a32804690372592d7ef722d6963341b49",
+        "code_bytes": 36,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "id",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "next_id",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:4d1e84f9d0f119bf8f8c319fee82855df96a670c5f7c664a8bb5aa50e4f8c20e",
+        "intent.md": "sha256:073427d9fdf08e4ba1b3889fc7ccb3acf2c9452dc00e4ad734b3d5ceaf124329",
+        "tests/public.json": "sha256:1b6ba32c9c909ca8fde00570ee98acc90a08f7712d8839e737a4f75a8ad16b72"
+      },
+      "bundle_digest": "sha256:9c116cadf301f76cd39b5d0e71b519136ab7073b2038a869aa7ee3c45c45af0a",
+      "tests_digest": "sha256:37868d027bc9335728842513493067b377a3a75bf1cb86ca206fe33776313fa2"
+    }
+  }
 }

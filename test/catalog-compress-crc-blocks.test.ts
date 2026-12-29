@@ -4,6 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { gunzipSync, inflateSync } from "node:zlib";
 
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { readBundle } from "../src/catalog/place.ts";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
@@ -11,6 +12,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const COMPRESS_CRC_BLOCK_BUNDLES = [
   "compress/zlib_stored_encode@0.0.0",
@@ -23,7 +25,7 @@ const COMPRESS_CRC_BLOCK_BUNDLES = [
 
 test("all 6 CRC/Adler-backed deflate container bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of COMPRESS_CRC_BLOCK_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -49,8 +51,10 @@ test("zlib_stored_encode and gzip_stored_encode public vectors round-trip throug
       post: { dst: string };
     }>;
   };
+  const zlibCasesPath = resolveBundleFileOnDisk(join("catalog", "compress/zlib_stored_encode@0.0.0/x86_64"), "tests/public.json");
+  assert.ok(zlibCasesPath !== null);
   const zlibCases = JSON.parse(
-    readFileSync(join("catalog", "compress/zlib_stored_encode@0.0.0/tests/public.json"), "utf8"),
+    readFileSync(zlibCasesPath.path, "utf8"),
   ) as PublicCases;
   for (const c of zlibCases.cases) {
     const outBytes = Buffer.from(c.post.dst, "hex").subarray(c.params.dst.offset, c.params.dst.offset + c.params.dst.len);
@@ -58,8 +62,10 @@ test("zlib_stored_encode and gzip_stored_encode public vectors round-trip throug
     assert.deepEqual(inflateSync(outBytes), expected, `zlib inflateSync failed for ${c.name}`);
   }
 
+  const gzipCasesPath = resolveBundleFileOnDisk(join("catalog", "compress/gzip_stored_encode@0.0.0/x86_64"), "tests/public.json");
+  assert.ok(gzipCasesPath !== null);
   const gzipCases = JSON.parse(
-    readFileSync(join("catalog", "compress/gzip_stored_encode@0.0.0/tests/public.json"), "utf8"),
+    readFileSync(gzipCasesPath.path, "utf8"),
   ) as PublicCases;
   for (const c of gzipCases.cases) {
     const outBytes = Buffer.from(c.post.dst, "hex").subarray(c.params.dst.offset, c.params.dst.offset + c.params.dst.len);
@@ -69,8 +75,8 @@ test("zlib_stored_encode and gzip_stored_encode public vectors round-trip throug
 });
 
 test("multi-callee caller closure composing compress/zlib_stored_encode + compress/zlib_hdr_valid enforces src_len + 11 writable span", () => {
-  const zlibEnc = readBundle(join("catalog", "compress/zlib_stored_encode@0.0.0"));
-  const zlibHdr = readBundle(join("catalog", "compress/zlib_hdr_valid@0.0.0"));
+  const zlibEnc = readBundle(join("catalog", "compress/zlib_stored_encode@0.0.0/x86_64"));
+  const zlibHdr = readBundle(join("catalog", "compress/zlib_hdr_valid@0.0.0/x86_64"));
   if (zlibEnc.ok === false) assert.fail(zlibEnc.message);
   if (zlibHdr.ok === false) assert.fail(zlibHdr.message);
 
@@ -150,8 +156,8 @@ test("multi-callee caller closure composing compress/zlib_stored_encode + compre
 });
 
 test("multi-callee caller closure composing compress/gzip_stored_encode + compress/gzip_stored_decode enforces span and disjointness", () => {
-  const gzipEnc = readBundle(join("catalog", "compress/gzip_stored_encode@0.0.0"));
-  const gzipDec = readBundle(join("catalog", "compress/gzip_stored_decode@0.0.0"));
+  const gzipEnc = readBundle(join("catalog", "compress/gzip_stored_encode@0.0.0/x86_64"));
+  const gzipDec = readBundle(join("catalog", "compress/gzip_stored_decode@0.0.0/x86_64"));
   if (gzipEnc.ok === false) assert.fail(gzipEnc.message);
   if (gzipDec.ok === false) assert.fail(gzipDec.message);
 

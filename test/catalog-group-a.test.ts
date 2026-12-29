@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { buildCfg } from "../src/verify/cfg.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
-import { ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
+import { readCatalogContract, resolveCatalogRef, ROOT, runCli, withTempDecodedCatalog } from "./harness.ts";
 
 type CatalogReport = {
   ok: boolean;
@@ -64,11 +65,11 @@ const GROUP_A_ROUTINES: readonly RoutineSpec[] = [
 ];
 
 function bundleDir(spec: RoutineSpec): string {
-  return join(ROOT, "catalog", `${spec.id}@${spec.version}`);
+  return resolveCatalogRef(`${spec.id}@${spec.version}`);
 }
 
 function loadContract(spec: RoutineSpec): RoutineContract {
-  const raw = readFileSync(join(bundleDir(spec), "contract.json"), "utf8");
+  const raw = JSON.stringify(readCatalogContract(bundleDir(spec)));
   const parsed = parseJson(raw);
   if (parsed.ok === false) {
     assert.fail(`invalid JSON in ${spec.id} contract.json: ${parsed.message}`);
@@ -84,7 +85,7 @@ function verifyCallerWithContract(
   callerHex: string,
   spec: RoutineSpec,
 ): { status: number; report: VerifyReport } {
-  const contractObj = JSON.parse(readFileSync(join(bundleDir(spec), "contract.json"), "utf8")) as Record<string, unknown>;
+  const contractObj = readCatalogContract(bundleDir(spec));
   const dir = mkdtempSync(join(tmpdir(), "zerolang-group-a-calls-"));
   const tablePath = join(dir, "calls.json");
   const table = {
@@ -115,11 +116,11 @@ test("Group A: all 8 bundles pass `catalog validate --dir` and `--contract`", ()
     assert.equal(report.version, spec.version);
     assert.equal(report.codeBytes, spec.expectedBytes);
     const expectedFiles =
-      6 + (existsSync(join(dir, "spec.json")) ? 1 : 0) + (existsSync(join(dir, "proof", "x86_64", "proof.json")) ? 1 : 0);
+      3 + (resolveBundleFileOnDisk(dir, "spec.json") !== null ? 1 : 0) + (existsSync(join(dir, "proof.json")) ? 1 : 0);
     assert.equal(report.checkedFiles, expectedFiles);
     assert.deepEqual(report.errors, []);
 
-    const contractRes = runCli(["catalog", "validate", "--contract", join(dir, "contract.json"), "--json"]);
+    const contractRes = runCli(["catalog", "validate", "--contract", dir, "--json"]);
     assert.equal(contractRes.status, 0, `${spec.id} validate --contract failed: ${contractRes.stdout}`);
     const cReport = JSON.parse(contractRes.stdout) as CatalogReport;
     assert.equal(cReport.ok, true);
@@ -130,7 +131,7 @@ test("Group A: all 8 bundles pass `catalog validate --dir` and `--contract`", ()
 test("Group A: all 8 routines match x86_64/code.hex, pass dual-decoder cross-check, CFG, and clobber audit", () => {
   for (const spec of GROUP_A_ROUTINES) {
     const dir = bundleDir(spec);
-    const hexText = readFileSync(join(dir, "x86_64", "code.hex"), "utf8");
+    const hexText = readFileSync(join(dir, "code.hex"), "utf8");
     const parsedHex = parseHexInput(hexText);
     if (parsedHex.ok === false) {
       assert.fail(`${spec.id} x86_64/code.hex parse failed: ${parsedHex.error.message}`);
@@ -180,7 +181,7 @@ test("Group A: all 8 routines match x86_64/code.hex, pass dual-decoder cross-che
 test("Group A: single-buffer pure routines pass standalone `verify-leaf`", () => {
   for (const spec of GROUP_A_ROUTINES) {
     if (!spec.standaloneLeafVerifiable) continue;
-    const hexPath = join(bundleDir(spec), "x86_64", "code.hex");
+    const hexPath = join(bundleDir(spec), "code.hex");
     const res = runCli(["verify-leaf", "--file", hexPath, "--json"]);
     assert.equal(res.status, 0, `${spec.id} verify-leaf failed: ${res.stdout}${res.stderr}`);
     const report = JSON.parse(res.stdout) as VerifyReport;

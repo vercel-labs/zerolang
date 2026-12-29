@@ -530,7 +530,7 @@ test("non-ELF projects with catalog calls pass coverage mapping and stale catalo
       "--range",
       "memchr_slot",
       "--bundle",
-      join(ROOT, "catalog/core/memchr@0.0.0"),
+      join(ROOT, "catalog/core/memchr@0.0.0/x86_64"),
     ]);
     assert.equal(placed.status, 0, placed.stderr || placed.stdout);
 

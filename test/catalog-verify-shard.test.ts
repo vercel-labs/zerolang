@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -15,7 +15,7 @@ import {
   runCatalogVerifyShard,
 } from "../scripts/catalog-verify-shard.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
-import { ROOT } from "./harness.ts";
+import { ROOT, copyCatalogBundle } from "./harness.ts";
 
 test("reconcileBundleShards partitions the live catalog disjointly with zero omissions or empty shards", () => {
   const all = discoverCatalogBundles(join(ROOT, "catalog"));
@@ -46,8 +46,8 @@ test("runCatalogVerifyShard caches untouched bundles by (verifier_fp, bundle_dig
     const cacheDir = join(tmp, "cache");
     mkdirSync(join(miniCat, "core"), { recursive: true });
     mkdirSync(join(miniCat, "math"), { recursive: true });
-    cpSync(join(ROOT, "catalog/core/memchr@0.0.0"), join(miniCat, "core/memchr@0.0.0"), { recursive: true });
-    cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), join(miniCat, "math/rotl_u64@0.0.0"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/memchr@0.0.0/x86_64"), join(miniCat, "core/memchr@0.0.0"));
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), join(miniCat, "math/rotl_u64@0.0.0"));
 
     const fp1 = computeVerifierTreeFingerprint(ROOT);
     assert.match(fp1, /^sha256:[0-9a-f]{64}$/);
@@ -182,14 +182,15 @@ test("catalog-verify-shard refuses in-repo cache directories and forged unauthen
     const keyPath = join(tmp, "keys", "cache-key");
     mkdirSync(join(fakeRepo, ".git"), { recursive: true });
     mkdirSync(join(miniCat, "math"), { recursive: true });
-    cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), join(miniCat, "math/rotl_u64@0.0.0"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), join(miniCat, "math/rotl_u64@0.0.0"));
 
     // Create a sealed-but-unverifiable bundle (raw `syscall` `0f 05 c3` sealed in manifest.json + contract.json).
     const bundleDir = join(miniCat, "math/rotl_u64@0.0.0");
     const badHex = "0f 05 c3\n";
     const badCodeBytes = Buffer.from([0x0f, 0x05, 0xc3]);
     const badCodeSha = sha256Buffer(badCodeBytes);
-    writeFileSync(join(bundleDir, "src/x86_64/rotl_u64.hex"), badHex, "utf8");
+    const hexRel = existsSync(join(bundleDir, "src/x86_64/rotl_u64.hex")) ? "src/x86_64/rotl_u64.hex" : "x86_64/code.hex";
+    writeFileSync(join(bundleDir, hexRel), badHex, "utf8");
     const contractPath = join(bundleDir, "contract.json");
     const contractObj = JSON.parse(readFileSync(contractPath, "utf8")) as Record<string, unknown>;
     contractObj["code_sha256"] = badCodeSha;
@@ -197,6 +198,7 @@ test("catalog-verify-shard refuses in-repo cache directories and forged unauthen
     writeFileSync(contractPath, JSON.stringify(contractObj, null, 2) + "\n", "utf8");
     const manifestPath = join(bundleDir, "manifest.json");
     const manifestObj = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+      schema?: string;
       files: Record<string, string>;
       bundle_digest: string;
       tests_digest: string | null;
@@ -207,7 +209,10 @@ test("catalog-verify-shard refuses in-repo cache directories and forged unauthen
       manifestObj.files[rel] = sha;
       entries.push({ path: rel, sha256: sha });
     }
-    manifestObj.bundle_digest = computeBundleDigest(entries, "routine");
+    manifestObj.bundle_digest =
+      manifestObj.schema === "zerolang-manifest-v2"
+        ? computeBundleDigest(entries, "routine")
+        : computeBundleDigest(entries);
     manifestObj.tests_digest = computeTestsDigest(entries);
     writeFileSync(manifestPath, JSON.stringify(manifestObj, null, 2) + "\n", "utf8");
 

@@ -4,14 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, copyCatalogBundle, readCatalogIntentForArch } from "./harness.ts";
+import { resolveBundleFileOnDisk } from "../src/catalog/layout.ts";
 
 const P5B_SIMD128 = [
-  { id: "core-wasm/memchr_simd128", dir: "catalog/core-wasm/memchr_simd128@0.0.0", hex: "src/wasm32/memchr_simd128.hex", target: "wasm32-core", minCases: 10 },
-  { id: "core-wasm/strnlen_simd128", dir: "catalog/core-wasm/strnlen_simd128@0.0.0", hex: "src/wasm32/strnlen_simd128.hex", target: "wasm32-core", minCases: 10 },
-  { id: "core-wasm/count_byte_simd128", dir: "catalog/core-wasm/count_byte_simd128@0.0.0", hex: "src/wasm32/count_byte_simd128.hex", target: "wasm32-core", minCases: 10 },
-  { id: "core-wasm/memcmp_simd128", dir: "catalog/core-wasm/memcmp_simd128@0.0.0", hex: "src/wasm32/memcmp_simd128.hex", target: "wasm32-browser", minCases: 17 },
-  { id: "core-wasm/memeq_simd128", dir: "catalog/core-wasm/memeq_simd128@0.0.0", hex: "src/wasm32/memeq_simd128.hex", target: "wasm32-browser", minCases: 12 },
+  { id: "core-wasm/memchr_simd128", dir: "catalog/core/memchr_simd128@0.0.0/wasm32", hex: "src/wasm32/memchr_simd128.hex", target: "wasm32-core", minCases: 10 },
+  { id: "core-wasm/strnlen_simd128", dir: "catalog/core/strnlen_simd128@0.0.0/wasm32", hex: "src/wasm32/strnlen_simd128.hex", target: "wasm32-core", minCases: 10 },
+  { id: "core-wasm/count_byte_simd128", dir: "catalog/core/count_byte_simd128@0.0.0/wasm32", hex: "src/wasm32/count_byte_simd128.hex", target: "wasm32-core", minCases: 10 },
+  { id: "core-wasm/memcmp_simd128", dir: "catalog/core/memcmp_simd128@0.0.0/wasm32", hex: "src/wasm32/memcmp_simd128.hex", target: "wasm32-browser", minCases: 17 },
+  { id: "core-wasm/memeq_simd128", dir: "catalog/core/memeq_simd128@0.0.0/wasm32", hex: "src/wasm32/memeq_simd128.hex", target: "wasm32-browser", minCases: 12 },
 ] as const;
 
 test("Parity Wave P5b: all 5 wasm32 SIMD128 bundles validate, verify, execute all 59 cases, and fail closed on tamper", () => {
@@ -28,7 +29,7 @@ test("Parity Wave P5b: all 5 wasm32 SIMD128 bundles validate, verify, execute al
     assert.equal(vRep.cases?.skipped, 0, `${b.id} skipped cases`);
     assert.ok((vRep.cases?.executed ?? 0) >= b.minCases, `${b.id} executed=${String(vRep.cases?.executed)}`);
 
-    const hexRel = join(b.dir, b.hex);
+    const hexRel = join(b.dir, "code.hex");
     assert.equal(runCli(["fmt", "--target", b.target, "--file", hexRel, "--check"]).status, 0);
     const lint = runCli(["lint", "--target", b.target, "--file", hexRel, "--json"]);
     assert.equal(lint.status, 0);
@@ -38,14 +39,14 @@ test("Parity Wave P5b: all 5 wasm32 SIMD128 bundles validate, verify, execute al
     assert.equal(wVal.status, 0);
     assert.equal((JSON.parse(wVal.stdout) as { ok: boolean }).ok, true);
 
-    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    const intentText = readCatalogIntentForArch(join(ROOT, b.dir));
     assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|x0|x1|x2|xmm0|v0)\b/, `${b.id} intent.md has native reg`);
   }
 
   const tmp = mkdtempSync(join(tmpdir(), "zl-parity-p5b-tamper-"));
   try {
     const copy = join(tmp, "memcmp_simd128");
-    cpSync(join(ROOT, "catalog/core-wasm/memcmp_simd128@0.0.0"), copy, { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/core/memcmp_simd128@0.0.0/wasm32"), copy);
     writeFileSync(join(copy, "src/wasm32/memcmp_simd128.hex"), readFileSync(join(copy, "src/wasm32/memcmp_simd128.hex"), "utf8") + "\n; tamper\n", "utf8");
     const bad = runCli(["catalog", "validate", "--dir", copy, "--json"]);
     assert.equal(bad.status, 1);

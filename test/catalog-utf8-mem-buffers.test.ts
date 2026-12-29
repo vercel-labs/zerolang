@@ -9,6 +9,7 @@ import type { CallContext } from "../src/verify/calls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { FUNC_V2_PROFILE } from "../src/verify/isa-profile.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
+import { resolveCatalogRef } from "./harness.ts";
 
 const UTF8_MEM_BUFFER_BUNDLES = [
   "mem/count_lines@0.0.0",
@@ -23,7 +24,7 @@ const UTF8_MEM_BUFFER_BUNDLES = [
 
 test("all 8 mem line-splitting and utf8 whole-buffer bundles validate, verify with live cases, and pass xplat-qualify", () => {
   for (const rel of UTF8_MEM_BUFFER_BUNDLES) {
-    const dir = join("catalog", rel);
+    const dir = resolveCatalogRef(rel);
     const val = validateBundleDir(dir);
     assert.equal(val.ok, true, `${rel} validate failed: ${val.ok ? "" : JSON.stringify(val.errors)}`);
     const ver = verifyCatalogBundle(dir, true);
@@ -41,9 +42,9 @@ test("all 8 mem line-splitting and utf8 whole-buffer bundles validate, verify wi
 });
 
 test("multi-callee caller closure composing mem/line_len + mem/split_lines + mem/trim_crlf_len enforces span, alignment, and disjointness", () => {
-  const lineLen = readBundle(join("catalog", "mem/line_len@0.0.0"));
-  const splitLines = readBundle(join("catalog", "mem/split_lines@0.0.0"));
-  const trimCrlf = readBundle(join("catalog", "mem/trim_crlf_len@0.0.0"));
+  const lineLen = readBundle(join("catalog", "mem/line_len@0.0.0/x86_64"));
+  const splitLines = readBundle(join("catalog", "mem/split_lines@0.0.0/x86_64"));
+  const trimCrlf = readBundle(join("catalog", "mem/trim_crlf_len@0.0.0/x86_64"));
   if (lineLen.ok === false) assert.fail(lineLen.message);
   if (splitLines.ok === false) assert.fail(splitLines.message);
   if (trimCrlf.ok === false) assert.fail(trimCrlf.message);
@@ -130,8 +131,8 @@ test("multi-callee caller closure composing mem/line_len + mem/split_lines + mem
 });
 
 test("multi-callee caller closure composing utf8/encode_buf + utf8/decode_buf enforces 4-byte alignment and span", () => {
-  const encodeBuf = readBundle(join("catalog", "utf8/encode_buf@0.0.0"));
-  const decodeBuf = readBundle(join("catalog", "utf8/decode_buf@0.0.0"));
+  const encodeBuf = readBundle(join("catalog", "utf8/encode_buf@0.0.0/x86_64"));
+  const decodeBuf = readBundle(join("catalog", "utf8/decode_buf@0.0.0/x86_64"));
   if (encodeBuf.ok === false) assert.fail(encodeBuf.message);
   if (decodeBuf.ok === false) assert.fail(decodeBuf.message);
 

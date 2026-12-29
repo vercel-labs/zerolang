@@ -1,15 +1,185 @@
 {
-  "schema": "zerolang-manifest-v1",
-  "id": "pe/is_dll_char",
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "pe",
+  "name": "is_dll_char",
   "version": "0.0.0",
-  "files": {
-    "contract.json": "sha256:a208be98cef40b65921a45f6e50519380c49f47defb641982b345ed501427686",
-    "intent.md": "sha256:77c0a5077e2b0f112087addb4714c7e825f933731e6f21b2d5e839aa245d8340",
-    "tests/public.json": "sha256:de79ae596ececf9e60cb58fc434fffaa5156b638dffc6f99f35573f82c9dc0ae",
-    "x86_64/code.hex": "sha256:4015eba8d9f9c480116f2a0df316b4cea79df98561bd84fd0f89523c7af36085",
-    "x86_64/convention.md": "sha256:20aca53fb84914fd6e8561752cdc071eb125b51b5b3b0adcab5a22d1dabae71f",
-    "x86_64/proof-card.md": "sha256:e9ef2eb81c7335184fc5a671ada1e4bf2b2ed09900b1c5f32a4b4be8c2b23d5e"
-  },
-  "bundle_digest": "sha256:9fa700e7c5a82bb219ac5024d349f9a6eac302d07246b13d43d1ec2368693773",
-  "tests_digest": "sha256:fbb772453a1a6b11173e0c3cf4eaf74737ed9bb601efc8f4b16fab3bb051ddcf"
+  "arches": {
+    "x86_64": {
+      "id": "pe/is_dll_char",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "pe/is_dll_char",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:af32ebc918ea3fcf8c515c0f9dec0814a0d5ff93140c5eb9a903240c35036781",
+        "code_bytes": 9,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "chars",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "is_dll",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:0f31a947d0087392b4c97bb85b199d86639c9c816b2b579e1ffd7c372335778f",
+        "tests/public.json": "sha256:de79ae596ececf9e60cb58fc434fffaa5156b638dffc6f99f35573f82c9dc0ae",
+        "x86_64/code.hex": "sha256:4015eba8d9f9c480116f2a0df316b4cea79df98561bd84fd0f89523c7af36085"
+      },
+      "bundle_digest": "sha256:8e1e4b45cfbc3180bb2001793299f0d1e6a876a9887b9417baf4205113e1e12a",
+      "tests_digest": "sha256:fbb772453a1a6b11173e0c3cf4eaf74737ed9bb601efc8f4b16fab3bb051ddcf"
+    },
+    "arm64": {
+      "id": "pe-arm64/is_dll_char",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "pe-arm64/is_dll_char",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2d9c94ef0e3c5ba65204c52a0bf6f3f96811c6d6d22e3902003354373d2d90d2",
+        "code_bytes": 16,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "chars",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "is_dll",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:90446b137deebf9fae1e6e463fdb58e5c218fadba1d50417007b71a3a28dcb44",
+        "intent.md": "sha256:0f31a947d0087392b4c97bb85b199d86639c9c816b2b579e1ffd7c372335778f",
+        "tests/public.json": "sha256:de79ae596ececf9e60cb58fc434fffaa5156b638dffc6f99f35573f82c9dc0ae"
+      },
+      "bundle_digest": "sha256:2d9fefeae4ff700f4121b0dda7aaa229a765dd9d6810f00002087efa0f1e5dd6",
+      "tests_digest": "sha256:fbb772453a1a6b11173e0c3cf4eaf74737ed9bb601efc8f4b16fab3bb051ddcf"
+    }
+  }
 }

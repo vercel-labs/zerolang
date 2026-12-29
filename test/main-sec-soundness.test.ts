@@ -19,7 +19,7 @@ import { verifyRangesScoped } from "../src/cli/commands.ts";
 import { EXPERIMENTAL_FEATURES, prepareExperimental } from "../src/experimental/registry.ts";
 import { parseElfArgs } from "../src/host/cli.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
-import { readHexFile, runCli } from "./harness.ts";
+import { readHexFile, runCli, readCatalogManifestEntry } from "./harness.ts";
 
 function makeTempDir(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
@@ -382,8 +382,8 @@ test("soundness 5: catalog placement at pinned envelope entry enforces leaf ABI 
         catalog_ranges?: unknown;
       };
       const entryRange = proj.ranges[0]!;
-      const manifest = JSON.parse(readFileSync(join(bundlePath, "manifest.json"), "utf8")) as { bundle_digest: string };
-      const code = Array.from(readHexFile(join(bundlePath, "x86_64/code.hex")));
+      const manifest = readCatalogManifestEntry(bundlePath) as { bundle_digest: string };
+      const code = Array.from(readHexFile(join(bundlePath, "code.hex")));
       const appBuf = Buffer.from(readFileSync(join(projDir, "app")));
       for (let i = 0; i < entryRange.capacity; i++) {
         appBuf[entryRange.file_offset + i] = i < code.length ? code[i]! : 0xcc;
@@ -414,7 +414,7 @@ test("soundness 5: catalog placement at pinned envelope entry enforces leaf ABI 
 
     // Negative: `core/memcpy` writes through `rdi` and expects `rdx`, violating leaf ABI at envelope entry.
     const badDir = join(dir, "bad-memcpy");
-    const bad = placeBundleInTpl(badDir, "core/memcpy", "catalog/core/memcpy@0.0.0");
+    const bad = placeBundleInTpl(badDir, "core/memcpy", "catalog/core/memcpy@0.0.0/x86_64");
 
     const vBad = verifyProject({ projectDir: badDir, verifierVersion: "0.0.0", layout: "envelope", full: true });
     assert.equal(vBad.ok, false, "verifyProject must refuse memcpy at pinned envelope entry");
@@ -430,7 +430,7 @@ test("soundness 5: catalog placement at pinned envelope entry enforces leaf ABI 
 
     // Positive: `core/strlen` matches leaf ABI (read-only rdi measured by rsi) and verifies cleanly.
     const goodDir = join(dir, "good-strlen");
-    const good = placeBundleInTpl(goodDir, "core/strlen", "catalog/core/strlen@0.0.0");
+    const good = placeBundleInTpl(goodDir, "core/strlen", "catalog/core/strlen@0.0.0/x86_64");
 
     const vGood = verifyProject({ projectDir: goodDir, verifierVersion: "0.0.0", layout: "envelope", full: true });
     assert.equal(vGood.ok, true, `verifyProject with strlen at envelope entry must pass: ${vGood.code} ${vGood.message}`);
@@ -757,16 +757,16 @@ test("soundness 9: experimental-flag stripping does not consume flag values or l
     // Boolean flags like --require-padded and --no-simd must NOT swallow a following --experimental=...
     for (const boolFlag of ["--require-padded", "--no-simd", "--require-guard-gaps"]) {
       const afterBool = prepareExperimental(
-        ["node", "src/cli.ts", "validate-wasm", "--wasm", "a.wasm", boolFlag, "--experimental=prove"],
+        ["node", "src/cli.ts", "validate-wasm", "--wasm", "a.wasm", boolFlag, "--experimental=clobbers"],
         undefined,
         EXPERIMENTAL_FEATURES,
       );
-      assert.equal(afterBool.ok, true, `${boolFlag} followed by --experimental=prove`);
+      assert.equal(afterBool.ok, true, `${boolFlag} followed by --experimental=clobbers`);
       if (afterBool.ok) {
         assert.deepEqual(
           afterBool.features.map((f) => f.name),
-          ["prove"],
-          `${boolFlag} must not swallow --experimental=prove`,
+          ["clobbers"],
+          `${boolFlag} must not swallow --experimental=clobbers`,
         );
       }
     }

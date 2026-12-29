@@ -11,11 +11,12 @@ import { profileById } from "../src/verify/isa-profile.ts";
 import { arm64ProfileById } from "../src/verify/isa-arm64.ts";
 import type { CallContext, CallTarget } from "../src/verify/calls.ts";
 import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
 function loadCatalogContract(relDir: string): RoutineContract {
-  const raw = parseJson(readFileSync(join(ROOT, relDir, "contract.json"), "utf8"));
+  const raw = parseJson(JSON.stringify(readCatalogContract(join(ROOT, relDir))));
   if (!raw.ok) throw new Error(`${relDir}: invalid contract JSON: ${raw.message}`);
   const v = validateContract(raw.value);
   if (!v.ok) throw new Error(`${relDir}: invalid contract schema: ${v.errors[0]?.message ?? "unknown"}`);
@@ -135,12 +136,12 @@ function makeVerifiedWorkerTarget(target: "linux-x86_64" | "linux-aarch64", entr
 test("x86-64 logpipe-style routine combines +atomic (lock xadd/cmpxchg/pause), +io (openat/close), +mmap (mmap/munmap), and +threads (spawn_worker/futex_wake) with least-privilege negative checks", () => {
   const BASE_VA = 0x10000;
   const targets: CallTarget[] = [
-    { rangeId: "openat", entryVa: BASE_VA + 0x200, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/openat@0.0.0"), callees: [] },
-    { rangeId: "close", entryVa: BASE_VA + 0x400, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/close@0.0.0"), callees: [] },
-    { rangeId: "mmap", entryVa: BASE_VA + 0x600, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/mmap@0.0.0"), callees: [] },
-    { rangeId: "munmap", entryVa: BASE_VA + 0x800, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/munmap@0.0.0"), callees: [] },
-    { rangeId: "spawn_worker", entryVa: BASE_VA + 0xa00, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/spawn_worker@0.0.0"), callees: [] },
-    { rangeId: "futex_wake", entryVa: BASE_VA + 0xc00, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/futex_wake@0.0.0"), callees: [] },
+    { rangeId: "openat", entryVa: BASE_VA + 0x200, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/openat@0.0.0/x86_64"), callees: [] },
+    { rangeId: "close", entryVa: BASE_VA + 0x400, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/close@0.0.0/x86_64"), callees: [] },
+    { rangeId: "mmap", entryVa: BASE_VA + 0x600, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/mmap@0.0.0/x86_64"), callees: [] },
+    { rangeId: "munmap", entryVa: BASE_VA + 0x800, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/munmap@0.0.0/x86_64"), callees: [] },
+    { rangeId: "spawn_worker", entryVa: BASE_VA + 0xa00, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/spawn_worker@0.0.0/x86_64"), callees: [] },
+    { rangeId: "futex_wake", entryVa: BASE_VA + 0xc00, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/futex_wake@0.0.0/x86_64"), callees: [] },
     makeVerifiedWorkerTarget("linux-x86_64", 0x1000),
   ];
   const callCtx: CallContext = { callerRangeId: "logpipe", callerVa: BASE_VA, targets };
@@ -234,10 +235,10 @@ test("x86-64 logpipe-style routine combines +atomic (lock xadd/cmpxchg/pause), +
 test("AArch64 logpipe-style routine combines +atomic+lse, +io, +mmap, and +threads with IR parity and least-privilege refusal", () => {
   const BASE_VA = 0x10000;
   const targets: CallTarget[] = [
-    { rangeId: "openat", entryVa: BASE_VA + 0x200, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/openat@0.0.0"), callees: [] },
-    { rangeId: "mmap", entryVa: BASE_VA + 0x400, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/mmap@0.0.0"), callees: [] },
-    { rangeId: "spawn_worker", entryVa: BASE_VA + 0x600, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/spawn_worker@0.0.0"), callees: [] },
-    { rangeId: "futex_wake", entryVa: BASE_VA + 0x800, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys-arm64/futex_wake@0.0.0"), callees: [] },
+    { rangeId: "openat", entryVa: BASE_VA + 0x200, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/openat@0.0.0/arm64"), callees: [] },
+    { rangeId: "mmap", entryVa: BASE_VA + 0x400, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/mmap@0.0.0/arm64"), callees: [] },
+    { rangeId: "spawn_worker", entryVa: BASE_VA + 0x600, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/spawn_worker@0.0.0/arm64"), callees: [] },
+    { rangeId: "futex_wake", entryVa: BASE_VA + 0x800, allowedOffsets: [0], contract: loadCatalogContract("catalog/sys/futex_wake@0.0.0/arm64"), callees: [] },
     makeVerifiedWorkerTarget("linux-aarch64", 0x1000),
   ];
   const callCtx: CallContext = { callerRangeId: "logpipe-arm64", callerVa: BASE_VA, targets };

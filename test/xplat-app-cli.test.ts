@@ -10,6 +10,7 @@ import { validateContract } from "../src/catalog/schema.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { packAppPayloadV1, verifyAppPayloadV1ForIsa } from "../src/xplat/app-payload.ts";
 import { verifyPinnedAppImage } from "../src/xplat/app-image.ts";
+import { readCatalogContract } from "./harness.ts";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -704,12 +705,12 @@ test("xplat-app-verify-image, --strict-reads, --receipt (4-class byte accounting
     }
 
     // 4. Programmatic composed `packAppPayloadV1` + `verifyAppPayloadV1ForIsa` with real `core/memcpy@0.0.0`
-    const memcpyDir = join(ROOT, "catalog", "core", "memcpy@0.0.0");
-    const memcpyRaw = parseJson(readFileSync(join(memcpyDir, "contract.json"), "utf8"));
+    const memcpyDir = join(ROOT, "catalog", "core", "memcpy@0.0.0", "x86_64");
+    const memcpyRaw = parseJson(JSON.stringify(readCatalogContract(memcpyDir)));
     assert.equal(memcpyRaw.ok, true);
     const memcpyContractRes = memcpyRaw.ok ? validateContract(memcpyRaw.value) : null;
     assert.ok(memcpyContractRes !== null && memcpyContractRes.ok);
-    const memcpyHexRes = parseHexInput(readFileSync(join(memcpyDir, "x86_64", "code.hex"), "utf8"));
+    const memcpyHexRes = parseHexInput(readFileSync(join(memcpyDir, "code.hex"), "utf8"));
     assert.equal(memcpyHexRes.ok, true);
     if (memcpyContractRes !== null && memcpyContractRes.ok && memcpyHexRes.ok) {
       // Caller (35 bytes at 0x00..0x23): loads scratch from [rdi+40], initializes 4 bytes, calls placed

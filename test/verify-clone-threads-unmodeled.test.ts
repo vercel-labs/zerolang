@@ -25,7 +25,7 @@ test("clone syscall summaries explicitly flag native_threads_unmodeled=true whil
   );
 
   // 2. AArch64 spawn_worker@0.0.0 (uses clone) MUST report native_threads_unmodeled: true.
-  const armHexPath = join(ROOT, "catalog/sys-arm64/spawn_worker@0.0.0/aarch64/code.hex");
+  const armHexPath = join(ROOT, "catalog/sys/spawn_worker@0.0.0/arm64/code.hex");
   const armParsed = parseHexWithMap(readFileSync(armHexPath, "utf8"), armHexPath);
   assert.equal(armParsed.ok, true);
   if (!armParsed.ok) return;

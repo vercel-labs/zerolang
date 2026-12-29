@@ -17,7 +17,7 @@ import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { createVerifyCacheCapability } from "../src/verify/cache.ts";
 import { VERIFY_CACHE_FILENAME } from "../src/verify/safe-cache-io.ts";
-import { ROOT, cli } from "./harness.ts";
+import { ROOT, cli, copyCatalogBundle } from "./harness.ts";
 
 function runZero(args: readonly string[], extraEnv: Record<string, string>): { status: number; stdout: string; stderr: string } {
   const { file, prefix } = cli();
@@ -96,9 +96,9 @@ test("catalog-v1 cache: exact hit/miss/0-hit-write identities on auditedSyscallP
 test("catalog-v1 cache: mutation of sealed bundle bytes and cache MAC tamper both fail closed", () => {
   withTempDir("zl-cat-mut-", (root) => {
     const fakeCatalog = join(root, "catalog");
-    const srcBundleDir = join(catalogRoot(), "core", "strlen@0.0.0");
+    const srcBundleDir = join(catalogRoot(), "core", "strlen@0.0.0", "x86_64");
     const dstBundleDir = join(fakeCatalog, "core", "strlen@0.0.0");
-    cpSync(srcBundleDir, dstBundleDir, { recursive: true });
+    copyCatalogBundle(srcBundleDir, dstBundleDir);
 
     const validated = validateBundleDir(dstBundleDir);
     assert.equal(validated.ok, true);
@@ -289,7 +289,7 @@ test("catalog-v1 TOCTOU regression: swapping a rejected bundle with a valid bund
 
     // Prepare a valid bundle copy (`goodDir`) and a manifest-valid but verifier-refused bundle (`badDir`)
     // whose code contains a disallowed raw `syscall; ret` (`0f 05 c3`) under `self_verified` mode.
-    cpSync(join(catalogRoot(), "core", "strlen@0.0.0"), goodDir, { recursive: true });
+    copyCatalogBundle(join(catalogRoot(), "core", "strlen@0.0.0", "x86_64"), goodDir);
     cpSync(goodDir, badDir, { recursive: true });
 
     const badHex = "0000: 0f 05 ; syscall\n0002: c3 ; ret\n";

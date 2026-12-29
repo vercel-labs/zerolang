@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ROOT, runCli } from "./harness.ts";
+import { ROOT, runCli, readCatalogContract } from "./harness.ts";
 import type { DecodedInsn } from "../src/verify/decode-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
@@ -229,7 +229,7 @@ const DIRECT_CALL = [
 
 function directCallFiles(leaf: string): { calls: string; leaf: string } {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-direct-call-"));
-  const contract = JSON.parse(readFileSync(join(ROOT, "catalog/core/find_byte@0.0.0/contract.json"), "utf8"));
+  const contract = readCatalogContract(join(ROOT, "catalog/core/find_byte@0.0.0/x86_64"));
   const calls = join(dir, "calls.json");
   writeFileSync(
     calls,
