@@ -1,0 +1,360 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "music",
+  "name": "quantize_ticks",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "music/quantize_ticks",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music/quantize_ticks",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0bbcb71f93c6be428d0985f40d54eeca12beded15df4f8ca37bc557be2fafb17",
+        "code_bytes": 166,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ticks",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            },
+            {
+              "reg": "rdx",
+              "name": "grid",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "rcx",
+              "name": "swing_pct",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "r8",
+              "name": "strength_q8",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "quantized",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 2048
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rdx",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 16,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
+        "tests/public.json": "sha256:0b9db3a730c7f5a7c4c74e97c9bb221baf6b6fe24521aa30a66715c64dc9400e",
+        "x86_64/code.hex": "sha256:11a2d029be622f212648622ecbb67211c1c57554210c5bf4af0e2be07f3127f1"
+      },
+      "bundle_digest": "sha256:cc4a806cc8f014cf0552516ece44d4930dab1b2b123bb0395167b662e0622207",
+      "tests_digest": "sha256:1dea850af767bbda77d477e325dc7724956817612a400f14f9ea45e794839068"
+    },
+    "arm64": {
+      "id": "music-arm64/quantize_ticks",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music-arm64/quantize_ticks",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:07a017eff9e169c7be7a39d9afb337becaab993124cd8c0a099be29907c4cc83",
+        "code_bytes": 148,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "ticks",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            },
+            {
+              "reg": "x2",
+              "name": "grid",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "x3",
+              "name": "swing_pct",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            },
+            {
+              "reg": "x4",
+              "name": "strength_q8",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_tracked"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "quantized",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 2048
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:27a898833ce7a16527b9b1e64f1caf07ad30ac072d1c9b7a32603c4be65d3b9b",
+        "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
+        "tests/public.json": "sha256:0b9db3a730c7f5a7c4c74e97c9bb221baf6b6fe24521aa30a66715c64dc9400e"
+      },
+      "bundle_digest": "sha256:c6f654eba6c798c6bb3c5015a97bd2447ecaaf712cfe3a3e903daa241380ce08",
+      "tests_digest": "sha256:1dea850af767bbda77d477e325dc7724956817612a400f14f9ea45e794839068"
+    },
+    "wasm32": {
+      "id": "music-wasm/quantize_ticks",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "music-wasm/quantize_ticks",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:dd9444b5a9b95da821895c3bf5ec114cacf0fe866ab57c34a4c7d99b19cd11e2",
+        "code_bytes": 255,
+        "export": "quantize_ticks",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "ticks",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "grid",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "swing_pct",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "strength_q8",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "quantized",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 2048
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d2843b2e2a2c9e12f7658f8e625ec4b26017dda944cfe12599aa8ae7e89ae07f",
+        "wasm32/code.hex": "sha256:8f0ba9644836ee4a589b7138afddf2e43e60c9372e5c8f888f1c382251d994a0",
+        "wasm32/tests/public.json": "sha256:7c2f755e1ec63e53e751c57ba5cc8513a495391e7bf1dca152475e7ba8b3fbb5"
+      },
+      "bundle_digest": "sha256:7c8ce3ed04fc951dc497b0e622885539022fd6d414914ce2c9b36ea0164fd7db",
+      "tests_digest": "sha256:68db6d9f0fcc02857b285dfdba29f998f632868f4ac0b779c3370f3f67d6a3c3"
+    }
+  }
+}

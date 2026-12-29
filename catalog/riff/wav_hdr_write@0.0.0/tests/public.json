@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pcm_44100_stereo_16bit",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "fmt": "010000000200000044ac000010000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 44 },
+        "cap": 44,
+        "fmt": { "buffer": "fmt", "offset": 0, "len": 16 },
+        "data_bytes": 1000
+      },
+      "returns": { "written": 44 },
+      "post": {
+        "dst": "524946460c04000057415645666d7420100000000100020044ac000010b102000400100064617461e8030000"
+      }
+    },
+    {
+      "name": "ieee_float_48000_mono_32bit",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "fmt": "030000000100000080bb000020000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 44 },
+        "cap": 44,
+        "fmt": { "buffer": "fmt", "offset": 0, "len": 16 },
+        "data_bytes": 0
+      },
+      "returns": { "written": 44 },
+      "post": {
+        "dst": "524946462400000057415645666d7420100000000300010080bb000000ee0200040020006461746100000000"
+      }
+    },
+    {
+      "name": "cap_too_small",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fmt": "010000000200000044ac000010000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 43 },
+        "cap": 43,
+        "fmt": { "buffer": "fmt", "offset": 0, "len": 16 },
+        "data_bytes": 100
+      },
+      "returns": { "written": -1 },
+      "post": {
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "bad_float_16bit",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "fmt": "030000000200000044ac000010000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 44 },
+        "cap": 44,
+        "fmt": { "buffer": "fmt", "offset": 0, "len": 16 },
+        "data_bytes": 100
+      },
+      "returns": { "written": -1 },
+      "post": {
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

@@ -118,6 +118,10 @@ with the same JSON contract.
   faulting instructions to `--source`.
 - `zero host-features` reports host CPU features and whether the host can verify and run each ISA
   profile.
+- **Proving:** `zero prove`, `zero prove-all`, `zero spec-check`, `zero spec-fmt`, `zero spec-parse`,
+  `zero spec-eval`, `zero scaffold`, and `zero verify-receipt` discharge SMT functional-correctness
+  and side-channel proofs with parallel solver pools (`--jobs`), deterministic `--rlimit` step
+  limits, `--crosscheck-solver`, and an external proof cache outside the repository.
 - **Crash triage and profiling:** every fault reports `regions`, `faultClass`, up to 64 bytes of
   `stackDump`, and `--source` line mapping. `zero profile` maps `perf script` samples to hex lines,
   and `zero profile --wasm` profiles WebAssembly modules on the built-in interpreter.
@@ -130,9 +134,7 @@ Experimental commands may change or be removed without a major release:
   `zero coverage report`, `show`, `export`, `merge`, and `zero coverage --project`) with LCOV and
   JSON export, annotated hex listings, threshold gates, and byte-pinned exclusions for
   `linux-aarch64` (built-in emulator) and `linux-x86_64` leaves (`guest-exec`).
-- `--experimental=prove`: `spec-check`, `spec-fmt`, `spec-eval`, and `prove` with parallel solver
-  pools (`--jobs`), deterministic `--rlimit` step limits, `--crosscheck-solver`, and an external
-  proof cache outside the repository.
+- `--experimental=clobbers`: standalone read-only register liveness and clobber analysis.
 
 ## MCP server
 

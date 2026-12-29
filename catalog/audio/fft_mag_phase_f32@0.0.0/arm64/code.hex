@@ -1,0 +1,20 @@
+0000: 43 02 00 b4          ; cbz x3,0x48
+0004: e4 03 03 aa          ; mov x4,x3
+0008: e5 03 02 aa          ; mov x5,x2
+000c: e6 03 00 aa          ; mov x6,x0
+0010: e7 03 01 aa          ; mov x7,x1
+0014: a0 00 40 bd          ; ldr s0,[x5]
+0018: a1 04 40 bd          ; ldr s1,[x5,#4]
+001c: 00 08 20 1e          ; fmul s0,s0,s0
+0020: 21 08 21 1e          ; fmul s1,s1,s1
+0024: 00 28 21 1e          ; fadd s0,s0,s1
+0028: e0 00 00 bd          ; str s0,[x7]
+002c: 00 c0 21 1e          ; fsqrt s0,s0
+0030: c0 00 00 bd          ; str s0,[x6]
+0034: a5 20 00 91          ; add x5,x5,#0x8
+0038: c6 10 00 91          ; add x6,x6,#0x4
+003c: e7 10 00 91          ; add x7,x7,#0x4
+0040: 84 04 00 d1          ; sub x4,x4,#0x1
+0044: 84 fe ff b5          ; cbnz x4,0x14
+0048: e0 03 03 aa          ; mov x0,x3
+004c: c0 03 5f d6          ; ret

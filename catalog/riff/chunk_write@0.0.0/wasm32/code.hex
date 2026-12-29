@@ -1,0 +1,49 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 0b                                                          ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                               ; (i32, i32, i32, i32, i32, i32) -> i32
+0015: 03 02                                                          ; function section
+0017: 01 00                                                          ; 1 func: type 0
+0019: 05 04                                                          ; memory section
+001b: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001f: 07 18                                                          ; export section
+0021: 02                                                             ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+002b: 0b 63 68 75 6e 6b 5f 77 72 69 74 65 00 00                      ; export "chunk_write" func 0
+0039: 0a f1 01                                                       ; code section
+003c: 01                                                             ; 1 body
+003d: ee 01                                                          ; body size
+003f: 01 04 7f                                                       ; 4 i32 locals: 6=total, 7=i, 8=sa, 9=da
+0042: 02 40                                                          ; block $fail
+0044: 20 05 41 01 4b 0d 00                                           ; is_be >u 1
+004b: 20 04 41 80 20 4b 0d 00                                        ; src_len >u 4096
+0053: 20 01 41 80 20 4b 0d 00                                        ; dst_cap >u 4096
+005b: 20 04 41 01 6a 41 7e 71 41 08 6a 22 06 20 01 4b 0d 00          ; total = 8 + ((src_len+1)&~1) >u dst_cap
+006d: 20 00 41 80 80 04 20 06 6b 4b 0d 00                            ; dst >u 65536 - total
+0079: 20 00 41 f8 ff 03 4b 0d 00                                     ; dst >u 65528
+0082: 20 03 41 80 80 04 20 04 6b 4b 0d 00                            ; src >u 65536 - src_len
+008e: 20 00 20 02 36 00 00                                           ; dst[0..4] = fourcc
+0095: 20 05 04 40                                                    ; if is_be
+0099: 20 00 20 04 41 18 76 3a 00 04                                  ; dst[4] = src_len >> 24
+00a3: 20 00 20 04 41 10 76 3a 00 05                                  ; dst[5] = src_len >> 16
+00ad: 20 00 20 04 41 08 76 3a 00 06                                  ; dst[6] = src_len >> 8
+00b7: 20 00 20 04 3a 00 07                                           ; dst[7] = src_len
+00be: 05                                                             ; else
+00bf: 20 00 20 04 36 00 04                                           ; dst[4..8] = le32(src_len)
+00c6: 0b                                                             ; end if
+00c7: 02 40                                                          ; block $copy_done
+00c9: 03 40                                                          ; loop $copy
+00cb: 20 07 20 04 4f 0d 01                                           ; i >=u src_len -> break
+00d2: 20 03 20 07 6a 22 08 41 80 80 04 4f 0d 01                      ; sa = src+i >= 65536 -> break
+00e0: 20 00 20 07 6a 41 08 6a 22 09 41 80 80 04 4f 0d 01             ; da = dst+i+8 >= 65536 -> break
+00f1: 20 09 20 08 2d 00 00 3a 00 00                                  ; dst[8+i] = src[i]
+00fb: 20 07 41 01 6a 21 07 0c 00                                     ; i++; br $copy
+0104: 0b 0b                                                          ; end loop, end block
+0106: 20 04 41 01 71 04 40                                           ; if src_len & 1
+010d: 20 00 20 04 6a 41 08 6a 22 09 41 80 80 04 4f 0d 01             ; da = dst+src_len+8 >= 65536 -> fail
+011e: 20 09 41 00 3a 00 00                                           ; dst[8+src_len] = 0
+0125: 0b                                                             ; end if
+0126: 20 06 0f                                                       ; return total
+0129: 0b                                                             ; end $fail
+012a: 41 7f                                                          ; -1
+012c: 0b                                                             ; end

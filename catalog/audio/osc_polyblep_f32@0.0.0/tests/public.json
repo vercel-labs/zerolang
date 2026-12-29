@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "polyblep_saw",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "params": "cdcc4c3e0000003f00000000",
+        "state": "cdcc4c3d00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 6
+      },
+      "returns": {
+        "processed": 6
+      },
+      "post": {
+        "dst": "ccccacbe000000bfd0ccccbd9899993e3333233fc4ccacbe",
+        "state": "fdff7f3e00000000"
+      }
+    },
+    {
+      "name": "polyblep_pulse_30",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "params": "cdcc4c3e9a99993e01000000",
+        "state": "cdcc4c3d00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 6
+      },
+      "returns": {
+        "processed": 6
+      },
+      "post": {
+        "dst": "0000e03e0400e03effff6fbf000080bf010070bff4ffdf3e",
+        "state": "fdff7f3e00000000"
+      }
+    },
+    {
+      "name": "polyblep_tri",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "params": "cdcc4c3e0000003f02000000",
+        "state": "cdcc4c3d00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 6
+      },
+      "returns": {
+        "processed": 6
+      },
+      "post": {
+        "dst": "3333b33e713d8a3f5b649b3f4c82623ebeb212bfb411debd",
+        "state": "fdff7f3eb411debd"
+      }
+    }
+  ]
+}

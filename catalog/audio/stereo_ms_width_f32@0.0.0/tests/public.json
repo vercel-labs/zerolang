@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_frames",
+      "buffers": {
+        "samples": "0000803f00000040",
+        "params": "0000c03f6666663fcdcc4c3f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "frames": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "samples": "0000803f00000040"
+      }
+    },
+    {
+      "name": "widen_1p5x",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf0000803ecdcc4c3fcdccccbe",
+        "params": "0000c03f6666663fcdcc4c3f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 24
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "frames": 3
+      },
+      "returns": {
+        "processed": 3
+      },
+      "post": {
+        "samples": "9999813f9a99993e66661ebf3333b33ea4707d3f2a5c0fbf"
+      }
+    }
+  ]
+}

@@ -285,7 +285,7 @@ byte offset (`differing_offset` and `memory_offset`), and both bytes (`expected_
 This mode checks output determinism across the listed thread counts under the cooperative
 scheduler. It does not check or prove race freedom (`checks_race_freedom: false`). A racy module
 can still produce matching bytes under one schedule. Use `--detect-races` for conflict linting
-during a run and `zero verify-wasm-leaf` or `zero --experimental=prove` for static checks.
+during a run and `zero verify-wasm-leaf` or `zero prove` for static checks.
 
 ## `zero wasm-patch-check`
 

@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "doppler_receding_ramp",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf0000803e000040bf",
+        "ring": "cdcc4c3ecdcccc3e9a99193fcdcc4c3fcdccccbecdcc4cbe",
+        "state": "0000a03f3333b33e0000003f0000804000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 20
+        },
+        "ring": {
+          "buffer": "ring",
+          "offset": 0,
+          "len": 24
+        },
+        "ring_len": 6,
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 20
+        },
+        "count": 5
+      },
+      "returns": {
+        "processed": 5
+      },
+      "post": {
+        "samples": "000080be285c8f3e9a99793f6666263f9099193e",
+        "ring": "0000803f0000003f000000bf0000803e000040bfcdcc4cbe",
+        "state": "ffff3f403333b33e0000003f0000804005000000"
+      }
+    }
+  ]
+}

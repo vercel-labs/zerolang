@@ -64,4 +64,4 @@ zero coverage export --project demo --counters cov --format lcov --listing-dir l
 
 - Fails closed on `--unverified`, stale `tests_digest` (`cov-stale-tests`), modified code (`cov-code-modified`), conflicting merge lineage (`cov-merge-conflict`), and unwired targets (`cov-backend-unavailable`).
 - `--gate-require-passing-tests` counts only passing `test_hits` (excludes oracle-free `fuzz_hits`).
-- For `--experimental=prove`, see [prove.md](prove.md). For `zero mcp`, see [mcp.md](mcp.md).
+- For `zero prove`, see [prove.md](prove.md). For `zero mcp`, see [mcp.md](mcp.md).

@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "standard_dialogue",
+      "buffers": {
+        "buf": "4469616c6f6775653a20302c303a30303a30312e35302c303a30303a30342e32352c44656661756c742c2c302c302c302c2c48656c6c6f210a",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 57 },
+        "len": 57,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "dc0500009a10000000000000320000000600000000000000" }
+    },
+    {
+      "name": "layer_12_crlf_empty_text",
+      "buffers": {
+        "buf": "4469616c6f6775653a31322c313a30303a30302e30302c313a30303a30352e30302c532c4e2c302c302c302c2c0d0a",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 47 },
+        "len": 47,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "80ee3600080237000c0000002d0000000000000000000000" }
+    },
+    {
+      "name": "bad_prefix_comment",
+      "buffers": {
+        "buf": "436f6d6d656e743a20302c303a30303a30312e30302c303a30303a30322e30302c442c2c302c302c302c2c6869",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 45 },
+        "len": 45,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "reversed_times",
+      "buffers": {
+        "buf": "4469616c6f6775653a20302c303a30303a30352e30302c303a30303a30342e30302c442c2c302c302c302c2c6869",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 46 },
+        "len": 46,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "missing_commas",
+      "buffers": {
+        "buf": "4469616c6f6775653a20302c303a30303a30312e30302c303a30303a30322e30302c442c302c302c6869",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 42 },
+        "len": 42,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

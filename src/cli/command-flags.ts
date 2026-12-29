@@ -46,7 +46,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["index", ["file", "target", "base", "limit", "with-disasm", "wasm-features", "raw", "compact"]],
   ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "wasm-features", "raw", "compact"]],
   ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "wasm-features", "raw", "compact"]],
-  ["lsp", ["target"]],
+  ["lsp", ["target", "with-proofs", "cache-dir", "timeout-ms"]],
   ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg", "argv", "fixture-dir", "wasi-test-seed", "stdout-cap", "stderr-cap", "wasm-features", "sched-input", "worker-filter", "stall-threshold-us", "layout-check", "layout-input", "layout-offsets", "repeats", "threshold-pct", "target", "no-namespaces", "elf", "sample-hz", "sample-every", "max-samples", "allow-syscalls"]],
   ["trace-elf", ["elf", "elf-mode", "guard-heap", "project", "unverified", "target", "allow-syscalls", "allow-no-namespaces", "arg", "stdin", "stdin-hex", "break", "watch", "break-syscall", "step-from", "max-steps", "peek", "stack-words", "stack-bytes", "timeout-ms", "cpu-ms", "rss-bytes", "full-steps", "predict"]],
   ["pack", ["file", "out", "executable", "compact", "no-compact"]],
@@ -57,6 +57,36 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["project-syscalls", ["project", "allow-syscalls", "compact", "no-compact"]],
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
   ["wasm-patch-check", ["wasm", "fingerprint", "replacement", "fallback-call-placeholder", "target"]],
+  ["spec-check", ["spec", "contract", "target"]],
+  ["spec-fmt", ["spec", "contract", "target", "compact"]],
+  ["spec-parse", ["expr", "input", "spec", "contract", "target"]],
+  ["spec-eval", ["spec", "contract", "target", "cases", "max-iters"]],
+  [
+    "prove",
+    [
+      "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-tail",
+      "caller-stack-bytes", "clear-cache", "concurrency-model", "contract", "crosscheck-solver",
+      "ct-model", "dir", "elf", "emit-smt2", "fp-model", "fragment-exit", "func", "hex", "hints",
+      "jobs", "length", "mode", "no-cache", "no-persistent-z3", "offset", "ownership", "profile",
+      "rely-guarantee", "require-trusted-solver", "rlimit", "routine", "signature", "smt-only",
+      "solver", "spec", "symbol", "symbol-va", "target", "timeout-ms", "wasm", "wasm-features",
+    ],
+  ],
+  [
+    "prove-all",
+    [
+      "arch", "cache-dir", "cache-max-mb", "crosscheck-solver", "dir", "fail-fast", "format",
+      "jobs", "manifest", "no-cache", "no-persistent-z3", "rlimit", "solver", "target", "timeout-ms",
+    ],
+  ],
+  ["scaffold", ["arch", "contract", "dir", "hex", "length", "offset", "profile", "routine", "spec", "target"]],
+  [
+    "verify-receipt",
+    [
+      "allow-conditional", "arch", "contract", "dir", "expected-statement-id", "hex", "hints",
+      "key", "no-cache-hit", "receipt", "require-trusted-solver", "routine", "spec", "wasm",
+    ],
+  ],
 ]);
 
 /** Returns the known flags for `command` (without leading `--`), or `null` if self-checked. */

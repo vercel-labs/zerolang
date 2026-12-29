@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mpeg1_l3_128k_44100_stereo",
+      "buffers": {
+        "buf": "fffb9000",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "frame_bytes": 417 },
+      "post": { "out": "03000000030000008000000044ac000002000000a1010000" }
+    },
+    {
+      "name": "mpeg1_l3_320k_48000_mono_padded",
+      "buffers": {
+        "buf": "fffbe6c0",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "frame_bytes": 961 },
+      "post": { "out": "03000000030000004001000080bb000001000000c1030000" }
+    },
+    {
+      "name": "mpeg2_l3_64k_22050_stereo",
+      "buffers": {
+        "buf": "fff38000",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "frame_bytes": 208 },
+      "post": { "out": "0200000003000000400000002256000002000000d0000000" }
+    },
+    {
+      "name": "bad_bitrate_15",
+      "buffers": {
+        "buf": "fffbf000",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "frame_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_reserved_sr",
+      "buffers": {
+        "buf": "fffb9c00",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 4 },
+        "len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "frame_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated_3",
+      "buffers": {
+        "buf": "fffb90",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 3 },
+        "len": 3,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "frame_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_count",
+      "buffers": {
+        "samples": "0000003f",
+        "params": "000080400000803e0000403f6666663f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 0
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 0
+      },
+      "returns": {
+        "processed": 0
+      },
+      "post": {
+        "samples": "0000003f"
+      }
+    },
+    {
+      "name": "asymmetric_overdrive",
+      "buffers": {
+        "samples": "000080bf000000bf000000000000803e0000403f0000c03f",
+        "params": "000080400000803e0000403f6666663f"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 24
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 6
+      },
+      "returns": {
+        "processed": 6
+      },
+      "post": {
+        "samples": "bf9464bfd9522dbf0000000016ae973efbc70c3f36ce483f"
+      }
+    }
+  ]
+}

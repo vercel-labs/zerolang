@@ -1,0 +1,31 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "aiff_44100_stereo_16bit",
+      "mem_writes": [{ "offset": 16, "hex": "0002000010000010400eac44000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:18", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "02000000001000001000000044ac0000" }]
+    },
+    {
+      "name": "aiff_96000_mono_24bit",
+      "mem_writes": [{ "offset": 16, "hex": "0001000100000018400fbb80000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:18", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "01000000000001001800000000770100" }]
+    },
+    {
+      "name": "negative_sample_rate",
+      "mem_writes": [
+        { "offset": 16, "hex": "0002000010000010c00eac44000000000000" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:18", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    },
+    {
+      "name": "nan_inf_sample_rate",
+      "mem_writes": [{ "offset": 16, "hex": "00020000100000107fff8000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:18", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

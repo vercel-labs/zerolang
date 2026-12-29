@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fixed_4096_44100_stereo_16bit",
+      "buffers": {
+        "buf": "fff8c91800c2",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": 6 },
+      "post": { "out": "000000000c00000009000000010000000400000006000000" }
+    },
+    {
+      "name": "var_ext_bs_sr_utf8_2byte",
+      "buffers": {
+        "buf": "fff96d0cc280ffbb8021",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": 10 },
+      "post": { "out": "01000000060000000d00000000000000060000000a000000" }
+    },
+    {
+      "name": "bad_crc8",
+      "buffers": {
+        "buf": "fff8c91800c3",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_sync",
+      "buffers": {
+        "buf": "fffac91800c2",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_utf8_cont",
+      "buffers": {
+        "buf": "fff96d0cc200ffbb8021",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "truncated_ext_hdr",
+      "buffers": {
+        "buf": "fff96d0cc280ffbb80",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 9 },
+        "len": 9,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "reserved_bit1_set_with_valid_crc8",
+      "buffers": {
+        "buf": "fffa19100069",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 6 },
+        "len": 6,
+        "out": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "hdr_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

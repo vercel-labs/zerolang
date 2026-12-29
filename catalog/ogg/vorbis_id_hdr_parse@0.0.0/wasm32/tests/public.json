@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "vorbis_44100_stereo_256_2048",
+      "mem_writes": [{ "offset": 16, "hex": "01766f72626973000000000244ac0000000000000071020000000000b801" }],
+      "steps": [{ "args": ["i32:16", "i32:30", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "0200000044ac000000710200000100000008000000000000" }]
+    },
+    {
+      "name": "bad_bs0_gt_bs1",
+      "mem_writes": [
+        { "offset": 16, "hex": "01766f72626973000000000244ac00000000000000710200000000008b01" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:30", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    },
+    {
+      "name": "bad_framing_bit",
+      "mem_writes": [{ "offset": 16, "hex": "01766f72626973000000000244ac0000000000000071020000000000b800" }],
+      "steps": [{ "args": ["i32:16", "i32:30", "i32:64"], "expected": "i32:-1" }]
+    }
+  ]
+}

@@ -1177,7 +1177,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
 }
 
 /**
- * CLI entry point for `zero --experimental=prove lsp [--target <id>] [--cache-dir <dir>] [--timeout-ms <ms>]`.
+ * CLI entry point for `zero lsp --with-proofs [--target <id>] [--cache-dir <dir>] [--timeout-ms <ms>]`.
  */
 export function runExperimentalProveLsp(args: readonly string[], version: string): number {
   let arch: ArchDescriptor = DEFAULT_ARCH;
@@ -1187,6 +1187,9 @@ export function runExperimentalProveLsp(args: readonly string[], version: string
 
   for (let i = 0; i < args.length; i++) {
     const tok = args[i] as string;
+    if (tok === "--with-proofs") {
+      continue;
+    }
     if (tok === "--target" || tok.startsWith("--target=")) {
       const val = tok === "--target" ? args[++i] : tok.slice("--target=".length);
       if (val === undefined || val.length === 0) {

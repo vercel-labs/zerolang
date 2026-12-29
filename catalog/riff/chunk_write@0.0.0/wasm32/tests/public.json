@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "riff_odd_payload_padded",
+      "mem_writes": [
+        { "offset": 16, "hex": "deadbe" },
+        { "offset": 64, "hex": "ffffffffffffffffffffffff" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:12", "i32:1263424842", "i32:16", "i32:3", "i32:0"], "expected": "i32:12" }],
+      "mem_checks": [{ "offset": 64, "hex": "4a554e4b03000000deadbe00" }]
+    },
+    {
+      "name": "aiff_be_even_payload",
+      "mem_writes": [
+        { "offset": 16, "hex": "01020304" },
+        { "offset": 64, "hex": "ffffffffffffffffffffffff" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:12", "i32:1296912195", "i32:16", "i32:4", "i32:1"], "expected": "i32:12" }],
+      "mem_checks": [{ "offset": 64, "hex": "434f4d4d0000000401020304" }]
+    },
+    {
+      "name": "cap_too_small_for_pad",
+      "mem_writes": [
+        { "offset": 16, "hex": "010203" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:11", "i32:1263424842", "i32:16", "i32:3", "i32:0"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaa" }]
+    }
+  ]
+}

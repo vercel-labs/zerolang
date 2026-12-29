@@ -73,8 +73,24 @@ function runZero(args: readonly string[], env: Record<string, string> = {}): Out
 const PROGRAM: readonly string[] = ["node", "src/cli.ts"];
 
 test("the registry lists the shipped experiments", () => {
-  assert.deepEqual(names(EXPERIMENTAL_FEATURES), ["prove", "clobbers"]);
+  assert.deepEqual(names(EXPERIMENTAL_FEATURES), ["clobbers"]);
   assert.equal(EXPERIMENTAL_ENV, "ZERO_EXPERIMENTAL");
+
+  // Graduated feature `--experimental=prove` is accepted as a no-op with a deprecation warning.
+  const depFlag = prepareExperimental([...PROGRAM, "--experimental=prove", "spec-check"], undefined, EXPERIMENTAL_FEATURES);
+  assert.equal(depFlag.ok, true);
+  if (depFlag.ok) {
+    assert.deepEqual(depFlag.argv, [...PROGRAM, "spec-check"]);
+    assert.deepEqual(depFlag.features, []);
+    assert.ok(depFlag.warnings !== undefined && depFlag.warnings.length === 1);
+    assert.match(depFlag.warnings[0] as string, /--experimental=prove is deprecated/);
+  }
+  const depEnv = prepareExperimental([...PROGRAM, "spec-check"], "prove", EXPERIMENTAL_FEATURES);
+  assert.equal(depEnv.ok, true);
+  if (depEnv.ok) {
+    assert.deepEqual(depEnv.features, []);
+    assert.ok(depEnv.warnings !== undefined && depEnv.warnings.length === 1);
+  }
 });
 
 test("the flag turns a feature on wherever it appears", () => {

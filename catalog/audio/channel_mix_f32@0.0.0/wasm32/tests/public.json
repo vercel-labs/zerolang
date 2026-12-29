@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "stereo_to_mono_downmix",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000803f00004040000000c000008040" },
+        { "offset": 256, "hex": "0000003f0000003f" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:2", "i32:16", "i32:4", "i32:256", "i32:545"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 64, "hex": "000000400000803f" }]
+    },
+    {
+      "name": "mono_to_stereo_upmix",
+      "mem_writes": [
+        { "offset": 16, "hex": "00000040000080c0" },
+        { "offset": 256, "hex": "0000803f0000003f" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:4", "i32:16", "i32:2", "i32:256", "i32:530"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 64, "hex": "000000400000803f000080c0000000c0" }]
+    },
+    {
+      "name": "bad_dst_len_mismatch",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:64", "i32:1", "i32:16", "i32:4", "i32:256", "i32:545"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "oversized_frames_1025_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000803f00004040" },
+        { "offset": 64, "hex": "aaaaaaaa" },
+        { "offset": 256, "hex": "0000003f0000003f" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:1", "i32:16", "i32:2", "i32:256", "i32:262433"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaa" }]
+    }
+  ]
+}
