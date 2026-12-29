@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "audio-arm64/fm_op_step",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:f2ccf95b88a2bdbbdb65b6aae3cd76b6454a54fe0c2c929321442269ef8bfba5",
+    "aarch64/convention.md": "sha256:802db9c81e6e586dd6f20960473002b7d9b2d1c8a10f299740a5e7c9f4e73bf8",
+    "aarch64/proof-card.md": "sha256:22fd03e8839be87c13e218718ebd87385de857ed93292f2f68294c7e8de7e599",
+    "contract.json": "sha256:4e3f28c3a92fa44dc5786d0c43602c28993cc03181687bd791f6565f6de6f6ab",
+    "intent.md": "sha256:6869adf5ad3b8d4ac839d7999b7d5767f3d99a4bdc9b2a2b795d4192190d604a",
+    "tests/public.json": "sha256:9a5618a6dba55bda3befbb63ae4f461bf20db4f77714f941c7f45c47b2e9d1fc"
+  },
+  "bundle_digest": "sha256:f737e20a61ce03a9271a4a3ed2e0ce4ca89c2f8f1dba3a3f0e5524b09cda9059",
+  "tests_digest": "sha256:decfdcd1a54b7233058b791c07108d64d81ab60030e2ecfde9ecf01683b968b0"
+}

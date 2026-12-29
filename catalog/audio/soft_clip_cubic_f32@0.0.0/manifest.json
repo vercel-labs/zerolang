@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "audio/soft_clip_cubic_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:e3bbeb8cd159b5994a13e36b083c2f9354d52c0f34a4700dcb6579cf8d2f8239",
+    "intent.md": "sha256:9293124add5ccecae80a06c7f47aaf73090b53b5c2e38be0bc9f4e2e94d45c61",
+    "tests/public.json": "sha256:ac436503b7f90654beecb9395b5a4d164d4a8f51e686d3a1cd839a480935e999",
+    "x86_64/code.hex": "sha256:4c771f1661f2e8d8c0f21732fadb5c6e07edc0ddc04f75470d11e012f89bc858",
+    "x86_64/convention.md": "sha256:d017e2198b15a3a336390f8a39bf4e15cbe8eb602bac21e55b2e147486ab12ee",
+    "x86_64/proof-card.md": "sha256:ddca5dff7a62a90b156c93ee9e74827fd896e4e18dca248d53d3a900472a0074"
+  },
+  "bundle_digest": "sha256:38ce74a624d8e158265a9150b0a51e426738524bfbf6a9df083d117d6a9576f1",
+  "tests_digest": "sha256:491df10ed130ebdad304ff5693b72fade085bd620ffd5f854a3160d0f9daac9c"
+}

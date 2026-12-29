@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "audio-arm64/fft_butterfly_f32",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/code.hex": "sha256:c985ef38ab911b90c4e496429aa8014336b274205a1ce38a4c12ce654df3a0ad",
+    "aarch64/convention.md": "sha256:dba764a8904b4a1160f432b62a4b834074759aa98fbc6bad6f84a0ea5f921411",
+    "aarch64/proof-card.md": "sha256:2f9e2b1e62cb89b7ae26d7be13b200b0950f6788a23f6674ccca591dd5bc2260",
+    "contract.json": "sha256:f2999a1e2061503343d3acbb5151c318d88ed7d6d253a7310e62fc263c2c13bc",
+    "intent.md": "sha256:659126681e31b9982ad375fc140bcffe6a64c42a670256974d219514001f033a",
+    "tests/public.json": "sha256:7a72901d8fea6eb12e0a7fbcbdaf736cdfe31e1b9b0241d3db76af89f896c653"
+  },
+  "bundle_digest": "sha256:a416f35ef39876ee907fda170eaef9d0f95ab02c4ae42b31b4ef24c795961c09",
+  "tests_digest": "sha256:762c349e309b1dab21c55a4c473f4f0ac6213ba21460bbf5b6505269a7d6c080"
+}
