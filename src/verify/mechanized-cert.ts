@@ -142,7 +142,13 @@ function smtUsesFloatingPoint(smt2: string): boolean {
 
 type SExpr = string | readonly SExpr[];
 
+const MAX_SMT2_BYTES = 16 * 1024 * 1024;
+const MAX_SEXPR_DEPTH = 64;
+
 function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: readonly SExpr[] } | { readonly ok: false; readonly message: string } {
+  if (Buffer.byteLength(smt2, "utf8") > MAX_SMT2_BYTES) {
+    return { ok: false, message: `SMT-LIB input exceeds ${String(MAX_SMT2_BYTES)} byte cap` };
+  }
   const tokens: string[] = [];
   let i = 0;
   while (i < smt2.length) {
@@ -173,14 +179,19 @@ function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: read
   }
 
   let pos = 0;
-  const parseOne = (): { readonly ok: true; readonly node: SExpr } | { readonly ok: false; readonly message: string } => {
+  const parseOne = (
+    depth: number,
+  ): { readonly ok: true; readonly node: SExpr } | { readonly ok: false; readonly message: string } => {
+    if (depth > MAX_SEXPR_DEPTH) {
+      return { ok: false, message: `SMT-LIB nesting depth exceeds ${String(MAX_SEXPR_DEPTH)}` };
+    }
     if (pos >= tokens.length) return { ok: false, message: "unexpected EOF in SMT-LIB" };
     const tok = tokens[pos++]!;
     if (tok === ")") return { ok: false, message: "unmatched ')' in SMT-LIB" };
     if (tok !== "(") return { ok: true, node: tok };
     const items: SExpr[] = [];
     while (pos < tokens.length && tokens[pos] !== ")") {
-      const sub = parseOne();
+      const sub = parseOne(depth + 1);
       if (!sub.ok) return sub;
       items.push(sub.node);
     }
@@ -193,7 +204,7 @@ function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: read
 
   const forms: SExpr[] = [];
   while (pos < tokens.length) {
-    const f = parseOne();
+    const f = parseOne(0);
     if (!f.ok) return f;
     forms.push(f.node);
   }
@@ -234,6 +245,16 @@ export function deriveDimacsCnfFromSmt2(
       return { ok: false, message: "top-level SMT-LIB form must be a command list" };
     }
     const cmd = form[0];
+    if (sawCheckSat) {
+      if (cmd === "exit") {
+        if (form.length !== 1) return { ok: false, message: "invalid exit command" };
+        if (i !== parsed.forms.length - 1) {
+          return { ok: false, message: "no SMT-LIB commands may follow (exit)" };
+        }
+        continue;
+      }
+      return { ok: false, message: `command '${cmd}' is forbidden after (check-sat)` };
+    }
     if (cmd === "set-logic") {
       if (form.length !== 2 || typeof form[1] !== "string") {
         return { ok: false, message: "invalid set-logic command" };
@@ -300,8 +321,7 @@ export function deriveDimacsCnfFromSmt2(
       continue;
     }
     if (cmd === "exit") {
-      if (form.length !== 1) return { ok: false, message: "invalid exit command" };
-      continue;
+      return { ok: false, message: "(exit) cannot appear before (check-sat)" };
     }
     return { ok: false, message: `unsupported SMT-LIB command '${cmd}' in certified CNF binding` };
   }

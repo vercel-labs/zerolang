@@ -410,6 +410,37 @@ test("verifyMechanizedFragmentBundle emits mechanized_certified for hol4_cakeml_
     });
     assert.equal(negSatBv.ok, false);
     if (!negSatBv.ok) assert.equal(negSatBv.code, "cert-smt-cnf-binding-unproved");
+
+    // Negative 10: post-(check-sat) assertion smuggling must fail closed
+    const negPostCheckSat = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes,
+      expectedVcIds: ["vc_post_cs"],
+      vcs: [
+        makeVc("vc_post_cs", {
+          smt2Text: "(set-logic QF_UF)\n(declare-const p1 Bool)\n(assert p1)\n(check-sat)\n(assert (not p1))\n",
+        }),
+      ],
+      checkerSpec: baseSpec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negPostCheckSat.ok, false);
+    if (!negPostCheckSat.ok) assert.equal(negPostCheckSat.code, "cert-smt-cnf-binding-unproved");
+
+    // Negative 11: deeply nested S-expr fails closed cleanly without stack overflow
+    const deepSmt = "(".repeat(200) + "a" + ")".repeat(200);
+    const negDeep = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes,
+      expectedVcIds: ["vc_deep"],
+      vcs: [makeVc("vc_deep", { smt2Text: deepSmt })],
+      checkerSpec: baseSpec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negDeep.ok, false);
+    if (!negDeep.ok) assert.equal(negDeep.code, "cert-smt-cnf-binding-unproved");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
