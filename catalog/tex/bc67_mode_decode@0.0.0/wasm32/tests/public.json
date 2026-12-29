@@ -36,7 +36,7 @@
       "mem_writes": [
         {
           "offset": 64,
-          "hex": "830c6458221c64c8ebcdab8967452301"
+          "hex": "0300d2ac7b0fbcffebcdab8967452301"
         },
         {
           "offset": 80,
@@ -57,7 +57,7 @@
       "mem_checks": [
         {
           "offset": 80,
-          "hex": "5a637dffd4bedaffc5b3ceffb8a9c5ffaca0bbff9f96b1ff8f8ba5ff83819cff767892ff6a6f89ff5a637dff4e5973ff41506aff354760ff253b54ff19324bff"
+          "hex": "0054ffff87b7ffff3ca4ffff1f96ffff1088ffff097cffff0473ffff026cffff0165ffff015effff0054ffff004dffff0046ffff003fffff003bffff00379fff"
         }
       ]
     },

@@ -14,7 +14,7 @@ Evaluate 2D Perlin quintic gradient noise with multi-octave fBm (lacunarity 2.0,
 
 - ABI: AAPCS64 `zerolang-func-arm64-v2` (`x0` = `x_q12`, `x1` = `y_q12`, `x2` = `octaves`, `x3` = `seed` -> `x0` = `noise_q12`).
 - Bounds: Pure arithmetic (zero memory access); octaves in [1..8].
-- Code size: 548 bytes.
+- Code size: 564 bytes.
 - Parity counterpart of `mat/proc_perlin_fbm_2d@0.0.0`.
 
 ## wasm32

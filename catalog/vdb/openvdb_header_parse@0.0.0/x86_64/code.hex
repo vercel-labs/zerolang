@@ -1,24 +1,24 @@
 0000: 48 83 fe 29              ; cmp rsi, 41
-0004: 72 5f                    ; jb fail1 (0x0065)
+0004: 72 5f                    ; jb fail1
 0006: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
-000d: 77 56                    ; ja fail1 (0x0065)
+000d: 77 56                    ; ja fail1
 000f: 81 3f 20 42 44 56        ; cmp dword [rdi], 0x56444220 (" BDV")
-0015: 75 4e                    ; jne fail1 (0x0065)
+0015: 75 4e                    ; jne fail1
 0017: 83 7f 04 00              ; cmp dword [rdi+4], 0
-001b: 75 48                    ; jne fail1 (0x0065)
+001b: 75 48                    ; jne fail1
 001d: 8b 4f 08                 ; mov ecx, dword [rdi+8] (file_version)
 0020: 81 f9 d5 00 00 00        ; cmp ecx, 213
-0026: 72 3d                    ; jb fail1 (0x0065)
+0026: 72 3d                    ; jb fail1
 0028: 81 f9 e0 00 00 00        ; cmp ecx, 224
-002e: 77 35                    ; ja fail1 (0x0065)
+002e: 77 35                    ; ja fail1
 0030: 44 8b 47 0c              ; mov r8d, dword [rdi+12] (lib_major)
 0034: 44 8b 4f 10              ; mov r9d, dword [rdi+16] (lib_minor)
 0038: 44 0f b6 57 14           ; movzx r10d, byte [rdi+20] (has_grid_offsets)
 003d: 41 83 fa 01              ; cmp r10d, 1
-0041: 77 22                    ; ja fail1 (0x0065)
+0041: 77 22                    ; ja fail1
 0043: 44 8b 5f 25              ; mov r11d, dword [rdi+37] (compression_flags)
 0047: 41 83 fb 07              ; cmp r11d, 7
-004b: 77 20                    ; ja fail2 (0x006d)
+004b: 77 20                    ; ja fail2
 004d: 89 0a                    ; mov [rdx], ecx
 004f: 44 89 42 04              ; mov [rdx+4], r8d
 0053: 44 89 4a 08              ; mov [rdx+8], r9d

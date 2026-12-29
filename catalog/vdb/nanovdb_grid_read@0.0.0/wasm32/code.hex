@@ -28,9 +28,9 @@
 00db: 20 00 28 00 24 04 40 41 7f 0f 0b                            ; if u32(buf+36) != 0 return -1
 00e6: 20 00 28 00 20 22 07 41 a0 05 49 04 40 41 7f 0f 0b          ; gsz = u32(buf+32); if gsz <u 672 return -1
 00f7: 20 07 20 02 4b 04 40 41 7f 0f 0b                            ; if gsz >u file_len return -1
-0102: 20 00 28 00 a8 04 22 08 45 04 40 41 7e 0f 0b                ; gtype = u32(buf+552); if gtype == 0 return -2
+0102: 20 00 28 00 fc 04 22 08 45 04 40 41 7e 0f 0b                ; gtype = u32(buf+636); if gtype == 0 return -2
 0111: 20 08 41 0d 4b 04 40 41 7e 0f 0b                            ; if gtype >u 13 return -2
-011c: 20 00 28 00 ac 04 22 09 41 05 4b 04 40 41 7e 0f 0b          ; gcls = u32(buf+556); if gcls >u 5 return -2
+011c: 20 00 28 00 f8 04 22 09 41 05 4b 04 40 41 7e 0f 0b          ; gcls = u32(buf+632); if gcls >u 5 return -2
 012d: 20 03 20 04 36 00 00                                        ; out[0] = ver
 0134: 20 03 20 00 28 00 14 36 00 04                               ; out[4] = u32(buf+20) (flags)
 013e: 20 03 20 05 36 00 08                                        ; out[8] = gidx

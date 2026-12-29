@@ -1,7 +1,7 @@
 0000: 48 81 fe 00 10 00 00     ; cmp rsi, 4096
-0007: 0f 87 29 01 00 00        ; ja fail (0x0136)
+0007: 0f 87 29 01 00 00        ; ja fail
 000d: 48 85 f6                 ; test rsi, rsi
-0010: 0f 84 20 01 00 00        ; jz fail (0x0136)
+0010: 0f 84 20 01 00 00        ; jz fail
 0016: c7 02 00 00 00 00        ; mov dword [rdx], 0
 001c: c7 42 04 00 00 00 00     ; mov dword [rdx+4], 0
 0023: c7 42 08 00 00 00 00     ; mov dword [rdx+8], 0
@@ -10,76 +10,76 @@
 0030: 45 31 d2                 ; xor r10d, r10d (val = 0)
 0033: 45 31 db                 ; xor r11d, r11d (flags = 0)
 0036: 49 39 f0                 ; loop: cmp r8, rsi
-0039: 0f 83 c0 00 00 00        ; jae done (0x00ff)
+0039: 0f 83 c0 00 00 00        ; jae done
 003f: 42 0f b6 0c 07           ; movzx ecx, byte [rdi+r8]
 0044: 83 f9 20                 ; cmp ecx, 0x20 (' ')
-0047: 0f 84 b2 00 00 00        ; je done (0x00ff)
+0047: 0f 84 b2 00 00 00        ; je done
 004d: 83 f9 09                 ; cmp ecx, 0x09 ('\t')
-0050: 0f 84 a9 00 00 00        ; je done (0x00ff)
+0050: 0f 84 a9 00 00 00        ; je done
 0056: 83 f9 0a                 ; cmp ecx, 0x0a ('\n')
-0059: 0f 84 a0 00 00 00        ; je done (0x00ff)
+0059: 0f 84 a0 00 00 00        ; je done
 005f: 83 f9 0d                 ; cmp ecx, 0x0d ('\r')
-0062: 0f 84 97 00 00 00        ; je done (0x00ff)
+0062: 0f 84 97 00 00 00        ; je done
 0068: 83 f9 2f                 ; cmp ecx, 0x2f ('/')
-006b: 75 56                    ; jne chk_minus (0x00c3)
+006b: 75 56                    ; jne chk_minus
 006d: 41 83 f9 02              ; cmp r9d, 2
-0071: 0f 83 bf 00 00 00        ; jae fail (0x0136)
+0071: 0f 83 bf 00 00 00        ; jae fail
 0077: 41 f6 c3 01              ; test r11b, 1 (has_digits)
-007b: 75 15                    ; jnz slash_has_d (0x0092)
+007b: 75 15                    ; jnz slash_has_d
 007d: 45 85 c9                 ; test r9d, r9d
-0080: 0f 84 b0 00 00 00        ; jz fail (0x0136)
+0080: 0f 84 b0 00 00 00        ; jz fail
 0086: 41 f6 c3 02              ; test r11b, 2
-008a: 0f 85 a6 00 00 00        ; jnz fail (0x0136)
-0090: eb 20                    ; jmp slash_next (0x00b2)
+008a: 0f 85 a6 00 00 00        ; jnz fail
+0090: eb 20                    ; jmp slash_next
 0092: 45 85 d2                 ; slash_has_d: test r10d, r10d
-0095: 0f 84 9b 00 00 00        ; jz fail (0x0136)
+0095: 0f 84 9b 00 00 00        ; jz fail
 009b: 41 f6 c3 02              ; test r11b, 2
-009f: 74 03                    ; jz slash_st (0x00a4)
+009f: 74 03                    ; jz slash_st
 00a1: 41 f7 da                 ; neg r10d
 00a4: 45 85 c9                 ; slash_st: test r9d, r9d
-00a7: 75 05                    ; jnz st1 (0x00ae)
+00a7: 75 05                    ; jnz st1
 00a9: 44 89 12                 ; mov [rdx], r10d
-00ac: eb 04                    ; jmp slash_next (0x00b2)
+00ac: eb 04                    ; jmp slash_next
 00ae: 44 89 52 04              ; st1: mov [rdx+4], r10d
 00b2: 41 ff c1                 ; slash_next: inc r9d
 00b5: 45 31 d2                 ; xor r10d, r10d
 00b8: 45 31 db                 ; xor r11d, r11d
 00bb: 49 ff c0                 ; inc r8
-00be: e9 73 ff ff ff           ; jmp loop (0x0036)
+00be: e9 73 ff ff ff           ; jmp loop
 00c3: 83 f9 2d                 ; chk_minus: cmp ecx, 0x2d ('-')
-00c6: 75 13                    ; jne chk_digit (0x00db)
+00c6: 75 13                    ; jne chk_digit
 00c8: 45 85 db                 ; test r11d, r11d
-00cb: 75 69                    ; jnz fail (0x0136)
+00cb: 75 69                    ; jnz fail
 00cd: 41 bb 02 00 00 00        ; mov r11d, 2
 00d3: 49 ff c0                 ; inc r8
-00d6: e9 5b ff ff ff           ; jmp loop (0x0036)
+00d6: e9 5b ff ff ff           ; jmp loop
 00db: 83 e9 30                 ; chk_digit: sub ecx, 0x30
 00de: 83 f9 09                 ; cmp ecx, 9
-00e1: 77 53                    ; ja fail (0x0136)
+00e1: 77 53                    ; ja fail
 00e3: 45 6b d2 0a              ; imul r10d, r10d, 10
 00e7: 41 01 ca                 ; add r10d, ecx
 00ea: 41 81 fa 00 e1 f5 05     ; cmp r10d, 100000000
-00f1: 77 43                    ; ja fail (0x0136)
+00f1: 77 43                    ; ja fail
 00f3: 41 83 cb 01              ; or r11d, 1
 00f7: 49 ff c0                 ; inc r8
-00fa: e9 37 ff ff ff           ; jmp loop (0x0036)
+00fa: e9 37 ff ff ff           ; jmp loop
 00ff: 4d 85 c0                 ; done: test r8, r8
-0102: 74 32                    ; jz fail (0x0136)
+0102: 74 32                    ; jz fail
 0104: 41 f6 c3 01              ; test r11b, 1
-0108: 74 2c                    ; jz fail (0x0136)
+0108: 74 2c                    ; jz fail
 010a: 45 85 d2                 ; test r10d, r10d
-010d: 74 27                    ; jz fail (0x0136)
+010d: 74 27                    ; jz fail
 010f: 41 f6 c3 02              ; test r11b, 2
-0113: 74 03                    ; jz fin_st (0x0118)
+0113: 74 03                    ; jz fin_st
 0115: 41 f7 da                 ; neg r10d
 0118: 45 85 c9                 ; fin_st: test r9d, r9d
-011b: 75 05                    ; jnz fin_1 (0x0122)
+011b: 75 05                    ; jnz fin_1
 011d: 44 89 12                 ; mov [rdx], r10d
-0120: eb 10                    ; jmp fin_ret (0x0132)
+0120: eb 10                    ; jmp fin_ret
 0122: 41 83 f9 01              ; fin_1: cmp r9d, 1
-0126: 75 06                    ; jnz fin_2 (0x012e)
+0126: 75 06                    ; jnz fin_2
 0128: 44 89 52 04              ; mov [rdx+4], r10d
-012c: eb 04                    ; jmp fin_ret (0x0132)
+012c: eb 04                    ; jmp fin_ret
 012e: 44 89 52 08              ; fin_2: mov [rdx+8], r10d
 0132: 4c 89 c0                 ; fin_ret: mov rax, r8
 0135: c3                       ; ret

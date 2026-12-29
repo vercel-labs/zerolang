@@ -1,25 +1,25 @@
 0000: 7f fc 03 f1 ; cmp x3, #255 (alpha)
-0004: e8 0d 00 54 ; b.hi fail (0x01c0: +111)
+0004: e8 0d 00 54 ; b.hi fail
 0008: 9f 04 00 f1 ; cmp x4, #1 (mode)
-000c: a8 0d 00 54 ; b.hi fail (0x01c0: +109)
+000c: a8 0d 00 54 ; b.hi fail
 0010: e5 1f 80 52 ; movz w5, #255
 0014: a6 00 03 4b ; sub w6, w5, w3 (ia)
 0018: 07 00 80 d2 ; movz x7, #0 (i = 0)
 001c: ff 20 00 f1 ; vlp: cmp x7, #8
-0020: 42 01 00 54 ; b.hs vok (0x0048: +10)
+0020: 42 01 00 54 ; b.hs vok
 0024: e8 f4 7e d3 ; lsl x8, x7, #2
 0028: 29 68 68 b8 ; ldr w9, [x1, x8]
 002c: 3f fd 03 71 ; cmp w9, #255
-0030: 88 0c 00 54 ; b.hi fail (0x01c0: +100)
+0030: 88 0c 00 54 ; b.hi fail
 0034: 49 68 68 b8 ; ldr w9, [x2, x8]
 0038: 3f fd 03 71 ; cmp w9, #255
-003c: 28 0c 00 54 ; b.hi fail (0x01c0: +97)
+003c: 28 0c 00 54 ; b.hi fail
 0040: e7 04 00 91 ; add x7, x7, #1
-0044: f6 ff ff 17 ; b vlp (0x001c: -10)
-0048: c4 01 00 b5 ; vok: cbnz x4, mode1 (0x0080: +14)
+0044: f6 ff ff 17 ; b vlp
+0048: c4 01 00 b5 ; vok: cbnz x4, mode1
 004c: 07 00 80 d2 ; movz x7, #0 (i = 0)
 0050: ff 20 00 f1 ; m0lp: cmp x7, #8
-0054: 22 0b 00 54 ; b.hs ret0 (0x01b8: +89)
+0054: 22 0b 00 54 ; b.hs ret0
 0058: e8 f4 7e d3 ; lsl x8, x7, #2
 005c: 29 68 68 b8 ; ldr w9, [x1, x8]
 0060: 4a 68 68 b8 ; ldr w10, [x2, x8]
@@ -29,7 +29,7 @@
 0070: 29 09 c5 1a ; udiv w9, w9, w5
 0074: 09 68 28 b8 ; str w9, [x0, x8]
 0078: e7 04 00 91 ; add x7, x7, #1
-007c: f5 ff ff 17 ; b m0lp (0x0050: -11)
+007c: f5 ff ff 17 ; b m0lp
 ; mode1 at 0x0080 (fix 0048 -> c4 01 00 b5 = +14!):
 ; ecoat -> w7, atten -> w8:
 0080: 49 18 40 b9 ; mode1: ldr w9, [x2, #24] (top[6])
@@ -43,7 +43,7 @@
 ; RGB loop (x9 = i = 0..2):
 00a0: 09 00 80 d2 ; movz x9, #0
 00a4: 3f 0d 00 f1 ; rgblp: cmp x9, #3
-00a8: c2 01 00 54 ; b.hs do_f3 (0x00e0: +14)
+00a8: c2 01 00 54 ; b.hs do_f3
 00ac: 2a f5 7e d3 ; lsl x10, x9, #2
 00b0: 2b 68 6a b8 ; ldr w11, [x1, x10] (base[c])
 00b4: 6b 7d 08 1b ; mul w11, w11, w8 (*atten)
@@ -56,7 +56,7 @@
 00d0: 6b 09 c5 1a ; udiv w11, w11, w5
 00d4: 0b 68 2a b8 ; str w11, [x0, x10]
 00d8: 29 05 00 91 ; add x9, x9, #1
-00dc: f2 ff ff 17 ; b rgblp (0x00a4: -14)
+00dc: f2 ff ff 17 ; b rgblp
 ; Field 3 (metallic) at 0x00e0:
 00e0: 29 0c 40 b9 ; do_f3: ldr w9, [x1, #12]
 00e4: 4a 0c 40 b9 ; ldr w10, [x2, #12]
@@ -78,16 +78,16 @@
 0120: 0b 00 88 52 ; movz w11, #16384 (0x4000: <<5 = 0x80000 -> 0x5288000b -> 0b 00 88 52!)
 0124: 0c 00 80 d2 ; movz x12, #0 (step)
 0128: 9f 21 00 f1 ; sqlp: cmp x12, #8
-012c: 42 01 00 54 ; b.hs sqdn (0x0154: +10)
+012c: 42 01 00 54 ; b.hs sqdn
 0130: 4d 01 0b 0b ; add w13, w10, w11 (t = res + bit)
 0134: 4a 7d 01 53 ; lsr w10, w10, #1
 0138: 3f 01 0d 6b ; cmp w9, w13 (n >= t?)
-013c: 63 00 00 54 ; b.lo sqsk (0x0148: +3)
+013c: 63 00 00 54 ; b.lo sqsk
 0140: 29 01 0d 4b ; sub w9, w9, w13
 0144: 4a 01 0b 0b ; add w10, w10, w11
 0148: 6b 7d 02 53 ; sqsk: lsr w11, w11, #2
 014c: 8c 05 00 91 ; add x12, x12, #1
-0150: f6 ff ff 17 ; b sqlp (0x0128: -10)
+0150: f6 ff ff 17 ; b sqlp
 0154: 0a 10 00 b9 ; sqdn: str w10, [x0, #16]
 ; Field 5 (AO):
 0158: a9 7c 06 1b ; mul w9, w5, w6 (255*ia)
