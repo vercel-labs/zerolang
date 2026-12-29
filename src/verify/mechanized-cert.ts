@@ -43,6 +43,7 @@ import {
   parseDimacsCnf,
   serializeDimacsCnf,
   verifyLratProof,
+  type DimacsCnf,
 } from "./dimacs-lrat.ts";
 import {
   runExternalProofChecker,
@@ -137,6 +138,179 @@ function smtUsesFloatingPoint(smt2: string): boolean {
     /\bRoundingMode\b/.test(smt2) ||
     /\bfp\.[a-zA-Z0-9_]+\b/.test(smt2)
   );
+}
+
+type SExpr = string | readonly SExpr[];
+
+function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: readonly SExpr[] } | { readonly ok: false; readonly message: string } {
+  const tokens: string[] = [];
+  let i = 0;
+  while (i < smt2.length) {
+    const ch = smt2[i]!;
+    if (ch === " " || ch === "\t" || ch === "\r" || ch === "\n") {
+      i += 1;
+      continue;
+    }
+    if (ch === ";") {
+      while (i < smt2.length && smt2[i] !== "\n") i += 1;
+      continue;
+    }
+    if (ch === "(" || ch === ")") {
+      tokens.push(ch);
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "|") {
+      return { ok: false, message: "quoted strings/symbols are not supported in certified CNF SMT-LIB" };
+    }
+    const start = i;
+    while (i < smt2.length) {
+      const c = smt2[i]!;
+      if (c === " " || c === "\t" || c === "\r" || c === "\n" || c === "(" || c === ")" || c === ";") break;
+      i += 1;
+    }
+    tokens.push(smt2.slice(start, i));
+  }
+
+  let pos = 0;
+  const parseOne = (): { readonly ok: true; readonly node: SExpr } | { readonly ok: false; readonly message: string } => {
+    if (pos >= tokens.length) return { ok: false, message: "unexpected EOF in SMT-LIB" };
+    const tok = tokens[pos++]!;
+    if (tok === ")") return { ok: false, message: "unmatched ')' in SMT-LIB" };
+    if (tok !== "(") return { ok: true, node: tok };
+    const items: SExpr[] = [];
+    while (pos < tokens.length && tokens[pos] !== ")") {
+      const sub = parseOne();
+      if (!sub.ok) return sub;
+      items.push(sub.node);
+    }
+    if (pos >= tokens.length || tokens[pos] !== ")") {
+      return { ok: false, message: "unclosed '(' in SMT-LIB" };
+    }
+    pos += 1;
+    return { ok: true, node: items };
+  };
+
+  const forms: SExpr[] = [];
+  while (pos < tokens.length) {
+    const f = parseOne();
+    if (!f.ok) return f;
+    forms.push(f.node);
+  }
+  return { ok: true, forms };
+}
+
+function parseSmtLiteral(expr: SExpr, varMap: ReadonlyMap<string, number>): number | null {
+  if (typeof expr === "string") {
+    const id = varMap.get(expr);
+    return id !== undefined ? id : null;
+  }
+  if (expr.length === 2 && expr[0] === "not" && typeof expr[1] === "string") {
+    const id = varMap.get(expr[1]);
+    return id !== undefined ? -id : null;
+  }
+  return null;
+}
+
+/**
+ * Independently derives the canonical DIMACS CNF directly from propositional CNF SMT-LIB
+ * assertions (`(declare-const p Bool)` / `(assert (or ...))`) so a caller can NEVER pair a
+ * satisfiable or unrelated SMT VC with a valid refutation of a different CNF.
+ * Any non-CNF or unmodeled SMT theory construct fails closed.
+ */
+export function deriveDimacsCnfFromSmt2(
+  smt2Text: string,
+): { readonly ok: true; readonly cnf: DimacsCnf; readonly canonicalCnfText: string } | { readonly ok: false; readonly message: string } {
+  const parsed = parseSmtSExprs(smt2Text);
+  if (!parsed.ok) return parsed;
+
+  const varMap = new Map<string, number>();
+  const clauses: number[][] = [];
+  let sawCheckSat = false;
+
+  for (let i = 0; i < parsed.forms.length; i++) {
+    const form = parsed.forms[i]!;
+    if (!Array.isArray(form) || form.length === 0 || typeof form[0] !== "string") {
+      return { ok: false, message: "top-level SMT-LIB form must be a command list" };
+    }
+    const cmd = form[0];
+    if (cmd === "set-logic") {
+      if (form.length !== 2 || typeof form[1] !== "string") {
+        return { ok: false, message: "invalid set-logic command" };
+      }
+      continue;
+    }
+    if (cmd === "declare-const") {
+      if (form.length !== 3 || typeof form[1] !== "string" || form[2] !== "Bool") {
+        return { ok: false, message: "certified SMT-to-CNF binding only admits Bool declare-const symbols" };
+      }
+      const name = form[1];
+      if (name === "true" || name === "false" || varMap.has(name)) {
+        return { ok: false, message: `duplicate or reserved Bool symbol '${name}'` };
+      }
+      varMap.set(name, varMap.size + 1);
+      continue;
+    }
+    if (cmd === "declare-fun") {
+      if (
+        form.length !== 4 ||
+        typeof form[1] !== "string" ||
+        !Array.isArray(form[2]) ||
+        form[2].length !== 0 ||
+        form[3] !== "Bool"
+      ) {
+        return { ok: false, message: "certified SMT-to-CNF binding only admits nullary Bool declare-fun symbols" };
+      }
+      const name = form[1];
+      if (name === "true" || name === "false" || varMap.has(name)) {
+        return { ok: false, message: `duplicate or reserved Bool symbol '${name}'` };
+      }
+      varMap.set(name, varMap.size + 1);
+      continue;
+    }
+    if (cmd === "assert") {
+      if (form.length !== 2) return { ok: false, message: "invalid assert arity" };
+      const body = form[1]!;
+      if (body === "false") {
+        clauses.push([]);
+        continue;
+      }
+      if (Array.isArray(body) && body.length >= 2 && body[0] === "or") {
+        const cl: number[] = [];
+        for (let k = 1; k < body.length; k++) {
+          const lit = parseSmtLiteral(body[k]!, varMap);
+          if (lit === null) {
+            return { ok: false, message: "assert (or ...) contains non-literal or undeclared Bool symbol" };
+          }
+          cl.push(lit);
+        }
+        clauses.push(cl);
+        continue;
+      }
+      const unitLit = parseSmtLiteral(body, varMap);
+      if (unitLit !== null) {
+        clauses.push([unitLit]);
+        continue;
+      }
+      return { ok: false, message: "assert body is outside verified propositional CNF lowering subset" };
+    }
+    if (cmd === "check-sat") {
+      if (form.length !== 1) return { ok: false, message: "invalid check-sat command" };
+      sawCheckSat = true;
+      continue;
+    }
+    if (cmd === "exit") {
+      if (form.length !== 1) return { ok: false, message: "invalid exit command" };
+      continue;
+    }
+    return { ok: false, message: `unsupported SMT-LIB command '${cmd}' in certified CNF binding` };
+  }
+
+  if (!sawCheckSat || clauses.length === 0) {
+    return { ok: false, message: "certified SMT-LIB VC must contain at least one clause assertion and (check-sat)" };
+  }
+  const cnf: DimacsCnf = { numVars: varMap.size, clauses };
+  return { ok: true, cnf, canonicalCnfText: serializeDimacsCnf(cnf) };
 }
 
 export function parseHolCheckerLockfile(
@@ -503,6 +677,15 @@ export function verifyMechanizedFragmentBundle(req: MechanizedCertRequest): Mech
           message: `VC '${vc.vcId}' uses floating-point theory (capped at solver_crosschecked)`,
         };
       }
+      const derivedFromSmt = deriveDimacsCnfFromSmt2(vc.smt2Text);
+      if (!derivedFromSmt.ok) {
+        return {
+          ok: false,
+          status: "rejected",
+          code: "cert-smt-cnf-binding-unproved",
+          message: `VC '${vc.vcId}' SMT-to-CNF correspondence could not be verified: ${derivedFromSmt.message}`,
+        };
+      }
       const parsedCnf = parseDimacsCnf(vc.cnfText);
       if (!parsedCnf.ok) {
         return {
@@ -513,6 +696,14 @@ export function verifyMechanizedFragmentBundle(req: MechanizedCertRequest): Mech
         };
       }
       const canonicalCnfText = serializeDimacsCnf(parsedCnf.cnf);
+      if (canonicalCnfText !== derivedFromSmt.canonicalCnfText) {
+        return {
+          ok: false,
+          status: "rejected",
+          code: "cert-smt-cnf-mismatch",
+          message: `VC '${vc.vcId}' supplied DIMACS CNF does not match the CNF derived from smt2Text`,
+        };
+      }
       const reparsed = parseDimacsCnf(canonicalCnfText);
       if (!reparsed.ok) {
         return {

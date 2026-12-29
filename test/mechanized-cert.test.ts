@@ -42,10 +42,21 @@ const GOOD_LRAT = [
   "",
 ].join("\n");
 
+const GOOD_SMT2 = [
+  "(set-logic QF_UF)",
+  "(declare-const p1 Bool)",
+  "(declare-const p2 Bool)",
+  "(assert (or p1 p2))",
+  "(assert (or (not p1) p2))",
+  "(assert (not p2))",
+  "(check-sat)",
+  "",
+].join("\n");
+
 function makeVc(vcId: string, overrides?: Partial<MechanizedVcProofItem>): MechanizedVcProofItem {
   return {
     vcId,
-    smt2Text: "(set-logic QF_BV)\n(declare-const rdi (_ BitVec 64))\n(assert (not (= rdi rdi)))\n(check-sat)\n",
+    smt2Text: GOOD_SMT2,
     cnfText: GOOD_CNF,
     expectedCnfSha256: GOOD_CNF_SHA,
     lratText: GOOD_LRAT,
@@ -363,6 +374,42 @@ test("verifyMechanizedFragmentBundle emits mechanized_certified for hol4_cakeml_
     });
     assert.equal(negTheory.ok, false);
     if (!negTheory.ok) assert.equal(negTheory.code, "cert-theory-digest-mismatch");
+
+    // Negative 8 (#discussion_r5088549091): satisfiable propositional SMT VC paired with an
+    // unrelated valid CNF refutation MUST fail closed (`cert-smt-cnf-mismatch`).
+    const negSatProp = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes,
+      expectedVcIds: ["vc_sat_prop"],
+      vcs: [
+        makeVc("vc_sat_prop", {
+          smt2Text: "(set-logic QF_UF)\n(declare-const p1 Bool)\n(assert p1)\n(check-sat)\n",
+        }),
+      ],
+      checkerSpec: baseSpec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negSatProp.ok, false);
+    if (!negSatProp.ok) assert.equal(negSatProp.code, "cert-smt-cnf-mismatch");
+
+    // Negative 9 (#discussion_r5088549091): satisfiable BV SMT VC whose bit-blasting is not
+    // verified against cnfText MUST fail closed (`cert-smt-cnf-binding-unproved`).
+    const negSatBv = verifyMechanizedFragmentBundle({
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes,
+      expectedVcIds: ["vc_sat_bv"],
+      vcs: [
+        makeVc("vc_sat_bv", {
+          smt2Text: "(set-logic QF_BV)\n(declare-const rdi (_ BitVec 64))\n(assert (= rdi rdi))\n(check-sat)\n",
+        }),
+      ],
+      checkerSpec: baseSpec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(negSatBv.ok, false);
+    if (!negSatBv.ok) assert.equal(negSatBv.code, "cert-smt-cnf-binding-unproved");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
