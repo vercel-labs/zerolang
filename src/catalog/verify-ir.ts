@@ -55,7 +55,8 @@ export type CatalogCutoverGap = {
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
     | "2d-nested-event-loop"
-    | "high-zero-nibble-scan";
+    | "high-zero-nibble-scan"
+    | "multi-region-dynamic-span";
   reason: string;
 };
 
@@ -185,6 +186,30 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "2D triangle rasterizer uses catalog-only 2D symbolic pointer walk",
+  },
+  {
+    id: "tex/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/height_to_normal_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
+  },
+  {
+    id: "tex/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[rsi], src[rcx]) proved by catalog verifier",
+  },
+  {
+    id: "tex-arm64/mipmap_box2x_rgba8",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic-length buffer spans (dst[x1], src[x3]) proved by catalog verifier",
   },
 ];
 

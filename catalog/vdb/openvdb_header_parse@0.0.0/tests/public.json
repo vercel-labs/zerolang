@@ -1,0 +1,123 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_v224_blosc",
+      "buffers": {
+        "buf": "2042445600000000e00000000a00000000000000010000000000000000000000000000000005000000",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 41
+        },
+        "len": 41,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "header_bytes": 41
+      },
+      "post": {
+        "out": "e00000000a000000000000000100000005000000"
+      }
+    },
+    {
+      "name": "reject_unsupported_version",
+      "buffers": {
+        "buf": "2042445600000000e10000000b00000000000000010000000000000000000000000000000000000000",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 41
+        },
+        "len": 41,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "header_bytes": -1
+      }
+    },
+    {
+      "name": "reject_unsupported_compression",
+      "buffers": {
+        "buf": "2042445600000000e00000000a00000000000000010000000000000000000000000000000080000000",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 41
+        },
+        "len": 41,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "header_bytes": -2
+      }
+    },
+    {
+      "name": "reject_bad_magic",
+      "buffers": {
+        "buf": "2142445600000000e00000000a00000000000000010000000000000000000000000000000000000000",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 41
+        },
+        "len": 41,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "header_bytes": -1
+      }
+    },
+    {
+      "name": "reject_truncated",
+      "buffers": {
+        "buf": "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "header_bytes": -1
+      }
+    }
+  ]
+}

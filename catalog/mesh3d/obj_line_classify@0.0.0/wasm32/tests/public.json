@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "comment_line",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "20202320636f6d6d656e740a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:12"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "obj_vertex",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "7620312e3020322e3020332e300a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "obj_face",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "096620312f322f3320342f352f3620372f382f39"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:20"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "obj_mtllib",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6d746c6c6962206d6573682e6d746c0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:17"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "mtl_newmtl",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6e65776d746c206d61747465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:12"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "mtl_map_bump",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6d61705f42756d70206e6f726d616c2e706e67"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:19"
+          ],
+          "expected": "i32:20"
+        }
+      ]
+    },
+    {
+      "name": "reject_unknown",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "767020312e3020322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:10"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

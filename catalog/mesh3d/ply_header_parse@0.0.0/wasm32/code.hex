@@ -1,0 +1,111 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                              ; (i32, i32, i32) -> i32
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; 1 func: type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001c: 07 1d                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0028: 10 70 6c 79 5f 68 65 61 64 65 72 5f 70 61 72 73 65 00 00             ; export "ply_header_parse" func 0
+003b: 0a 81 06                                                             ; code section (fix-sizes)
+003e: 01                                                                   ; 1 body
+003f: fe 05                                                                ; body size (fix-sizes)
+0041: 01 0c 7f                                                             ; locals: 3=i,4=b,5=p,6=hash,7=tlen,8=tidx,9=lkind,10=fcand,11=num,12=nbad,13=fmt,14=vcnt (store fcnt in out[8])
+0044: 20 01 41 10 49 04 40 41 7f 0f 0b                                     ; if len <u 16 return -1
+004f: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                  ; if len >u 4096 return -1
+005b: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                      ; if buf >u 65536 - len return -1
+006b: 20 02 41 f0 ff 03 4b 04 40 41 7f 0f 0b                               ; if out >u 65520 return -1
+0078: 20 00 28 00 00 41 f0 d8 e5 d3 00 46                                  ; if u32(buf) == 0x0a796c70 ("ply\n")
+0084: 04 40 41 04 21 03                                                    ; i = 4
+008a: 05                                                                   ; else
+008b: 20 00 28 00 00 41 f0 d8 e5 eb 00 47 04 40 41 7f 0f 0b                ; if u32(buf) != 0x0d796c70 ("ply\r") return -1
+009d: 20 00 2d 00 04 41 0a 47 04 40 41 7f 0f 0b                            ; if u8(buf+4) != '\n' return -1
+00ab: 41 05 21 03                                                          ; i = 5
+00af: 0b                                                                   ; end if
+00b0: 20 02 41 00 36 00 08                                                 ; out[8] = 0 (fcnt = 0)
+00b7: 41 c5 bb f2 88 78 21 06                                              ; hash = 0x811c9dc5
+00bf: 02 40                                                                ; block $eof
+00c1: 03 40                                                                ; loop $scan
+00c3: 20 03 20 01 4f 0d 01                                                 ; if i >=u len break $eof
+00ca: 20 00 20 03 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b                ; p = buf + i; guard p < 65536
+00dc: 20 05 2d 00 00 21 04                                                 ; b = mem[p]
+00e3: 20 04 41 0d 47 04 40                                                 ; if b != '\r'
+00ea: 20 04 41 20 46 20 04 41 09 46 72 20 04 41 0a 46 72                   ; is_sep?
+00fb: 04 40                                                                ; then (separator)
+00fd: 20 07 04 40                                                          ; if tlen > 0 (commit token)
+0101: 20 08 45                                                             ; if tidx == 0
+0104: 04 40                                                                ; then
+0106: 20 06 41 d2 8a f6 cc 7b 46 20 07 41 06 46 71 04 40                   ; if "format" (0xb99d8552, 6)
+0117: 20 0d 04 40 41 7f 0f 0b                                              ; if fmt != 0 return -1
+011f: 41 01 21 09                                                          ; lkind = 1
+0123: 05                                                                   ; else
+0124: 20 06 41 f7 f7 b4 fa 04 46 20 07 41 07 46 71 04 40 41 02 21 09 05    ; "element" (0x4f4d3bf7, 7) -> 2
+013a: 20 06 41 c6 8a 90 8d 7b 46 20 07 41 0a 46 71 04 40 41 05 21 09 05    ; "end_header" (0xb1a40546, 10) -> 5
+0150: 41 00 21 09                                                          ; else lkind = 0
+0154: 0b 0b 0b                                                             ; end if x3
+0157: 05                                                                   ; else (tidx > 0)
+0158: 20 08 41 01 46                                                       ; if tidx == 1
+015d: 04 40                                                                ; then
+015f: 20 09 41 01 46 04 40                                                 ; if lkind == 1 (format)
+0166: 20 06 41 b0 bd e1 8f 01 46 20 07 41 05 46 71 04 40 41 01 21 0a 05    ; "ascii" (0x11f85eb0, 5)
+017c: 20 06 41 a9 90 c9 92 7c 46 20 07 41 14 46 71 04 40 41 02 21 0a 05    ; "binary_little_endian" (0xc2524829, 20)
+0192: 20 06 41 c9 81 d9 c0 02 46 20 07 41 11 46 71 04 40 41 03 21 0a 05    ; "binary_big_endian" (0x281640c9, 17)
+01a8: 41 7f 0f 0b 0b 0b                                                    ; else return -1
+01ae: 05                                                                   ; else
+01af: 20 09 41 02 46 04 40                                                 ; if lkind == 2 (element)
+01b6: 20 06 41 a7 cf cd a2 79 46 20 07 41 06 46 71 04 40 41 03 21 09 05    ; "vertex" (0x945367a7, 6)
+01cc: 20 06 41 dc ef ad 8b 01 46 20 07 41 04 46 71 04 40 41 04 21 09 05    ; "face" (0x116b77dc, 4)
+01e2: 41 00 21 09 0b 0b                                                    ; else lkind = 0
+01e8: 05                                                                   ; else
+01e9: 20 09 41 05 46 04 40 41 7f 0f 0b                                     ; if lkind == 5 return -1
+01f4: 0b 0b                                                                ; end if lkind
+01f6: 05                                                                   ; else (tidx >= 2)
+01f7: 20 08 41 02 46 04 40                                                 ; if tidx == 2
+01fe: 20 09 41 01 46 04 40                                                 ; if lkind == 1 ("1.0")
+0205: 20 06 41 f2 b7 88 da 7e 47 20 07 41 03 47 72 04 40 41 7f 0f 0b       ; if != "1.0" return -1
+021a: 20 0a 21 0d                                                          ; fmt = fcand
+021e: 05                                                                   ; else
+021f: 20 09 41 03 46 04 40                                                 ; if lkind == 3 (vertex count)
+0226: 20 0c 04 40 41 7f 0f 0b                                              ; if nbad return -1
+022e: 20 0b 21 0e                                                          ; vcnt = num
+0232: 05                                                                   ; else
+0233: 20 09 41 04 46 04 40                                                 ; if lkind == 4 (face count)
+023a: 20 0c 04 40 41 7f 0f 0b                                              ; if nbad return -1
+0242: 20 02 20 0b 36 00 08                                                 ; out[8] = num (fcnt)
+0249: 0b 0b 0b                                                             ; end if lkind
+024c: 0b                                                                   ; end if tidx == 2
+024d: 0b                                                                   ; end if tidx == 1
+024e: 0b                                                                   ; end if tidx == 0
+024f: 20 08 41 01 6a 21 08                                                 ; tidx += 1
+0256: 41 00 21 07 41 c5 bb f2 88 78 21 06 41 00 21 0b 41 00 21 0c          ; reset tlen,hash,num,nbad
+026a: 0b                                                                   ; end if tlen > 0
+026b: 20 04 41 0a 46 04 40                                                 ; if b == '\n'
+0272: 20 09 41 05 46 04 40                                                 ; if lkind == 5 (end_header)
+0279: 20 0d 45 04 40 41 7f 0f 0b                                           ; if fmt == 0 return -1
+0282: 20 02 20 0d 36 00 00                                                 ; out[0] = fmt
+0289: 20 02 20 0e 36 00 04                                                 ; out[4] = vcnt
+0290: 20 02 20 03 41 01 6a 36 00 0c                                        ; out[12] = i + 1
+029a: 20 03 41 01 6a 0f                                                    ; return i + 1
+02a0: 0b                                                                   ; end if lkind == 5
+02a1: 20 09 41 01 46 20 0d 45 71 04 40 41 7f 0f 0b                         ; if lkind == 1 && fmt == 0 return -1
+02b0: 20 09 41 03 46 20 09 41 04 46 72 20 08 41 03 49 71 04 40 41 7f 0f 0b ; if (lkind==3||4) && tidx<3 return -1
+02c7: 41 00 21 08 41 00 21 09 41 00 21 0a                                  ; tidx=0; lkind=0; fcand=0
+02d3: 0b                                                                   ; end if b == '\n'
+02d4: 05                                                                   ; else (non-separator byte)
+02d5: 20 04 45 04 40 41 7f 0f 0b                                           ; if b == 0 return -1
+02de: 20 06 20 04 73 41 93 83 80 08 6c 21 06                               ; hash = (hash ^ b) * 0x01000193
+02eb: 20 07 41 01 6a 21 07                                                 ; tlen += 1
+02f2: 20 08 41 02 46 20 09 41 03 46 20 09 41 04 46 72 71 04 40             ; if tidx==2 && (lkind==3||4)
+0305: 20 04 41 30 6b 22 04 41 09 4d 04 40                                  ; d = b - '0'; if d <=u 9
+0311: 20 0b 41 0a 6c 20 04 6a 22 0b 41 80 ad e2 04 4b 04 40 41 7f 0f 0b    ; num = num*10+d; if num>10000000 return -1
+0327: 05 41 01 21 0c 0b                                                    ; else nbad = 1
+032d: 0b                                                                   ; end if tidx==2
+032e: 0b 0b                                                                ; end if is_sep, end if b != '\r'
+0330: 20 03 41 01 6a 21 03                                                 ; i += 1
+0337: 0c 00                                                                ; br $scan
+0339: 0b 0b                                                                ; end loop, block
+033b: 41 7f 0f                                                             ; return -1 (missing end_header)
+033e: 0b                                                                   ; end
