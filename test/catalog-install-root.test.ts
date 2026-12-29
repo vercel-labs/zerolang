@@ -336,7 +336,7 @@ test("install.sh installs and checksum-verifies catalog.tar.gz so the installed 
     cpSync(distZero, assetPath);
     chmodSync(assetPath, 0o755);
 
-    copyCatalogBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0", "x86_64"), join(catSrc, "catalog", "core", "find_byte@0.0.0", "x86_64"));
+    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), join(catSrc, "catalog", "core", "find_byte@0.0.0"), { recursive: true });
     const catTar = join(dlDir, "catalog.tar.gz");
     const tarRes = spawnSync("tar", ["-czf", catTar, "-C", catSrc, "catalog"], { encoding: "utf8" });
     assert.equal(tarRes.status, 0, tarRes.stderr);
