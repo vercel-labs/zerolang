@@ -425,4 +425,83 @@ test("wave 6a: 3-way cross-arch parity on fBm, rock noise, Poisson scatter, and 
       );
     }
   }
+
+  // 7. geom/mc_edge_interp + geom/marching_cubes_cell: t=0.75 unclamped & icnt=1/2/3 outward winding
+  {
+    const cellT75 = packF32([-3, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 1, 1, 1]);
+    const edgesZero = new Uint8Array(144);
+    const armE = runNative("arm64", "catalog/geom/mc_edge_interp@0.0.0/arm64/code.hex", [cellT75, edgesZero], (o) => ({
+      x0: inPtr(o[0]!), x1: inPtr(o[1]!),
+    }));
+    const wasmE = runWasm("catalog/geom/mc_edge_interp@0.0.0/wasm32/code.hex", "mc_edge_interp", [cellT75, edgesZero], (o) => [
+      o[0]!, o[1]!,
+    ]);
+    assert.equal(armE.result, 1);
+    assert.equal(wasmE.result, 1);
+    const aE = f32Slice(armE.imageAfter, armE.offsets[1]!, 36);
+    const wE = f32Slice(wasmE.memAfter, wasmE.offsets[1]!, 36);
+    assertF32Close("mc_edge_interp t=0.75 arm64 vs wasm32", aE, wE, 1e-5);
+    assert.ok(Math.abs(aE[0]! - 0.75) <= 1e-5, `expected edge 0 x=0.75, got ${aE[0]}`);
+    assert.ok(Math.abs(aE[26]! - 0.75) <= 1e-5, `expected edge 8 z=0.75, got ${aE[26]}`);
+    if (x64Ok) {
+      const x64E = runNative("x86_64", "catalog/geom/mc_edge_interp@0.0.0/x86_64/code.hex", [cellT75, edgesZero], (o) => ({
+        rdi: inPtr(o[0]!), rsi: inPtr(o[1]!),
+      }));
+      assert.equal(x64E.result, 1);
+      assertF32Close("mc_edge_interp t=0.75 x86_64 vs arm64", f32Slice(x64E.imageAfter, x64E.offsets[1]!, 36), aE, 1e-5);
+    }
+
+    // marching_cubes_cell t=0.75 (unclamped on arm64)
+    const trisZero = new Uint8Array(432);
+    const armC75 = runNative("arm64", "catalog/geom/marching_cubes_cell@0.0.0/arm64/code.hex", [cellT75, trisZero], (o) => ({
+      x0: inPtr(o[0]!), x1: inPtr(o[1]!),
+    }));
+    const wasmC75 = runWasm("catalog/geom/marching_cubes_cell@0.0.0/wasm32/code.hex", "marching_cubes_cell", [cellT75, trisZero], (o) => [
+      o[0]!, o[1]!,
+    ]);
+    assert.equal(armC75.result, 6);
+    assert.equal(wasmC75.result, 6);
+    const aT75 = f32Slice(armC75.imageAfter, armC75.offsets[1]!, 54);
+    const wT75 = f32Slice(wasmC75.memAfter, wasmC75.offsets[1]!, 54);
+    assertF32Close("marching_cubes_cell t=0.75 arm64 vs wasm32", aT75, wT75, 1e-5);
+    assert.ok(Math.abs(aT75[0]! - 0.75) <= 1e-5, `expected mc_cell t=0.75, got ${aT75[0]}`);
+    if (x64Ok) {
+      const x64C75 = runNative("x86_64", "catalog/geom/marching_cubes_cell@0.0.0/x86_64/code.hex", [cellT75, trisZero], (o) => ({
+        rdi: inPtr(o[0]!), rsi: inPtr(o[1]!),
+      }));
+      assert.equal(x64C75.result, 6);
+      assertF32Close("marching_cubes_cell t=0.75 x86_64 vs arm64", f32Slice(x64C75.imageAfter, x64C75.offsets[1]!, 54), aT75, 1e-5);
+    }
+
+    // marching_cubes_cell bottom_slab (exercises icnt=1, icnt=2, AND icnt=3): all 8 triangles must have +Z outward normal!
+    const slab = packF32([-1, -1, -1, -1, 3, 3, 3, 3, 0, 0, 0, 2, 2, 4]);
+    const armS = runNative("arm64", "catalog/geom/marching_cubes_cell@0.0.0/arm64/code.hex", [slab, trisZero], (o) => ({
+      x0: inPtr(o[0]!), x1: inPtr(o[1]!),
+    }));
+    const wasmS = runWasm("catalog/geom/marching_cubes_cell@0.0.0/wasm32/code.hex", "marching_cubes_cell", [slab, trisZero], (o) => [
+      o[0]!, o[1]!,
+    ]);
+    assert.equal(armS.result, 8);
+    assert.equal(wasmS.result, 8);
+    const aS = f32Slice(armS.imageAfter, armS.offsets[1]!, 72);
+    const wS = f32Slice(wasmS.memAfter, wasmS.offsets[1]!, 72);
+    assertF32Close("marching_cubes_cell slab arm64 vs wasm32", aS, wS, 1e-5);
+    for (let t = 0; t < 8; t++) {
+      const b = t * 9;
+      assert.ok(Math.abs(aS[b + 2]! - 1.0) <= 1e-5 && Math.abs(aS[b + 5]! - 1.0) <= 1e-5 && Math.abs(aS[b + 8]! - 1.0) <= 1e-5);
+      const e1x = aS[b + 3]! - aS[b]!;
+      const e1y = aS[b + 4]! - aS[b + 1]!;
+      const e2x = aS[b + 6]! - aS[b]!;
+      const e2y = aS[b + 7]! - aS[b + 1]!;
+      const nz = e1x * e2y - e1y * e2x;
+      assert.ok(nz > 0, `slab tri ${t} has inward normal nz=${nz}`);
+    }
+    if (x64Ok) {
+      const x64S = runNative("x86_64", "catalog/geom/marching_cubes_cell@0.0.0/x86_64/code.hex", [slab, trisZero], (o) => ({
+        rdi: inPtr(o[0]!), rsi: inPtr(o[1]!),
+      }));
+      assert.equal(x64S.result, 8);
+      assertF32Close("marching_cubes_cell slab x86_64 vs arm64", f32Slice(x64S.imageAfter, x64S.offsets[1]!, 72), aS, 1e-5);
+    }
+  }
 });

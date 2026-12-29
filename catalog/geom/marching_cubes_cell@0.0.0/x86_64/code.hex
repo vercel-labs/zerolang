@@ -30,7 +30,7 @@
 0069: 48 89 44 24 10                   ; mov [rsp+16], rax        ; out_off = 0
 006e: 45 31 db                         ; xor r11d, r11d           ; t = 0 (strictly monotone outer induction reg!)
 0071: 49 83 fb 05                      ; cmp r11, 5               ; .tloop
-0075: 0f 87 4c 03 00 00                ; ja +0x34c (0x3c7 .done)
+0075: 0f 87 46 03 00 00                ; ja +0x346 (0x3c1 .done)
 007b: 45 31 c0                         ; xor r8d, r8d             ; k = 0
 007e: 45 31 c9                         ; xor r9d, r9d             ; icnt = 0
 0081: 45 31 d2                         ; xor r10d, r10d           ; ocnt = 0
@@ -86,15 +86,14 @@
 0130: 49 83 f9 01                      ; cmp r9, 1
 0134: 74 0a                            ; je +10 (0x140 .is13)
 0136: 49 83 f9 03                      ; cmp r9, 3
-013a: 0f 85 82 00 00 00                ; jne +0x82 (0x1c2 .chk2)
+013a: 0f 85 7c 00 00 00                ; jne +0x7c (0x1bc .chk2)
 0140: 48 8b 44 24 20                   ; mov rax, [rsp+32]        ; .is13: rax=I, rcx=O
 0145: 48 8b 4c 24 28                   ; mov rcx, [rsp+40]
 014a: 49 83 f9 03                      ; cmp r9, 3
-014e: 75 0f                            ; jne +15 (0x15f)
-0150: 48 83 74 24 18 01                ; xor qword [rsp+24], 1    ; par ^= 1
-0156: 49 89 c2                         ; mov r10, rax             ; swap(rax, rcx)
-0159: 48 89 c8                         ; mov rax, rcx
-015c: 4c 89 d1                         ; mov rcx, r10
+014e: 75 09                            ; jne +9 (0x159)
+0150: 49 89 c2                         ; mov r10, rax             ; swap(rax, rcx)
+0153: 48 89 c8                         ; mov rax, rcx
+0156: 4c 89 d1                         ; mov rcx, r10
 015f: 83 e0 07                         ; and eax, 7               ; a = rax & 7
 0162: 41 89 ca                         ; mov r10d, ecx
 0165: 41 83 e2 07                      ; and r10d, 7              ; o0 = r10
@@ -249,7 +248,7 @@
 03b6: e9 af fe ff ff                   ; jmp -337 (0x26a .emit)
 03bb: 4c 89 4c 24 10                   ; mov [rsp+16], r9         ; .tnext (0x3bb)
 03c0: 49 ff c3                         ; inc r11
-03c2: e9 aa fc ff ff                   ; jmp -854 (0x71 .tloop)
+03bc: e9 b0 fc ff ff                   ; jmp -848 (0x71 .tloop)
 03c8: 48 8b 44 24 08                   ; mov rax, [rsp+8]         ; .done (0x3c8)
 03cd: 83 e0 0f                         ; and eax, 15
 03d0: 48 83 c4 40                      ; add rsp, 64
