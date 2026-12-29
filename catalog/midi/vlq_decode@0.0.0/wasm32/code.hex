@@ -28,7 +28,7 @@
 0092: 20 04 41 01 6a 21 04                                           ; i++
 0099: 20 05 41 80 01 71 45 0d 01                                     ; if (b & 0x80) == 0 break $done
 00a2: 20 04 41 04 49 0d 00                                           ; if i < 4 br $lp
-00a9: 0c 02                                                          ; else (>4 bytes) br $fail
+00a9: 0c 02                                                          ; br $fail (>4 bytes)
 00ab: 0b 0b                                                          ; end loop, end block
 00ad: 20 02 20 03 36 00 00                                           ; out[0] = val
 00b4: 20 04 0f                                                       ; return i

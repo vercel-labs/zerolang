@@ -28,7 +28,7 @@
 0098: 20 05 41 01 6a 21 05 20 0c 41 01 6a 21 0c                      ; pos++; i++
 00a6: 20 0d 41 80 01 71 45 0d 01                                     ; (b&0x80)==0 -> break $dl_done
 00af: 20 0c 41 04 49 0d 00                                           ; if i < 4 br $dl
-00b6: 0c 02                                                          ; else br $fail
+00b6: 0c 02                                                          ; br $fail
 00b8: 0b 0b                                                          ; end dl
 00ba: 20 05 20 01 4f 0d 00                                           ; pos >= len -> fail
 00c1: 20 00 20 05 6a 22 0e 41 80 80 04 4f 0d 00                      ; p = buf+pos >= 65536
@@ -64,7 +64,7 @@
 01e1: 20 05 41 01 6a 21 05 20 0c 41 01 6a 21 0c                      ; pos++; i++
 01ef: 20 0d 41 80 01 71 45 0d 01                                     ; (b&0x80)==0 -> break $ml_done
 01f8: 20 0c 41 04 49 0d 00                                           ; if i < 4 br $ml
-01ff: 0c 03                                                          ; else br $fail
+01ff: 0c 03                                                          ; br $fail
 0201: 0b 0b                                                          ; end ml
 0203: 20 0b 20 01 20 05 6b 4b 0d 01                                  ; plen > len - pos -> fail
 020d: 20 05 21 0a 20 05 20 0b 6a 21 05                               ; poff = pos; pos += plen
