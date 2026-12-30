@@ -1,0 +1,73 @@
+; http/status_line_code (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = status code (100..599) or -1
+; r8=code, rcx=i, r9d=seen_cr
+0000: 48 83 fe 0e          ; cmp rsi, 14
+0004: 0f 82 d1 00 00 00    ; jb fail
+000a: 8b 07                ; mov eax, dword ptr [rdi]
+000c: 3d 48 54 54 50       ; cmp eax, 0x50545448
+0011: 0f 85 c4 00 00 00    ; jne fail
+0017: 80 7f 04 2f          ; cmp byte ptr [rdi + 4], 0x2f
+001b: 0f 85 ba 00 00 00    ; jne fail
+0021: 0f b6 47 05          ; movzx eax, byte ptr [rdi + 5]
+0025: 83 e8 30             ; sub eax, 0x30
+0028: 83 f8 09             ; cmp eax, 9
+002b: 0f 87 aa 00 00 00    ; ja fail
+0031: 80 7f 06 2e          ; cmp byte ptr [rdi + 6], 0x2e
+0035: 0f 85 a0 00 00 00    ; jne fail
+003b: 0f b6 47 07          ; movzx eax, byte ptr [rdi + 7]
+003f: 83 e8 30             ; sub eax, 0x30
+0042: 83 f8 09             ; cmp eax, 9
+0045: 0f 87 90 00 00 00    ; ja fail
+004b: 80 7f 08 20          ; cmp byte ptr [rdi + 8], 0x20
+004f: 0f 85 86 00 00 00    ; jne fail
+0055: 0f b6 47 09          ; movzx eax, byte ptr [rdi + 9]
+0059: 83 e8 31             ; sub eax, 0x31
+005c: 83 f8 04             ; cmp eax, 4
+005f: 77 7a                ; ja fail
+0061: 83 c0 01             ; add eax, 1
+0064: 6b c0 64             ; imul eax, eax, 100
+0067: 0f b6 4f 0a          ; movzx ecx, byte ptr [rdi + 10]
+006b: 83 e9 30             ; sub ecx, 0x30
+006e: 83 f9 09             ; cmp ecx, 9
+0071: 77 68                ; ja fail
+0073: 6b c9 0a             ; imul ecx, ecx, 10
+0076: 01 c8                ; add eax, ecx
+0078: 0f b6 4f 0b          ; movzx ecx, byte ptr [rdi + 11]
+007c: 83 e9 30             ; sub ecx, 0x30
+007f: 83 f9 09             ; cmp ecx, 9
+0082: 77 57                ; ja fail
+0084: 01 c8                ; add eax, ecx
+0086: 49 89 c0             ; mov r8, rax
+0089: 0f b6 4f 0c          ; movzx ecx, byte ptr [rdi + 12]
+008d: 83 f9 20             ; cmp ecx, 0x20
+0090: 74 0c                ; je start_reason
+0092: 83 f9 0d             ; cmp ecx, 0x0d
+0095: 75 44                ; jne fail
+0097: 80 7f 0d 0a          ; cmp byte ptr [rdi + 13], 0x0a
+009b: 75 3e                ; jne fail
+009d: c3                   ; ret
+009e: b9 0d 00 00 00       ; start_reason: mov ecx, 13
+00a3: 45 31 c9             ; xor r9d, r9d
+00a6: 48 39 f1             ; loop: cmp rcx, rsi
+00a9: 73 30                ; jae fail
+00ab: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+00af: 45 85 c9             ; test r9d, r9d
+00b2: 74 09                ; je in_reason
+00b4: 83 f8 0a             ; cmp eax, 0x0a
+00b7: 75 22                ; jne fail
+00b9: 4c 89 c0             ; mov rax, r8
+00bc: c3                   ; ret
+00bd: 83 f8 0d             ; in_reason: cmp eax, 0x0d
+00c0: 75 05                ; jne chk_rc
+00c2: 41 b1 01             ; mov r9b, 1
+00c5: eb 0f                ; jmp next
+00c7: 83 f8 7f             ; chk_rc: cmp eax, 0x7f
+00ca: 74 0f                ; je fail
+00cc: 83 f8 20             ; cmp eax, 0x20
+00cf: 73 05                ; jae next
+00d1: 83 f8 09             ; cmp eax, 0x09
+00d4: 75 05                ; jne fail
+00d6: 48 ff c1             ; next: inc rcx
+00d9: eb cb                ; jmp loop
+00db: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+00e2: c3                   ; ret

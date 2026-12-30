@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                                                                       ; magic \0asm
+0004: 01 00 00 00                                                                                                       ; version 1
+0008: 01 06                                                                                                             ; type section
+000a: 01 60 01 7f 01 7f                                                                                                 ; (i32) -> i32
+0010: 03 02                                                                                                             ; function section
+0012: 01 00                                                                                                             ; 1 func: type 0
+0014: 05 04                                                                                                             ; memory section
+0016: 01 01 01 01                                                                                                       ; 1 mem: min=1 max=1
+001a: 07 20                                                                                                             ; export section
+001c: 02                                                                                                                ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                                                        ; export "memory" mem 0
+0026: 13 69 73 5f 72 65 74 72 79 61 62 6c 65 5f 73 74 61 74 75 73 00 00                                                 ; export "is_retryable_status" func 0
+003c: 0a 29                                                                                                             ; code section
+003e: 01 27                                                                                                             ; 1 body
+0040: 00                                                                                                                ; 0 locals
+0041: 20 00 41 98 03 46 20 00 41 a9 03 46 72 20 00 41 ad 03 46 72 20 00 41 f4 03 46 72 20 00 41 f6 03 6b 41 02 4d 72 0b ; 408|425|429|500|502..504

@@ -1,0 +1,269 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "val"
+      },
+      "b": {
+        "op": "ashr",
+        "a": {
+          "op": "add",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "mul",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 4096
+                        },
+                        "b": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "param",
+                            "name": "t_q12"
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 4096
+                        },
+                        "b": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "param",
+                            "name": "t_q12"
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "sub",
+                      "a": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 4096
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q12"
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "sext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "p0"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "mul",
+                  "a": {
+                    "op": "mul",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "sub",
+                          "a": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 4096
+                          },
+                          "b": {
+                            "op": "zext",
+                            "target": "u64",
+                            "x": {
+                              "op": "param",
+                              "name": "t_q12"
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "sub",
+                          "a": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 4096
+                          },
+                          "b": {
+                            "op": "zext",
+                            "target": "u64",
+                            "x": {
+                              "op": "param",
+                              "name": "t_q12"
+                            }
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q12"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 3
+                    }
+                  },
+                  "b": {
+                    "op": "sext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "p1"
+                    }
+                  }
+                }
+              },
+              "b": {
+                "op": "mul",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "mul",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q12"
+                        }
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q12"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "sub",
+                      "a": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 4096
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q12"
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                },
+                "b": {
+                  "op": "sext",
+                  "target": "u64",
+                  "x": {
+                    "op": "param",
+                    "name": "p2"
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "mul",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "t_q12"
+                    }
+                  },
+                  "b": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "t_q12"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "param",
+                    "name": "t_q12"
+                  }
+                }
+              },
+              "b": {
+                "op": "sext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "p3"
+                }
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x800000000"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 36
+        }
+      }
+    }
+  ]
+}
