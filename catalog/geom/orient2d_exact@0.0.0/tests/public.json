@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ccw_unit_triangle",
+      "buffers": { "pts_in": "00000000000000000000803f00000000000000000000803f" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 24 } },
+      "returns": { "sign": 1 }
+    },
+    {
+      "name": "cw_unit_triangle",
+      "buffers": { "pts_in": "0000000000000000000000000000803f0000803f00000000" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 24 } },
+      "returns": { "sign": 2 }
+    },
+    {
+      "name": "collinear_diagonal",
+      "buffers": { "pts_in": "00000000000000000000803f0000803f0000004000000040" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 24 } },
+      "returns": { "sign": 0 }
+    },
+    {
+      "name": "near_collinear_f32_cancellation_exact_in_f64",
+      "buffers": { "pts_in": "00000000000000000100803f0000803f0000004000000040" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 24 } },
+      "returns": { "sign": 1 }
+    }
+  ]
+}

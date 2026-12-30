@@ -1,0 +1,76 @@
+0000: 48 83 ec 20                      ; sub rsp, 32
+0004: 89 f6                            ; mov esi, esi             ; n_he
+0006: 85 f6                            ; test esi, esi
+0008: 75 07                            ; jnz +7 (0x11)
+000a: 48 83 c4 20                      ; add rsp, 32
+000e: 31 c0                            ; xor eax, eax
+0010: c3                               ; ret
+0011: 81 fe 00 01 00 00                ; cmp esi, 256
+0017: 0f 87 e7 00 00 00                ; ja +0xe7 (0x104 .err)
+001d: 48 89 f2                         ; mov rdx, rsi
+0020: 48 c1 e2 04                      ; shl rdx, 4               ; span = n_he * 16
+0024: 48 83 ea 10                      ; sub rdx, 16              ; max_off
+0028: 31 c9                            ; xor ecx, ecx             ; i = 0
+002a: 45 31 c0                         ; xor r8d, r8d             ; off = 0
+002d: 48 39 f1                         ; cmp rcx, rsi             ; .init_loop
+0030: 73 25                            ; jae +37 (0x57 .pair_init)
+0032: 49 39 d0                         ; cmp r8, rdx
+0035: 77 20                            ; ja +32 (0x57)
+0037: 42 8b 44 07 04                   ; mov eax, [rdi+r8+4]
+003c: 48 39 f0                         ; cmp rax, rsi
+003f: 0f 83 bf 00 00 00                ; jae +0xbf (0x104 .err)
+0045: 42 c7 44 07 08 ff ff ff ff       ; mov dword [rdi+r8+8], -1
+004e: 48 ff c1                         ; inc rcx
+0051: 49 83 c0 10                      ; add r8, 16
+0055: eb d6                            ; jmp -42 (0x2d .init_loop)
+0057: 48 c7 04 24 00 00 00 00          ; mov qword [rsp+0], 0     ; .pair_init
+005f: 31 c9                            ; xor ecx, ecx             ; i = 0
+0061: 48 39 f1                         ; cmp rcx, rsi             ; .outer
+0064: 0f 83 92 00 00 00                ; jae +0x92 (0xfc .ok)
+006a: 49 89 c8                         ; mov r8, rcx
+006d: 49 c1 e0 04                      ; shl r8, 4
+0071: 49 39 d0                         ; cmp r8, rdx
+0074: 0f 87 82 00 00 00                ; ja +0x82 (0xfc .ok)
+007a: 42 83 7c 07 08 ff                ; cmp dword [rdi+r8+8], -1
+0080: 75 72                            ; jne +114 (0xf4 .next_i)
+0082: 42 8b 04 07                      ; mov eax, [rdi+r8+0]      ; u
+0086: 89 44 24 08                      ; mov [rsp+8], eax
+008a: 46 8b 4c 07 04                   ; mov r9d, [rdi+r8+4]      ; ni
+008f: 49 c1 e1 04                      ; shl r9, 4
+0093: 49 39 d1                         ; cmp r9, rdx
+0096: 77 5c                            ; ja +92 (0xf4)
+0098: 42 8b 04 0f                      ; mov eax, [rdi+r9+0]      ; v
+009c: 89 44 24 0c                      ; mov [rsp+12], eax
+00a0: 4c 8d 51 01                      ; lea r10, [rcx+1]         ; j = i + 1
+00a4: 49 39 f2                         ; cmp r10, rsi             ; .inner
+00a7: 73 4b                            ; jae +75 (0xf4 .next_i)
+00a9: 4d 89 d3                         ; mov r11, r10
+00ac: 49 c1 e3 04                      ; shl r11, 4
+00b0: 49 39 d3                         ; cmp r11, rdx
+00b3: 77 3f                            ; ja +63 (0xf4)
+00b5: 42 83 7c 1f 08 ff                ; cmp dword [rdi+r11+8], -1
+00bb: 75 32                            ; jne +50 (0xef .next_j)
+00bd: 42 8b 04 1f                      ; mov eax, [rdi+r11+0]
+00c1: 3b 44 24 0c                      ; cmp eax, [rsp+12]
+00c5: 75 28                            ; jne +40 (0xef .next_j)
+00c7: 46 8b 4c 1f 04                   ; mov r9d, [rdi+r11+4]     ; nj
+00cc: 49 c1 e1 04                      ; shl r9, 4
+00d0: 49 39 d1                         ; cmp r9, rdx
+00d3: 77 1a                            ; ja +26 (0xef)
+00d5: 42 8b 04 0f                      ; mov eax, [rdi+r9+0]
+00d9: 3b 44 24 08                      ; cmp eax, [rsp+8]
+00dd: 75 10                            ; jne +16 (0xef .next_j)
+00df: 46 89 54 07 08                   ; mov [rdi+r8+8], r10d
+00e4: 42 89 4c 1f 08                   ; mov [rdi+r11+8], ecx
+00e9: 48 ff 04 24                      ; inc qword [rsp+0]
+00ed: eb 05                            ; jmp +5 (0xf4 .next_i)
+00ef: 49 ff c2                         ; inc r10                  ; .next_j
+00f2: eb b0                            ; jmp -80 (0xa4 .inner)
+00f4: 48 ff c1                         ; inc rcx                  ; .next_i
+00f7: e9 65 ff ff ff                   ; jmp -155 (0x61 .outer)
+00fc: 8b 04 24                         ; mov eax, [rsp+0]         ; .ok
+00ff: 48 83 c4 20                      ; add rsp, 32
+0103: c3                               ; ret
+0104: 48 83 c4 20                      ; add rsp, 32              ; .err
+0108: b8 ff ff ff ff                   ; mov eax, -1
+010d: c3                               ; ret

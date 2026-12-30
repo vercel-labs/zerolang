@@ -1,0 +1,304 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "orient2d_exact",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/orient2d_exact",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/orient2d_exact",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d29b33141b6e16d462958b9cce569ad5cd7bdf6cbfdac92b1c6726729bfba070",
+        "code_bytes": 84,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pts_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "sign",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/orient2d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:ef05083554540ec476903585436777ed8a5d927831314848a5aed91501268603",
+        "tests/public.json": "sha256:d49601f86656732d863fa350879a4e4d9fa3f88e2b4f3fb261a5d8f761347ca8",
+        "x86_64/code.hex": "sha256:10f2421a526ebd075981550b8431ee6af6d223387b2d2169838378cf3263678d"
+      },
+      "bundle_digest": "sha256:abebec82a7ab0f739c37b41b900691978d5db8ba0bcf6f6e57e3c6e4714ce3a6",
+      "tests_digest": "sha256:802f9d8a24e5ef228cd8089bf4b88fd7159ab313e5565c91150273557d2aef1c"
+    },
+    "arm64": {
+      "id": "geom-arm64/orient2d_exact",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/orient2d_exact",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0d2691411d36f32910333d313272e11386dd591cbdbc3da6424552910241caf2",
+        "code_bytes": 112,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "pts_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "sign",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/orient2d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:7f9aee979c93d5322172db72f4bd8daf247d3867e18d0ab6a5397814cdec5bda",
+        "intent.md": "sha256:ef05083554540ec476903585436777ed8a5d927831314848a5aed91501268603",
+        "tests/public.json": "sha256:d49601f86656732d863fa350879a4e4d9fa3f88e2b4f3fb261a5d8f761347ca8"
+      },
+      "bundle_digest": "sha256:2c9a902739916ccf5d7f0e912b90a5844f5a40d813ecbd6caecff3781b9be012",
+      "tests_digest": "sha256:802f9d8a24e5ef228cd8089bf4b88fd7159ab313e5565c91150273557d2aef1c"
+    },
+    "wasm32": {
+      "id": "geom-wasm/orient2d_exact",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/orient2d_exact",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:9f60cae3062335055c553b3cc3950488c330d7cd23858a9828dae18ed61253b4",
+        "code_bytes": 171,
+        "export": "orient2d_exact",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pts_in",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "sign",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/orient2d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:ef05083554540ec476903585436777ed8a5d927831314848a5aed91501268603",
+        "wasm32/code.hex": "sha256:d33ed58b43e0a6ee52fefc11264cdcd675cfd4184f249cfbad2b987e34f89866",
+        "wasm32/tests/public.json": "sha256:6ea8fa54df0c4eb86349bbf8d2a41cb6f9afd47fa12dc12073596ffd8c7262c8"
+      },
+      "bundle_digest": "sha256:4701019fa94972739eb2f24a37016ceb28871f5850be07c4ebeb35564397ffb6",
+      "tests_digest": "sha256:c1ce81475b1ebbe4164a51cdebc0c998c27b4e67a03b538af9d2f3a1d35ac820"
+    }
+  }
+}

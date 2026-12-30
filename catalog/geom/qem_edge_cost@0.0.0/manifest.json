@@ -1,0 +1,493 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "qem_edge_cost",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/qem_edge_cost",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/qem_edge_cost",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e9fba1cbd5e64793ec68da8ca6f7772b2a1695f9bf8888a92434beaf038d269c",
+        "code_bytes": 950,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "q1_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 40
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "q2_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 40
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "ends_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 80,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rcx",
+              "rdi"
+            ],
+            [
+              "rcx",
+              "rsi"
+            ],
+            [
+              "rcx",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom/qem_quadric_accum",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:28aba064a3774c47ad35045c87e0cd9598db00364c24010a8953bf4766f3444f"
+          }
+        ]
+      },
+      "proof_notes": "Verified x86_64 Garland-Heckbert optimal contraction target & quadric error evaluator (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
+        "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa",
+        "x86_64/code.hex": "sha256:a317b3e3608aebb1881a66c038ca4479dff8c7600a5a0bea8cb9cd94187742ab"
+      },
+      "bundle_digest": "sha256:8d5330bb8d54bba4ff971f2f956e75f868c6452b0e8923074ceda9ed0ffe6afb",
+      "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
+    },
+    "arm64": {
+      "id": "geom-arm64/qem_edge_cost",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/qem_edge_cost",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1ec9808ea598f3b437d581a12c5cdd8895947e333cd336c381b8d227f327dd54",
+        "code_bytes": 644,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "q1_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 40
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "q2_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 40
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "ends_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v24",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x3",
+              "x0"
+            ],
+            [
+              "x3",
+              "x1"
+            ],
+            [
+              "x3",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom-arm64/qem_quadric_accum",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:b80b824dc317ba0c67147d2f804448d5d40dc565990f9e51ce9a0d720c9d649d"
+          }
+        ]
+      },
+      "proof_notes": "Verified arm64 Garland-Heckbert optimal contraction target & quadric error evaluator (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:c84936584cc008edadcf3b0a1acc0371bc953f7a1a86f6a77225742398fe0e03",
+        "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
+        "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa"
+      },
+      "bundle_digest": "sha256:f2a062ea87edfbe6d624701b1fa78ae35672c9f6fa78887aa72d99d57eace3e6",
+      "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
+    },
+    "wasm32": {
+      "id": "geom-wasm/qem_edge_cost",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/qem_edge_cost",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:9f9ff9c78d48e1416feb8f20165774938cc03f0e21ed255f0145fa7d79373282",
+        "code_bytes": 724,
+        "export": "qem_edge_cost",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "q1_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "q2_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "ends_in",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 3
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom-wasm/qem_quadric_accum",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:51aea0651f1fd9932c06eceed83298838808fc1fa321dabf3bf3f8afa108908b"
+          }
+        ]
+      },
+      "proof_notes": "Verified wasm32 Garland-Heckbert optimal contraction target & quadric error evaluator (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
+        "wasm32/code.hex": "sha256:b6c33695f69760e5c12887c49b4c35045ed81e1b29b2c8436a51b962b36a1fd3",
+        "wasm32/tests/public.json": "sha256:37e96301755c0a9fb794f15aa5d71302069e8df0de7907bb024c969bc543ca3d"
+      },
+      "bundle_digest": "sha256:5fa29a96deefe3a39ebf904df7d9abbfa20d7eb9fd23db1dfda7ddab3e71f898",
+      "tests_digest": "sha256:dc534eee2b31c07812980060416cc86272e5d0621ed2e972a9a2371c4f9e621e"
+    }
+  }
+}

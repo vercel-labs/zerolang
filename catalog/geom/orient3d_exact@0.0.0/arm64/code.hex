@@ -1,0 +1,56 @@
+0000: 11 24 40 bd ; ldr  s17, [x0, #36]
+0004: 31 c2 22 1e ; fcvt d17, s17
+0008: 12 28 40 bd ; ldr  s18, [x0, #40]
+000c: 52 c2 22 1e ; fcvt d18, s18
+0010: 13 2c 40 bd ; ldr  s19, [x0, #44]
+0014: 73 c2 22 1e ; fcvt d19, s19
+0018: 00 00 40 bd ; ldr  s0, [x0, #0]
+001c: 00 c0 22 1e ; fcvt d0, s0
+0020: 00 38 71 1e ; fsub d0, d0, d17
+0024: 01 04 40 bd ; ldr  s1, [x0, #4]
+0028: 21 c0 22 1e ; fcvt d1, s1
+002c: 21 38 72 1e ; fsub d1, d1, d18
+0030: 02 08 40 bd ; ldr  s2, [x0, #8]
+0034: 42 c0 22 1e ; fcvt d2, s2
+0038: 42 38 73 1e ; fsub d2, d2, d19
+003c: 03 0c 40 bd ; ldr  s3, [x0, #12]
+0040: 63 c0 22 1e ; fcvt d3, s3
+0044: 63 38 71 1e ; fsub d3, d3, d17
+0048: 04 10 40 bd ; ldr  s4, [x0, #16]
+004c: 84 c0 22 1e ; fcvt d4, s4
+0050: 84 38 72 1e ; fsub d4, d4, d18
+0054: 05 14 40 bd ; ldr  s5, [x0, #20]
+0058: a5 c0 22 1e ; fcvt d5, s5
+005c: a5 38 73 1e ; fsub d5, d5, d19
+0060: 06 18 40 bd ; ldr  s6, [x0, #24]
+0064: c6 c0 22 1e ; fcvt d6, s6
+0068: c6 38 71 1e ; fsub d6, d6, d17
+006c: 07 1c 40 bd ; ldr  s7, [x0, #28]
+0070: e7 c0 22 1e ; fcvt d7, s7
+0074: e7 38 72 1e ; fsub d7, d7, d18
+0078: 10 20 40 bd ; ldr  s16, [x0, #32]
+007c: 10 c2 22 1e ; fcvt d16, s16
+0080: 10 3a 73 1e ; fsub d16, d16, d19
+0084: 94 08 70 1e ; fmul d20, d4, d16
+0088: b5 08 67 1e ; fmul d21, d5, d7
+008c: 94 3a 75 1e ; fsub d20, d20, d21
+0090: 00 08 74 1e ; fmul d0, d0, d20
+0094: 74 08 70 1e ; fmul d20, d3, d16
+0098: b5 08 66 1e ; fmul d21, d5, d6
+009c: 94 3a 75 1e ; fsub d20, d20, d21
+00a0: 21 08 74 1e ; fmul d1, d1, d20
+00a4: 00 38 61 1e ; fsub d0, d0, d1
+00a8: 74 08 67 1e ; fmul d20, d3, d7
+00ac: 95 08 66 1e ; fmul d21, d4, d6
+00b0: 94 3a 75 1e ; fsub d20, d20, d21
+00b4: 42 08 74 1e ; fmul d2, d2, d20
+00b8: 00 28 62 1e ; fadd d0, d0, d2
+00bc: 08 20 60 1e ; fcmp d0, #0.0
+00c0: 8c 00 00 54 ; b.gt #16
+00c4: ab 00 00 54 ; b.lt #20
+00c8: 00 00 80 d2 ; movz x0, #0
+00cc: c0 03 5f d6 ; ret
+00d0: 20 00 80 d2 ; movz x0, #1
+00d4: c0 03 5f d6 ; ret
+00d8: 40 00 80 d2 ; movz x0, #2
+00dc: c0 03 5f d6 ; ret

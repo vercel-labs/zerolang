@@ -1,0 +1,361 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "bezier_cubic_eval",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/bezier_cubic_eval",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/bezier_cubic_eval",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:35fdebe4db73d097b14f684e2f9046b5a9f08b190aface55e8ac8a38e290972a",
+        "code_bytes": 177,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 52
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/bezier_cubic_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:778bbda8afe288aca892cbf6df29f25c17bffbcd641092e8e6ad2ffc95767449",
+        "tests/public.json": "sha256:2e992cdded03d917bf123f216b11bfaf7ad86e1606aaa3ed1a49cd3b504a6eb9",
+        "x86_64/code.hex": "sha256:deb9c3ba76c323c4e4a1e108143d32381ade023da27a6df26312375ac8a15cb3"
+      },
+      "bundle_digest": "sha256:2a4cd1abaf2bb2e45bbd137f9d4c1d0bd6186965a061a9fe1da59d3b0f56e5d9",
+      "tests_digest": "sha256:252ddcb04662576f17561a6b90fe8b39a5b00df238b11ca4a1ad59076d6426bc"
+    },
+    "arm64": {
+      "id": "geom-arm64/bezier_cubic_eval",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/bezier_cubic_eval",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:137ac88834f7dd115d2d3e497b0e04a02581e0f4f11b094cd87acb806d51fe95",
+        "code_bytes": 208,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 52
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 24
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/bezier_cubic_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:533020b6547da8c032f4516bb8eb88f31570dfda942f5c3b7d7e9a3e43c2cdb0",
+        "intent.md": "sha256:778bbda8afe288aca892cbf6df29f25c17bffbcd641092e8e6ad2ffc95767449",
+        "tests/public.json": "sha256:2e992cdded03d917bf123f216b11bfaf7ad86e1606aaa3ed1a49cd3b504a6eb9"
+      },
+      "bundle_digest": "sha256:fdaae164e281d3f93a5514358a6205b41ee70e794160c9cd946bf08938466b2f",
+      "tests_digest": "sha256:252ddcb04662576f17561a6b90fe8b39a5b00df238b11ca4a1ad59076d6426bc"
+    },
+    "wasm32": {
+      "id": "geom-wasm/bezier_cubic_eval",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/bezier_cubic_eval",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:d454a9834f266e249df3b0b26f0ce32d1b66e45cd28a1eb4ef05c78a632e97e8",
+        "code_bytes": 292,
+        "export": "bezier_cubic_eval",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "params_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 3
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/bezier_cubic_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:778bbda8afe288aca892cbf6df29f25c17bffbcd641092e8e6ad2ffc95767449",
+        "wasm32/code.hex": "sha256:1d804ef69adf2c50e1c7e8f37caaf6ef3463243d2c0a9ef1d2b8e65459af1803",
+        "wasm32/tests/public.json": "sha256:d1e767f0c7bfc308d91b205f7cc480655c3226261fab2826583ea96c8cb20fd5"
+      },
+      "bundle_digest": "sha256:5fd20b81e94cc6bcf5ee5b9d39dcdaabcf2be454ee495aee2044d1652aa993a0",
+      "tests_digest": "sha256:40834f77a797cebe8c94d77e8deb57675cb4ac6baa74a3d864672d4b7077f50a"
+    }
+  }
+}

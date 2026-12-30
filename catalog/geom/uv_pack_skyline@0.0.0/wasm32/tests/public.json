@@ -1,0 +1,21 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pack_three_rects_two_shelves",
+      "mem_writes": [{ "offset": 0, "hex": "040000000300000004000000020000000300000004000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:8", "i32:8", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "000000000000000004000000000000000000000003000000" }]
+    },
+    {
+      "name": "atlas_overflow_returns_2",
+      "mem_writes": [{ "offset": 0, "hex": "06000000050000000600000005000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:8", "i32:8", "i32:2"], "expected": "i32:2" }]
+    },
+    {
+      "name": "zero_width_rect_returns_1",
+      "mem_writes": [{ "offset": 0, "hex": "0000000004000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:8", "i32:8", "i32:1"], "expected": "i32:1" }]
+    }
+  ]
+}
