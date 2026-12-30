@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bt2020_to_rec709_3px",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "0000803f0000000000000000000000000000803f000000000000003f0000003f0000003f",
+        "mat": "f88ad43fa46f16bf613295bd1214ffbdde02913f3eca08bc68b194bc5dfccdbd8b328f3f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 36
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 36
+        },
+        "npixels": 3,
+        "mat": {
+          "buffer": "mat",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "f88ad43f1214ffbd68b194bca46f16bfde02913f5dfccdbd0000003f0900003fffffff3e"
+      }
+    },
+    {
+      "name": "display_p3_to_rec709_2px",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "src": "0000803fcdcc4c3ecdcccc3dcdcccc3d6666663fcdcc4c3e",
+        "mat": "d5ca9c3fac5666be00000000f6432cbd2062853f00000000dfdfa0bce90ba1bd3e948c3f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 24
+        },
+        "npixels": 2,
+        "mat": {
+          "buffer": "mat",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "aa08973fd0582a3ea37f983de0bda3bd66036f3fd471163e"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "mat": "f88ad43fa46f16bf613295bd1214ffbdde02913f3eca08bc68b194bc5dfccdbd8b328f3f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "mat": {
+          "buffer": "mat",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

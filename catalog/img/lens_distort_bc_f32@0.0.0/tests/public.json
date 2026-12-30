@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "barrel_and_tangential_3pts",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000",
+        "src": "00000000000000000000803e3333b3be000000bfcdcccc3e",
+        "coeffs": "ec5138be0ad7233d6f12033b6f1283ba0ad7a3bb"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 24
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 24
+        },
+        "n": 3,
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "00000000000000004824773e3ff1acbea89defbecff1bf3e"
+      }
+    },
+    {
+      "name": "zero_coeffs_identity",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "9a99993e333333bf",
+        "coeffs": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "n": 1,
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "9a99993e333333bf"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "coeffs": "ec5138be0ad7233d6f12033b6f1283ba0ad7a3bb"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0,
+        "coeffs": {
+          "buffer": "coeffs",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

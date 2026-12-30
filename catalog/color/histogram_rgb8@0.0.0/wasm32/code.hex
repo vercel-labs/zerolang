@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 1b                                                                      ; export section (27 bytes)
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 0e 68 69 73 74 6f 67 72 61 6d 5f 72 67 62 38 00 00                         ; export "histogram_rgb8" func 0
+0039: 0a 8a 02                                                                   ; code section (266 bytes = 0x10a)
+003c: 01                                                                         ; 1 body
+003d: 87 02                                                                      ; body size (263 bytes = 0x107)
+003f: 01 06 7f                                                                   ; 6 i32 locals: 3=i,4=ps,5=r,6=g,7=b,8=ph
+0042: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                        ; if (npixels >u 1024) return -1
+004e: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                                     ; if (hist >u 61440) return -1 (61440=0xf000 -> SLEB 80 e0 03!)
+005b: 02 40                                                                      ; block $done
+005d: 03 40                                                                      ; loop $loop
+005f: 20 03 20 02 4f 0d 01                                                       ; if (i >=u npixels) br $done
+0066: 20 01 20 03 41 03 6c 6a 22 04 41 fd ff 03 4b 04 40 41 7f 0f 0b             ; ps = src + 3*i; guard
+007b: 20 04 2d 00 00 21 05 20 04 2d 00 01 21 06 20 04 2d 00 02 21 07             ; r, g, b
+0090: 20 00 20 05 41 02 74 6a 22 08 41 fc ff 03 4b 04 40 41 7f 0f 0b             ; ph = hist + 4*r; guard
+00a5: 20 08 20 08 28 02 00 41 01 6a 36 02 00                                     ; hist[r]++
+00b2: 20 00 20 06 41 80 02 6a 41 02 74 6a 22 08 41 fc ff 03 4b 04 40 41 7f 0f 0b ; ph = hist + 4*(256+g); guard
+00cb: 20 08 20 08 28 02 00 41 01 6a 36 02 00                                     ; hist[256+g]++
+00d8: 20 00 20 07 41 80 04 6a 41 02 74 6a 22 08 41 fc ff 03 4b 04 40 41 7f 0f 0b ; ph = hist + 4*(512+b); guard
+00f1: 20 08 20 08 28 02 00 41 01 6a 36 02 00                                     ; hist[512+b]++
+00fe: 20 00 20 05 41 36 6c 20 06 41 b7 01 6c 6a 20 07 41 13 6c 6a 41 08 76 41 80 06 6a 41 02 74 6a 22 08 41 fc ff 03 4b 04 40 41 7f 0f 0b ; ph = hist + 4*(768+Y); guard
+012a: 20 08 20 08 28 02 00 41 01 6a 36 02 00                                     ; hist[768+Y]++
+0137: 20 03 41 01 6a 21 03                                                       ; i += 1
+013e: 0c 00                                                                      ; br $loop
+0140: 0b 0b                                                                      ; end loop, block
+0142: 41 00 0f                                                                   ; return 0
+0145: 0b                                                                         ; end

@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "hdr_linear_to_pq_and_clamps",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "cdcc4cbd000000000ad7233ccdcccc3d0000003f0000803f9a99993f"
+        },
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0000000000000000aa62023f42ae403f1a456d3f0000803f0000803f"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

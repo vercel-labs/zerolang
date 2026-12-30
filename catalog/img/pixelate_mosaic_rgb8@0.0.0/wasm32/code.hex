@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 09                                                                            ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                       ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                            ; function section
+0015: 01 00                                                                            ; 1 func: type 0
+0017: 05 04                                                                            ; memory section
+0019: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001d: 07 21                                                                            ; export section (33 bytes)
+001f: 02                                                                               ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0029: 14 70 69 78 65 6c 61 74 65 5f 6d 6f 73 61 69 63 5f 72 67 62 38 00 00             ; export "pixelate_mosaic_rgb8" func 0
+0040: 0a e0 02                                                                         ; code section (352 bytes = 0x160)
+0043: 01                                                                               ; 1 body
+0044: dd 02                                                                            ; body size (349 bytes = 0x15d)
+0046: 01 0f 7f                                                                         ; 15 i32 locals: 4=w,5=h,6=B,7=tot,8=half,9=p,10=x,11=y,12=bx,13=by,14=bxr,15=byr,16=sx,17=sy,18=ps/pd
+0049: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                              ; if (npixels >u 1024) return -1
+0055: 20 02 45 04 40 41 00 0f 0b                                                       ; if (npixels == 0) return 0
+005e: 20 03 41 f4 ff 03 4b 04 40 41 7f 0f 0b                                           ; if (params >u 65524) return -1
+006b: 20 03 28 02 00 21 04                                                             ; w
+0072: 20 03 28 02 04 21 05                                                             ; h
+0079: 20 03 28 02 08 21 06                                                             ; B
+0080: 20 04 41 00 4c 20 05 41 00 4c 72 20 06 41 00 4c 72 20 06 41 c0 00 4a 72 20 04 41 80 08 4a 72 20 05 41 80 08 4a 72 04 40 41 7f 0f 0b ; validate
+00ac: 20 04 20 05 6c 22 07 20 02 4b 04 40 41 7f 0f 0b                                  ; tot = w*h; guard <= npixels
+00bc: 20 06 41 01 75 21 08                                                             ; half = B >> 1
+00c3: 02 40                                                                            ; block $done
+00c5: 03 40                                                                            ; loop $loop
+00c7: 20 09 20 07 4f 0d 01                                                             ; if (p >=u tot) br $done
+00ce: 20 0c 20 08 6a 21 10 20 04 41 01 6b 20 10 20 10 20 04 4e 1b 21 10                ; sx = min(bx+half, w-1)
+00e4: 20 0d 20 08 6a 21 11 20 05 41 01 6b 20 11 20 11 20 05 4e 1b 21 11                ; sy = min(by+half, h-1)
+00fa: 20 01 20 11 20 04 6c 20 10 6a 41 03 6c 6a 22 12 41 fd ff 03 4b 04 40 41 7f 0f 0b ; ps = src + 3*(sy*w+sx); guard
+0115: 20 00 20 09 41 03 6c 6a 22 10 41 fd ff 03 4b 04 40 41 7f 0f 0b                   ; pd(16) = dst + 3*p; guard
+012a: 20 10 20 12 2d 00 00 3a 00 00                                                    ; dst[0] = src[0]
+0134: 20 10 20 12 2d 00 01 3a 00 01                                                    ; dst[1] = src[1]
+013e: 20 10 20 12 2d 00 02 3a 00 02                                                    ; dst[2] = src[2]
+0148: 20 0a 41 01 6a 21 0a                                                             ; x += 1
+014f: 20 0e 41 01 6a 22 0e 20 06 46 04 40 41 00 21 0e 20 0a 21 0c 0b                   ; bxr+=1; if (bxr==B){bxr=0;bx=x}
+0164: 20 0a 20 04 46 04 40 41 00 21 0a 41 00 21 0c 41 00 21 0e 20 0b 41 01 6a 21 0b 20 0f 41 01 6a 22 0f 20 06 46 04 40 41 00 21 0f 20 0b 21 0d 0b 0b ; if (x==w){...}
+0194: 20 09 41 01 6a 21 09                                                             ; p += 1
+019b: 0c 00                                                                            ; br $loop
+019d: 0b                                                                               ; end loop
+019e: 0b                                                                               ; end block
+019f: 41 00 0f                                                                         ; return 0
+01a2: 0b                                                                               ; end

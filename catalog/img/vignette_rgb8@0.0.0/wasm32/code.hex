@@ -1,0 +1,43 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 09                                                                ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                           ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                ; function section
+0015: 01 00                                                                ; 1 func: type 0
+0017: 05 04                                                                ; memory section
+0019: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001d: 07 1a                                                                ; export section (26 bytes)
+001f: 02                                                                   ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0029: 0d 76 69 67 6e 65 74 74 65 5f 72 67 62 38 00 00                      ; export "vignette_rgb8" func 0
+0039: 0a b6 02                                                             ; code section (310 bytes = 0x136)
+003c: 01                                                                   ; 1 body
+003d: b3 02                                                                ; body size (307 bytes = 0x133)
+003f: 02 07 7f 04 7e                                                       ; 7 i32 (4=x,5=cx,6=str,7=att,8=v,9=ps,10=pd) + 4 i64 (11=dy2,12=invr2,13=dx,14=r2)
+0044: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                  ; if (width >u 1024) return -1
+0050: 20 03 41 ec ff 03 4b 04 40 41 7f 0f 0b                               ; if (params >u 65516) return -1
+005d: 20 03 28 02 00 ac 20 03 28 02 08 ac 7d 22 0b 20 0b 7e 21 0b          ; dy2 = i64(y - cy)^2
+0071: 20 03 28 02 04 21 05                                                 ; cx
+0078: 20 03 28 02 0c ac 21 0c                                              ; invr2 = i64(params[3])
+0080: 20 03 28 02 10 21 06                                                 ; str = params[4]
+0087: 02 40                                                                ; block $done
+0089: 03 40                                                                ; loop $loop
+008b: 20 04 20 02 4f 0d 01                                                 ; if (x >=u width) br $done
+0092: 20 04 ac 20 05 ac 7d 22 0d 20 0d 7e 20 0b 7c 20 0c 7e 42 08 87 21 0e ; r2 = (((i64(x)-i64(cx))^2 + dy2) * invr2) >>s 8
+00a9: 42 80 20 20 0e 20 0e 42 80 20 55 1b 21 0e                            ; r2 = min_s(4096, r2)
+00b7: 42 80 20 20 0e 20 06 ac 7e 42 0c 87 7d 21 0e                         ; att64 = 4096 - ((r2 * i64(str)) >>s 12)
+00c6: 42 00 20 0e 20 0e 42 00 53 1b a7 21 07                               ; att = i32(max_s(0, att64))
+00d3: 20 01 20 04 41 03 6c 6a 22 09 41 fd ff 03 4b 04 40 41 7f 0f 0b       ; ps = src + 3*x; guard
+00e8: 20 00 20 04 41 03 6c 6a 22 0a 41 fd ff 03 4b 04 40 41 7f 0f 0b       ; pd = dst + 3*x; guard
+00fd: 20 09 2d 00 00 20 07 6c 41 80 10 6a 41 0c 75 21 08                   ; v = (src[0]*att + 2048) >> 12
+010e: 20 0a 41 ff 01 20 08 20 08 41 ff 01 4a 1b 3a 00 00                   ; dst[0] = min(255, v)
+011f: 20 09 2d 00 01 20 07 6c 41 80 10 6a 41 0c 75 21 08                   ; v = (src[1]*att + 2048) >> 12
+0130: 20 0a 41 ff 01 20 08 20 08 41 ff 01 4a 1b 3a 00 01                   ; dst[1] = min(255, v)
+0141: 20 09 2d 00 02 20 07 6c 41 80 10 6a 41 0c 75 21 08                   ; v = (src[2]*att + 2048) >> 12
+0152: 20 0a 41 ff 01 20 08 20 08 41 ff 01 4a 1b 3a 00 02                   ; dst[2] = min(255, v)
+0163: 20 04 41 01 6a 21 04                                                 ; x += 1
+016a: 0c 00                                                                ; br $loop
+016c: 0b                                                                   ; end loop
+016d: 0b                                                                   ; end block
+016e: 41 00 0f                                                             ; return 0
+0171: 0b                                                                   ; end

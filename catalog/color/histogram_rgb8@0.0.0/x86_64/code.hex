@@ -1,0 +1,21 @@
+0000: 48 85 d2                ; loop: test rdx, rdx
+0003: 74 50                   ; jz ok
+0005: 44 0f b6 06             ; movzx r8d, byte [rsi] (r)
+0009: 44 0f b6 4e 01          ; movzx r9d, byte [rsi+1] (g)
+000e: 44 0f b6 56 02          ; movzx r10d, byte [rsi+2] (b)
+0013: 42 ff 04 87             ; inc dword [rdi+r8*4]
+0017: 42 ff 84 8f 00 04 00 00 ; inc dword [rdi+r9*4+1024]
+001f: 42 ff 84 97 00 08 00 00 ; inc dword [rdi+r10*4+2048]
+0027: 49 6b c0 36             ; imul rax, r8, 54
+002b: 4d 69 d9 b7 00 00 00    ; imul r11, r9, 183
+0032: 4c 01 d8                ; add rax, r11
+0035: 4d 6b da 13             ; imul r11, r10, 19
+0039: 4c 01 d8                ; add rax, r11
+003c: 48 c1 e8 08             ; shr rax, 8
+0040: 25 ff 00 00 00          ; and eax, 255
+0045: ff 84 87 00 0c 00 00    ; inc dword [rdi+rax*4+3072]
+004c: 48 83 c6 03             ; add rsi, 3
+0050: 48 ff ca                ; dec rdx
+0053: eb ab                   ; jmp loop
+0055: 31 c0                   ; ok: xor eax, eax
+0057: c3                      ; ret

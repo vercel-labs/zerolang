@@ -1,0 +1,110 @@
+0000: 04 f0 a7 52 ; movz w4, #0x3f80, lsl #16 (1.0f)
+0004: 90 00 27 1e ; fmov s16, w4
+0008: f1 03 27 1e ; fmov s17, wzr (0.0f)
+000c: 84 5f b8 52 ; movz w4, #0xc2fc, lsl #16 (-126.0f)
+0010: 92 00 27 1e ; fmov s18, w4
+0014: c4 5f a8 52 ; movz w4, #0x42fe, lsl #16 (127.0f)
+0018: 93 00 27 1e ; fmov s19, w4
+001c: 84 5f a8 52 ; movz w4, #0x42fc, lsl #16 (126.0f)
+0020: 94 00 27 1e ; fmov s20, w4
+0024: 62 0c 00 b4 ; loop: cbz x2, ok
+0028: 20 00 40 bd ; ldr s0, [x1, #0]
+002c: 00 58 30 1e ; fmin s0, s0, s16
+0030: 00 48 31 1e ; fmax s0, s0, s17
+0034: 08 20 20 1e ; fcmp s0, #0.0
+0038: 2d 0b 00 54 ; b.le store
+003c: 04 00 84 52 ; movz w4, #0x2000
+0040: 64 c4 a7 72 ; movk w4, #0x3e23, lsl #16 (m1)
+0044: 82 00 27 1e ; fmov s2, w4
+0048: 05 00 80 d2 ; movz x5, #0 (stage = 0)
+004c: bf 08 00 f1 ; pow_loop: cmp x5, #2
+0050: 62 0a 00 54 ; b.hs store
+0054: 04 00 26 1e ; fmov w4, s0
+0058: 86 7c 17 13 ; asr w6, w4, #23
+005c: c6 fc 01 51 ; sub w6, w6, #127
+0060: c1 00 22 1e ; scvtf s1, w6
+0064: 84 58 00 12 ; and w4, w4, #0x007fffff
+0068: 84 18 09 32 ; orr w4, w4, #0x3f800000
+006c: 83 00 27 1e ; fmov s3, w4
+0070: 63 38 30 1e ; fsub s3, s3, s16 (d)
+0074: 04 c6 84 52 ; movz w4, #0x2630
+0078: e4 b4 b7 72 ; movk w4, #0xbda7, lsl #16
+007c: 84 00 27 1e ; fmov s4, w4 (log2 c4)
+0080: 84 08 23 1e ; fmul s4, s4, s3
+0084: 84 04 83 52 ; movz w4, #0x1824
+0088: 84 d4 a7 72 ; movk w4, #0x3ea4, lsl #16
+008c: 85 00 27 1e ; fmov s5, w4 (log2 c3)
+0090: 84 28 25 1e ; fadd s4, s4, s5
+0094: 84 08 23 1e ; fmul s4, s4, s3
+0098: 44 9a 90 52 ; movz w4, #0x84d2
+009c: a4 e5 b7 72 ; movk w4, #0xbf2d, lsl #16
+00a0: 85 00 27 1e ; fmov s5, w4 (log2 c2)
+00a4: 84 28 25 1e ; fadd s4, s4, s5
+00a8: 84 08 23 1e ; fmul s4, s4, s3
+00ac: 64 d8 85 52 ; movz w4, #0x2ec3
+00b0: 04 f7 a7 72 ; movk w4, #0x3fb8, lsl #16
+00b4: 85 00 27 1e ; fmov s5, w4 (log2 c1)
+00b8: 84 28 25 1e ; fadd s4, s4, s5
+00bc: 84 08 23 1e ; fmul s4, s4, s3
+00c0: 21 28 24 1e ; fadd s1, s1, s4 (log2)
+00c4: 21 08 22 1e ; fmul s1, s1, s2 (y)
+00c8: 21 48 32 1e ; fmax s1, s1, s18
+00cc: 21 58 33 1e ; fmin s1, s1, s19
+00d0: 21 28 34 1e ; fadd s1, s1, s20 (ys)
+00d4: 24 00 38 1e ; fcvtzs w4, s1 (ki)
+00d8: 83 00 22 1e ; scvtf s3, w4
+00dc: 21 38 23 1e ; fsub s1, s1, s3 (frac)
+00e0: 84 04 00 11 ; add w4, w4, #1
+00e4: 84 20 09 53 ; lsl w4, w4, #23
+00e8: 83 00 27 1e ; fmov s3, w4 (scale)
+00ec: a4 1d 83 52 ; movz w4, #0x18ed
+00f0: c4 8b a7 72 ; movk w4, #0x3c5e, lsl #16
+00f4: 84 00 27 1e ; fmov s4, w4 (exp2 c4)
+00f8: 84 08 21 1e ; fmul s4, s4, s1
+00fc: a4 fc 83 52 ; movz w4, #0x1fe5
+0100: a4 aa a7 72 ; movk w4, #0x3d55, lsl #16
+0104: 85 00 27 1e ; fmov s5, w4 (exp2 c3)
+0108: 84 28 25 1e ; fadd s4, s4, s5
+010c: 84 08 21 1e ; fmul s4, s4, s1
+0110: 24 88 85 52 ; movz w4, #0x2c41
+0114: e4 ce a7 72 ; movk w4, #0x3e77, lsl #16
+0118: 85 00 27 1e ; fmov s5, w4 (exp2 c2)
+011c: 84 28 25 1e ; fadd s4, s4, s5
+0120: 84 08 21 1e ; fmul s4, s4, s1
+0124: c4 51 8d 52 ; movz w4, #0x6a8e
+0128: 24 e6 a7 72 ; movk w4, #0x3f31, lsl #16
+012c: 85 00 27 1e ; fmov s5, w4 (exp2 c1)
+0130: 84 28 25 1e ; fadd s4, s4, s5
+0134: 84 08 21 1e ; fmul s4, s4, s1
+0138: 84 28 30 1e ; fadd s4, s4, s16
+013c: 80 08 23 1e ; fmul s0, s4, s3 (pow result)
+0140: 65 02 00 b5 ; cbnz x5, stage1_done
+0144: 01 40 20 1e ; fmov s1, s0 (Yp)
+0148: 04 00 9a 52 ; movz w4, #0xd000
+014c: c4 32 a8 72 ; movk w4, #0x4196, lsl #16 (c2)
+0150: 83 00 27 1e ; fmov s3, w4
+0154: 63 08 21 1e ; fmul s3, s3, s1 (c2*Yp)
+0158: c4 ea a7 52 ; movz w4, #0x3f56, lsl #16 (c1)
+015c: 80 00 27 1e ; fmov s0, w4
+0160: 00 28 23 1e ; fadd s0, s0, s3 (c1 + c2*Yp)
+0164: 04 00 90 52 ; movz w4, #0x8000
+0168: a4 32 a8 72 ; movk w4, #0x4195, lsl #16 (c3)
+016c: 83 00 27 1e ; fmov s3, w4
+0170: 63 08 21 1e ; fmul s3, s3, s1 (c3*Yp)
+0174: 63 28 30 1e ; fadd s3, s3, s16 (1 + c3*Yp)
+0178: 00 18 23 1e ; fdiv s0, s0, s3 (num / den)
+017c: 04 00 96 52 ; movz w4, #0xb000 (0xb000<<5=0x160000 -> 04 00 96 52)
+0180: a4 53 a8 72 ; movk w4, #0x429d, lsl #16 (m2: 0x429d<<5=0x853a0 -> a4 53 a8 72)
+0184: 82 00 27 1e ; fmov s2, w4
+0188: 03 00 00 14 ; b next_stage
+018c: 00 58 30 1e ; stage1_done: fmin s0, s0, s16
+0190: 00 48 31 1e ; fmax s0, s0, s17
+0194: a5 04 00 91 ; next_stage: add x5, x5, #1
+0198: ad ff ff 17 ; b pow_loop
+019c: 00 00 00 bd ; store: str s0, [x0, #0]
+01a0: 21 10 00 91 ; add x1, x1, #4
+01a4: 00 10 00 91 ; add x0, x0, #4
+01a8: 42 04 00 d1 ; sub x2, x2, #1
+01ac: 9e ff ff 17 ; b loop
+01b0: 00 00 80 d2 ; ok: movz x0, #0
+01b4: c0 03 5f d6 ; ret

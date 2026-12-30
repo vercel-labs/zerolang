@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "film_grade_3px",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000000000000000000000000000000000000000",
+        "src": "0000000000000000000000000000803e0000003f0000403f0000803f6666663fcdcccc3d",
+        "params": "cdcc4c3d000000000ad7a3bc9a99593f0000803f3333933fcdcc8c3f0000803f1f856b3f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 36
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 36
+        },
+        "npixels": 3,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "6808ae3d0000000000000000a674c03e0000003fb0d0253f0000803ff266663ff8b6513d"
+      }
+    },
+    {
+      "name": "neutral_identity",
+      "buffers": {
+        "dst": "000000000000000000000000",
+        "src": "000000000000003f0000803f",
+        "params": "0000000000000000000000000000803f0000803f0000803f0000803f0000803f0000803f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 12
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 12
+        },
+        "npixels": 1,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "000000000000003f0000803f"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "params": "cdcc4c3d000000000ad7a3bc9a99593f0000803f3333933fcdcc8c3f0000803f1f856b3f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 36
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}
