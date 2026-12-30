@@ -1,0 +1,38 @@
+0000: 3f 00 10 f1 ; cmp x1,#0x400
+0004: 68 04 00 54 ; b.hi 0x90
+0008: 03 f0 b7 52 ; mov w3,#0xbf800000
+000c: 61 00 27 1e ; fmov s1,w3
+0010: 03 f0 a7 52 ; mov w3,#0x3f800000
+0014: 62 00 27 1e ; fmov s2,w3
+0018: 03 60 a9 52 ; mov w3,#0x4b000000
+001c: 63 00 27 1e ; fmov s3,w3
+0020: e4 03 00 aa ; mov x4,x0
+0024: e5 03 02 aa ; mov x5,x2
+0028: e6 03 01 aa ; mov x6,x1
+002c: e9 ff 9f 52 ; mov w9,#0xffff
+0030: e9 0f a0 72 ; movk w9,#0x7f,lsl #16
+0034: 0a 00 80 52 ; mov w10,#0x0
+0038: 0a f0 bf 72 ; movk w10,#0xff80,lsl #16
+003c: 66 02 00 b4 ; cbz x6,0x88
+0040: 80 00 40 bd ; ldr s0,[x4]
+0044: 00 68 21 1e ; fmaxnm s0,s0,s1
+0048: 00 78 22 1e ; fminnm s0,s0,s2
+004c: 00 08 23 1e ; fmul s0,s0,s3
+0050: 07 00 38 1e ; fcvtzs w7,s0
+0054: ff 00 09 6b ; cmp w7,w9
+0058: e7 d0 89 1a ; csel w7,w7,w9,le
+005c: ff 00 0a 6b ; cmp w7,w10
+0060: e7 a0 8a 1a ; csel w7,w7,w10,ge
+0064: a7 00 00 39 ; strb w7,[x5]
+0068: e8 7c 08 53 ; lsr w8,w7,#8
+006c: a8 04 00 39 ; strb w8,[x5,#1]
+0070: e8 7c 10 53 ; lsr w8,w7,#16
+0074: a8 08 00 39 ; strb w8,[x5,#2]
+0078: 84 10 00 91 ; add x4,x4,#0x4
+007c: a5 0c 00 91 ; add x5,x5,#0x3
+0080: c6 04 00 d1 ; sub x6,x6,#0x1
+0084: ee ff ff 17 ; b 0x3c
+0088: e0 03 01 aa ; mov x0,x1
+008c: c0 03 5f d6 ; ret
+0090: 00 00 80 92 ; mov x0,#-1
+0094: c0 03 5f d6 ; ret

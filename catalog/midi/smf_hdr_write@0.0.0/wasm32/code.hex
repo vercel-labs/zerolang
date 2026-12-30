@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 0a                                                                            ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                                    ; (i32*5)->i32
+0014: 03 02                                                                            ; function section
+0016: 01 00                                                                            ; func 0 -> type 0
+0018: 05 04                                                                            ; memory section
+001a: 01 01 01 01                                                                      ; 1 page min/max
+001e: 07 1a                                                                            ; export section
+0020: 02                                                                               ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+002a: 0d 73 6d 66 5f 68 64 72 5f 77 72 69 74 65 00 00                                  ; export "smf_hdr_write" func 0
+003a: 0a c7 01                                                                         ; code section
+003d: 01 c4 01                                                                         ; 1 body
+0040: 01 01 7f                                                                         ; 1 i32 local (5=fps)
+0043: 02 40                                                                            ; block $fail
+0045: 20 01 41 0e 49 0d 00                                                             ; dst_len < 14 -> $fail
+004c: 20 00 41 f2 ff 03 4b 0d 00                                                       ; dst > 65522 -> $fail
+0055: 20 02 41 02 4b 0d 00                                                             ; format > 2 -> $fail
+005c: 20 03 45 0d 00                                                                   ; ntracks == 0 -> $fail
+0061: 20 03 41 ff ff 03 4b 0d 00                                                       ; ntracks > 65535 -> $fail
+006a: 20 02 45 20 03 41 01 47 71 0d 00                                                 ; format==0 && ntracks!=1 -> $fail
+0075: 20 04 45 0d 00                                                                   ; division == 0 -> $fail
+007a: 20 04 41 ff ff 03 4b 0d 00                                                       ; division > 65535 -> $fail
+0083: 20 04 41 80 80 02 71 04 40                                                       ; if SMPTE
+008c: 20 04 41 ff 01 71 45 0d 01                                                       ; tpf == 0 -> $fail
+0095: 20 04 41 08 76 22 05                                                             ; fps = division >> 8
+009c: 41 e8 01 47 20 05 41 e7 01 47 71 20 05 41 e3 01 47 71 20 05 41 e2 01 47 71 0d 01 ; valid fps check
+00b7: 0b                                                                               ; end if
+00b8: 20 00 41 cd a8 a1 a3 06 36 00 00                                                 ; "MThd"
+00c3: 20 00 41 80 80 80 30 36 00 04                                                    ; 6 BE
+00cd: 20 00 41 00 3a 00 08                                                             ; format hi
+00d4: 20 00 20 02 3a 00 09                                                             ; format lo
+00db: 20 00 20 03 41 08 76 3a 00 0a                                                    ; ntracks hi
+00e5: 20 00 20 03 3a 00 0b                                                             ; ntracks lo
+00ec: 20 00 20 04 41 08 76 3a 00 0c                                                    ; division hi
+00f6: 20 00 20 04 3a 00 0d                                                             ; division lo
+00fd: 41 0e 0f                                                                         ; 14
+0100: 0b                                                                               ; end $fail
+0101: 41 7f                                                                            ; i32.const -1
+0103: 0b                                                                               ; end func

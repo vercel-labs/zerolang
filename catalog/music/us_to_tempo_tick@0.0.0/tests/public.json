@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "single_120bpm_1sec_to_960ticks",
+      "buffers": {
+        "entries": "0000000020a10700",
+        "out_tick": "0000000000000000"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 8 },
+        "count": 1,
+        "ppqn": 480,
+        "target_us": 1000000,
+        "out_tick": { "buffer": "out_tick", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out_tick": "c003000000000000" }
+    },
+    {
+      "name": "two_segments_second_seg_1500ms",
+      "buffers": {
+        "entries": "0000000020a10700e001000040420f00",
+        "out_tick": "0000000000000000"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 16 },
+        "count": 2,
+        "ppqn": 480,
+        "target_us": 1500000,
+        "out_tick": { "buffer": "out_tick", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out_tick": "c003000000000000" }
+    },
+    {
+      "name": "two_segments_first_seg_250ms",
+      "buffers": {
+        "entries": "0000000020a10700e001000040420f00",
+        "out_tick": "0000000000000000"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 16 },
+        "count": 2,
+        "ppqn": 480,
+        "target_us": 250000,
+        "out_tick": { "buffer": "out_tick", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out_tick": "f000000000000000" }
+    },
+    {
+      "name": "unsorted_entries_fails_closed",
+      "buffers": {
+        "entries": "0000000020a107000000000040420f00",
+        "out_tick": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "entries": { "buffer": "entries", "offset": 0, "len": 16 },
+        "count": 2,
+        "ppqn": 480,
+        "target_us": 1000000,
+        "out_tick": { "buffer": "out_tick", "offset": 0, "len": 8 }
+      },
+      "returns": { "status": -1 },
+      "post": { "out_tick": "aaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

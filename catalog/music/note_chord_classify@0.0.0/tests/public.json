@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "c_major", "buffers": {}, "params": { "pitch_mask": 145, "root": 0 }, "returns": { "quality": 1 } },
+    { "name": "a_minor", "buffers": {}, "params": { "pitch_mask": 529, "root": 9 }, "returns": { "quality": 2 } },
+    { "name": "g_dom7", "buffers": {}, "params": { "pitch_mask": 2212, "root": 7 }, "returns": { "quality": 9 } },
+    { "name": "fsharp_half_dim7", "buffers": {}, "params": { "pitch_mask": 593, "root": 6 }, "returns": { "quality": 10 } },
+    { "name": "d_sus4", "buffers": {}, "params": { "pitch_mask": 644, "root": 2 }, "returns": { "quality": 6 } },
+    { "name": "unknown_cluster", "buffers": {}, "params": { "pitch_mask": 7, "root": 0 }, "returns": { "quality": 0 } },
+    { "name": "bad_root_12_fails_closed", "buffers": {}, "params": { "pitch_mask": 145, "root": 12 }, "returns": { "quality": -1 } },
+    { "name": "zero_mask_fails_closed", "buffers": {}, "params": { "pitch_mask": 0, "root": 0 }, "returns": { "quality": -1 } }
+  ]
+}

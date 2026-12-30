@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 08                                              ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                            ; (i32,i32,i32)->i32
+0012: 03 02                                              ; function section
+0014: 01 00                                              ; func 0 -> type 0
+0016: 05 04                                              ; memory section
+0018: 01 01 01 01                                        ; 1 page min/max
+001c: 07 1b                                              ; export section
+001e: 02                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0028: 0e 70 63 6d 5f 73 32 34 5f 74 6f 5f 66 33 32 00 00 ; export "pcm_s24_to_f32" func 0
+0039: 0a 9d 01                                           ; code section (157 bytes)
+003c: 01 9a 01                                           ; 1 body, 154 bytes
+003f: 02 03 7f 01 7d                                     ; 3 i32 locals (3=i, 4=ps, 5=pd), 1 f32 local (6=scale)
+0044: 02 40                                              ; block $fail
+0046: 20 01 41 80 08 4b 0d 00                            ; frames >u 1024 -> $fail
+004e: 20 00 41 80 80 04 20 01 41 03 6c 6b 4b 0d 00       ; src OOB
+005d: 20 02 41 80 80 04 20 01 41 02 74 6b 4b 0d 00       ; dst OOB
+006c: 43 00 00 00 34 21 06                               ; scale = 2^-23
+0073: 02 40                                              ; block $done
+0075: 20 01 45 0d 00                                     ; frames == 0 -> $done
+007a: 03 40                                              ; loop $lp
+007c: 20 00 20 03 41 03 6c 6a 22 04 41 fd ff 03 4b 0d 02 ; ps = src + i*3 <= 65533
+008d: 20 02 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 0d 02 ; pd = dst + i*4 <= 65532
+009e: 20 05 20 04 2d 00 00                               ; pd; b0
+00a5: 20 04 2d 00 01 41 08 74 72                         ; | (b1 << 8)
+00ae: 20 04 2d 00 02 41 10 74 72                         ; | (b2 << 16)
+00b7: 41 08 74 41 08 75 b2 20 06 94                      ; ((v << 8) >>s 8) -> f32 * scale
+00c1: 38 02 00                                           ; f32.store
+00c4: 20 03 41 01 6a 22 03                               ; i += 1
+00cb: 20 01 49 0d 00                                     ; i <u frames -> $lp
+00d0: 0b                                                 ; end $lp
+00d1: 0b                                                 ; end $done
+00d2: 20 01 0f                                           ; frames
+00d5: 0b                                                 ; end $fail
+00d6: 41 7f                                              ; i32.const -1
+00d8: 0b                                                 ; end func

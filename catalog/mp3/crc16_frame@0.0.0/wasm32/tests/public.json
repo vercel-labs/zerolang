@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "standard_check_123456789",
+      "mem_writes": [{ "offset": 16, "hex": "313233343536373839" }],
+      "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:44775" }]
+    },
+    {
+      "name": "mp3_hdr_and_side_info_prefix",
+      "mem_writes": [{ "offset": 16, "hex": "90040000" }],
+      "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:16462" }]
+    },
+    {
+      "name": "empty_buffer_returns_0xffff",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:65535" }]
+    },
+    {
+      "name": "oversized_len_fails_closed",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:4097"], "expected": "i32:-1" }]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "c_major", "mem_writes": [], "steps": [{ "args": ["i32:145", "i32:0"], "expected": "i32:1" }] },
+    { "name": "a_minor", "mem_writes": [], "steps": [{ "args": ["i32:529", "i32:9"], "expected": "i32:2" }] },
+    { "name": "g_dom7", "mem_writes": [], "steps": [{ "args": ["i32:2212", "i32:7"], "expected": "i32:9" }] },
+    { "name": "fsharp_half_dim7", "mem_writes": [], "steps": [{ "args": ["i32:593", "i32:6"], "expected": "i32:10" }] },
+    { "name": "bad_root_12_fails_closed", "mem_writes": [], "steps": [{ "args": ["i32:145", "i32:12"], "expected": "i32:-1" }] }
+  ]
+}

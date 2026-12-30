@@ -1,0 +1,57 @@
+0000: 48 81 ff ff 29 75 15 ; cmp rdi,0x157529ff
+0007: 0f 87 a1 00 00 00    ; ja 0xae
+000d: 48 83 fa 0c          ; cmp rdx,0xc
+0011: 0f 82 97 00 00 00    ; jb 0xae
+0017: 48 89 f8             ; mov rax,rdi
+001a: 31 d2                ; xor edx,edx
+001c: b9 e8 03 00 00       ; mov ecx,0x3e8
+0021: 48 f7 f1             ; div rcx
+0024: 49 89 d0             ; mov r8,rdx
+0027: 31 d2                ; xor edx,edx
+0029: b9 3c 00 00 00       ; mov ecx,0x3c
+002e: 48 f7 f1             ; div rcx
+0031: 49 89 d1             ; mov r9,rdx
+0034: 31 d2                ; xor edx,edx
+0036: 48 f7 f1             ; div rcx
+0039: 49 89 d2             ; mov r10,rdx
+003c: b9 0a 00 00 00       ; mov ecx,0xa
+0041: 31 d2                ; xor edx,edx
+0043: 48 f7 f1             ; div rcx
+0046: 04 30                ; add al,0x30
+0048: 88 06                ; mov BYTE PTR [rsi],al
+004a: 80 c2 30             ; add dl,0x30
+004d: 88 56 01             ; mov BYTE PTR [rsi+0x1],dl
+0050: c6 46 02 3a          ; mov BYTE PTR [rsi+0x2],0x3a
+0054: 4c 89 d0             ; mov rax,r10
+0057: 31 d2                ; xor edx,edx
+0059: 48 f7 f1             ; div rcx
+005c: 04 30                ; add al,0x30
+005e: 88 46 03             ; mov BYTE PTR [rsi+0x3],al
+0061: 80 c2 30             ; add dl,0x30
+0064: 88 56 04             ; mov BYTE PTR [rsi+0x4],dl
+0067: c6 46 05 3a          ; mov BYTE PTR [rsi+0x5],0x3a
+006b: 4c 89 c8             ; mov rax,r9
+006e: 31 d2                ; xor edx,edx
+0070: 48 f7 f1             ; div rcx
+0073: 04 30                ; add al,0x30
+0075: 88 46 06             ; mov BYTE PTR [rsi+0x6],al
+0078: 80 c2 30             ; add dl,0x30
+007b: 88 56 07             ; mov BYTE PTR [rsi+0x7],dl
+007e: c6 46 08 2e          ; mov BYTE PTR [rsi+0x8],0x2e
+0082: 4c 89 c0             ; mov rax,r8
+0085: 31 d2                ; xor edx,edx
+0087: 41 bb 64 00 00 00    ; mov r11d,0x64
+008d: 49 f7 f3             ; div r11
+0090: 04 30                ; add al,0x30
+0092: 88 46 09             ; mov BYTE PTR [rsi+0x9],al
+0095: 48 89 d0             ; mov rax,rdx
+0098: 31 d2                ; xor edx,edx
+009a: 48 f7 f1             ; div rcx
+009d: 04 30                ; add al,0x30
+009f: 88 46 0a             ; mov BYTE PTR [rsi+0xa],al
+00a2: 80 c2 30             ; add dl,0x30
+00a5: 88 56 0b             ; mov BYTE PTR [rsi+0xb],dl
+00a8: b8 0c 00 00 00       ; mov eax,0xc
+00ad: c3                   ; ret
+00ae: 48 c7 c0 ff ff ff ff ; mov rax,-1
+00b5: c3                   ; ret
