@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "dot_123_456",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f000000400000404000000000" },
+        { "offset": 16, "hex": "000080400000a0400000c04000000000" }
+      ],
+      "steps": [{ "args": ["i32:0", "i32:16"], "expected": "f32:32" }]
+    }
+  ]
+}

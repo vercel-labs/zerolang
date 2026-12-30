@@ -109,6 +109,8 @@ export type EmuLeafOptions = {
   coverage?: Arm64CoverageSink | null;
   foreign?: EmuForeignLeafOptions | null;
   regs?: Record<string, string>;
+  vecs?: Record<string, string>;
+  readVecs?: boolean;
   rwInput?: boolean;
   dumpInput?: boolean;
   maxInput?: number;
@@ -519,6 +521,31 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
         cpu.xHi[idx] = name.charCodeAt(0) === 0x77 ? 0 : words.hi;
       }
     }
+    if (opts.vecs !== undefined) {
+      const vecNames = Object.keys(opts.vecs);
+      for (let i = 0; i < vecNames.length; i++) {
+        const name = vecNames[i] as string;
+        if (name.length < 2 || name.charCodeAt(0) !== 0x76) {
+          return errorReply("bad-entry-reg", "unsupported AArch64 vector register: " + name);
+        }
+        const idx = Number.parseInt(name.slice(1), 10);
+        if (!Number.isInteger(idx) || idx < 0 || idx > 31 || "v" + String(idx) !== name) {
+          return errorReply("bad-entry-reg", "unsupported AArch64 vector register: " + name);
+        }
+        const hex = opts.vecs[name];
+        if (typeof hex !== "string" || hex.length !== 32 || !/^[0-9a-fA-F]{32}$/.test(hex)) {
+          return errorReply("bad-entry-reg", "invalid 16-byte hex value for AArch64 vector register " + name);
+        }
+        const base = idx * 4;
+        for (let w = 0; w < 4; w++) {
+          const b0 = Number.parseInt(hex.slice(w * 8, w * 8 + 2), 16);
+          const b1 = Number.parseInt(hex.slice(w * 8 + 2, w * 8 + 4), 16);
+          const b2 = Number.parseInt(hex.slice(w * 8 + 4, w * 8 + 6), 16);
+          const b3 = Number.parseInt(hex.slice(w * 8 + 6, w * 8 + 8), 16);
+          cpu.v[base + w] = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+        }
+      }
+    }
   }
   cpu.setRegAddr(30, RETURN_SENTINEL, false);
   cpu.setRegAddr(31, entrySp, true);
@@ -847,6 +874,22 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     trace,
     wallUs: Math.max(0, nowUs() - startUs),
   };
+  if (opts.readVecs === true && outcome === "returned") {
+    const vectors: string[] = [];
+    for (let vi = 0; vi < 32; vi++) {
+      let hex = "";
+      const base = vi * 4;
+      for (let w = 0; w < 4; w++) {
+        const word = (cpu.v[base + w] as number) >>> 0;
+        for (let b = 0; b < 4; b++) {
+          const byte = (word >>> (b * 8)) & 0xff;
+          hex += (byte < 16 ? "0" : "") + byte.toString(16);
+        }
+      }
+      vectors.push(hex);
+    }
+    run.vectors = vectors;
+  }
 
   let inputAfter: Uint8Array | null = null;
   if (opts.dumpInput === true && outcome === "returned") {

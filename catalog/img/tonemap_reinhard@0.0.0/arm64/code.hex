@@ -1,0 +1,28 @@
+0000: 63 03 00 b4          ; cbz x3,0x6c
+0004: 40 00 40 bd          ; ldr s0,[x2]
+0008: 00 04 04 4e          ; dup v0.4s,v0.s[0]
+000c: 41 04 40 bd          ; ldr s1,[x2,#4]
+0010: 21 04 04 4e          ; dup v1.4s,v1.s[0]
+0014: 02 04 00 4f          ; movi v2.4s,#0x0
+0018: 04 f0 a7 52          ; movz w4,#0x3f80,lsl #16
+001c: 83 00 27 1e          ; fmov s3,w4
+0020: 63 04 04 4e          ; dup v3.4s,v3.s[0]
+0024: e4 03 00 aa          ; mov x4,x0
+0028: e5 03 01 aa          ; mov x5,x1
+002c: e6 03 03 aa          ; mov x6,x3
+0030: a4 00 c0 3d          ; ldr q4,[x5]
+0034: a7 0c 40 bd          ; ldr s7,[x5,#12]
+0038: 84 dc 20 6e          ; fmul v4.4s,v4.4s,v0.4s
+003c: 84 f4 22 4e          ; fmax v4.4s,v4.4s,v2.4s
+0040: 85 dc 21 6e          ; fmul v5.4s,v4.4s,v1.4s
+0044: a5 d4 23 4e          ; fadd v5.4s,v5.4s,v3.4s
+0048: a5 dc 24 6e          ; fmul v5.4s,v5.4s,v4.4s
+004c: 84 d4 23 4e          ; fadd v4.4s,v4.4s,v3.4s
+0050: a5 fc 24 6e          ; fdiv v5.4s,v5.4s,v4.4s
+0054: 85 00 80 3d          ; str q5,[x4]
+0058: 87 0c 00 bd          ; str s7,[x4,#12]
+005c: 84 40 00 91          ; add x4,x4,#0x10
+0060: a5 40 00 91          ; add x5,x5,#0x10
+0064: c6 04 00 d1          ; sub x6,x6,#0x1
+0068: 46 fe ff b5          ; cbnz x6,0x30
+006c: c0 03 5f d6          ; ret

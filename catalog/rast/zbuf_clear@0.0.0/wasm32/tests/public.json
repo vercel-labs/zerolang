@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "seven_pixels_one",
+      "mem_writes": [{ "offset": 0, "hex": "00000000000000000000000000000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:0", "i32:7", "f32:1"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 0, "hex": "0000803f0000803f0000803f0000803f0000803f0000803f0000803f" }]
+    },
+    {
+      "name": "zero_pixels",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:0", "f32:1"], "expected": "i32:16" }]
+    }
+  ]
+}

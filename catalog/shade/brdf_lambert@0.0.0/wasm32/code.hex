@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 09                                        ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                   ; (i32*4) -> i32
+0013: 03 02                                        ; function section
+0015: 01 00                                        ; 1 func: type 0
+0017: 05 04                                        ; memory section
+0019: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001d: 07 19                                        ; export section
+001f: 02                                           ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0029: 0c 62 72 64 66 5f 6c 61 6d 62 65 72 74 00 00 ; export "brdf_lambert"
+0038: 0a a2 01                                     ; code section
+003b: 01                                           ; 1 body
+003c: 9f 01                                        ; body size
+003e: 01 01 7d                                     ; locals: 1 f32 (4=s)
+0041: 20 00 41 f0 ff 03 4b 04 40 41 00 0f 0b       ; guard dst
+004e: 20 01 41 f0 ff 03 4b 04 40 41 00 0f 0b       ; guard albedo
+005b: 20 02 41 f0 ff 03 4b 04 40 41 00 0f 0b       ; guard n
+0068: 20 03 41 f0 ff 03 4b 04 40 41 00 0f 0b       ; guard l
+0075: 20 02 2a 02 00 20 03 2a 02 00 94 20 02 2a 02 04 20 03 2a 02 04 94 92 20 02 2a 02 08 20 03 2a 02 08 94 92 43 00 00 00 00 97 43 83 f9 a2 3e 94 21 04 ; s = max(dot(n,l),0) * (1/pi)
+00a6: 20 00 20 01 2a 02 00 20 04 94 38 02 00       ; r
+00b3: 20 00 20 01 2a 02 04 20 04 94 38 02 04       ; g
+00c0: 20 00 20 01 2a 02 08 20 04 94 38 02 08       ; b
+00cd: 20 00 20 01 2a 02 0c 20 04 94 38 02 0c       ; w
+00da: 20 00 0b                                     ; return dst

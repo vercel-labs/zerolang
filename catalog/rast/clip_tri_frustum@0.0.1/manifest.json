@@ -136,6 +136,223 @@
       },
       "bundle_digest": "sha256:edcf9f8a0649d70529251b84f0384719e81e06426fc5302efb76c3f593fa041a",
       "tests_digest": "sha256:2c481513d7f87dc85496a11e948c45db8c6c137714c81aa868db8b423a617868"
+    },
+    "arm64": {
+      "id": "rast-arm64/clip_tri_frustum",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "rast-arm64/clip_tri_frustum",
+        "version": "0.0.1",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2941b1c1d687417693b4133dc1422aead0fe77cef132f12526a6bf81d2acedfc",
+        "code_bytes": 196,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "tri_clip_in",
+              "kind": "struct_ptr",
+              "struct_type": "tri_clip_v1",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 48
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "verts_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "out_vert_count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "flags",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v7"
+          ],
+          "preserves": [
+            "x1",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v5",
+            "v6",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:0b5895c73a3a7e9cb6549691bb38ea172534f8fe2fc2b95b8de0a443d4e01973",
+        "intent.md": "sha256:9138e016f7cc02ddcaf46af5761a7bd6f30b4851ba86fb3b568ab3c57efe5607",
+        "tests/public.json": "sha256:64b654f25a2125f27668e6b0af772262272a69cc9a6652795b17dd7ed59ae7db"
+      },
+      "bundle_digest": "sha256:68135475de42eea0f88113dc165f51fbada288126328aa8ed29c013ee1f3f87d",
+      "tests_digest": "sha256:2c481513d7f87dc85496a11e948c45db8c6c137714c81aa868db8b423a617868"
+    },
+    "wasm32": {
+      "id": "rast-wasm/clip_tri_frustum",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "rast-wasm/clip_tri_frustum",
+        "version": "0.0.1",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:cd2e0a062489481e7d8a941641111607053cf0c22fb5d71a8e24d58bd7878b26",
+        "code_bytes": 397,
+        "export": "clip_tri_frustum",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "tri_clip_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "verts_out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "out_vert_count",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 3
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9138e016f7cc02ddcaf46af5761a7bd6f30b4851ba86fb3b568ab3c57efe5607",
+        "wasm32/code.hex": "sha256:4876f5aecef3788282b8f96a867c20b347d5b990a78d1576fa142274e40f7cdc",
+        "wasm32/tests/public.json": "sha256:f45b9cdd0aa33ee30e8f6bdaeece4a8f1a9f8328f5bd81d2ce0649f0d5cea456"
+      },
+      "bundle_digest": "sha256:a211d687436a966fb5faff43b5b9110d006fcb54618e0c8b06b51ce88784e2b6",
+      "tests_digest": "sha256:3cb229d998e679e18fc8b28ab2b97c0f8dfa8d0f4b2548f299ecbaabf3aab559"
     }
   }
 }

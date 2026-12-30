@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 14                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 07 64 6f 66 5f 63 6f 63 00 00                                              ; export "dof_coc"
+0031: 0a 66                                                                      ; code section
+0033: 01                                                                         ; 1 body
+0034: 64                                                                         ; body size
+0035: 01 05 7d                                                                   ; locals: 5 f32 (2=f, 3=N, 4=S1, 5=S2, 6=coc)
+0038: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b                                     ; if u32(dst) > 65528 return 0
+0045: 20 01 41 f0 ff 03 4b 04 40 41 00 0f 0b                                     ; if u32(params) > 65520 return 0
+0052: 20 01 2a 02 00 21 02                                                       ; f
+0059: 20 01 2a 02 04 21 03                                                       ; N
+0060: 20 01 2a 02 08 21 04                                                       ; S1
+0067: 20 01 2a 02 0c 21 05                                                       ; S2
+006e: 20 05 20 04 93 20 05 95 20 02 20 02 94 20 04 20 02 93 20 03 94 95 94 21 06 ; coc = ((S2-S1)/S2) * ((f*f)/((S1-f)*N))
+0087: 20 00 20 06 38 02 00                                                       ; dst[0] = coc
+008e: 20 00 20 06 8b 38 02 04                                                    ; dst[1] = abs(coc)
+0096: 20 00 0b                                                                   ; return dst

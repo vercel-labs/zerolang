@@ -1,0 +1,15 @@
+0000: 02 04 00 4f          ; movi v2.4s,#0x0
+0004: 00 f0 a7 52          ; movz w0,#0x3f80,lsl #16
+0008: 03 00 27 1e          ; fmov s3,w0
+000c: 63 04 04 4e          ; dup v3.4s,v3.s[0]
+0010: 21 48 22 1e          ; fmax s1,s1,s2
+0014: 21 58 23 1e          ; fmin s1,s1,s3
+0018: 64 38 21 1e          ; fsub s4,s3,s1
+001c: 85 08 24 1e          ; fmul s5,s4,s4
+0020: a5 08 25 1e          ; fmul s5,s5,s5
+0024: 84 08 25 1e          ; fmul s4,s4,s5
+0028: 84 04 04 4e          ; dup v4.4s,v4.s[0]
+002c: 63 d4 a0 4e          ; fsub v3.4s,v3.4s,v0.4s
+0030: 63 dc 24 6e          ; fmul v3.4s,v3.4s,v4.4s
+0034: 00 d4 23 4e          ; fadd v0.4s,v0.4s,v3.4s
+0038: c0 03 5f d6          ; ret

@@ -100,6 +100,192 @@
       },
       "bundle_digest": "sha256:587f119cd909cdd8f8685cccba3d4b667ef54b40a757e7c2eec7ba2cb8fe83c1",
       "tests_digest": "sha256:c3c98b75a935639e673d61bcee1ee9cf37b2561cb578dcf7c0b2f90b5878af0d"
+    },
+    "arm64": {
+      "id": "math-arm64/vec3_reflect",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math-arm64/vec3_reflect",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:eb39229ded02bff388b6ecefe98bec60169ca9a6c8b2375f64cae22708b7c543",
+        "code_bytes": 40,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "incident",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "normal",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "reflected",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "v0",
+            "v2",
+            "v3",
+            "v4"
+          ],
+          "preserves": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags",
+            "v1",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:e9527447a4e3d918d1c6499ddd9d8ca37e0c946d670470fef1d504df0c35ac07",
+        "intent.md": "sha256:39466fc89585b8c0a2bb4a9354bd79145cd394eaf364d23d56cad05ba16261f2",
+        "tests/public.json": "sha256:2b50a8e9dbb3e92fc607675890210d445fcb1d154f04fd6d061b73edf48d3d31"
+      },
+      "bundle_digest": "sha256:81cc350d81440f51a8c598b6df39226b424847aa41d373eb0f145241b67ec6bc",
+      "tests_digest": "sha256:c3c98b75a935639e673d61bcee1ee9cf37b2561cb578dcf7c0b2f90b5878af0d"
+    },
+    "wasm32": {
+      "id": "math-wasm/vec3_reflect",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/vec3_reflect",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:0d9dca0ba2380b1ce092d9374e13254ea3d75766653e250b7a4a2657f7daefc3",
+        "code_bytes": 224,
+        "export": "vec3_reflect",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "incident",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "normal",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:39466fc89585b8c0a2bb4a9354bd79145cd394eaf364d23d56cad05ba16261f2",
+        "wasm32/code.hex": "sha256:631f7210f41040b40cae45d7f51269c8abbffe0df44512ae4aa0241e8f6d0f1d",
+        "wasm32/tests/public.json": "sha256:336a002b4b09b4c8fb9cc582f0754a02212c303c1c7b07519474a705a36a749c"
+      },
+      "bundle_digest": "sha256:f15d38c3f45b3a692062d974792e2c058069fc7b68184d90088b8e82cb67c0ee",
+      "tests_digest": "sha256:6d47cbfa367d67a181060a71e58c7ffbe0b85deeef534fce7f1cbb89ce0b9f9c"
     }
   }
 }

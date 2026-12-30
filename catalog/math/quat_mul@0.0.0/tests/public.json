@@ -1,0 +1,62 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "identity_times_90deg_z",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0000000000000000000000000000803f",
+        "b": "0000000000000000f304353ff304353f"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "a": { "buffer": "a", "offset": 0, "len": 16 },
+        "b": { "buffer": "b", "offset": 0, "len": 16 }
+      },
+      "returns": {
+        "dst_out": { "param": "dst" }
+      },
+      "post": {
+        "dst": "0000000000000000f304353ff304353f"
+      }
+    },
+    {
+      "name": "i_times_j_eq_k",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0000803f000000000000000000000000",
+        "b": "000000000000803f0000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "a": { "buffer": "a", "offset": 0, "len": 16 },
+        "b": { "buffer": "b", "offset": 0, "len": 16 }
+      },
+      "returns": {
+        "dst_out": { "param": "dst" }
+      },
+      "post": {
+        "dst": "00000000000000000000803f00000000"
+      }
+    },
+    {
+      "name": "general_hamilton_product",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0000803f000000400000404000008040",
+        "b": "0000a0400000c0400000e04000000041"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "a": { "buffer": "a", "offset": 0, "len": 16 },
+        "b": { "buffer": "b", "offset": 0, "len": 16 }
+      },
+      "returns": {
+        "dst_out": { "param": "dst" }
+      },
+      "post": {
+        "dst": "0000c04100004042000040420000c0c0"
+      }
+    }
+  ]
+}

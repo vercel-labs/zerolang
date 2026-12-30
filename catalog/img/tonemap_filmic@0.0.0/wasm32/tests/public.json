@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "uncharted2_curve_two_pixels",
+      "mem_writes": [
+        { "offset": 0, "hex": "000000000000003f0000803f0000803f00008040333333410000a0410000003f" },
+        { "offset": 32, "hex": "0000803ff584b03f0000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:64", "i32:0", "i32:32", "i32:2"], "expected": "i32:64" }],
+      "mem_checks": [{ "offset": 64, "hex": "000000009718303e17cd9b3e0000803f8a96363faeff7f3f0000803f0000003f" }]
+    }
+  ]
+}

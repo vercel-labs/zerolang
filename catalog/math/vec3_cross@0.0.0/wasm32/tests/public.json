@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "x_cross_y_eq_z",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f000000000000000000000000" },
+        { "offset": 16, "hex": "000000000000803f0000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "00000000000000000000803f00000000" }]
+    }
+  ]
+}
