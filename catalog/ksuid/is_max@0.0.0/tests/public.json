@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "all_ff",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "is_max": 1
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "buf": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "is_max": 0
+      }
+    },
+    {
+      "name": "first_byte_fe",
+      "buffers": {
+        "buf": "feffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "is_max": 0
+      }
+    },
+    {
+      "name": "last_byte_fe",
+      "buffers": {
+        "buf": "fffffffffffffffffffffffffffffffffffffffe"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "is_max": 0
+      }
+    },
+    {
+      "name": "unaligned_max",
+      "buffers": {
+        "buf": "00ffffffffffffffffffffffffffffffffffffffff00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 20
+        }
+      },
+      "returns": {
+        "is_max": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "00000000aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "raw_ts": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "0000000100000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "raw_ts": 1
+      }
+    },
+    {
+      "name": "sample_ts",
+      "buffers": {
+        "buf": "11e1a30055555555555555555555555555555555"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "raw_ts": 300000000
+      }
+    },
+    {
+      "name": "max_u32",
+      "buffers": {
+        "buf": "ffffffff00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "raw_ts": 4294967295
+      }
+    },
+    {
+      "name": "unaligned",
+      "buffers": {
+        "buf": "cc0102030400000000000000000000000000000000dd"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 20
+        }
+      },
+      "returns": {
+        "raw_ts": 16909060
+      }
+    }
+  ]
+}
