@@ -1001,11 +1001,9 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "regex/nfa_step", code: "capacity-overflow" },
   { id: "regex-arm64/nfa_step", code: "illegal-memory-access" },
   { id: "regex/quantifier_bounds", code: "capacity-overflow" },
-  // Stdlib HTML (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
-  { id: "html/tag_kind", code: "capacity-overflow" },
-  { id: "html/is_void_tag", code: "capacity-overflow" },
-  { id: "html/escape_text", code: "capacity-overflow" },
-  { id: "html/char_ref_decode", code: "capacity-overflow" },
+  // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
+  { id: "yaml/classify_line", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

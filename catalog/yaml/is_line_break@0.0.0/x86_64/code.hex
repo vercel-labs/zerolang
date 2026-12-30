@@ -1,0 +1,9 @@
+; yaml/is_line_break (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (u8) -> rax = 1 if LF (0x0a) or CR (0x0d), else 0
+0000: 31 c0          ; xor eax, eax
+0002: 40 80 ff 0a    ; cmp dil, 0x0a
+0006: 74 06          ; je yes
+0008: 40 80 ff 0d    ; cmp dil, 0x0d
+000c: 75 02          ; jne done
+000e: ff c0          ; yes: inc eax
+0010: c3             ; done: ret

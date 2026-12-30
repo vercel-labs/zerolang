@@ -1,0 +1,49 @@
+; yaml-arm64/tag_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = length of YAML tag (!<...> or !shorthand), or 0
+0000: a1 05 00 b4 ; cbz x1, ret_zero
+0004: 03 00 40 39 ; ldrb w3, [x0, #0]
+0008: 7f 84 00 71 ; cmp w3, #0x21
+000c: 41 05 00 54 ; b.ne ret_zero
+0010: 22 00 80 d2 ; movz x2, #1
+0014: 5f 00 01 eb ; cmp x2, x1
+0018: a2 04 00 54 ; b.hs done
+001c: 03 04 40 39 ; ldrb w3, [x0, #1]
+0020: 7f f0 00 71 ; cmp w3, #0x3c
+0024: 21 02 00 54 ; b.ne short_loop
+0028: 42 00 80 d2 ; movz x2, #2
+002c: 5f 00 01 eb ; verb_loop: cmp x2, x1
+0030: 22 04 00 54 ; b.hs ret_zero
+0034: 03 68 62 38 ; ldrb w3, [x0, x2]
+0038: 7f f8 00 71 ; cmp w3, #0x3e
+003c: e0 00 00 54 ; b.eq verb_end
+0040: 7f 80 00 71 ; cmp w3, #0x20
+0044: 89 03 00 54 ; b.ls ret_zero
+0048: 7f f0 00 71 ; cmp w3, #0x3c
+004c: 40 03 00 54 ; b.eq ret_zero
+0050: 42 04 00 91 ; add x2, x2, #1
+0054: f6 ff ff 17 ; b verb_loop
+0058: 5f 08 00 f1 ; verb_end: cmp x2, #2
+005c: c9 02 00 54 ; b.ls ret_zero
+0060: 42 04 00 91 ; add x2, x2, #1
+0064: 12 00 00 14 ; b done
+0068: 5f 00 01 eb ; short_loop: cmp x2, x1
+006c: 02 02 00 54 ; b.hs done
+0070: 03 68 62 38 ; ldrb w3, [x0, x2]
+0074: 7f 80 00 71 ; cmp w3, #0x20
+0078: a9 01 00 54 ; b.ls done
+007c: 7f b0 00 71 ; cmp w3, #0x2c
+0080: 60 01 00 54 ; b.eq done
+0084: 7f 6c 01 71 ; cmp w3, #0x5b
+0088: 20 01 00 54 ; b.eq done
+008c: 7f 74 01 71 ; cmp w3, #0x5d
+0090: e0 00 00 54 ; b.eq done
+0094: 7f ec 01 71 ; cmp w3, #0x7b
+0098: a0 00 00 54 ; b.eq done
+009c: 7f f4 01 71 ; cmp w3, #0x7d
+00a0: 60 00 00 54 ; b.eq done
+00a4: 42 04 00 91 ; add x2, x2, #1
+00a8: f0 ff ff 17 ; b short_loop
+00ac: e0 03 02 aa ; done: mov x0, x2
+00b0: c0 03 5f d6 ; ret
+00b4: 00 00 80 d2 ; ret_zero: movz x0, #0
+00b8: c0 03 5f d6 ; ret

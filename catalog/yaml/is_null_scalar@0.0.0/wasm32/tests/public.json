@@ -1,0 +1,180 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_null",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6e756c6c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "title_Null",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4e756c6c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "upper_NULL",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4e554c4c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mixed_nUlL_no",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6e556c4c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "nil_no",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6e696c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "two_tildes_no",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7e7e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "zero_no",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "tilde_high_mem_64k",
+      "mem_writes": [
+        {
+          "offset": 65535,
+          "hex": "7e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65535",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7f 7f 01 7f                                              ; (i32, i32) -> i32
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; 1 func: type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 17                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 0a 61 6e 63 68 6f 72 5f 6c 65 6e 00 00                            ; export "anchor_len" func 0
+0034: 0a ca 01                                                          ; code section
+0037: 01 c7 01                                                          ; 1 body
+003a: 01 03 7f                                                          ; 3 i32 locals (2=i, 3=c, 4=p)
+003d: 20 01 41 80 20 4b 04 40 41 00 0f 0b                               ; if len > 4096 ret 0
+0049: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b                   ; if buf > 65536 - len ret 0
+0059: 20 01 41 02 49 04 40 41 00 0f 0b                                  ; if len < 2 ret 0
+0064: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b                            ; if buf > 65534 ret 0
+0071: 20 00 2d 00 00 22 03 41 26 47 20 03 41 2a 47 71 04 40 41 00 0f 0b ; if buf[0] != '&' && != '*' ret 0
+0087: 41 01 21 02                                                       ; i = 1
+008b: 02 40 03 40                                                       ; block $done; loop $scan
+008f: 20 02 20 01 4f 0d 01                                              ; if i >= len br $done
+0096: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 00 0f 0b             ; p = buf + i; if p >= 65536 ret 0
+00a8: 20 04 2d 00 00 22 03 41 20 46 20 03 41 09 46 72 20 03 41 0a 46 72 20 03 41 0d 46 72 20 03 41 2c 46 72 20 03 41 db 00 46 72 20 03 41 dd 00 46 72 20 03 41 fb 00 46 72 20 03 41 fd 00 46 72 0d 01 ; if ws/lb/flow br $done
+00e8: 20 02 41 01 6a 21 02 0c 00 0b 0b                                  ; i++; br $scan
+00f3: 20 02 41 01 4d 04 40 41 00 0f 0b                                  ; if i <= 1 ret 0
+00fe: 20 02 0b                                                          ; ret i

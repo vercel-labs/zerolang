@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "no_eol",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6b65793a2076616c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "lf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6162630a646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "cr",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6162630d646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "crlf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6162630d0a646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "leading_lf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0a616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "leading_cr",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0d0a616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "no_eol_high_mem_64k",
+      "mem_writes": [
+        {
+          "offset": 65528,
+          "hex": "6b65793a2076616c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65528",
+            "i32:8"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    }
+  ]
+}

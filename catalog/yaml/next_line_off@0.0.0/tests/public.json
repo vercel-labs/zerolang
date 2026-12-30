@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "no_eol",
+      "buffers": {
+        "buf": "6b65793a2076616c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": 8
+      }
+    },
+    {
+      "name": "lf",
+      "buffers": {
+        "buf": "6162630a646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "cr_only",
+      "buffers": {
+        "buf": "6162630d646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "crlf",
+      "buffers": {
+        "buf": "6162630d0a646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "off": 5
+      }
+    },
+    {
+      "name": "trailing_cr",
+      "buffers": {
+        "buf": "6162630d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "trailing_lf",
+      "buffers": {
+        "buf": "6162630a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "off": 4
+      }
+    },
+    {
+      "name": "leading_crlf",
+      "buffers": {
+        "buf": "0d0a78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "off": 2
+      }
+    }
+  ]
+}

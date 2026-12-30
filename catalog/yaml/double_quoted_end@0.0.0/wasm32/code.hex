@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 64 6f 75 62 6c 65 5f 71 75 6f 74 65 64 5f 65 6e 64 00 00 ; export "double_quoted_end" func 0
+003b: 0a c1 01                                                    ; code section
+003e: 01 be 01                                                    ; 1 body
+0041: 01 04 7f                                                    ; 4 i32 locals (2=i, 3=c, 4=esc, 5=p)
+0044: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                         ; if len > 4096 ret -1
+0050: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b             ; if buf > 65536 - len ret -1
+0060: 20 01 41 02 49 04 40 41 7f 0f 0b                            ; if len < 2 ret -1
+006b: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                      ; if buf > 65534 ret -1
+0078: 20 00 2d 00 00 41 22 47 04 40 41 7f 0f 0b                   ; if buf[0] != '"' ret -1
+0086: 41 01 21 02                                                 ; i = 1
+008a: 02 40 03 40                                                 ; block $eof; loop $scan
+008e: 20 02 20 01 4f 0d 01                                        ; if i >= len br $eof
+0095: 20 00 20 02 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b       ; p = buf + i; if p >= 65536 ret -1
+00a7: 20 05 2d 00 00 21 03                                        ; c = buf[i]
+00ae: 20 04 04 40 41 00 21 04 05 20 03 41 22 46 04 40 20 02 41 01 6a 0f 0b 20 03 41 dc 00 46 04 40 41 01 21 04 05 20 03 41 20 49 20 03 41 09 47 71 20 03 41 0a 47 71 20 03 41 0d 47 71 04 40 41 7f 0f 0b 0b 0b ; handle esc / '"' / '\\' / ctrl
+00f1: 20 02 41 01 6a 21 02 0c 00 0b 0b                            ; i++; br $scan
+00fc: 41 7f 0b                                                    ; ret -1

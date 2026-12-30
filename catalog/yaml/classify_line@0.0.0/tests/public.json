@@ -1,0 +1,260 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "spaces_only",
+      "buffers": {
+        "line": "2020200920"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "comment_col0",
+      "buffers": {
+        "line": "232068656c6c6f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "indented_comment",
+      "buffers": {
+        "line": "202023206e6f7465"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "doc_start",
+      "buffers": {
+        "line": "2d2d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "doc_start_lf",
+      "buffers": {
+        "line": "2d2d2d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "doc_end",
+      "buffers": {
+        "line": "2e2e2e202320656e64"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "not_doc_marker",
+      "buffers": {
+        "line": "2d2d2d616263"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "directive",
+      "buffers": {
+        "line": "2559414d4c20312e32"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "seq_item",
+      "buffers": {
+        "line": "20202d20666f6f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "seq_bare",
+      "buffers": {
+        "line": "2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "neg_num_content",
+      "buffers": {
+        "line": "2d31"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "explicit_key",
+      "buffers": {
+        "line": "20203f206b6579"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "qmark_word",
+      "buffers": {
+        "line": "3f666f6f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "mapping_content",
+      "buffers": {
+        "line": "6b65793a2076616c"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "kind": 6
+      }
+    }
+  ]
+}

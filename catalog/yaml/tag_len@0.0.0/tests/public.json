@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "n": 0
+      }
+    },
+    {
+      "name": "not_tag",
+      "buffers": {
+        "buf": "737472"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "n": 0
+      }
+    },
+    {
+      "name": "bare_bang",
+      "buffers": {
+        "buf": "21"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "n": 1
+      }
+    },
+    {
+      "name": "bang_space",
+      "buffers": {
+        "buf": "2120666f6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "n": 1
+      }
+    },
+    {
+      "name": "secondary_str",
+      "buffers": {
+        "buf": "212173747220666f6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "n": 5
+      }
+    },
+    {
+      "name": "local_tag",
+      "buffers": {
+        "buf": "21637573746f6d2c2031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "n": 7
+      }
+    },
+    {
+      "name": "verbatim_ok",
+      "buffers": {
+        "buf": "213c7461673a79616d6c2e6f72672c323030323a7374723e2078"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "n": 24
+      }
+    },
+    {
+      "name": "verbatim_empty",
+      "buffers": {
+        "buf": "213c3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "n": 0
+      }
+    },
+    {
+      "name": "verbatim_unclosed",
+      "buffers": {
+        "buf": "213c666f6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "n": 0
+      }
+    },
+    {
+      "name": "verbatim_ws",
+      "buffers": {
+        "buf": "213c666f6f206261723e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "n": 0
+      }
+    },
+    {
+      "name": "verbatim_nested_lt",
+      "buffers": {
+        "buf": "213c613c62203e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "n": 0
+      }
+    }
+  ]
+}
