@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 09                                              ; type section
+000a: 01 60 04 7f 7f 7e 7f 01 7f                         ; (i32, i32, i64, i32) -> i32
+0013: 03 02                                              ; function section
+0015: 01 00                                              ; 1 func: type 0
+0017: 05 04                                              ; memory section
+0019: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001d: 07 1b                                              ; export section
+001f: 02                                                 ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0029: 0e 61 65 61 64 5f 6e 6f 6e 63 65 5f 78 6f 72 00 00 ; export "aead_nonce_xor" func 0
+003a: 0a bb 01                                           ; code section
+003d: 01                                                 ; 1 body
+003e: b8 01                                              ; body size (184)
+0040: 00                                                 ; 0 locals
+0041: 20 01 41 0c 49 04 40 41 7f 0f 0b                   ; if len <u 12: return -1
+004c: 20 00 41 f4 ff 03 4b 04 40 41 7f 0f 0b             ; if iv >u 65524: return -1
+0059: 20 03 41 f4 ff 03 4b 04 40 41 7f 0f 0b             ; if out >u 65524: return -1
+0066: 20 03 20 00 28 00 00 36 00 00                      ; out[0..3] = iv[0..3]
+0070: 20 03 20 00 2d 00 04 20 02 42 38 88 a7 73 3a 00 04 ; out[4] = iv[4] ^ (seq >> 56)
+0081: 20 03 20 00 2d 00 05 20 02 42 30 88 a7 73 3a 00 05 ; out[5] = iv[5] ^ (seq >> 48)
+0092: 20 03 20 00 2d 00 06 20 02 42 28 88 a7 73 3a 00 06 ; out[6] = iv[6] ^ (seq >> 40)
+00a3: 20 03 20 00 2d 00 07 20 02 42 20 88 a7 73 3a 00 07 ; out[7] = iv[7] ^ (seq >> 32)
+00b4: 20 03 20 00 2d 00 08 20 02 42 18 88 a7 73 3a 00 08 ; out[8] = iv[8] ^ (seq >> 24)
+00c5: 20 03 20 00 2d 00 09 20 02 42 10 88 a7 73 3a 00 09 ; out[9] = iv[9] ^ (seq >> 16)
+00d6: 20 03 20 00 2d 00 0a 20 02 42 08 88 a7 73 3a 00 0a ; out[10] = iv[10] ^ (seq >> 8)
+00e7: 20 03 20 00 2d 00 0b 20 02 a7 73 3a 00 0b          ; out[11] = iv[11] ^ seq
+00f5: 41 0c 0b                                           ; return 12; end

@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7f                               ; (i32) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 1a                                           ; export section
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0026: 0d 65 78 74 5f 74 79 70 65 5f 6b 69 6e 64 00 00 ; export "ext_type_kind" func 0
+0036: 0a 5c                                           ; code section
+0038: 01                                              ; 1 body
+0039: 5a                                              ; body size (90)
+003a: 00                                              ; 0 locals
+003b: 20 00 45 04 40 41 01 0f 0b                      ; if t == 0: return 1
+0044: 20 00 41 0a 46 04 40 41 02 0f 0b                ; if t == 10: return 2
+004f: 20 00 41 0d 46 04 40 41 03 0f 0b                ; if t == 13: return 3
+005a: 20 00 41 10 46 04 40 41 04 0f 0b                ; if t == 16: return 4
+0065: 20 00 41 29 46 04 40 41 08 0f 0b                ; if t == 41: return 8
+0070: 20 00 41 2b 46 04 40 41 05 0f 0b                ; if t == 43: return 5
+007b: 20 00 41 2d 46 04 40 41 06 0f 0b                ; if t == 45: return 6
+0086: 20 00 41 33 46 04 40 41 07 0f 0b                ; if t == 51: return 7
+0091: 41 00 0b                                        ; return 0; end

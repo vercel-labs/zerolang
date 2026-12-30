@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ascii_A",
+      "params": {
+        "cp": 65
+      },
+      "returns": {
+        "nonchar": 0
+      }
+    },
+    {
+      "name": "before_fdd0",
+      "params": {
+        "cp": 64975
+      },
+      "returns": {
+        "nonchar": 0
+      }
+    },
+    {
+      "name": "fdd0",
+      "params": {
+        "cp": 64976
+      },
+      "returns": {
+        "nonchar": 1
+      }
+    },
+    {
+      "name": "fdef",
+      "params": {
+        "cp": 65007
+      },
+      "returns": {
+        "nonchar": 1
+      }
+    },
+    {
+      "name": "after_fdef",
+      "params": {
+        "cp": 65008
+      },
+      "returns": {
+        "nonchar": 0
+      }
+    },
+    {
+      "name": "bmp_fffe",
+      "params": {
+        "cp": 65534
+      },
+      "returns": {
+        "nonchar": 1
+      }
+    },
+    {
+      "name": "bmp_ffff",
+      "params": {
+        "cp": 65535
+      },
+      "returns": {
+        "nonchar": 1
+      }
+    },
+    {
+      "name": "plane16_ffff",
+      "params": {
+        "cp": 1114111
+      },
+      "returns": {
+        "nonchar": 1
+      }
+    },
+    {
+      "name": "out_of_range",
+      "params": {
+        "cp": 1179646
+      },
+      "returns": {
+        "nonchar": 0
+      }
+    }
+  ]
+}

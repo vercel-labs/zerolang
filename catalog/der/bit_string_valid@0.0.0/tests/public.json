@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "val": ""
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "empty_bits_ok",
+      "buffers": {
+        "val": "00"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "empty_bits_bad",
+      "buffers": {
+        "val": "01"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_unused_8",
+      "buffers": {
+        "val": "0800"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "aligned_4",
+      "buffers": {
+        "val": "04f0"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "noncanon_4",
+      "buffers": {
+        "val": "04f1"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "unused_7_ok",
+      "buffers": {
+        "val": "0780"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "unused_7_bad",
+      "buffers": {
+        "val": "0781"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

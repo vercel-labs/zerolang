@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "earliest"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "param",
+            "name": "a"
+          },
+          "b": {
+            "op": "param",
+            "name": "b"
+          }
+        },
+        "then": {
+          "op": "param",
+          "name": "a"
+        },
+        "else": {
+          "op": "param",
+          "name": "b"
+        }
+      }
+    }
+  ]
+}

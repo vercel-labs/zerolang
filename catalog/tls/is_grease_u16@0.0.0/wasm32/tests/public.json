@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "grease_0a",
+      "steps": [
+        {
+          "args": [
+            "i32:2570"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "grease_fa",
+      "steps": [
+        {
+          "args": [
+            "i32:64250"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mismatch",
+      "steps": [
+        {
+          "args": [
+            "i32:6698"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "tls13_suite",
+      "steps": [
+        {
+          "args": [
+            "i32:4865"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

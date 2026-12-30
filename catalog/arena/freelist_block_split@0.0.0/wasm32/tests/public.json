@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "split_128_by_32_min16",
+      "mem_writes": [{ "offset": 16, "hex": "80000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:32", "i64:16"], "expected": "i64:96" }],
+      "mem_checks": [{ "offset": 16, "hex": "21000000000000006000000000000000" }]
+    },
+    {
+      "name": "no_split_remainder_too_small",
+      "mem_writes": [{ "offset": 16, "hex": "28000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:32", "i64:16"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "29000000000000000000000000000000" }]
+    },
+    {
+      "name": "too_small_eagain",
+      "mem_writes": [{ "offset": 16, "hex": "20000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:64", "i64:16"], "expected": "i64:-11" }]
+    },
+    {
+      "name": "already_live_einval",
+      "mem_writes": [{ "offset": 16, "hex": "81000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:32", "i64:16"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "odd_req_einval",
+      "mem_writes": [{ "offset": 16, "hex": "80000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:33", "i64:16"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "oob_ptr_einval",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65521", "i64:32", "i64:16"], "expected": "i64:-22" }]
+    }
+  ]
+}
