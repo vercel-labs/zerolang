@@ -1,0 +1,87 @@
+; regex/quantifier_bounds (linux-x86_64, zerolang-func-v2)
+; rdi = buf (span rsi), rsi = len, rdx = out_bounds (12 bytes) -> rax = consumed | -1
+0000: 48 85 f6                   ; test rsi, rsi
+0003: 0f 84 17 01 00 00          ; jz fail (0x120)
+0009: b8 01 00 00 00             ; mov eax, 1
+000e: 45 31 c0                   ; xor r8d, r8d
+0011: 45 31 c9                   ; xor r9d, r9d
+0014: 0f b6 0f                   ; movzx ecx, byte ptr [rdi]
+0017: 83 f9 2a                   ; cmp ecx, 0x2a                ; '*'
+001a: 75 0b                      ; jne chk_plus (0x27)
+001c: 41 b9 ff ff ff ff          ; mov r9d, 0xffffffff
+0022: e9 c9 00 00 00             ; jmp chk_mod (0xf0)
+0027: 83 f9 2b                   ; chk_plus: cmp ecx, 0x2b      ; '+'
+002a: 75 0e                      ; jne chk_qmark (0x3a)
+002c: 41 ff c0                   ; inc r8d
+002f: 41 b9 ff ff ff ff          ; mov r9d, 0xffffffff
+0035: e9 b6 00 00 00             ; jmp chk_mod (0xf0)
+003a: 83 f9 3f                   ; chk_qmark: cmp ecx, 0x3f     ; '?'
+003d: 75 08                      ; jne chk_brace (0x47)
+003f: 41 ff c1                   ; inc r9d
+0042: e9 a9 00 00 00             ; jmp chk_mod (0xf0)
+0047: 83 f9 7b                   ; chk_brace: cmp ecx, 0x7b     ; '{'
+004a: 0f 85 d0 00 00 00          ; jne fail (0x120)
+0050: 45 31 db                   ; xor r11d, r11d               ; st = 0
+0053: 48 39 f0                   ; loop: cmp rax, rsi
+0056: 0f 83 c4 00 00 00          ; jae fail (0x120)
+005c: 0f b6 0c 07                ; movzx ecx, byte ptr [rdi + rax]
+0060: 44 8d 51 d0                ; lea r10d, [rcx - 0x30]
+0064: 41 83 fa 09                ; cmp r10d, 9
+0068: 77 3e                      ; ja not_dig (0xa8)
+006a: 41 83 fb 01                ; cmp r11d, 1
+006e: 77 1c                      ; ja dig_max (0x8c)
+0070: 45 6b c0 0a                ; imul r8d, r8d, 10
+0074: 45 01 d0                   ; add r8d, r10d
+0077: 41 81 f8 ff ff 00 00       ; cmp r8d, 65535
+007e: 0f 87 9c 00 00 00          ; ja fail (0x120)
+0084: 41 bb 01 00 00 00          ; mov r11d, 1
+008a: eb 5c                      ; jmp next (0xe8)
+008c: 45 6b c9 0a                ; dig_max: imul r9d, r9d, 10
+0090: 45 01 d1                   ; add r9d, r10d
+0093: 41 81 f9 ff ff 00 00       ; cmp r9d, 65535
+009a: 0f 87 80 00 00 00          ; ja fail (0x120)
+00a0: 41 bb 03 00 00 00          ; mov r11d, 3
+00a6: eb 40                      ; jmp next (0xe8)
+00a8: 83 f9 2c                   ; not_dig: cmp ecx, 0x2c       ; ','
+00ab: 75 0e                      ; jne chk_rb (0xbb)
+00ad: 41 83 fb 01                ; cmp r11d, 1
+00b1: 75 6d                      ; jne fail (0x120)
+00b3: 41 bb 02 00 00 00          ; mov r11d, 2
+00b9: eb 2d                      ; jmp next (0xe8)
+00bb: 83 f9 7d                   ; chk_rb: cmp ecx, 0x7d        ; '}'
+00be: 75 60                      ; jne fail (0x120)
+00c0: 45 85 db                   ; test r11d, r11d
+00c3: 74 5b                      ; jz fail (0x120)
+00c5: 41 83 fb 01                ; cmp r11d, 1
+00c9: 75 05                      ; jne rb_st2 (0xd0)
+00cb: 45 89 c1                   ; mov r9d, r8d
+00ce: eb 13                      ; jmp rb_ok (0xe3)
+00d0: 41 83 fb 02                ; rb_st2: cmp r11d, 2
+00d4: 75 08                      ; jne rb_st3 (0xde)
+00d6: 41 b9 ff ff ff ff          ; mov r9d, 0xffffffff
+00dc: eb 05                      ; jmp rb_ok (0xe3)
+00de: 45 39 c8                   ; rb_st3: cmp r8d, r9d
+00e1: 77 3d                      ; ja fail (0x120)
+00e3: 48 ff c0                   ; rb_ok: inc rax
+00e6: eb 08                      ; jmp chk_mod (0xf0)
+00e8: 48 ff c0                   ; next: inc rax
+00eb: e9 63 ff ff ff             ; jmp loop (0x53)
+00f0: 45 31 d2                   ; chk_mod: xor r10d, r10d
+00f3: 48 39 f0                   ; cmp rax, rsi
+00f6: 73 1c                      ; jae write_out (0x114)
+00f8: 0f b6 0c 07                ; movzx ecx, byte ptr [rdi + rax]
+00fc: 83 f9 3f                   ; cmp ecx, 0x3f                ; '?'
+00ff: 75 05                      ; jne mod_plus (0x106)
+0101: 41 ff c2                   ; inc r10d
+0104: eb 0b                      ; jmp mod_inc (0x111)
+0106: 83 f9 2b                   ; mod_plus: cmp ecx, 0x2b      ; '+'
+0109: 75 09                      ; jne write_out (0x114)
+010b: 41 ba 02 00 00 00          ; mov r10d, 2
+0111: 48 ff c0                   ; mod_inc: inc rax
+0114: 44 89 02                   ; write_out: mov dword ptr [rdx], r8d
+0117: 44 89 4a 04                ; mov dword ptr [rdx + 4], r9d
+011b: 44 89 52 08                ; mov dword ptr [rdx + 8], r10d
+011f: c3                         ; ret
+0120: 31 c0                      ; fail: xor eax, eax
+0122: 48 ff c8                   ; dec rax
+0125: c3                         ; ret

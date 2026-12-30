@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "a_lt_b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100",
+            "i64:200"
+          ],
+          "expected": "i64:100"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "b_lt_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:300",
+            "i64:200"
+          ],
+          "expected": "i64:200"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "equal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:500",
+            "i64:500"
+          ],
+          "expected": "i64:500"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "none_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:18446744073709551615",
+            "i64:42"
+          ],
+          "expected": "i64:42"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

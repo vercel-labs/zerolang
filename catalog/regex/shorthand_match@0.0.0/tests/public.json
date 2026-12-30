@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "digit_yes", "params": { "cls_id": 0, "ch": 53 }, "returns": { "matched": 1 } },
+    { "name": "digit_no", "params": { "cls_id": 0, "ch": 97 }, "returns": { "matched": 0 } },
+    { "name": "nondigit_yes", "params": { "cls_id": 1, "ch": 97 }, "returns": { "matched": 1 } },
+    { "name": "nondigit_no", "params": { "cls_id": 1, "ch": 48 }, "returns": { "matched": 0 } },
+    { "name": "word_upper", "params": { "cls_id": 2, "ch": 90 }, "returns": { "matched": 1 } },
+    { "name": "word_lower", "params": { "cls_id": 2, "ch": 97 }, "returns": { "matched": 1 } },
+    { "name": "word_underscore", "params": { "cls_id": 2, "ch": 95 }, "returns": { "matched": 1 } },
+    { "name": "word_digit", "params": { "cls_id": 2, "ch": 57 }, "returns": { "matched": 1 } },
+    { "name": "word_hyphen_no", "params": { "cls_id": 2, "ch": 45 }, "returns": { "matched": 0 } },
+    { "name": "nonword_hyphen", "params": { "cls_id": 3, "ch": 45 }, "returns": { "matched": 1 } },
+    { "name": "space_tab", "params": { "cls_id": 4, "ch": 9 }, "returns": { "matched": 1 } },
+    { "name": "space_sp", "params": { "cls_id": 4, "ch": 32 }, "returns": { "matched": 1 } },
+    { "name": "nonspace_a", "params": { "cls_id": 5, "ch": 97 }, "returns": { "matched": 1 } },
+    { "name": "hspace_tab", "params": { "cls_id": 6, "ch": 9 }, "returns": { "matched": 1 } },
+    { "name": "hspace_nl_no", "params": { "cls_id": 6, "ch": 10 }, "returns": { "matched": 0 } },
+    { "name": "vspace_cr", "params": { "cls_id": 7, "ch": 13 }, "returns": { "matched": 1 } },
+    { "name": "vspace_sp_no", "params": { "cls_id": 7, "ch": 32 }, "returns": { "matched": 0 } },
+    { "name": "invalid_cls_id", "params": { "cls_id": 8, "ch": 97 }, "returns": { "matched": 0 } }
+  ]
+}

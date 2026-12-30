@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "min_valid",
+      "buffers": {
+        "buf": "0303aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000213010100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 41
+        },
+        "len": 41
+      },
+      "returns": {
+        "ext_off": 41
+      }
+    },
+    {
+      "name": "with_sid_and_ext",
+      "buffers": {
+        "buf": "0303bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb041122334400041301130201000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 49
+        },
+        "len": 49
+      },
+      "returns": {
+        "ext_off": 47
+      }
+    },
+    {
+      "name": "odd_ciphers",
+      "buffers": {
+        "buf": "0303aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0000031301130100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 42
+        },
+        "len": 42
+      },
+      "returns": {
+        "ext_off": -1
+      }
+    },
+    {
+      "name": "bad_ver",
+      "buffers": {
+        "buf": "0301aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00000213010100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 41
+        },
+        "len": 41
+      },
+      "returns": {
+        "ext_off": -1
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "buf": "0303000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "ext_off": -1
+      }
+    }
+  ]
+}

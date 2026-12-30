@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> i32
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0f 78 78 68 33 32 5f 61 76 61 6c 61 6e 63 68 65 00 00 ; export "xxh32_avalanche" func 0
+0038: 0a 2a                                                 ; code section
+003a: 01                                                    ; 1 body
+003b: 28                                                    ; body size (40)
+003c: 00                                                    ; 0 locals
+003d: 20 00 20 00 41 0f 76 73 41 f7 94 af af 78 6c 22 00    ; h = (h ^ (h >>u 15)) * 0x85ebca77
+004e: 20 00 41 0d 76 73 41 bd dc ca 95 7c 6c 22 00          ; h = (h ^ (h >>u 13)) * 0xc2b2ae3d
+005d: 20 00 41 10 76 73 0b                                  ; return h ^ (h >>u 16); end

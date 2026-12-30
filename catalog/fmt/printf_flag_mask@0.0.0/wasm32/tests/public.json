@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "minus", "mem_writes": [], "steps": [{ "args": ["i32:45"], "expected": "i32:1" }], "mem_checks": [] },
+    { "name": "plus", "mem_writes": [], "steps": [{ "args": ["i32:43"], "expected": "i32:2" }], "mem_checks": [] },
+    { "name": "space", "mem_writes": [], "steps": [{ "args": ["i32:32"], "expected": "i32:4" }], "mem_checks": [] },
+    { "name": "hash", "mem_writes": [], "steps": [{ "args": ["i32:35"], "expected": "i32:8" }], "mem_checks": [] },
+    { "name": "zero", "mem_writes": [], "steps": [{ "args": ["i32:48"], "expected": "i32:16" }], "mem_checks": [] },
+    { "name": "digit_one", "mem_writes": [], "steps": [{ "args": ["i32:49"], "expected": "i32:0" }], "mem_checks": [] },
+    { "name": "letter_d", "mem_writes": [], "steps": [{ "args": ["i32:100"], "expected": "i32:0" }], "mem_checks": [] },
+    { "name": "nul", "mem_writes": [], "steps": [{ "args": ["i32:0"], "expected": "i32:0" }], "mem_checks": [] }
+  ]
+}

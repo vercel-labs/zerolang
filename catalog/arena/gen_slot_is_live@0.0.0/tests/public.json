@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "live_slot_0_gen_1", "buffers": { "slots": "03000000000000000500000000000000" }, "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "handle": { "u64": "0x100000000" } }, "returns": { "live": 1 } },
+    { "name": "live_slot_2_gen_2", "buffers": { "slots": "03000000000000000500000000000000" }, "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "handle": { "u64": "0x200000002" } }, "returns": { "live": 1 } },
+    { "name": "stale_gen_0", "buffers": { "slots": "03000000000000000500000000000000" }, "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "handle": { "u64": "0x100000002" } }, "returns": { "live": 0 } },
+    { "name": "freed_slot_0", "buffers": { "slots": "02000000000000000500000000000000" }, "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "handle": { "u64": "0x100000000" } }, "returns": { "live": 0 } },
+    { "name": "null_handle_0", "buffers": { "slots": "03000000000000000500000000000000" }, "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "handle": { "u64": "0x0" } }, "returns": { "live": 0 } },
+    { "name": "idx_oob_0", "buffers": { "slots": "03000000000000000500000000000000" }, "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "handle": { "u64": "0x100000004" } }, "returns": { "live": 0 } }
+  ]
+}

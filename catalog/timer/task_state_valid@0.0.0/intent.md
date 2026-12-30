@@ -13,3 +13,9 @@ Return `1` if `st` (`0..255`) is a valid step-reactor task-table state (`0`=free
 
 - ABI: `x0 = st` (`0..255`) -> `x0 = valid` (`0 | 1`).
 - Edge cases: `0`, `3`, `5` -> `1`; `6`, `255` -> `0`.
+
+## wasm32
+
+Return `1` if `st` (`0..255`) is a valid task-table state (`0..5`), else `0`.
+
+- ABI: `(st: i32) -> valid: i32`.

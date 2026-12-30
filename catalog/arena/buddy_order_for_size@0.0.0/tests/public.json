@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_size_min_4", "params": { "size": { "u64": "0x0" }, "min_order": { "u64": "0x4" } }, "returns": { "order_or_err": 4 } },
+    { "name": "size_1_min_0", "params": { "size": { "u64": "0x1" }, "min_order": { "u64": "0x0" } }, "returns": { "order_or_err": 0 } },
+    { "name": "size_17_min_4", "params": { "size": { "u64": "0x11" }, "min_order": { "u64": "0x4" } }, "returns": { "order_or_err": 5 } },
+    { "name": "size_4096_min_4", "params": { "size": { "u64": "0x1000" }, "min_order": { "u64": "0x4" } }, "returns": { "order_or_err": 12 } },
+    { "name": "size_4097_min_4", "params": { "size": { "u64": "0x1001" }, "min_order": { "u64": "0x4" } }, "returns": { "order_or_err": 13 } },
+    { "name": "size_max_1gib", "params": { "size": { "u64": "0x40000000" }, "min_order": { "u64": "0x0" } }, "returns": { "order_or_err": 30 } },
+    { "name": "reject_size_gt_1gib", "params": { "size": { "u64": "0x40000001" }, "min_order": { "u64": "0x0" } }, "returns": { "order_or_err": -22 } },
+    { "name": "reject_min_order_31", "params": { "size": { "u64": "0x10" }, "min_order": { "u64": "0x1f" } }, "returns": { "order_or_err": -22 } }
+  ]
+}

@@ -1,0 +1,9 @@
+; timer-arm64/heap_parent_idx (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = idx (u32) -> x0 = -1 if idx == 0, else (idx - 1) >> 1
+0000: 60 00 00 b5 ; cbnz x0, ok
+0004: 00 00 80 92 ; movn x0, #0
+0008: c0 03 5f d6 ; ret
+000c: 00 04 00 d1 ; ok: sub x0, x0, #1
+0010: 00 fc 41 d3 ; lsr x0, x0, #1
+0014: 00 78 40 92 ; and x0, x0, #0x7fffffff
+0018: c0 03 5f d6 ; ret

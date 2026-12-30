@@ -1,0 +1,20 @@
+; fmt-arm64/hex_byte_pair (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255), x1 = upper -> x0 = (lo_hex << 8) | hi_hex
+0000: e2 0a 80 d2 ; mov x2, #0x57
+0004: 41 00 00 b4 ; cbz x1, hi_nib
+0008: e2 06 80 d2 ; mov x2, #0x37
+000c: 03 fc 44 d3 ; hi_nib: lsr x3, x0, #4
+0010: 7f 24 00 f1 ; cmp x3, #9
+0014: 68 00 00 54 ; b.hi hi_alpha
+0018: 63 c0 00 91 ; add x3, x3, #0x30
+001c: 02 00 00 14 ; b lo_nib
+0020: 63 00 02 8b ; hi_alpha: add x3, x3, x2
+0024: 04 0c 40 92 ; lo_nib: and x4, x0, #0xf
+0028: 9f 24 00 f1 ; cmp x4, #9
+002c: 68 00 00 54 ; b.hi lo_alpha
+0030: 84 c0 00 91 ; add x4, x4, #0x30
+0034: 02 00 00 14 ; b pack
+0038: 84 00 02 8b ; lo_alpha: add x4, x4, x2
+003c: 60 20 04 aa ; pack: orr x0, x3, x4, lsl #8
+0040: 00 3c 40 92 ; and x0, x0, #0xffff
+0044: c0 03 5f d6 ; ret

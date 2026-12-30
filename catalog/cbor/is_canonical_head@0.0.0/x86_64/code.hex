@@ -1,0 +1,54 @@
+; cbor/is_canonical_head (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if well-formed RFC 8949 §4.2.1 canonical CBOR head, else 0
+0000: 48 85 f6    ; test rsi, rsi
+0003: 74 71       ; jz ret0
+0005: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0008: 89 c2       ; mov edx, eax
+000a: 83 e0 1f    ; and eax, 0x1f
+000d: 3c 17       ; cmp al, 23
+000f: 76 68       ; jbe ret1
+0011: 3c 18       ; cmp al, 24
+0013: 75 1b       ; jne chk25
+0015: 48 83 fe 02 ; cmp rsi, 2
+0019: 72 5b       ; jb ret0
+001b: 0f b6 4f 01 ; movzx ecx, byte ptr [rdi + 1]
+001f: 80 fa e0    ; cmp dl, 0xe0
+0022: 73 05       ; jae m7_24
+0024: 83 f9 18    ; cmp ecx, 24
+0027: eb 03       ; jmp L24_c
+0029: 83 f9 20    ; m7_24: cmp ecx, 32
+002c: 73 4b       ; L24_c: jae ret1
+002e: eb 46       ; jmp ret0
+0030: 3c 19       ; chk25: cmp al, 25
+0032: 75 13       ; jne chk26
+0034: 48 83 fe 03 ; cmp rsi, 3
+0038: 72 3c       ; jb ret0
+003a: 80 fa e0    ; cmp dl, 0xe0
+003d: 73 3a       ; jae ret1
+003f: 80 7f 01 00 ; cmp byte ptr [rdi + 1], 0
+0043: 75 34       ; jnz ret1
+0045: eb 2f       ; jmp ret0
+0047: 3c 1a       ; chk26: cmp al, 26
+0049: 75 15       ; jne chk27
+004b: 48 83 fe 05 ; cmp rsi, 5
+004f: 72 25       ; jb ret0
+0051: 80 fa e0    ; cmp dl, 0xe0
+0054: 73 23       ; jae ret1
+0056: 0f b7 4f 01 ; movzx ecx, word ptr [rdi + 1]
+005a: 85 c9       ; test ecx, ecx
+005c: 75 1b       ; jnz ret1
+005e: eb 16       ; jmp ret0
+0060: 3c 1b       ; chk27: cmp al, 27
+0062: 75 12       ; jne ret0
+0064: 48 83 fe 09 ; cmp rsi, 9
+0068: 72 0c       ; jb ret0
+006a: 80 fa e0    ; cmp dl, 0xe0
+006d: 73 0a       ; jae ret1
+006f: 8b 4f 01    ; mov ecx, dword ptr [rdi + 1]
+0072: 85 c9       ; test ecx, ecx
+0074: 75 03       ; jnz ret1
+0076: 31 c0       ; ret0: xor eax, eax
+0078: c3          ; ret
+0079: 31 c0       ; ret1: xor eax, eax
+007b: ff c0       ; inc eax
+007d: c3          ; ret

@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 08                                                                         ; type section
+000a: 01 60 03 7f 7e 7e 01 7e                                                       ; (arr: i32, count: i64, idx: i64) -> final_idx: i64
+0012: 03 02                                                                         ; function section
+0014: 01 00                                                                         ; 1 func: type 0
+0016: 05 04                                                                         ; memory section
+0018: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001c: 07 1d                                                                         ; export section
+001e: 02                                                                            ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0028: 10 68 65 61 70 5f 75 36 34 5f 73 69 66 74 5f 75 70 00 00                      ; export "heap_u64_sift_up" func 0
+003b: 0a a6 01                                                                      ; code section (166 bytes)
+003e: 01 a3 01                                                                      ; 1 body (163 bytes)
+0041: 02 03 7f 02 7e                                                                ; 3=step, 4=cur, 5=par (i32); 6=vcur, 7=vpar (i64)
+0046: 20 01 50 20 01 42 80 04 56 72 20 02 20 01 5a 72 04 40 42 6a 0f 0b             ; if count==0||count>512||idx>=count return -22
+005c: 20 00 41 80 e0 03 4b 04 40 42 6a 0f 0b                                        ; if arr >u 61440 return -22
+0069: 20 02 a7 21 04                                                                ; cur = wrap(idx)
+006e: 02 40 03 40 20 03 41 10 4f 0d 01                                              ; block; loop; if step >=u 16 br 1
+0079: 20 04 45 0d 01 20 04 41 80 04 4f 0d 01                                        ; if cur==0 || cur>=512 br 1
+0086: 20 04 41 01 6b 41 01 76 22 05 41 80 04 4f 0d 01                               ; par = (cur-1)>>1; if par>=512 br 1
+0096: 20 00 20 04 41 03 74 6a 29 00 00 21 06 20 00 20 05 41 03 74 6a 29 00 00 21 07 ; vcur=arr[cur]; vpar=arr[par]
+00b0: 20 06 20 07 5a 0d 01                                                          ; if vcur >=u vpar br 1
+00b7: 20 00 20 04 41 03 74 6a 20 07 37 00 00 20 00 20 05 41 03 74 6a 20 06 37 00 00 20 05 21 04 20 03 41 01 6a 21 03 0c 00 0b 0b 20 04 ad 0b ; swap; cur=par; step+=1; return zext(cur)

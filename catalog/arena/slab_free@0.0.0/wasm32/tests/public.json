@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "free_slot_0_empty_freelist",
+      "mem_writes": [
+        { "offset": 16, "hex": "040000000100000001000000ffffffff" },
+        { "offset": 64, "hex": "feffffff000000000000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i64:4", "i64:0"], "expected": "i64:0" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "04000000000000000100000000000000" },
+        { "offset": 64, "hex": "ffffffff000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "free_slot_2_pushes_onto_head",
+      "mem_writes": [
+        { "offset": 16, "hex": "04000000020000000300000001000000" },
+        { "offset": 64, "hex": "fefffffffffffffffeffffff00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i64:4", "i64:2"], "expected": "i64:0" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "04000000010000000300000002000000" },
+        { "offset": 64, "hex": "feffffffffffffff0100000000000000" }
+      ]
+    },
+    {
+      "name": "double_free_einval",
+      "mem_writes": [
+        { "offset": 16, "hex": "04000000010000000200000000000000" },
+        { "offset": 64, "hex": "fffffffffeffffff0000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i64:4", "i64:0"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "never_bumped_idx_einval",
+      "mem_writes": [
+        { "offset": 16, "hex": "040000000100000001000000ffffffff" },
+        { "offset": 64, "hex": "fefffffffeffffff0000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i64:4", "i64:1"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "idx_oob_einval",
+      "mem_writes": [{ "offset": 16, "hex": "040000000100000001000000ffffffff" }],
+      "steps": [{ "args": ["i32:16", "i32:64", "i64:4", "i64:4"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "oob_tbl_ptr_einval",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:49153", "i64:4", "i64:0"], "expected": "i64:-22" }]
+    }
+  ]
+}

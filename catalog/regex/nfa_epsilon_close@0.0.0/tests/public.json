@@ -1,0 +1,100 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bol_off_stays_at_0",
+      "buffers": {
+        "prog": "0600000001ff000005000000020400000161000003ff000005000000010500000700000005ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 48
+        },
+        "n_states": 6,
+        "mask": 1,
+        "anchor_flags": 0
+      },
+      "returns": {
+        "closed_mask": 1
+      }
+    },
+    {
+      "name": "bol_on_reaches_0_1_2_4",
+      "buffers": {
+        "prog": "0600000001ff000005000000020400000161000003ff000005000000010500000700000005ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 48
+        },
+        "n_states": 6,
+        "mask": 1,
+        "anchor_flags": 1
+      },
+      "returns": {
+        "closed_mask": 23
+      }
+    },
+    {
+      "name": "bol_and_eol_reaches_match_5",
+      "buffers": {
+        "prog": "0600000001ff000005000000020400000161000003ff000005000000010500000700000005ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 48
+        },
+        "n_states": 6,
+        "mask": 1,
+        "anchor_flags": 3
+      },
+      "returns": {
+        "closed_mask": 55
+      }
+    },
+    {
+      "name": "cycle_from_state_3_no_eol",
+      "buffers": {
+        "prog": "0600000001ff000005000000020400000161000003ff000005000000010500000700000005ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 48
+        },
+        "n_states": 6,
+        "mask": 8,
+        "anchor_flags": 0
+      },
+      "returns": {
+        "closed_mask": 62
+      }
+    },
+    {
+      "name": "zero_states_returns_0",
+      "buffers": {
+        "prog": ""
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 0
+        },
+        "n_states": 0,
+        "mask": 1,
+        "anchor_flags": 3
+      },
+      "returns": {
+        "closed_mask": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "v", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "digits", "sort": "u64" }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "uge",
+      "a": { "op": "result", "name": "digits" },
+      "b": { "op": "lit", "sort": "u64", "v": 1 }
+    },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "digits" },
+      "b": { "op": "lit", "sort": "u64", "v": 64 }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": { "op": "param", "name": "v" },
+        "b": { "op": "lit", "sort": "u64", "v": 0 }
+      },
+      "then": {
+        "op": "eq",
+        "a": { "op": "result", "name": "digits" },
+        "b": { "op": "lit", "sort": "u64", "v": 1 }
+      },
+      "else": {
+        "op": "eq",
+        "a": {
+          "op": "lshr",
+          "a": { "op": "param", "name": "v" },
+          "b": {
+            "op": "sub",
+            "a": { "op": "result", "name": "digits" },
+            "b": { "op": "lit", "sort": "u64", "v": 1 }
+          }
+        },
+        "b": { "op": "lit", "sort": "u64", "v": 1 }
+      }
+    }
+  ]
+}

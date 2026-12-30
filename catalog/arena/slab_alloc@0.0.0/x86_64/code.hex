@@ -1,0 +1,39 @@
+0000: 48 85 d2             ; test rdx, rdx
+0003: 74 6a                ; jz einval (-> 006f)
+0005: 48 81 fa 00 10 00 00 ; cmp rdx, 4096
+000c: 77 61                ; ja einval (-> 006f)
+000e: 8b 0f                ; mov ecx, [rdi]           ; hdr_cap
+0010: 48 39 d1             ; cmp rcx, rdx
+0013: 75 5a                ; jne einval (-> 006f)
+0015: 44 8b 47 04          ; mov r8d, [rdi+4]         ; used
+0019: 49 39 d0             ; cmp r8, rdx
+001c: 77 51                ; ja einval (-> 006f)
+001e: 44 8b 4f 08          ; mov r9d, [rdi+8]         ; bump
+0022: 49 39 d1             ; cmp r9, rdx
+0025: 77 48                ; ja einval (-> 006f)
+0027: 8b 47 0c             ; mov eax, [rdi+12]        ; head
+002a: 83 f8 ff             ; cmp eax, -1
+002d: 74 12                ; je try_bump (-> 0041)
+002f: 48 39 d0             ; cmp rax, rdx             ; head vs cap
+0032: 73 3b                ; jae einval (-> 006f)
+0034: 49 39 d0             ; cmp r8, rdx              ; used vs cap
+0037: 73 36                ; jae einval (-> 006f)
+0039: 8b 0c 86             ; mov ecx, [rsi + rax*4]   ; nxt
+003c: 89 4f 0c             ; mov [rdi+12], ecx
+003f: eb 14                ; jmp commit (-> 0055)
+0041: 49 39 d1             ; try_bump: cmp r9, rdx
+0044: 73 21                ; jae full (-> 0067)
+0046: 49 39 d0             ; cmp r8, rdx
+0049: 73 1c                ; jae full (-> 0067)
+004b: 44 89 c8             ; mov eax, r9d
+004e: 41 ff c1             ; inc r9d
+0051: 44 89 4f 08          ; mov [rdi+8], r9d
+0055: 41 ba fe ff ff ff    ; commit: mov r10d, 0xfffffffe
+005b: 44 89 14 86          ; mov [rsi + rax*4], r10d
+005f: 41 ff c0             ; inc r8d
+0062: 44 89 47 04          ; mov [rdi+4], r8d
+0066: c3                   ; ret
+0067: 48 c7 c0 f5 ff ff ff ; full: mov rax, -11
+006e: c3                   ; ret
+006f: 48 c7 c0 ea ff ff ff ; einval: mov rax, -22
+0076: c3                   ; ret

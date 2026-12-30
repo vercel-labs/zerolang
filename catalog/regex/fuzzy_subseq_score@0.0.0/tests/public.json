@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_pat", "buffers": { "pat": "", "text": "616263" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 0 }, "pat_len": 0, "text": { "buffer": "text", "offset": 0, "len": 3 }, "text_len": 3 }, "returns": { "score": 0 } },
+    { "name": "pat_longer_than_text", "buffers": { "pat": "616263", "text": "6162" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 3 }, "pat_len": 3, "text": { "buffer": "text", "offset": 0, "len": 2 }, "text_len": 2 }, "returns": { "score": -1 } },
+    { "name": "no_match", "buffers": { "pat": "78797a", "text": "616263" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 3 }, "pat_len": 3, "text": { "buffer": "text", "offset": 0, "len": 3 }, "text_len": 3 }, "returns": { "score": -1 } },
+    { "name": "exact_prefix_ab", "buffers": { "pat": "6162", "text": "6162" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 2 }, "pat_len": 2, "text": { "buffer": "text", "offset": 0, "len": 2 }, "text_len": 2 }, "returns": { "score": 72 } },
+    { "name": "word_boundary_exact", "buffers": { "pat": "6662", "text": "666f6f5f626172" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 2 }, "pat_len": 2, "text": { "buffer": "text", "offset": 0, "len": 7 }, "text_len": 7 }, "returns": { "score": 73 } },
+    { "name": "word_boundary_case_fold", "buffers": { "pat": "4642", "text": "666f6f5f626172" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 2 }, "pat_len": 2, "text": { "buffer": "text", "offset": 0, "len": 7 }, "text_len": 7 }, "returns": { "score": 69 } },
+    { "name": "subseq_with_gap", "buffers": { "pat": "667a", "text": "666f6f2f6261725f62617a" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 2 }, "pat_len": 2, "text": { "buffer": "text", "offset": 0, "len": 11 }, "text_len": 11 }, "returns": { "score": 51 } }
+  ]
+}

@@ -1,0 +1,325 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "ib",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "extra",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "ib"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "extra"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "ib"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 31
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 23
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "ib"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 31
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 24
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "ib"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 31
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 25
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 2
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "param",
+                    "name": "ib"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 31
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 26
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 4
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "bitand",
+                    "a": {
+                      "op": "param",
+                      "name": "ib"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 31
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 27
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 8
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "and",
+                    "args": [
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "param",
+                            "name": "ib"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 31
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 31
+                        }
+                      },
+                      {
+                        "op": "or",
+                        "args": [
+                          {
+                            "op": "eq",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ib"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 5
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 2
+                            }
+                          },
+                          {
+                            "op": "eq",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ib"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 5
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 3
+                            }
+                          },
+                          {
+                            "op": "eq",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ib"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 5
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 4
+                            }
+                          },
+                          {
+                            "op": "eq",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ib"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 5
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 5
+                            }
+                          },
+                          {
+                            "op": "eq",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "ib"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 5
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 7
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  },
+                  "else": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": "0xffffffff"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

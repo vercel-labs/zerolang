@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7e 7e 01 7e                                  ; (bytes: i64, page_shift: i64) -> pages_or_err: i64
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 70 61 67 65 73 5f 66 6f 72 5f 62 79 74 65 73 00 00 ; export "pages_for_bytes" func 0
+0039: 0a 36                                                 ; code section
+003b: 01 34                                                 ; 1 body, 52 bytes
+003d: 01 02 7e                                              ; 2 i64 locals: 2=mask, 3=sum
+0040: 20 01 50 20 01 42 1e 56 72 04 40 42 7f 0f 0b          ; if page_shift == 0 | page_shift >u 30 return -1
+004f: 42 01 20 01 86 42 01 7d 21 02                         ; mask = (1 << page_shift) - 1
+0059: 20 00 20 02 7c 21 03                                  ; sum = bytes + mask
+0060: 20 03 20 00 54 04 40 42 7f 0f 0b                      ; if sum <u bytes return -1
+006b: 20 03 20 01 88 0b                                     ; return sum >>u page_shift

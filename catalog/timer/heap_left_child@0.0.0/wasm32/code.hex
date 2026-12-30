@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 68 65 61 70 5f 6c 65 66 74 5f 63 68 69 6c 64 00 00 ; export "heap_left_child" func 0
+0039: 0a 1b                                                 ; code section (27 bytes)
+003b: 01                                                    ; 1 body
+003c: 19                                                    ; body size (25 bytes)
+003d: 01 01 7e                                              ; 1 i64 local: 2=child
+0040: 20 00 ad 42 01 86 42 01 7c 22 02                      ; child = ((u64)idx << 1) + 1
+004b: a7 41 7f 20 02 20 01 ad 54 1b                         ; select((i32)child, -1, child <u (u64)count)
+0055: 0b                                                    ; end

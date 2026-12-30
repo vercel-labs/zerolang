@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000", "text": "" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "text": { "buffer": "text", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "span_len": 0 } },
+    { "name": "leading_digits", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000", "text": "313233346162" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "text": { "buffer": "text", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "span_len": 4 } },
+    { "name": "all_digits", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000", "text": "3039353231" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "text": { "buffer": "text", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "span_len": 5 } },
+    { "name": "none_match", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000", "text": "61623132" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "text": { "buffer": "text", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "span_len": 0 } }
+  ]
+}
