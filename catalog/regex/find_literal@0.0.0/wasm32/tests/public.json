@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty_needle", "mem_writes": [{ "offset": 16, "hex": "616263" }], "steps": [{ "args": ["i32:16", "i32:3", "i32:64", "i32:0"], "expected": "i32:0" }] },
+    { "name": "needle_longer", "mem_writes": [{ "offset": 16, "hex": "6162" }, { "offset": 64, "hex": "616263" }], "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:3"], "expected": "i32:-1" }] },
+    { "name": "found_at_start", "mem_writes": [{ "offset": 16, "hex": "68656c6c6f20776f726c64" }, { "offset": 64, "hex": "68656c6c6f" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:64", "i32:5"], "expected": "i32:0" }] },
+    { "name": "found_at_end", "mem_writes": [{ "offset": 16, "hex": "68656c6c6f20776f726c64" }, { "offset": 64, "hex": "776f726c64" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:64", "i32:5"], "expected": "i32:6" }] },
+    { "name": "partial_overlap_match", "mem_writes": [{ "offset": 16, "hex": "6161616162" }, { "offset": 64, "hex": "616162" }], "steps": [{ "args": ["i32:16", "i32:5", "i32:64", "i32:3"], "expected": "i32:2" }] },
+    { "name": "not_found", "mem_writes": [{ "offset": 16, "hex": "6162636465" }, { "offset": 64, "hex": "7879" }], "steps": [{ "args": ["i32:16", "i32:5", "i32:64", "i32:2"], "expected": "i32:-1" }] }
+  ]
+}

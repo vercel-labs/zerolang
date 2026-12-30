@@ -1,0 +1,12 @@
+0000: 48 8b 07             ; mov rax, [rdi]
+0003: 48 89 c1             ; mov rcx, rax
+0006: 48 c1 e1 0d          ; shl rcx, 13
+000a: 48 31 c8             ; xor rax, rcx
+000d: 48 89 c1             ; mov rcx, rax
+0010: 48 c1 e9 07          ; shr rcx, 7
+0014: 48 31 c8             ; xor rax, rcx
+0017: 48 89 c1             ; mov rcx, rax
+001a: 48 c1 e1 11          ; shl rcx, 17
+001e: 48 31 c8             ; xor rax, rcx
+0021: 48 89 07             ; mov [rdi], rax
+0024: c3                   ; ret
