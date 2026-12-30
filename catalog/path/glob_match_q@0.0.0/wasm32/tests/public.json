@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "exact_lit",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7372632f612e7273"
+        },
+        {
+          "offset": 4096,
+          "hex": "7372632f612e7273"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lit_mismatch",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7372632f612e7273"
+        },
+        {
+          "offset": 4096,
+          "hex": "7372632f622e7273"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "q_matches_char",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "613f63"
+        },
+        {
+          "offset": 4096,
+          "hex": "616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "q_rejects_slash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "613f63"
+        },
+        {
+          "offset": 4096,
+          "hex": "612f63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "all_q_match",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3f3f3f3f"
+        },
+        {
+          "offset": 4096,
+          "hex": "74657374"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "all_q_reject_slash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3f3f3f3f"
+        },
+        {
+          "offset": 4096,
+          "hex": "74652f74"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "q_with_explicit_slash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "6469722f66696c653f2e747874"
+        },
+        {
+          "offset": 4096,
+          "hex": "6469722f66696c65372e747874"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:13"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "q_matches_q_literal",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3f"
+        },
+        {
+          "offset": 4096,
+          "hex": "3f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mismatch_after_q",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3f6263"
+        },
+        {
+          "offset": 4096,
+          "hex": "616264"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
