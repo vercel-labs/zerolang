@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 09                                              ; type section
+000a: 01 60 04 7e 7e 7e 7e 01 7e                         ; (i64, i64, i64, i64) -> i64
+0013: 03 02                                              ; function section
+0015: 01 00                                              ; 1 func: type 0
+0017: 05 04                                              ; memory section
+0019: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001d: 07 1b                                              ; export section
+001f: 02                                                 ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0029: 0e 75 69 5f 73 6c 69 64 65 72 5f 73 74 65 70 00 00 ; export "ui_slider_step" func 0
+003a: 0a 23                                              ; code section (35 bytes)
+003c: 01                                                 ; 1 body
+003d: 21                                                 ; body size (33 bytes)
+003e: 01 01 7e                                           ; 1 i64 local: 4=t
+0041: 20 00 20 01 7c 21 04                               ; t = val + delta
+0048: 20 02 20 04 20 04 20 02 53 1b 21 04                ; t = (t <s lo) ? lo : t
+0054: 20 03 20 04 20 04 20 03 55 1b                      ; (t >s hi) ? hi : t
+005e: 0b                                                 ; end
