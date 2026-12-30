@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; 1 func: type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001b: 07 1a                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 0d 69 6e 74 5f 62 69 6e 5f 76 61 6c 69 64 00 00                         ; export "int_bin_valid" func 0
+0037: 0a b0 01                                                                ; code section
+003a: 01 ad 01                                                                ; 1 body
+003d: 01 04 7f                                                                ; 4 i32 locals (2=i, 3=need_d, 4=p, 5=c)
+0040: 20 01 41 03 49 20 01 41 80 20 4b 72 04 40 41 00 0f 0b                   ; if len < 3 || len > 4096 ret 0
+0052: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b                         ; if buf > 65536 - len ret 0
+0062: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b                                  ; if buf > 65534 ret 0
+006f: 20 00 2d 00 00 41 30 47 20 00 2d 00 01 41 e2 00 47 72 04 40 41 00 0f 0b ; if buf[0]!='0'||buf[1]!='b' ret 0
+0087: 41 02 21 02 41 01 21 03                                                 ; i = 2; need_d = 1
+008f: 02 40 03 40                                                             ; outer block + scan loop
+0093: 20 02 20 01 4f 0d 01                                                    ; if i >= len exit
+009a: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 00 0f 0b                   ; p = buf + i; if p >= 65536 ret 0
+00ac: 20 04 2d 00 00 21 05                                                    ; c = mem[p]
+00b3: 20 05 41 df 00 46 04 40                                                 ; if c == '_'
+00bb: 20 03 04 40 41 00 0f 0b                                                 ; if need_d != 0 ret 0
+00c3: 41 01 21 03                                                             ; need_d = 1
+00c7: 05                                                                      ; else (must be '0'..'1')
+00c8: 20 05 41 30 6b 41 01 4b 04 40 41 00 0f 0b                               ; if !bin ret 0
+00d6: 41 00 21 03                                                             ; need_d = 0
+00da: 0b                                                                      ; end if
+00db: 20 02 41 01 6a 21 02 0c 00 0b 0b                                        ; i++; continue
+00e6: 20 03 45 0b                                                             ; ret need_d == 0
