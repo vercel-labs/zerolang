@@ -103,66 +103,70 @@
             }
           },
           {
-            "op": "or",
-            "args": [
-              {
-                "op": "uge",
-                "a": {
-                  "op": "param",
-                  "name": "len"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 8
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "fold_at",
+                "name": "wal_sum",
+                "index": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "reg",
+                    "name": "x6",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
                 }
               },
-              {
-                "op": "and",
-                "args": [
-                  {
-                    "op": "eq",
-                    "a": {
-                      "op": "reg",
-                      "name": "x3",
-                      "sort": "u64"
-                    },
-                    "b": {
-                      "op": "bitand",
-                      "a": {
-                        "op": "param",
-                        "name": "init_s01"
-                      },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 4294967295
-                      }
-                    }
-                  },
-                  {
-                    "op": "eq",
-                    "a": {
-                      "op": "reg",
-                      "name": "x4",
-                      "sort": "u64"
-                    },
-                    "b": {
-                      "op": "lshr",
-                      "a": {
-                        "op": "param",
-                        "name": "init_s01"
-                      },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 32
-                      }
-                    }
-                  }
-                ]
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 4294967295
               }
-            ]
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "fold_at",
+                "name": "wal_sum",
+                "index": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "reg",
+                    "name": "x6",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 32
+              }
+            }
           }
         ]
       }
