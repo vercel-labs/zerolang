@@ -1,0 +1,54 @@
+0000: 83 06 00 b4          ; cbz x3,0xd0
+0004: 20 00 40 bd          ; ldr s0,[x1]
+0008: 21 04 40 bd          ; ldr s1,[x1,#4]
+000c: 25 08 40 b9          ; ldr w5,[x1,#8]
+0010: 06 f0 a7 52          ; movz w6,#0x3f80,lsl #16
+0014: c2 00 27 1e          ; fmov s2,w6
+0018: 03 28 21 1e          ; fadd s3,s0,s1
+001c: 63 08 20 1e          ; fmul s3,s3,s0
+0020: 63 28 22 1e          ; fadd s3,s3,s2
+0024: e4 03 27 1e          ; fmov s4,wzr
+0028: 60 20 24 1e          ; fcmp s3,s4
+002c: 2d 05 00 54          ; b.le 0xd0
+0030: 42 18 23 1e          ; fdiv s2,s2,s3
+0034: 03 08 22 1e          ; fmul s3,s0,s2
+0038: 04 08 23 1e          ; fmul s4,s0,s3
+003c: 45 00 40 bd          ; ldr s5,[x2]
+0040: 46 04 40 bd          ; ldr s6,[x2,#4]
+0044: 06 00 a8 52          ; movz w6,#0x4000,lsl #16
+0048: c7 00 27 1e          ; fmov s7,w6
+004c: 04 00 80 d2          ; mov x4,#0x0
+0050: 10 78 64 bc          ; ldr s16,[x0,x4,lsl #2]
+0054: 11 3a 26 1e          ; fsub s17,s16,s6
+0058: 52 08 25 1e          ; fmul s18,s2,s5
+005c: 33 0a 23 1e          ; fmul s19,s17,s3
+0060: 52 2a 33 1e          ; fadd s18,s18,s19
+0064: 73 08 25 1e          ; fmul s19,s3,s5
+0068: 73 2a 26 1e          ; fadd s19,s19,s6
+006c: 31 0a 24 1e          ; fmul s17,s17,s4
+0070: 73 2a 31 1e          ; fadd s19,s19,s17
+0074: f1 08 32 1e          ; fmul s17,s7,s18
+0078: 25 3a 25 1e          ; fsub s5,s17,s5
+007c: f1 08 33 1e          ; fmul s17,s7,s19
+0080: 26 3a 26 1e          ; fsub s6,s17,s6
+0084: 65 01 00 34          ; cbz w5,0xb0
+0088: bf 04 00 71          ; cmp w5,#0x1
+008c: 61 00 00 54          ; b.ne 0x98
+0090: 53 42 20 1e          ; fmov s19,s18
+0094: 07 00 00 14          ; b 0xb0
+0098: 52 0a 21 1e          ; fmul s18,s18,s1
+009c: 10 3a 32 1e          ; fsub s16,s16,s18
+00a0: bf 08 00 71          ; cmp w5,#0x2
+00a4: 41 00 00 54          ; b.ne 0xac
+00a8: 10 3a 33 1e          ; fsub s16,s16,s19
+00ac: 13 42 20 1e          ; fmov s19,s16
+00b0: 13 78 24 bc          ; str s19,[x0,x4,lsl #2]
+00b4: 84 04 00 91          ; add x4,x4,#0x1
+00b8: 9f 00 03 eb          ; cmp x4,x3
+00bc: a3 fc ff 54          ; b.lo 0x50
+00c0: 45 00 00 bd          ; str s5,[x2]
+00c4: 46 04 00 bd          ; str s6,[x2,#4]
+00c8: e0 03 03 aa          ; mov x0,x3
+00cc: c0 03 5f d6          ; ret
+00d0: 00 00 80 d2          ; mov x0,#0x0
+00d4: c0 03 5f d6          ; ret
