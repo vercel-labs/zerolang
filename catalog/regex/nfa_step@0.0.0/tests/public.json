@@ -1,0 +1,157 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "char_exact_and_ci_on_a",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 3,
+        "ch": 97
+      },
+      "returns": {
+        "next_mask": 192
+      }
+    },
+    {
+      "name": "char_exact_fails_ci_matches_A",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 3,
+        "ch": 65
+      },
+      "returns": {
+        "next_mask": 128
+      }
+    },
+    {
+      "name": "any_vs_dotall_on_newline",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 12,
+        "ch": 10
+      },
+      "returns": {
+        "next_mask": 128
+      }
+    },
+    {
+      "name": "range_ci_on_F",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 16,
+        "ch": 70
+      },
+      "returns": {
+        "next_mask": 64
+      }
+    },
+    {
+      "name": "range_ci_rejects_g",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 16,
+        "ch": 103
+      },
+      "returns": {
+        "next_mask": 0
+      }
+    },
+    {
+      "name": "class_digit_and_word_on_5",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 96,
+        "ch": 53
+      },
+      "returns": {
+        "next_mask": 128
+      }
+    },
+    {
+      "name": "class_word_underscore_only",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 96,
+        "ch": 95
+      },
+      "returns": {
+        "next_mask": 128
+      }
+    },
+    {
+      "name": "class_digit_rejects_underscore",
+      "buffers": {
+        "prog": "0161000006ff00000141000107ff00000200000006ff00000201000007ff00000361660106ff00000400000007ff00000402000007ff000000000000ffff0000"
+      },
+      "params": {
+        "prog": {
+          "buffer": "prog",
+          "offset": 0,
+          "len": 64
+        },
+        "n_states": 8,
+        "cur_mask": 32,
+        "ch": 95
+      },
+      "returns": {
+        "next_mask": 0
+      }
+    }
+  ]
+}

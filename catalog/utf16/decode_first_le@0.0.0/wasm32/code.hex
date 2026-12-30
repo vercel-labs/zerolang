@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                               ; magic \0asm
+0004: 01 00 00 00                                                                               ; version 1
+0008: 01 07                                                                                     ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                      ; (i32, i32) -> i32
+0011: 03 02                                                                                     ; function section
+0013: 01 00                                                                                     ; 1 func: type 0
+0015: 05 04                                                                                     ; memory section
+0017: 01 01 01 01                                                                               ; 1 mem: min=1 max=1
+001b: 07 1c                                                                                     ; export section
+001d: 02                                                                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" mem 0
+0027: 0f 64 65 63 6f 64 65 5f 66 69 72 73 74 5f 6c 65 00 00                                     ; export "decode_first_le" func 0
+0039: 0a 85 01                                                                                  ; code section (133 bytes)
+003c: 01                                                                                        ; 1 body
+003d: 82 01                                                                                     ; body size (130 bytes)
+003f: 01 03 7f                                                                                  ; 3 i32 locals: 2=u0, 3=a, 4=b
+0042: 20 01 41 02 49 04 40 41 7f 0f 0b                                                          ; if len <u 2 return -1
+004d: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                                                    ; if buf >u 65534 return -1
+005a: 20 00 2f 00 00 22 02 41 80 b0 03 6b 22 03 41 ff 0f 4b 04 40 20 02 41 80 80 80 10 6a 0f 0b ; BMP -> 0x02000000 + u0
+0078: 20 03 41 ff 07 4b 04 40 41 7f 0f 0b                                                       ; if a >u 0x3ff return -1
+0084: 20 01 41 04 49 04 40 41 7f 0f 0b                                                          ; if len <u 4 return -1
+008f: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                    ; if buf >u 65532 return -1
+009c: 20 00 2f 00 02 41 80 b8 03 6b 22 04 41 ff 07 4b 04 40 41 7f 0f 0b                         ; b = u1 - 0xdc00; if b >u 0x3ff return -1
+00b2: 20 03 41 0a 74 20 04 6a 41 80 80 84 20 6a                                                 ; (a << 10) + b + 0x04010000
+00c0: 0b                                                                                        ; end

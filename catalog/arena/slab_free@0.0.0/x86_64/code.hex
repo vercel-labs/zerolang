@@ -1,0 +1,33 @@
+0000: 48 85 d2             ; test rdx, rdx
+0003: 74 58                ; jz einval (-> 005d)
+0005: 48 81 fa 00 10 00 00 ; cmp rdx, 4096
+000c: 77 4f                ; ja einval (-> 005d)
+000e: 48 81 f9 00 10 00 00 ; cmp rcx, 4096            ; bound idx < 4096
+0015: 73 46                ; jae einval (-> 005d)
+0017: 44 8b 07             ; mov r8d, [rdi]           ; hdr_cap
+001a: 49 39 d0             ; cmp r8, rdx
+001d: 75 3e                ; jne einval (-> 005d)
+001f: 44 8b 47 04          ; mov r8d, [rdi+4]         ; used
+0023: 4d 85 c0             ; test r8, r8
+0026: 74 35                ; jz einval (-> 005d)
+0028: 49 39 d0             ; cmp r8, rdx
+002b: 77 30                ; ja einval (-> 005d)
+002d: 44 8b 4f 08          ; mov r9d, [rdi+8]         ; bump
+0031: 49 39 d1             ; cmp r9, rdx
+0034: 77 27                ; ja einval (-> 005d)
+0036: 4c 39 c9             ; cmp rcx, r9              ; idx vs bump
+0039: 73 22                ; jae einval (-> 005d)
+003b: 48 39 d1             ; cmp rcx, rdx             ; idx vs cap
+003e: 73 1d                ; jae einval (-> 005d)
+0040: 8b 04 8e             ; mov eax, [rsi + rcx*4]   ; cur
+0043: 83 f8 fe             ; cmp eax, -2              ; LIVE sentinel
+0046: 75 15                ; jne einval (-> 005d)
+0048: 44 8b 57 0c          ; mov r10d, [rdi+12]       ; head
+004c: 44 89 14 8e          ; mov [rsi + rcx*4], r10d
+0050: 89 4f 0c             ; mov [rdi+12], ecx
+0053: 41 ff c8             ; dec r8d
+0056: 44 89 47 04          ; mov [rdi+4], r8d
+005a: 31 c0                ; xor eax, eax
+005c: c3                   ; ret
+005d: 48 c7 c0 ea ff ff ff ; einval: mov rax, -22
+0064: c3                   ; ret

@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "inner_len": -1
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "buf": "000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "inner_len": -1
+      }
+    },
+    {
+      "name": "app_data_unpadded",
+      "buffers": {
+        "buf": "686917"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "inner_len": 2
+      }
+    },
+    {
+      "name": "app_data_padded",
+      "buffers": {
+        "buf": "686917000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "inner_len": 2
+      }
+    },
+    {
+      "name": "empty_handshake_ct",
+      "buffers": {
+        "buf": "1600"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "inner_len": 0
+      }
+    },
+    {
+      "name": "invalid_ct_ff",
+      "buffers": {
+        "buf": "6869ff00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "inner_len": -1
+      }
+    }
+  ]
+}

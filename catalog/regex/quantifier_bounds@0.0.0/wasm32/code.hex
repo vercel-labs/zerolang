@@ -1,0 +1,71 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1e                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 11 71 75 61 6e 74 69 66 69 65 72 5f 62 6f 75 6e 64 73 00 00    ; export "quantifier_bounds" func 0
+003c: 0a b2 03                                                       ; code section
+003f: 01                                                             ; 1 body
+0040: af 03                                                          ; body size
+0042: 01 08 7f                                                       ; 8 i32 locals: 3=pos, 4=c, 5=minv, 6=maxv, 7=flags, 8=st, 9=d, 10=addr
+0045: 20 01 45 04 40 41 7f 0f 0b                                     ; if len == 0 return -1
+004e: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if len >u 65536 return -1
+005b: 20 02 41 f4 ff 03 4b 04 40 41 7f 0f 0b                         ; if out_bounds >u 65524 return -1
+0068: 20 00 41 ff ff 03 4b 04 40 41 7f 0f 0b                         ; if buf >u 65535 return -1
+0075: 41 01 21 03                                                    ; pos = 1
+0079: 20 00 2d 00 00 21 04                                           ; c = buf[0]
+0080: 02 40                                                          ; block $chk_mod
+0082: 20 04 41 2a 46 04 40 41 7f 21 06 0c 01 0b                      ; if c == '*' { maxv = -1; br $chk_mod }
+0090: 20 04 41 2b 46 04 40 41 01 21 05 41 7f 21 06 0c 01 0b          ; if c == '+' { minv = 1; maxv = -1; br $chk_mod }
+00a2: 20 04 41 3f 46 04 40 41 01 21 06 0c 01 0b                      ; if c == '?' { maxv = 1; br $chk_mod }
+00b0: 20 04 41 fb 00 47 04 40 41 7f 0f 0b                            ; if c != '{' return -1
+00bc: 02 40                                                          ; block $fail
+00be: 03 40                                                          ; loop $scan
+00c0: 20 03 20 01 4f 0d 01                                           ; if pos >=u len br $fail
+00c7: 20 00 20 03 6a 22 0a 41 80 80 04 4f 0d 01                      ; addr = buf + pos; if addr >=u 65536 br $fail
+00d5: 20 0a 2d 00 00 21 04                                           ; c = mem[addr]
+00dc: 02 40                                                          ; block $next
+00de: 20 04 41 30 6b 22 09 41 09 4d 04 40                            ; if (d = c - '0') <=u 9
+00ea: 20 08 41 01 4d 04 40                                           ; if st <=u 1
+00f1: 20 05 41 0a 6c 20 09 6a 22 05 41 ff ff 03 4b 04 40 41 7f 0f 0b ; minv = minv*10+d; if minv >u 65535 return -1
+0106: 41 01 21 08                                                    ; st = 1
+010a: 05                                                             ; else
+010b: 20 06 41 0a 6c 20 09 6a 22 06 41 ff ff 03 4b 04 40 41 7f 0f 0b ; maxv = maxv*10+d; if maxv >u 65535 return -1
+0120: 41 03 21 08                                                    ; st = 3
+0124: 0b                                                             ; end if st <= 1
+0125: 0c 01 0b                                                       ; br $next; end if digit
+0128: 20 04 41 2c 46 04 40                                           ; if c == ','
+012f: 20 08 41 01 47 04 40 41 7f 0f 0b                               ; if st != 1 return -1
+013a: 41 02 21 08 0c 01 0b                                           ; st = 2; br $next; end
+0141: 20 04 41 fd 00 46 04 40                                        ; if c == '}'
+0149: 20 08 45 04 40 41 7f 0f 0b                                     ; if st == 0 return -1
+0152: 20 08 41 01 46 04 40 20 05 21 06 05                            ; if st == 1 maxv = minv else
+015e: 20 08 41 02 46 04 40 41 7f 21 06 05                            ; if st == 2 maxv = -1 else
+016a: 20 05 20 06 4b 04 40 41 7f 0f 0b                               ; if minv >u maxv return -1
+0175: 0b 0b                                                          ; end if st==2; end if st==1
+0177: 20 03 41 01 6a 21 03 0c 04 0b                                  ; pos += 1; br $chk_mod; end if '}'
+0181: 41 7f 0f                                                       ; return -1
+0184: 0b                                                             ; end $next
+0185: 20 03 41 01 6a 21 03                                           ; pos += 1
+018c: 0c 00                                                          ; br $scan
+018e: 0b                                                             ; end $scan
+018f: 0b                                                             ; end $fail
+0190: 41 7f 0f                                                       ; return -1
+0193: 0b                                                             ; end $chk_mod
+0194: 20 03 20 01 49 04 40                                           ; if pos <u len
+019b: 20 00 20 03 6a 22 0a 41 80 80 04 49 04 40                      ; addr = buf + pos; if addr <u 65536
+01a9: 20 0a 2d 00 00 21 04                                           ; c = mem[addr]
+01b0: 20 04 41 3f 46 04 40 41 01 21 07 20 03 41 01 6a 21 03 05       ; if c == '?' { flags=1; pos+=1 } else
+01c3: 20 04 41 2b 46 04 40 41 02 21 07 20 03 41 01 6a 21 03 0b       ; if c == '+' { flags=2; pos+=1 }
+01d6: 0b 0b 0b                                                       ; end if '?'; end if addr; end if pos<len
+01d9: 20 02 20 05 36 02 00                                           ; out_bounds[0] = minv
+01e0: 20 02 20 06 36 02 04                                           ; out_bounds[4] = maxv
+01e7: 20 02 20 07 36 02 08                                           ; out_bounds[8] = flags
+01ee: 20 03                                                          ; result pos
+01f0: 0b                                                             ; end

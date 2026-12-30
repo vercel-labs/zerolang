@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7f",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:127"
+        }
+      ]
+    },
+    {
+      "name": "long1_80",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8180"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:128"
+        }
+      ]
+    },
+    {
+      "name": "long2_0100",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "820100"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:256"
+        }
+      ]
+    },
+    {
+      "name": "long3_010203",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "83010203"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:66051"
+        }
+      ]
+    },
+    {
+      "name": "long4_7fffffff",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "847fffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:2147483647"
+        }
+      ]
+    },
+    {
+      "name": "long4_overflow",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8480000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "nonmin_817f",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "817f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "indef_80",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "80"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

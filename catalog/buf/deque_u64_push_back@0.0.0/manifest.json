@@ -291,11 +291,75 @@
       },
       "files": {
         "arm64/code.hex": "sha256:076a35fb08841cd88bded76130aa282ce8cd5bf00cc42873f9f60c8507d9cd7a",
+        "arm64/spec.json": "sha256:09f403b218640809b19c20a3787e2c8fbee68ee455c556e1d9ce74c2d437da91",
         "intent.md": "sha256:0ef688f43d54e1163560db774953f5a3a207d5bbbcb8052956c34c24cfafe025",
         "tests/public.json": "sha256:b9002efc6c7a7fc5633a2216a2e9d63094e42d153b4c7dfac536776acd0dedab"
       },
-      "bundle_digest": "sha256:d0afeedd4d2f1d49be280217e34d45e6bf29fc4ce03c385215f4580994d17486",
+      "bundle_digest": "sha256:0c6844839dd6ec6616866f24c4fd9aa5fa2d5c81f80ce8039f66f1bc9da22496",
       "tests_digest": "sha256:435c345d0c1e7d28e2be2593bdd8deb586b4967c8b90cc4656da429ebb335057"
+    },
+    "wasm32": {
+      "id": "buf-wasm/deque_u64_push_back",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "buf-wasm/deque_u64_push_back",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0d2aa3ad31ed3e660fbbb5a8ef7a5feec43e350549245a454cad4fc91bd430cb",
+        "code_bytes": 228,
+        "export": "deque_u64_push_back",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "hdr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "data",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "cap",
+              "type": "i64"
+            },
+            {
+              "index": 3,
+              "name": "value",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:0ef688f43d54e1163560db774953f5a3a207d5bbbcb8052956c34c24cfafe025",
+        "wasm32/code.hex": "sha256:6c1d749de45b5e0b1169ed81e29abe8c5d183bc1d9d7c9ed5a08b5a30cdc46ed",
+        "wasm32/spec.json": "sha256:9c2879300024226a69215b1987a088eb8a52bddfb9c7128eb29d175ad019110a",
+        "wasm32/tests/public.json": "sha256:69c6e49965783fbf91611dfa6a58b1257328f43af4e99dc3385f05295c6cba8f"
+      },
+      "bundle_digest": "sha256:f54e88bbe4a194cec37e3035accb6873906db08bc245dd14937a0088e494d445",
+      "tests_digest": "sha256:f359f990767a8f751cd15de129c3d496201db9453ea877f3c0f3536c1e8bf27f"
     }
   }
 }

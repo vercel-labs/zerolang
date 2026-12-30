@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "printable_A", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 65 }, "returns": { "written": 1 }, "post": { "dst": "41aaaaaa" } },
+    { "name": "newline", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 10 }, "returns": { "written": 2 }, "post": { "dst": "5c6eaaaa" } },
+    { "name": "cr", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 13 }, "returns": { "written": 2 }, "post": { "dst": "5c72aaaa" } },
+    { "name": "tab", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 9 }, "returns": { "written": 2 }, "post": { "dst": "5c74aaaa" } },
+    { "name": "backslash", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 92 }, "returns": { "written": 2 }, "post": { "dst": "5c5caaaa" } },
+    { "name": "quote", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 34 }, "returns": { "written": 2 }, "post": { "dst": "5c22aaaa" } },
+    { "name": "nul_hex", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 0 }, "returns": { "written": 4 }, "post": { "dst": "5c783030" } },
+    { "name": "high_0xfe", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 254 }, "returns": { "written": 4 }, "post": { "dst": "5c786665" } },
+    { "name": "del_0x7f", "buffers": { "dst": "aaaaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "cap": 4, "ch": 127 }, "returns": { "written": 4 }, "post": { "dst": "5c783766" } },
+    { "name": "short_cap_esc2", "buffers": { "dst": "aa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 1 }, "cap": 1, "ch": 10 }, "returns": { "written": -1 }, "post": { "dst": "aa" } },
+    { "name": "short_cap_hex4", "buffers": { "dst": "aaaaaa" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "cap": 3, "ch": 0 }, "returns": { "written": -1 }, "post": { "dst": "aaaaaa" } }
+  ]
+}

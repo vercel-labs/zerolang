@@ -1,0 +1,9 @@
+; timer/us_to_ns_sat (linux-x86_64, zerolang-leaf-v1)
+; rdi = us (u64) -> rax = sat(us * 1_000)
+0000: 48 b8 ef a7 c6 4b 37 89 41 00 ; mov rax, 18446744073709551
+000a: 48 39 c7                      ; cmp rdi, rax
+000d: 77 08                         ; ja sat
+000f: 48 69 c7 e8 03 00 00          ; imul rax, rdi, 1000
+0016: c3                            ; ret
+0017: 48 83 c8 ff                   ; sat: or rax, -1
+001b: c3                            ; ret

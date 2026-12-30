@@ -1,0 +1,14 @@
+; timer/task_transition_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = from (0..255), rsi = to (0..255) -> rax = 1 if legal task-state transition, else 0
+0000: 83 ff 05       ; cmp edi, 5
+0003: 77 17          ; ja ret0
+0005: 83 fe 05       ; cmp esi, 5
+0008: 77 12          ; ja ret0
+000a: 8d 0c 7f       ; lea ecx, [rdi + rdi*2]
+000d: 8d 0c 4e       ; lea ecx, [rsi + rcx*2]
+0010: b8 02 a5 4b 60 ; mov eax, 0x604ba502
+0015: 48 d3 e8       ; shr rax, cl
+0018: 83 e0 01       ; and eax, 1
+001b: c3             ; ret
+001c: 31 c0          ; ret0: xor eax, eax
+001e: c3             ; ret

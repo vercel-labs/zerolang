@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "not_mt7",
+      "params": {
+        "ib": 223
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "simple0",
+      "params": {
+        "ib": 224
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "simple19",
+      "params": {
+        "ib": 243
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "false",
+      "params": {
+        "ib": 244
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "true",
+      "params": {
+        "ib": 245
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "null",
+      "params": {
+        "ib": 246
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "undef",
+      "params": {
+        "ib": 247
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "simple2b",
+      "params": {
+        "ib": 248
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "f16",
+      "params": {
+        "ib": 249
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "f32",
+      "params": {
+        "ib": 250
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "f64",
+      "params": {
+        "ib": 251
+      },
+      "returns": {
+        "kind": 9
+      }
+    },
+    {
+      "name": "res_fc",
+      "params": {
+        "ib": 252
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "break",
+      "params": {
+        "ib": 255
+      },
+      "returns": {
+        "kind": 10
+      }
+    }
+  ]
+}

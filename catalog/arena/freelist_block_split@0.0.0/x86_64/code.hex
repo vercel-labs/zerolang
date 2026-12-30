@@ -1,0 +1,33 @@
+0000: 48 8b 07             ; mov rax, [rdi]        ; cur
+0003: 48 85 c0             ; test rax, rax         ; cur >= 2^63?
+0006: 78 51                ; js einval (-> 0059)
+0008: 48 89 c1             ; mov rcx, rax
+000b: 48 09 f1             ; or rcx, rsi
+000e: 48 09 d1             ; or rcx, rdx
+0011: 48 83 e1 01          ; and rcx, 1            ; any odd / live?
+0015: 75 42                ; jnz einval (-> 0059)
+0017: 48 83 fe 02          ; cmp rsi, 2            ; req_size < 2?
+001b: 72 3c                ; jb einval (-> 0059)
+001d: 48 89 f1             ; mov rcx, rsi
+0020: 48 01 d1             ; add rcx, rdx          ; thresh = req + min_split
+0023: 72 34                ; jb einval (-> 0059)
+0025: 48 39 f0             ; cmp rax, rsi          ; cur vs req_size
+0028: 72 27                ; jb small (-> 0051)
+002a: 48 83 fa 02          ; cmp rdx, 2            ; min_split < 2?
+002e: 72 17                ; jb no_split (-> 0047)
+0030: 48 39 c8             ; cmp rax, rcx          ; cur vs thresh
+0033: 72 12                ; jb no_split (-> 0047)
+0035: 48 29 f0             ; sub rax, rsi          ; rem = cur - req_size
+0038: 48 89 f1             ; mov rcx, rsi
+003b: 48 83 c9 01          ; or rcx, 1
+003f: 48 89 0f             ; mov [rdi], rcx
+0042: 48 89 47 08          ; mov [rdi+8], rax
+0046: c3                   ; ret
+0047: 48 83 c8 01          ; no_split: or rax, 1
+004b: 48 89 07             ; mov [rdi], rax
+004e: 31 c0                ; xor eax, eax
+0050: c3                   ; ret
+0051: 48 c7 c0 f5 ff ff ff ; small: mov rax, -11
+0058: c3                   ; ret
+0059: 48 c7 c0 ea ff ff ff ; einval: mov rax, -22
+0060: c3                   ; ret

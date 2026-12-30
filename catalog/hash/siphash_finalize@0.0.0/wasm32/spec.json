@@ -1,0 +1,94 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "state"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65504
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "hash"
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "bitxor",
+          "a": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "state",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "state",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          }
+        },
+        "b": {
+          "op": "bitxor",
+          "a": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "state",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 16
+            }
+          },
+          "b": {
+            "op": "load_u64",
+            "mem": "pre",
+            "ptr": "state",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 24
+            }
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "state",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "fixed_span": 32,
+      "nullable": false
+    }
+  ],
+  "returns": [
+    {
+      "name": "hash",
+      "sort": "u64"
+    }
+  ]
+}

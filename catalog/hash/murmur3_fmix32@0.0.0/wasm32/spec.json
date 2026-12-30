@@ -1,0 +1,186 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "hash"
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "mul",
+          "a": {
+            "op": "bitxor",
+            "a": {
+              "op": "mul",
+              "a": {
+                "op": "bitxor",
+                "a": {
+                  "op": "param",
+                  "name": "h"
+                },
+                "b": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "param",
+                    "name": "h"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 16
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 2246822507
+              }
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "h"
+                  },
+                  "b": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "param",
+                      "name": "h"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 16
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 2246822507
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 13
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 3266489909
+          }
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "bitxor",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "h"
+                  },
+                  "b": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "param",
+                      "name": "h"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 16
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 2246822507
+                }
+              },
+              "b": {
+                "op": "lshr",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "param",
+                      "name": "h"
+                    },
+                    "b": {
+                      "op": "lshr",
+                      "a": {
+                        "op": "param",
+                        "name": "h"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 16
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2246822507
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 13
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 3266489909
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 16
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "h",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "hash",
+      "sort": "u32"
+    }
+  ]
+}
