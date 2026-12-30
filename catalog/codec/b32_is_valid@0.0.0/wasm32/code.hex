@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 19                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 0c 62 33 32 5f 69 73 5f 76 61 6c 69 64 00 00                               ; export "b32_is_valid" func 0
+0036: 0a 8f 01                                                                   ; code section
+0039: 01                                                                         ; 1 body
+003a: 8c 01                                                                      ; body size
+003c: 01 03 7f                                                                   ; 3 i32 locals: 2=i, 3=c, 4=pad
+003f: 20 01 41 07 71 04 40 41 00 0f 0b                                           ; if (len & 7) != 0 return 0
+004a: 20 01 41 ff ff 01 4b 04 40 41 00 0f 0b                                     ; if len >u 32767 return 0
+0057: 20 00 41 80 80 02 4b 04 40 41 00 0f 0b                                     ; if buf >u 32768 return 0
+0064: 02 40 03 40                                                                ; block $done; loop $L
+0068: 20 02 20 01 4f 0d 01                                                       ; br_if $done (i >=u len)
+006f: 20 00 20 02 6a 2d 00 00 22 03                                              ; c = buf[i]
+0079: 41 3d 46 04 40                                                             ; if c == '='
+007e: 20 04 41 01 6a 21 04                                                       ; pad++
+0085: 05                                                                         ; else
+0086: 20 04 04 40 41 00 0f 0b                                                    ; if pad != 0 return 0
+008e: 20 03 41 c1 00 6b 41 19 4d 20 03 41 32 6b 41 05 4d 72 45 04 40 41 00 0f 0b ; if not ('A'..'Z'|'2'..'7') return 0
+00a7: 0b                                                                         ; end if
+00a8: 20 02 41 01 6a 21 02 0c 00                                                 ; i++; br $L
+00b1: 0b 0b                                                                      ; end loop; end block
+00b3: 20 04 41 06 4b 04 40 41 00 0f 0b                                           ; if pad >u 6 return 0
+00be: 41 db 00 20 04 76 41 01 71                                                 ; (0x5b >>u pad) & 1 (valid pads: 0,1,3,4,6)
+00c7: 0b                                                                         ; end
