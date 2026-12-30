@@ -1,0 +1,128 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "tilde_exact",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000200000003000000"
+        },
+        {
+          "offset": 48,
+          "hex": "010000000200000003000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde_higher_patch",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000200000003000000"
+        },
+        {
+          "offset": 48,
+          "hex": "010000000200000009000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde_lower_patch",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000200000003000000"
+        },
+        {
+          "offset": 48,
+          "hex": "010000000200000002000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "tilde_higher_minor_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000200000003000000"
+        },
+        {
+          "offset": 48,
+          "hex": "010000000300000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "tilde_higher_major_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000200000003000000"
+        },
+        {
+          "offset": 48,
+          "hex": "020000000200000003000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_guard",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65525",
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

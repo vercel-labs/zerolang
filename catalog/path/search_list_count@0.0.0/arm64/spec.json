@@ -1,0 +1,91 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "folds": [
+    {
+      "name": "colons",
+      "elem": "u8",
+      "ptr": "list",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      },
+      "step": {
+        "op": "add",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "elem"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 58
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "len"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "fold_at",
+          "name": "colons",
+          "index": {
+            "op": "param",
+            "name": "len"
+          }
+        }
+      }
+    }
+  ]
+}

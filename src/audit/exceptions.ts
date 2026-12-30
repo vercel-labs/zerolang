@@ -9,6 +9,7 @@
  * Inline `@unsafe(...)` / `@unsafe-begin(...)` / `@unsafe-end(...)` comments are strictly
  * read-only claims: they emit zero bytes and never alter decoding or instruction framing.
  */
+import { createHash } from "node:crypto";
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 
@@ -23,6 +24,11 @@ import {
   type JsonValue,
 } from "../catalog/json.ts";
 import { digestBytes, digestText } from "../receipt/receipt.ts";
+import {
+  REVIEWER_WAIVER_SCHEMA,
+  verifyReviewerWaiver,
+  type SignedReviewerWaiver,
+} from "../receipt/signed-waivers.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 
 export const EXCEPTIONS_SCHEMA = "zerolang-exceptions-v1";
@@ -94,6 +100,8 @@ export type ExceptionEntry = {
   mitigation: string;
   reviewed_by: string;
   reviewed_revision: string | null;
+  /** Optional Ed25519 cryptographically reviewer-signed waiver (`zerolang-reviewer-waiver-v1`). */
+  reviewer_waiver?: SignedReviewerWaiver | null;
 };
 
 export type ExceptionsLedger = {
@@ -413,6 +421,62 @@ export function parseExceptionsJson(text: string): ParseExceptionsResult {
       reviewedRevision = revStr;
     }
 
+    const rawWaiver = objGet(item, "reviewer_waiver");
+    let reviewerWaiver: SignedReviewerWaiver | null = null;
+    if (rawWaiver !== null && rawWaiver.kind !== "null") {
+      const wObj = asObj(rawWaiver);
+      if (wObj === null) {
+        return {
+          ok: false,
+          code: "exception-invalid",
+          message: 'exception "' + id + '" reviewer_waiver must be an object when present',
+        };
+      }
+      const wSchema = asString(objGet(wObj, "schema"));
+      const wImg = asString(objGet(wObj, "image_sha256"));
+      const wStmt = asString(objGet(wObj, "statement_id"));
+      const wRange = asString(objGet(wObj, "range_id"));
+      const wAxis = asString(objGet(wObj, "axis"));
+      const wCode = asString(objGet(wObj, "code"));
+      const wReason = asString(objGet(wObj, "reason"));
+      const wKeyId = asString(objGet(wObj, "reviewer_key_id"));
+      const wExp = asString(objGet(wObj, "expires_utc"));
+      const wAlg = asString(objGet(wObj, "signature_alg"));
+      const wSig = asString(objGet(wObj, "signature_base64"));
+      if (
+        wSchema !== REVIEWER_WAIVER_SCHEMA ||
+        wImg === null ||
+        wStmt === null ||
+        wRange === null ||
+        wAxis === null ||
+        wCode === null ||
+        wReason === null ||
+        wKeyId === null ||
+        wExp === null ||
+        wAlg !== "ed25519" ||
+        wSig === null
+      ) {
+        return {
+          ok: false,
+          code: "exception-invalid",
+          message: 'exception "' + id + '" reviewer_waiver has missing or invalid fields',
+        };
+      }
+      reviewerWaiver = {
+        schema: REVIEWER_WAIVER_SCHEMA,
+        image_sha256: wImg,
+        statement_id: wStmt,
+        range_id: wRange,
+        axis: wAxis,
+        code: wCode,
+        reason: wReason,
+        reviewer_key_id: wKeyId,
+        expires_utc: wExp,
+        signature_alg: "ed25519",
+        signature_base64: wSig,
+      };
+    }
+
     entries.push({
       id,
       range_id: rangeId,
@@ -424,6 +488,7 @@ export function parseExceptionsJson(text: string): ParseExceptionsResult {
       mitigation: mitigation.trim(),
       reviewed_by: reviewedBy.trim(),
       reviewed_revision: reviewedRevision,
+      ...(reviewerWaiver !== null ? { reviewer_waiver: reviewerWaiver } : {}),
     });
   }
 
@@ -445,6 +510,127 @@ export function parseExceptionsJson(text: string): ParseExceptionsResult {
       exceptions: entries,
     },
   };
+}
+
+/** Maps each `ExceptionKind` to its canonical assurance axis (`cf`, `spatial`, `temporal`, `syscalls`). */
+export function axisForExceptionKind(kind: ExceptionKind): string {
+  if (kind === "mem-bounds" || kind === "stack-frame") return "spatial";
+  if (kind === "loop-termination" || kind === "recursion") return "temporal";
+  if (kind === "raw-syscall") return "syscalls";
+  return "cf";
+}
+
+export const PROJECT_WAIVER_STATEMENT_SCHEMA = "zerolang-project-waiver-statement-v3";
+
+/**
+ * Computes the canonical 64-hex per-entry project waiver statement ID bound into Ed25519 reviewer
+ * waivers (`zerolang-project-waiver-statement-v3`). Binds `(target, abi, image_sha256,
+ * exception_id, range_id, range_file_offset, abs_file_offset, offset, length, bytes_sha256)` so a
+ * signed waiver can never be widened, replayed onto another entry, or relocated via `project.json`
+ * onto duplicate bytes elsewhere in the same image.
+ */
+export function computeProjectWaiverStatementId(input: {
+  readonly target: string;
+  readonly abi: string;
+  readonly image_sha256: string;
+  readonly exception_id: string;
+  readonly range_id: string;
+  readonly range_file_offset: number;
+  readonly offset: number;
+  readonly length: number;
+  readonly bytes_sha256: string;
+}): string {
+  const absFileOffset = input.range_file_offset + input.offset;
+  return createHash("sha256")
+    .update(
+      `${PROJECT_WAIVER_STATEMENT_SCHEMA}\n${input.target}\n${input.abi}\n${input.image_sha256}\n${input.exception_id}\n${input.range_id}\n${String(input.range_file_offset)}\n${String(absFileOffset)}\n${String(input.offset)}\n${String(input.length)}\n${input.bytes_sha256}\n`,
+      "utf8",
+    )
+    .digest("hex");
+}
+
+export type ExceptionWaiversCheckResult =
+  | { readonly ok: true; readonly verified_signed_waivers: number }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Verifies Ed25519 reviewer-signed waivers (`zerolang-reviewer-waiver-v1`) attached to entries
+ * in an `ExceptionsLedger`. Fails closed if `require_signed_waivers` is true and any entry lacks
+ * a signature, or if any attached signature fails verification against `trusted_keys`, canonical
+ * axis, or per-entry `(exception_id, range_id, range_file_offset, abs_file_offset, offset, length,
+ * bytes_sha256)` `v3` statement binding.
+ */
+export function verifyExceptionReviewerWaivers(
+  ledger: ExceptionsLedger,
+  opts: {
+    readonly target: string;
+    readonly abi: string;
+    readonly expected_image_sha256: string;
+    readonly range_file_offsets: ReadonlyMap<string, number>;
+    readonly trusted_keys: Readonly<Record<string, string>>;
+    readonly now_utc: string;
+    readonly require_signed_waivers: boolean;
+  },
+): ExceptionWaiversCheckResult {
+  let verifiedCount = 0;
+  for (let i = 0; i < ledger.exceptions.length; i++) {
+    const entry = ledger.exceptions[i]!;
+    const waiver = entry.reviewer_waiver ?? null;
+    if (waiver === null) {
+      if (opts.require_signed_waivers) {
+        return {
+          ok: false,
+          code: "waiver-signature-required",
+          message: `exception "${entry.id}" is missing a required Ed25519 reviewer_waiver signature`,
+        };
+      }
+      continue;
+    }
+    const rangeFileOffset = opts.range_file_offsets.get(entry.range_id);
+    if (
+      rangeFileOffset === undefined ||
+      !Number.isSafeInteger(rangeFileOffset) ||
+      rangeFileOffset < 0 ||
+      !Number.isSafeInteger(entry.offset) ||
+      entry.offset < 0 ||
+      !Number.isSafeInteger(rangeFileOffset + entry.offset)
+    ) {
+      return {
+        ok: false,
+        code: "waiver-binding-mismatch",
+        message: `exception "${entry.id}" references range "${entry.range_id}" without a valid absolute file_offset`,
+      };
+    }
+    const expectedStatementId = computeProjectWaiverStatementId({
+      target: opts.target,
+      abi: opts.abi,
+      image_sha256: opts.expected_image_sha256,
+      exception_id: entry.id,
+      range_id: entry.range_id,
+      range_file_offset: rangeFileOffset,
+      offset: entry.offset,
+      length: entry.length,
+      bytes_sha256: entry.bytes_sha256,
+    });
+    const res = verifyReviewerWaiver(waiver, {
+      expected_image_sha256: opts.expected_image_sha256,
+      expected_statement_id: expectedStatementId,
+      expected_range_id: entry.range_id,
+      expected_axis: axisForExceptionKind(entry.kind),
+      expected_code: entry.kind,
+      trusted_keys: opts.trusted_keys,
+      now_utc: opts.now_utc,
+    });
+    if (!res.ok) {
+      return {
+        ok: false,
+        code: res.code,
+        message: `exception "${entry.id}": ${res.message}`,
+      };
+    }
+    verifiedCount += 1;
+  }
+  return { ok: true, verified_signed_waivers: verifiedCount };
 }
 
 type ParsedAttr = { id: string; kind: string | null };

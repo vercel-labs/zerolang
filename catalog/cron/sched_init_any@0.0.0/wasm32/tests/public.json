@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "init_wildcard_sched",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "ffffffffffffff0fffffff0000000000feffffff00000000fe1f0000000000007f00000000000000"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aa00000000000000000000000000000000000000000000000000000000000000000000000000000000bb"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "aaffffffffffffff0fffffff0000000000feffffff00000000fe1f0000000000007f00000000000000bb"
+        }
+      ]
+    }
+  ]
+}

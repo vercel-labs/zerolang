@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 07                                                                         ; type section
+000a: 01 60 02 7f 7e 01 7e                                                          ; (buf: i32, len: i64) -> prefix_len: i64
+0011: 03 02                                                                         ; function section
+0013: 01 00                                                                         ; 1 func: type 0
+0015: 05 04                                                                         ; memory section
+0017: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001b: 07 1c                                                                         ; export section
+001d: 02                                                                            ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0027: 0f 63 6f 72 65 5f 70 72 65 66 69 78 5f 6c 65 6e 00 00                         ; export "core_prefix_len" func 0
+0039: 0a 5a                                                                         ; code section (90 bytes)
+003b: 01 58                                                                         ; 1 body (88 bytes)
+003d: 01 02 7f                                                                      ; 2=i, 3=c (3B)
+0040: 20 01 42 80 20 56 04 40 42 00 0f 0b                                           ; if len>4096 return 0 (12B)
+004c: 20 00 41 80 e0 03 4b 04 40 42 00 0f 0b                                        ; if buf>61440 return 0 (13B)
+0059: 02 40 03 40 20 02 20 01 a7 4f 0d 01 20 02 41 80 20 4f 0d 01                   ; loop header (20B)
+006d: 20 00 20 02 6a 2d 00 00 22 03 41 2d 46 20 03 41 2b 46 72 04 40 20 02 ad 0f 0b ; if '-' or '+' return i (26B)
+0087: 20 02 41 01 6a 21 02 0c 00 0b 0b 20 01 0b                                     ; i+=1; return len (14B)

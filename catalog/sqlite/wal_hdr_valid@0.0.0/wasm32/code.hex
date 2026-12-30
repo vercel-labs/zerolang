@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 07                                                                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                  ; (i32, i32) -> i32
+0011: 03 02                                                                                                 ; function section
+0013: 01 00                                                                                                 ; func 0 -> type 0
+0015: 05 04                                                                                                 ; memory section
+0017: 01 01 01 01                                                                                           ; 1 mem: min=1 max=1
+001b: 07 1a                                                                                                 ; export section
+001d: 02                                                                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+0027: 0d 77 61 6c 5f 68 64 72 5f 76 61 6c 69 64 00 00                                                       ; export "wal_hdr_valid" func 0
+0037: 0a 97 01                                                                                              ; code section (151 bytes)
+003a: 01                                                                                                    ; 1 body
+003b: 94 01                                                                                                 ; body size (148 bytes)
+003d: 01 03 7f                                                                                              ; locals: magic(2), kind(3), ps(4)
+0040: 20 01 41 20 49 04 40 41 00 0f 0b                                                                      ; if len <u 32 return 0
+004b: 20 00 28 00 00 22 02 41 b7 fe 99 90 78 46 04 40 41 01 21 03                                           ; if LE magic kind=1
+005f: 05                                                                                                    ; else
+0060: 20 02 41 b7 fe 99 98 78 46 04 40 41 02 21 03 05 41 00 0f 0b                                           ; else if BE magic kind=2 else return 0
+0074: 0b                                                                                                    ; end if
+0075: 20 00 28 00 04 41 80 da 88 c7 01 47 04 40 41 00 0f 0b                                                 ; if ver != 3007000 return 0
+0087: 20 00 2d 00 08 41 18 74 20 00 2d 00 09 41 10 74 72 20 00 2d 00 0a 41 08 74 72 20 00 2d 00 0b 72 22 04 ; ps = be32(buf[8..12])
+00a9: 41 80 04 49 04 40 41 00 0f 0b                                                                         ; if ps <u 512 return 0
+00b3: 20 04 41 80 80 04 4b 04 40 41 00 0f 0b                                                                ; if ps >u 65536 return 0
+00c0: 20 04 20 04 41 01 6b 71 04 40 41 00 0f 0b                                                             ; if (ps & (ps-1)) != 0 return 0
+00ce: 20 03 0b                                                                                              ; return kind; end

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0", "i64:5"], "expected": "i32:0" }] },
+    { "name": "first_of_dups", "mem_writes": [{ "offset": 16, "hex": "0100000000000000050000000000000005000000000000000900000000000000" }], "steps": [{ "args": ["i32:16", "i32:4", "i64:5"], "expected": "i32:1" }] },
+    { "name": "above_all", "mem_writes": [{ "offset": 16, "hex": "01000000000000000900000000000000" }], "steps": [{ "args": ["i32:16", "i32:2", "i64:10"], "expected": "i32:2" }] },
+    { "name": "unsigned_high_bit", "mem_writes": [{ "offset": 16, "hex": "0100000000000000ffffffffffffffff" }], "steps": [{ "args": ["i32:16", "i32:2", "i64:-1"], "expected": "i32:1" }] }
+  ]
+}
