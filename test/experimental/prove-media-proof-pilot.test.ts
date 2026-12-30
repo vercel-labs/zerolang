@@ -27,7 +27,7 @@ describe("Phase 0 PR-00b: media proof-envelope pilot & spec-strength gate", () =
     }
   });
 
-  it("rejects vacuous / input-independent negative specs", () => {
+  it("rejects vacuous, input-independent, and reflexive-tautology negative specs", () => {
     const constantOnly = {
       schema: "zerolang-spec-v1",
       requires: [],
@@ -41,6 +41,27 @@ describe("Phase 0 PR-00b: media proof-envelope pilot & spec-strength gate", () =
       ensures: [{ op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u64", v: 0 } }],
     };
     assert.ok(lintSpecNonVacuity("neg-input-free.spec.json", inputFree).length > 0);
+
+    const postMemTautology = {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "load_u8", mem: "post", ptr: "out", off: { op: "lit", sort: "u64", v: 0 } },
+          b: { op: "load_u8", mem: "post", ptr: "out", off: { op: "lit", sort: "u64", v: 0 } },
+        },
+      ],
+    };
+    const tautIssues = lintSpecNonVacuity("neg-post-taut.spec.json", postMemTautology);
+    assert.ok(
+      tautIssues.some((iss) => iss.reason.includes("reflexive tautology")),
+      `expected reflexive tautology rejection, got: ${JSON.stringify(tautIssues)}`,
+    );
+    assert.ok(
+      tautIssues.some((iss) => iss.reason.includes("input-independent")),
+      `expected input-independent rejection for post-only load, got: ${JSON.stringify(tautIssues)}`,
+    );
   });
 
   it("validates and verifies all 4 sealed pilot bundles across all 3 architectures", () => {
@@ -73,6 +94,9 @@ describe("Phase 0 PR-00b: media proof-envelope pilot & spec-strength gate", () =
 
   it("kills >= 80% of deterministic semantic byte mutants under live Z3 5.4.1", (t) => {
     if (!hasZ3()) {
+      if (process.env["ZERO_REQUIRE_Z3"] === "1") {
+        assert.fail("ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+      }
       t.skip("z3 not installed on PATH");
       return;
     }

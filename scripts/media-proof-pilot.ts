@@ -185,12 +185,12 @@ export const BYTE_MUTANTS: readonly ByteMutant[] = [
     description: "Weaken radius <= 8 guard to radius <= 9 (breaks fail-closed guard)",
   },
   {
-    name: "block_match_wasm32_bsad_init_131071",
+    name: "block_match_wasm32_bdx_shift_9",
     pilot: requirePilot("video/block_match_sad_8x8@0.0.0:wasm32"),
     hexPath: "catalog/video/block_match_sad_8x8@0.0.0/wasm32/code.hex",
-    findLineFragment: "007a: 41 ff ff 03 21 04",
-    replaceLineFragment: "007a: 41 ff ff 07 21 04",
-    description: "Raise initial best_sad from 65535 to 131071 (breaks best_sad <= 65535)",
+    findLineFragment: "0121: 20 0c 21 04 20 0a 41 08 6b 21 05",
+    replaceLineFragment: "0121: 20 0c 21 04 20 0a 41 09 6b 21 05",
+    description: "Shift bdx = x0 - 8 to x0 - 9 (corrupts returned out[0] MV outside [-radius, +radius])",
   },
   {
     name: "block_match_wasm32_return_1",
@@ -244,17 +244,48 @@ export const EMPIRICAL_PROOF_ENVELOPE = {
   },
 } as const;
 
-const INPUT_OR_STATE_OPS = new Set<string>([
+const INPUT_OR_PRE_STATE_OPS = new Set<string>([
   "param",
-  "load_u8",
-  "load_u16",
-  "load_u32",
-  "load_u64",
   "frame_outside",
   "mem_unchanged_all",
   "forall_u64",
   "let_ref",
 ]);
+
+const REFLEXIVE_COMPARE_OPS = new Set<string>(["eq", "ule", "uge", "sle", "sge"]);
+
+function stableCanonicalJson(node: unknown): string {
+  if (node === null || typeof node !== "object") {
+    return JSON.stringify(node);
+  }
+  if (Array.isArray(node)) {
+    return "[" + node.map((item) => stableCanonicalJson(item)).join(",") + "]";
+  }
+  const rec = node as Record<string, unknown>;
+  const keys = Object.keys(rec).sort();
+  return "{" + keys.map((k) => `${JSON.stringify(k)}:${stableCanonicalJson(rec[k])}`).join(",") + "}";
+}
+
+function walkHasReflexiveTautology(node: unknown): boolean {
+  if (node === null || typeof node !== "object") return false;
+  if (Array.isArray(node)) {
+    return node.some((item) => walkHasReflexiveTautology(item));
+  }
+  const rec = node as Record<string, unknown>;
+  if (
+    typeof rec.op === "string" &&
+    REFLEXIVE_COMPARE_OPS.has(rec.op) &&
+    rec.a !== undefined &&
+    rec.b !== undefined &&
+    stableCanonicalJson(rec.a) === stableCanonicalJson(rec.b)
+  ) {
+    return true;
+  }
+  for (const val of Object.values(rec)) {
+    if (walkHasReflexiveTautology(val)) return true;
+  }
+  return false;
+}
 
 function walkHasInputOrState(node: unknown): boolean {
   if (node === null || typeof node !== "object") return false;
@@ -262,8 +293,14 @@ function walkHasInputOrState(node: unknown): boolean {
     return node.some((item) => walkHasInputOrState(item));
   }
   const rec = node as Record<string, unknown>;
-  if (typeof rec.op === "string" && INPUT_OR_STATE_OPS.has(rec.op)) {
-    return true;
+  if (typeof rec.op === "string") {
+    if (INPUT_OR_PRE_STATE_OPS.has(rec.op)) {
+      return true;
+    }
+    // Only pre-state memory loads count as input/pre-state references (never post-state loads).
+    if (rec.op.startsWith("load_") && rec.mem === "pre") {
+      return true;
+    }
   }
   for (const val of Object.values(rec)) {
     if (walkHasInputOrState(val)) return true;
@@ -296,8 +333,9 @@ function walkHasResultOrPostMem(node: unknown): boolean {
  * Fails if:
  *  - `ensures` is empty,
  *  - any top-level `ensures` entry is a constant literal (e.g. `lit true`),
+ *  - any `ensures` entry contains a reflexive tautology (e.g. `eq(X, X)` such as `load_u8(post, out, 0) == load_u8(post, out, 0)`),
  *  - any top-level `ensures` entry fails to reference any output (`result` or `post` memory),
- *  - the combined `ensures` block fails to reference any input/memory state (`param`, `load_*`, `frame_outside`, `mem_unchanged_all`, `forall_u64`).
+ *  - the combined `ensures` block fails to reference any input/pre-state (`param`, `load_*(pre)`, `frame_outside`, `mem_unchanged_all`, `forall_u64`).
  */
 export function lintSpecNonVacuity(specPath: string, specObj: Record<string, unknown>): NonVacuityIssue[] {
   const issues: NonVacuityIssue[] = [];
@@ -311,6 +349,9 @@ export function lintSpecNonVacuity(specPath: string, specObj: Record<string, unk
     const clause = ensures[i];
     if (clause !== null && typeof clause === "object" && (clause as Record<string, unknown>).op === "lit") {
       issues.push({ specPath, index: i, reason: "top-level ensure is a constant literal" });
+    }
+    if (walkHasReflexiveTautology(clause)) {
+      issues.push({ specPath, index: i, reason: "ensure contains a reflexive tautology (e.g. x == x)" });
     }
     if (!walkHasResultOrPostMem(clause)) {
       issues.push({ specPath, index: i, reason: "ensure does not constrain any result or post-state memory" });
