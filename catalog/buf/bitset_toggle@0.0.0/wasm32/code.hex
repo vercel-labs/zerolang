@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 08                                                                                  ; type section
+000a: 01 60 03 7f 7e 7e 01 7e                                                                ; (bits: i32, len: i64, bit_idx: i64) -> status: i64
+0012: 03 02                                                                                  ; function section
+0014: 01 00                                                                                  ; 1 func: type 0
+0016: 05 04                                                                                  ; memory section
+0018: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001c: 07 1a                                                                                  ; export section
+001e: 02                                                                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0028: 0d 62 69 74 73 65 74 5f 74 6f 67 67 6c 65 00 00                                        ; export "bitset_toggle" func 0
+0038: 0a 5b                                                                                  ; code section (91 bytes)
+003a: 01 59                                                                                  ; 1 body (89 bytes)
+003c: 01 01 7f                                                                               ; 3=byte_off (3B)
+003f: 20 01 42 80 20 56 04 40 42 6a 0f 0b                                                    ; if len >u 4096 return -22 (12B)
+004b: 20 00 41 80 e0 03 4b 04 40 42 6a 0f 0b                                                 ; if bits >u 61440 return -22 (13B)
+0058: 20 02 42 03 88 20 01 5a 04 40 42 6a 0f 0b                                              ; if (bit_idx >> 3) >=u len return -22 (14B)
+0066: 20 02 42 03 88 a7 22 03 41 80 20 4f 04 40 42 6a 0f 0b                                  ; byte_off = wrap(bit_idx>>3); if >=u 4096 return -22 (18B)
+0078: 20 00 20 03 6a 20 00 20 03 6a 2d 00 00 41 01 20 02 a7 41 07 71 74 73 3a 00 00 42 00 0b ; [bits+off] ^= 1<<(bit_idx&7); return 0 (29B)

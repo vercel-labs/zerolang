@@ -1,0 +1,72 @@
+; regex/nfa_epsilon_close (linux-x86_64, zerolang-func-v2)
+; rdi = prog (span rsi*8), rsi = n_states (0..64), rdx = mask (u64), rcx = anchor_flags -> rax = closed_mask (u64)
+; stack_bytes: 24 (push rbx, r13, r14)
+0000: 53                         ; push rbx
+0001: 41 55                      ; push r13
+0003: 41 56                      ; push r14
+0005: 31 c0                      ; xor eax, eax
+0007: 48 85 f6                   ; test rsi, rsi
+000a: 0f 84 be 00 00 00          ; jz epilogue (0xce)
+0010: 48 83 fe 40                ; cmp rsi, 64
+0014: 0f 87 b4 00 00 00          ; ja epilogue (0xce)
+001a: 49 89 cb                   ; mov r11, rcx
+001d: 48 89 d0                   ; mov rax, rdx
+0020: 48 83 fe 40                ; cmp rsi, 64
+0024: 74 10                      ; je mask_ready (0x36)
+0026: bb 01 00 00 00             ; mov ebx, 1
+002b: 89 f1                      ; mov ecx, esi
+002d: 48 d3 e3                   ; shl rbx, cl
+0030: 48 ff cb                   ; dec rbx
+0033: 48 21 d8                   ; and rax, rbx
+0036: 41 be 01 00 00 00          ; mask_ready: mov r14d, 1
+003c: 45 31 c0                   ; xor r8d, r8d
+003f: 49 39 f0                   ; outer_loop: cmp r8, rsi
+0042: 0f 83 86 00 00 00          ; jae epilogue (0xce)
+0048: 49 89 c2                   ; mov r10, rax
+004b: 45 31 c9                   ; xor r9d, r9d
+004e: 49 39 f1                   ; inner_loop: cmp r9, rsi
+0051: 73 6b                      ; jae inner_done (0xbe)
+0053: 48 89 c3                   ; mov rbx, rax
+0056: 44 89 c9                   ; mov ecx, r9d
+0059: 48 d3 eb                   ; shr rbx, cl
+005c: f6 c3 01                   ; test bl, 1
+005f: 74 58                      ; jz next_s (0xb9)
+0061: 42 0f b6 1c cf             ; movzx ebx, byte ptr [rdi + r9*8]
+0066: 83 fb 05                   ; cmp ebx, 5
+0069: 75 1f                      ; jne chk_bol (0x8a)
+006b: 46 0f b6 6c cf 04          ; movzx r13d, byte ptr [rdi + r9*8 + 4]
+0071: 49 39 f5                   ; cmp r13, rsi
+0074: 73 0c                      ; jae split_o1 (0x82)
+0076: 4c 89 f3                   ; mov rbx, r14
+0079: 44 89 e9                   ; mov ecx, r13d
+007c: 48 d3 e3                   ; shl rbx, cl
+007f: 49 09 da                   ; or r10, rbx
+0082: 46 0f b6 6c cf 05          ; split_o1: movzx r13d, byte ptr [rdi + r9*8 + 5]
+0088: eb 1e                      ; jmp add_o (0xa8)
+008a: 83 fb 06                   ; chk_bol: cmp ebx, 6
+008d: 75 08                      ; jne chk_eol (0x97)
+008f: 41 f6 c3 01                ; test r11b, 1
+0093: 74 24                      ; jz next_s (0xb9)
+0095: eb 0b                      ; jmp load_o0 (0xa2)
+0097: 83 fb 07                   ; chk_eol: cmp ebx, 7
+009a: 75 1d                      ; jne next_s (0xb9)
+009c: 41 f6 c3 02                ; test r11b, 2
+00a0: 74 17                      ; jz next_s (0xb9)
+00a2: 46 0f b6 6c cf 04          ; load_o0: movzx r13d, byte ptr [rdi + r9*8 + 4]
+00a8: 49 39 f5                   ; add_o: cmp r13, rsi
+00ab: 73 0c                      ; jae next_s (0xb9)
+00ad: 4c 89 f3                   ; mov rbx, r14
+00b0: 44 89 e9                   ; mov ecx, r13d
+00b3: 48 d3 e3                   ; shl rbx, cl
+00b6: 49 09 da                   ; or r10, rbx
+00b9: 49 ff c1                   ; next_s: inc r9
+00bc: eb 90                      ; jmp inner_loop (0x4e)
+00be: 4c 39 d0                   ; inner_done: cmp rax, r10
+00c1: 74 0b                      ; je epilogue (0xce)
+00c3: 4c 89 d0                   ; mov rax, r10
+00c6: 49 ff c0                   ; inc r8
+00c9: e9 71 ff ff ff             ; jmp outer_loop (0x3f)
+00ce: 41 5e                      ; epilogue: pop r14
+00d0: 41 5d                      ; pop r13
+00d2: 5b                         ; pop rbx
+00d3: c3                         ; ret

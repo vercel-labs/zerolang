@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty_pat_fails", "steps": [{ "args": ["i32:16", "i32:0", "i32:256"], "expected": "i32:-1" }] },
+    { "name": "pat_gt_64_fails", "steps": [{ "args": ["i32:16", "i32:65", "i32:256"], "expected": "i32:-1" }] },
+    { "name": "pat_aba_sets_bits", "mem_writes": [{ "offset": 16, "hex": "616261" }], "steps": [{ "args": ["i32:16", "i32:3", "i32:256"], "expected": "i32:0" }], "mem_checks": [{ "offset": 1032, "hex": "05000000000000000200000000000000" }] }
+  ]
+}

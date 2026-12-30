@@ -147,7 +147,7 @@ import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.20.0";
+const VERSION: string = "0.21.0";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";

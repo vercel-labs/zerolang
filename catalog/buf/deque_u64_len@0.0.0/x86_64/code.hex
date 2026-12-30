@@ -1,0 +1,15 @@
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 21                ; jz einval (-> 0026)
+0005: 48 81 fe 00 02 00 00 ; cmp rsi, 512
+000c: 77 18                ; ja einval (-> 0026)
+000e: 48 3b 77 10          ; cmp rsi, [rdi+16]
+0012: 75 12                ; jne einval (-> 0026)
+0014: 48 8b 0f             ; mov rcx, [rdi]
+0017: 48 8b 47 08          ; mov rax, [rdi+8]
+001b: 48 39 f1             ; cmp rcx, rsi
+001e: 73 06                ; jae einval (-> 0026)
+0020: 48 39 f0             ; cmp rax, rsi
+0023: 77 01                ; ja einval (-> 0026)
+0025: c3                   ; ret
+0026: 48 c7 c0 ea ff ff ff ; einval: mov rax, -22
+002d: c3                   ; ret

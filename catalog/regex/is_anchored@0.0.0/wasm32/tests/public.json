@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "unanchored", "mem_writes": [{ "offset": 16, "hex": "666f6f" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] },
+    { "name": "start_only", "mem_writes": [{ "offset": 16, "hex": "5e666f6f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] },
+    { "name": "end_only", "mem_writes": [{ "offset": 16, "hex": "666f6f24" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:2" }] },
+    { "name": "both", "mem_writes": [{ "offset": 16, "hex": "5e666f6f24" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:3" }] },
+    { "name": "caret_dollar", "mem_writes": [{ "offset": 16, "hex": "5e24" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:3" }] },
+    { "name": "escaped_dollar_not_end", "mem_writes": [{ "offset": 16, "hex": "5e666f6f5c24" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:1" }] },
+    { "name": "double_bslash_dollar_is_end", "mem_writes": [{ "offset": 16, "hex": "666f6f5c5c24" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:2" }] },
+    { "name": "triple_bslash_dollar_not_end", "mem_writes": [{ "offset": 16, "hex": "666f6f5c5c5c24" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
+    { "name": "interior_dollar_not_end", "mem_writes": [{ "offset": 16, "hex": "24666f6f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] }
+  ]
+}
