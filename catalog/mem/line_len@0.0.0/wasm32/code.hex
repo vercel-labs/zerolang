@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 15                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 08 6c 69 6e 65 5f 6c 65 6e 00 00                      ; export "line_len" func 0
+0032: 0a 56                                                 ; code section
+0034: 01 54                                                 ; 1 body
+0036: 01 02 7f                                              ; 2 i32 locals (2=i, 3=p)
+0039: 20 01 41 80 20 4b 04 40 41 00 0f 0b                   ; if len > 4096 ret 0
+0045: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b       ; if buf > 65536 - len ret 0
+0055: 02 40 03 40                                           ; block $done; loop $scan
+0059: 20 02 20 01 4f 0d 01                                  ; if i >= len br $done
+0060: 20 00 20 02 6a 22 03 41 80 80 04 4f 04 40 41 00 0f 0b ; p = buf + i; if p >= 65536 ret 0
+0072: 20 03 2d 00 00 41 0a 46 0d 01                         ; if mem[p] == 0x0a br $done
+007c: 20 02 41 01 6a 21 02 0c 00 0b 0b                      ; i++; br $scan
+0087: 20 02 0b                                              ; ret i
