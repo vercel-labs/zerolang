@@ -79,6 +79,13 @@ import {
   runParallelCatalogPlacements,
 } from "./parallel-pool.ts";
 import { parseHexWithMap } from "./source-map.ts";
+import {
+  evaluateCheckedImageLinking,
+  type CheckedLinkingResult,
+  type LinkedCallEdge,
+  type LinkedRangeSummary,
+  type LinkingAxis,
+} from "./checked-linking.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import type { VerifyCacheCapability } from "./cache.ts";
 import {
@@ -162,6 +169,8 @@ export type ProjectVerifyOptions = {
   reviewerClockUtc?: string | null;
   /** When true, every entry in `exceptions.json` MUST carry a valid Ed25519 `reviewer_waiver`. */
   requireSignedWaivers?: boolean;
+  /** When true, fail closed if whole-image checked linking (`checked-linking.ts`) reports any violation. */
+  requireCheckedLinking?: boolean;
 };
 
 export type RangeVerifySummary = {
@@ -203,6 +212,7 @@ export type ProjectVerifyReport = {
   verified_ranges: number;
   waived_ranges?: number;
   receipt_shortcut?: "local_self_signed";
+  checked_linking?: CheckedLinkingResult;
   audit: AuditReport | null;
   lint: ProjectLintSummary;
 };
@@ -1851,6 +1861,83 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
   const hasWaivers = waivedRangesCount > 0 || waivedFacts.length > 0;
+
+  let checkedLinking: CheckedLinkingResult | undefined = undefined;
+  if (rangeSummaries.length > 0) {
+    const waivedAxesByRange = new Map<string, Set<LinkingAxis>>();
+    if (ledger !== null) {
+      for (let i = 0; i < ledger.exceptions.length; i++) {
+        const ex = ledger.exceptions[i]!;
+        let set = waivedAxesByRange.get(ex.range_id);
+        if (set === undefined) {
+          set = new Set<LinkingAxis>();
+          waivedAxesByRange.set(ex.range_id, set);
+        }
+        if (ex.kind === "mem-bounds" || ex.kind === "stack-frame" || ex.kind === "opcode-ext") {
+          set.add("memory_spatial");
+        } else if (ex.kind === "indirect-cf") {
+          set.add("control_flow");
+        } else if (ex.kind === "loop-termination" || ex.kind === "recursion") {
+          set.add("termination");
+        } else if (ex.kind === "raw-syscall") {
+          set.add("syscalls");
+        }
+      }
+    }
+    const baseProvedAxes: readonly LinkingAxis[] = [
+      "memory_spatial",
+      "memory_temporal",
+      "control_flow",
+      "syscalls",
+      "termination",
+    ];
+    const linkedRanges: LinkedRangeSummary[] = [];
+    for (let i = 0; i < rangeSummaries.length; i++) {
+      const rs = rangeSummaries[i]!;
+      const rangeWaived = waivedAxesByRange.get(rs.range_id);
+      const waivedList: LinkingAxis[] = rangeWaived !== undefined ? Array.from(rangeWaived) : [];
+      if (waivedList.length === 0 && (rs.waived_by !== null || (rs.waivers !== undefined && rs.waivers.length > 0))) {
+        waivedList.push("memory_spatial");
+      }
+      linkedRanges.push({
+        range_id: rs.range_id,
+        verified: rs.ok,
+        abi: project.file.abi,
+        accepts_secret: false,
+        proved_axes: rs.ok ? baseProvedAxes : [],
+        waived_axes: waivedList,
+      });
+    }
+    const edges: LinkedCallEdge[] = [];
+    const entryRange = rangeSummaries.find((r) => r.kind === "authored") ?? rangeSummaries[0]!;
+    checkedLinking = evaluateCheckedImageLinking({
+      entry_range_id: entryRange.range_id,
+      root_abi: project.file.abi,
+      ranges: linkedRanges,
+      edges,
+    });
+    if (options.requireCheckedLinking === true && !checkedLinking.ok) {
+      const firstV = checkedLinking.violations[0];
+      return withProvedFields({
+        ok: false,
+        code: "checked-linking-failed",
+        message: firstV !== undefined ? `${firstV.code}: ${firstV.message}` : "whole-image checked linking failed",
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: elfResult,
+        derived_syscalls: derivedSyscalls,
+        ranges: rangeSummaries,
+        cached_ranges: cachedCount,
+        verified_ranges: verifiedCount,
+        waived_ranges: waivedRangesCount,
+        checked_linking: checkedLinking,
+        audit,
+        lint: lintSummary,
+      });
+    }
+  }
+
   return withProvedFields({
     ok: true,
     code: hasWaivers ? "verified-with-waivers" : "verified",
@@ -1868,6 +1955,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     cached_ranges: cachedCount,
     verified_ranges: verifiedCount,
     waived_ranges: waivedRangesCount,
+    ...(checkedLinking !== undefined ? { checked_linking: checkedLinking } : {}),
     audit,
     lint: lintSummary,
   });
