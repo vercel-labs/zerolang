@@ -230,6 +230,66 @@
       },
       "bundle_digest": "sha256:db2bb0e3bf5d1aa87823172ce3fc33376777eae41484d9daec5a724d6967eca6",
       "tests_digest": "sha256:680c0ead21ada726822216f306c591f37934b23f2262a25d1a438f997f51f92b"
+    },
+    "wasm32": {
+      "id": "yaml-wasm/block_seq_off",
+      "files": {
+        "intent.md": "sha256:2baded259f85ee843cbab73e68383f73846d63a0b29d98dba527313797d5e4e5",
+        "wasm32/code.hex": "sha256:b256bfbdad12f1035db3c92abfeaeb56f54e2950d67468b3be2254a8e844c19f",
+        "wasm32/proof.json": "sha256:f7bf6355b64e8776e014183e47903b6817d37e5c793dabf5ffadfcde7925885c",
+        "wasm32/spec.json": "sha256:a2ccd8edb380964c8f5fd976b8f07bb51ed98ffcbae69b8316a81afebf0d5c33",
+        "wasm32/tests/public.json": "sha256:62bdcd68cd1390b7a0934bce9f544ab8ba954dde702643c795f9233846f7030e"
+      },
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "yaml-wasm/block_seq_off",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:bb04490c365b3bd42fabe01512705c56b0f9be598ecfba64cf36ec3e4b379352",
+        "code_bytes": 248,
+        "export": "block_seq_off",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "line",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "item_off",
+              "type": "i32"
+            }
+          ],
+          "entry_preconditions": {
+            "ptr_param": 0,
+            "len_param": 1,
+            "max_len": 4096,
+            "ptr_align": 1
+          }
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "bundle_digest": "sha256:0f85abfea3de54497062a5b7c27c1d03ff37e160dce1785e182defe6fcc468ac",
+      "tests_digest": "sha256:3971b1de64ba75b305a02df7392a2c89d692e87d4e1fc444c9566676fff3ada4"
     }
   }
 }
