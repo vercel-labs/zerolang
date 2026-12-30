@@ -980,6 +980,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "anim-arm64/skin_lbs_3d", code: "illegal-memory-access" },
   { id: "phys-arm64/sap_aabb3d_pairs", code: "illegal-memory-access" },
   { id: "phys-arm64/sph_density_pressure_3d", code: "illegal-memory-access" },
+  // Stdlib MIME (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
+  { id: "mime/media_type_parse", code: "capacity-overflow" },
+  { id: "mime/qprint_decode", code: "capacity-overflow" },
+  { id: "mime/qprint_encode", code: "capacity-overflow" },
+  { id: "mime/rfc2047_q_decode", code: "capacity-overflow" },
+  { id: "mime/rfc2047_q_encode", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

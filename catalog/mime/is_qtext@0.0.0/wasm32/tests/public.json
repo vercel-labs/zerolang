@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "bang", "steps": [{ "args": ["i32:33"], "expected": "i32:1" }] },
+    { "name": "tilde", "steps": [{ "args": ["i32:126"], "expected": "i32:1" }] },
+    { "name": "dquote_false", "steps": [{ "args": ["i32:34"], "expected": "i32:0" }] },
+    { "name": "backslash_false", "steps": [{ "args": ["i32:92"], "expected": "i32:0" }] },
+    { "name": "space_false", "steps": [{ "args": ["i32:32"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,23 @@
+; mime/is_bcharsnospace (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 2046 §5.1.1 bcharsnospace, else 0
+0000: 89 f8          ; mov eax, edi
+0002: 83 c8 20       ; or eax, 0x20
+0005: 83 e8 61       ; sub eax, 0x61
+0008: 83 f8 19       ; cmp eax, 25
+000b: 76 22          ; jbe ret1 (0x2f)
+000d: 8d 47 d5       ; lea eax, [rdi - 0x2b]
+0010: 83 f8 0f       ; cmp eax, 15
+0013: 76 1a          ; jbe ret1 (0x2f)
+0015: 8d 47 d9       ; lea eax, [rdi - 0x27]
+0018: 83 f8 02       ; cmp eax, 2
+001b: 76 12          ; jbe ret1 (0x2f)
+001d: 83 ff 3d       ; cmp edi, 0x3d
+0020: 74 0d          ; je ret1 (0x2f)
+0022: 83 ff 3f       ; cmp edi, 0x3f
+0025: 74 08          ; je ret1 (0x2f)
+0027: 83 ff 5f       ; cmp edi, 0x5f
+002a: 74 03          ; je ret1 (0x2f)
+002c: 31 c0          ; xor eax, eax
+002e: c3             ; ret
+002f: b8 01 00 00 00 ; ret1: mov eax, 1
+0034: c3             ; ret

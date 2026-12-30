@@ -1,0 +1,81 @@
+; mime-arm64/media_type_parse (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = buf, x1 = len, x2 = out_spans (24B) -> x0 = 1 if valid media type, else 0
+0000: 5f 00 00 f9 ; str xzr, [x2, #0]
+0004: 5f 04 00 f9 ; str xzr, [x2, #8]
+0008: 5f 08 00 f9 ; str xzr, [x2, #16]
+000c: 03 00 80 d2 ; movz x3, #0
+0010: 04 00 80 d2 ; movz x4, #0
+0014: 05 00 80 d2 ; movz x5, #0
+0018: 06 00 80 d2 ; movz x6, #0
+001c: 07 00 80 d2 ; movz x7, #0
+0020: 7f 00 01 eb ; loop: cmp x3, x1
+0024: a2 06 00 54 ; b.hs eof (0xf8)
+0028: 08 68 63 38 ; ldrb w8, [x0, x3]
+002c: 1f 81 00 71 ; cmp w8, #0x20
+0030: 60 00 00 54 ; b.eq is_ws (0x3c)
+0034: 1f 25 00 71 ; cmp w8, #0x09
+0038: c1 00 00 54 ; b.ne chk_slash (0x50)
+003c: 64 05 00 b4 ; is_ws: cbz x4, next (0xe8)
+0040: 9f 0c 00 f1 ; cmp x4, #3
+0044: 63 05 00 54 ; b.lo fail (0xf0)
+0048: 84 00 80 d2 ; movz x4, #4
+004c: 27 00 00 14 ; b next (0xe8)
+0050: 1f bd 00 71 ; chk_slash: cmp w8, #0x2f
+0054: c1 00 00 54 ; b.ne chk_semi (0x6c)
+0058: 9f 04 00 f1 ; cmp x4, #1
+005c: a1 04 00 54 ; b.ne fail (0xf0)
+0060: e6 03 03 aa ; mov x6, x3
+0064: 44 00 80 d2 ; movz x4, #2
+0068: 20 00 00 14 ; b next (0xe8)
+006c: 1f ed 00 71 ; chk_semi: cmp w8, #0x3b
+0070: 81 00 00 54 ; b.ne chk_tok (0x80)
+0074: 9f 0c 00 f1 ; cmp x4, #3
+0078: c3 03 00 54 ; b.lo fail (0xf0)
+007c: 23 00 00 14 ; b semi (0x108)
+0080: 09 85 00 51 ; chk_tok: sub w9, w8, #0x21
+0084: 3f 75 01 71 ; cmp w9, #93
+0088: 48 03 00 54 ; b.hi fail (0xf0)
+008c: 09 e9 00 51 ; sub w9, w8, #0x3a
+0090: 3f 19 00 71 ; cmp w9, #6
+0094: e9 02 00 54 ; b.ls fail (0xf0)
+0098: 09 6d 01 51 ; sub w9, w8, #0x5b
+009c: 3f 09 00 71 ; cmp w9, #2
+00a0: 89 02 00 54 ; b.ls fail (0xf0)
+00a4: 09 a1 00 51 ; sub w9, w8, #0x28
+00a8: 3f 05 00 71 ; cmp w9, #1
+00ac: 29 02 00 54 ; b.ls fail (0xf0)
+00b0: 1f 89 00 71 ; cmp w8, #0x22
+00b4: e0 01 00 54 ; b.eq fail (0xf0)
+00b8: 1f b1 00 71 ; cmp w8, #0x2c
+00bc: a0 01 00 54 ; b.eq fail (0xf0)
+00c0: 84 00 00 b5 ; cbnz x4, tok_st1 (0xd0)
+00c4: e5 03 03 aa ; mov x5, x3
+00c8: 24 00 80 d2 ; movz x4, #1
+00cc: 07 00 00 14 ; b next (0xe8)
+00d0: 9f 04 00 f1 ; tok_st1: cmp x4, #1
+00d4: a0 00 00 54 ; b.eq next (0xe8)
+00d8: 9f 10 00 f1 ; cmp x4, #4
+00dc: a0 00 00 54 ; b.eq fail (0xf0)
+00e0: 64 00 80 d2 ; movz x4, #3
+00e4: 67 04 00 91 ; add x7, x3, #1
+00e8: 63 04 00 91 ; next: add x3, x3, #1
+00ec: cd ff ff 17 ; b loop (0x20)
+00f0: 00 00 80 d2 ; fail: movz x0, #0
+00f4: c0 03 5f d6 ; ret
+00f8: 9f 0c 00 f1 ; eof: cmp x4, #3
+00fc: a3 ff ff 54 ; b.lo fail (0xf0)
+0100: 41 10 00 b9 ; str w1, [x2, #16]
+0104: 05 00 00 14 ; b write_ts (0x118)
+0108: 68 04 00 91 ; semi: add x8, x3, #1
+010c: 48 10 00 b9 ; str w8, [x2, #16]
+0110: 29 00 08 cb ; sub x9, x1, x8
+0114: 49 14 00 b9 ; str w9, [x2, #20]
+0118: 45 00 00 b9 ; write_ts: str w5, [x2, #0]
+011c: c8 04 00 91 ; add x8, x6, #1
+0120: c9 00 05 cb ; sub x9, x6, x5
+0124: 49 04 00 b9 ; str w9, [x2, #4]
+0128: 48 08 00 b9 ; str w8, [x2, #8]
+012c: e9 00 08 cb ; sub x9, x7, x8
+0130: 49 0c 00 b9 ; str w9, [x2, #12]
+0134: 20 00 80 d2 ; movz x0, #1
+0138: c0 03 5f d6 ; ret

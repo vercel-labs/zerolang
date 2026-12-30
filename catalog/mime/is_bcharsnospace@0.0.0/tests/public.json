@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "alpha_Z", "params": { "ch": 90 }, "returns": { "valid": 1 } },
+    { "name": "digit_9", "params": { "ch": 57 }, "returns": { "valid": 1 } },
+    { "name": "underscore", "params": { "ch": 95 }, "returns": { "valid": 1 } },
+    { "name": "colon", "params": { "ch": 58 }, "returns": { "valid": 1 } },
+    { "name": "apostrophe", "params": { "ch": 39 }, "returns": { "valid": 1 } },
+    { "name": "space_false", "params": { "ch": 32 }, "returns": { "valid": 0 } },
+    { "name": "asterisk_false", "params": { "ch": 42 }, "returns": { "valid": 0 } },
+    { "name": "semicolon_false", "params": { "ch": 59 }, "returns": { "valid": 0 } },
+    { "name": "at_false", "params": { "ch": 64 }, "returns": { "valid": 0 } }
+  ]
+}

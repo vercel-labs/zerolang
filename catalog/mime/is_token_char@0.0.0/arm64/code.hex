@@ -1,0 +1,24 @@
+; mime-arm64/is_token_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 2045 §5.1 token char, else 0
+0000: 01 84 00 51 ; sub w1, w0, #0x21
+0004: 3f 74 01 71 ; cmp w1, #93
+0008: 48 02 00 54 ; b.hi ret0 (0x50)
+000c: 01 e8 00 51 ; sub w1, w0, #0x3a
+0010: 3f 18 00 71 ; cmp w1, #6
+0014: e9 01 00 54 ; b.ls ret0 (0x50)
+0018: 01 6c 01 51 ; sub w1, w0, #0x5b
+001c: 3f 08 00 71 ; cmp w1, #2
+0020: 89 01 00 54 ; b.ls ret0 (0x50)
+0024: 01 a0 00 51 ; sub w1, w0, #0x28
+0028: 3f 04 00 71 ; cmp w1, #1
+002c: 29 01 00 54 ; b.ls ret0 (0x50)
+0030: 1f 88 00 71 ; cmp w0, #0x22
+0034: e0 00 00 54 ; b.eq ret0 (0x50)
+0038: 1f b0 00 71 ; cmp w0, #0x2c
+003c: a0 00 00 54 ; b.eq ret0 (0x50)
+0040: 1f bc 00 71 ; cmp w0, #0x2f
+0044: 60 00 00 54 ; b.eq ret0 (0x50)
+0048: 20 00 80 d2 ; movz x0, #1
+004c: c0 03 5f d6 ; ret
+0050: 00 00 80 d2 ; ret0: movz x0, #0
+0054: c0 03 5f d6 ; ret
