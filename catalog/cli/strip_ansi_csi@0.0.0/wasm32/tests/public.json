@@ -1,0 +1,250 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "plain",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "68656c6c6f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "68656c6c6f"
+        }
+      ]
+    },
+    {
+      "name": "colored_word",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:12"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "1b5b33316d7265641b5b306d"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "726564a5a5a5a5a5a5a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "bold_green_bang",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:13"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "1b5b313b33326d4f4b1b5b6d21"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4f4b21a5a5a5a5a5a5a5a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "only_csi",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "1b5b324a1b5b48"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "non_csi_esc_kept",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "1b58616263"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "1b58616263"
+        }
+      ]
+    },
+    {
+      "name": "trailing_lone_esc",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "611b"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "611b"
+        }
+      ]
+    },
+    {
+      "name": "double_esc_then_csi",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:6"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "1b1b5b306d61"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "1b61a5a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "unclosed_csi",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:6"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "68691b5b3331"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "6869a5a5a5a5"
+        }
+      ]
+    }
+  ]
+}

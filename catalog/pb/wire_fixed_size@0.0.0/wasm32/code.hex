@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> i32
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0f 77 69 72 65 5f 66 69 78 65 64 5f 73 69 7a 65 00 00 ; export "wire_fixed_size" func 0
+0038: 0a 1c                                                 ; code section
+003a: 01                                                    ; 1 body
+003b: 1a                                                    ; body size (26)
+003c: 00                                                    ; 0 locals
+003d: 20 00 41 01 46 04 40 41 08 0f 0b                      ; if wt == 1: return 8
+0048: 20 00 41 05 46 04 40 41 04 0f 0b                      ; if wt == 5: return 4
+0053: 41 00 0b                                              ; return 0; end

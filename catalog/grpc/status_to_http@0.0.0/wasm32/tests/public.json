@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ok_200", "steps": [{ "args": ["i32:0"], "expected": "i32:200" }] },
+    { "name": "cancelled_499", "steps": [{ "args": ["i32:1"], "expected": "i32:499" }] },
+    { "name": "invalid_arg_400", "steps": [{ "args": ["i32:3"], "expected": "i32:400" }] },
+    { "name": "deadline_504", "steps": [{ "args": ["i32:4"], "expected": "i32:504" }] },
+    { "name": "not_found_404", "steps": [{ "args": ["i32:5"], "expected": "i32:404" }] },
+    { "name": "already_exists_409", "steps": [{ "args": ["i32:6"], "expected": "i32:409" }] },
+    { "name": "perm_denied_403", "steps": [{ "args": ["i32:7"], "expected": "i32:403" }] },
+    { "name": "rate_limit_429", "steps": [{ "args": ["i32:8"], "expected": "i32:429" }] },
+    { "name": "unimpl_501", "steps": [{ "args": ["i32:12"], "expected": "i32:501" }] },
+    { "name": "unavail_503", "steps": [{ "args": ["i32:14"], "expected": "i32:503" }] },
+    { "name": "unauth_401", "steps": [{ "args": ["i32:16"], "expected": "i32:401" }] },
+    { "name": "internal_500", "steps": [{ "args": ["i32:13"], "expected": "i32:500" }] },
+    { "name": "unknown_99_500", "steps": [{ "args": ["i32:99"], "expected": "i32:500" }] }
+  ]
+}

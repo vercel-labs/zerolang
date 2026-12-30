@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "preserves_ts",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "01563e3ab5d300000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:54902",
+            "i64:5503943799937875291"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "01563e3ab5d3d6764c61efb99302bd5b"
+        }
+      ]
+    },
+    {
+      "name": "zero_rand",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffffaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i64:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffff00000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "max_rand",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "017f22e279b000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:65535",
+            "i64:-1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "017f22e279b0ffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ee01020304050600000000000000000000ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17",
+            "i32:4660",
+            "i64:6230900220451885346"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ee010203040506123456789abcdef01122ff"
+        }
+      ]
+    }
+  ]
+}

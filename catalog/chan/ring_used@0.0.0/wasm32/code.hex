@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 08                                  ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                ; (i32, i32, i32) -> i32
+0012: 03 02                                  ; function section
+0014: 01 00                                  ; 1 func: type 0
+0016: 05 04                                  ; memory section
+0018: 01 01 01 01                            ; 1 mem: min=1 max=1
+001c: 07 16                                  ; export section
+001e: 02                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00             ; export "memory" mem 0
+0028: 09 72 69 6e 67 5f 75 73 65 64 00 00    ; export "ring_used" func 0
+0034: 0a 20                                  ; code section (32 bytes)
+0036: 01                                     ; 1 body
+0037: 1e                                     ; body size (30 bytes)
+0038: 01 01 7f                               ; 1 i32 local: 3=u
+003b: 20 01 20 00 6b 22 03                   ; u = tail - head
+0042: 20 02 4b 04 40 41 7f 0f 0b             ; if u >u cap return -1
+004b: 41 7f 20 03 20 03 41 00 48 1b          ; select(-1, u, u <s 0)
+0055: 0b                                     ; end

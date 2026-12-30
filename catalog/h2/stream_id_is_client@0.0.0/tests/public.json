@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "conn_stream_0", "params": { "sid": 0 }, "returns": { "is_client": 0 } },
+    { "name": "client_stream_1", "params": { "sid": 1 }, "returns": { "is_client": 1 } },
+    { "name": "server_stream_2", "params": { "sid": 2 }, "returns": { "is_client": 0 } },
+    { "name": "r_bit_set_stream_3", "params": { "sid": 2147483651 }, "returns": { "is_client": 1 } },
+    { "name": "r_bit_only_stream_0", "params": { "sid": 2147483648 }, "returns": { "is_client": 0 } }
+  ]
+}

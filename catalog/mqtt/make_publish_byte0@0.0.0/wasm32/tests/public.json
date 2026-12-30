@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "qos0_plain",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:48"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qos0_retain",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:49"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qos1_dup",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:58"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qos2_dup_ret",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:2",
+            "i32:1"
+          ],
+          "expected": "i32:61"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qos0_dup_err",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qos3_err",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dup2_err",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

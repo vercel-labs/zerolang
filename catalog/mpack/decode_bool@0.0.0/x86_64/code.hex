@@ -1,0 +1,16 @@
+; mpack/decode_bool (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 0 (0xc2), 1 (0xc3), or -1
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 1a          ; jz fail
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3d c2 00 00 00 ; cmp eax, 0xc2
+000d: 74 0d          ; je ret0
+000f: 3d c3 00 00 00 ; cmp eax, 0xc3
+0014: 75 09          ; jne fail
+0016: b8 01 00 00 00 ; mov eax, 1
+001b: c3             ; ret
+001c: 31 c0          ; ret0: xor eax, eax
+001e: c3             ; ret
+001f: 31 c0          ; fail: xor eax, eax
+0021: 48 ff c8       ; dec rax
+0024: c3             ; ret

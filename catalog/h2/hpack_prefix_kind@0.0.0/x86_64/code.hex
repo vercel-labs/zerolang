@@ -1,0 +1,20 @@
+; h2/hpack_prefix_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (0..255) -> rax = HPACK representation kind (1=indexed, 2=inc, 3=size_update, 4=never_idx, 0=without_idx)
+0000: f7 c7 80 00 00 00 ; test edi, 0x80
+0006: 75 1b             ; jne ret1 (0023)
+0008: f7 c7 40 00 00 00 ; test edi, 0x40
+000e: 75 19             ; jne ret2 (0029)
+0010: f7 c7 20 00 00 00 ; test edi, 0x20
+0016: 75 17             ; jne ret3 (002f)
+0018: f7 c7 10 00 00 00 ; test edi, 0x10
+001e: 75 15             ; jne ret4 (0035)
+0020: 31 c0             ; xor eax, eax
+0022: c3                ; ret
+0023: b8 01 00 00 00    ; ret1: mov eax, 1
+0028: c3                ; ret
+0029: b8 02 00 00 00    ; ret2: mov eax, 2
+002e: c3                ; ret
+002f: b8 03 00 00 00    ; ret3: mov eax, 3
+0034: c3                ; ret
+0035: b8 04 00 00 00    ; ret4: mov eax, 4
+003a: c3                ; ret

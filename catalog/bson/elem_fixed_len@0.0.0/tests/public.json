@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "double_1",
+      "params": {
+        "t": 1
+      },
+      "returns": {
+        "len": 8
+      }
+    },
+    {
+      "name": "str_var_2",
+      "params": {
+        "t": 2
+      },
+      "returns": {
+        "len": -1
+      }
+    },
+    {
+      "name": "undef_6",
+      "params": {
+        "t": 6
+      },
+      "returns": {
+        "len": 0
+      }
+    },
+    {
+      "name": "oid_7",
+      "params": {
+        "t": 7
+      },
+      "returns": {
+        "len": 12
+      }
+    },
+    {
+      "name": "bool_8",
+      "params": {
+        "t": 8
+      },
+      "returns": {
+        "len": 1
+      }
+    },
+    {
+      "name": "dt_9",
+      "params": {
+        "t": 9
+      },
+      "returns": {
+        "len": 8
+      }
+    },
+    {
+      "name": "null_10",
+      "params": {
+        "t": 10
+      },
+      "returns": {
+        "len": 0
+      }
+    },
+    {
+      "name": "i32_16",
+      "params": {
+        "t": 16
+      },
+      "returns": {
+        "len": 4
+      }
+    },
+    {
+      "name": "ts_17",
+      "params": {
+        "t": 17
+      },
+      "returns": {
+        "len": 8
+      }
+    },
+    {
+      "name": "i64_18",
+      "params": {
+        "t": 18
+      },
+      "returns": {
+        "len": 8
+      }
+    },
+    {
+      "name": "dec128_19",
+      "params": {
+        "t": 19
+      },
+      "returns": {
+        "len": 16
+      }
+    },
+    {
+      "name": "maxkey",
+      "params": {
+        "t": 127
+      },
+      "returns": {
+        "len": 0
+      }
+    },
+    {
+      "name": "minkey",
+      "params": {
+        "t": 255
+      },
+      "returns": {
+        "len": 0
+      }
+    },
+    {
+      "name": "invalid_0",
+      "params": {
+        "t": 0
+      },
+      "returns": {
+        "len": -1
+      }
+    }
+  ]
+}

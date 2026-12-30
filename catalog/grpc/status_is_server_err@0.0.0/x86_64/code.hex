@@ -1,0 +1,11 @@
+; grpc/status_is_server_err (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if server-originated gRPC error (2,4,8,12,13,14,15; mask 0xf114), else 0
+0000: 83 ff 10       ; cmp edi, 16
+0003: 77 0d          ; ja ret0 (0012)
+0005: 89 f9          ; mov ecx, edi
+0007: b8 14 f1 00 00 ; mov eax, 0xf114
+000c: d3 e8          ; shr eax, cl
+000e: 83 e0 01       ; and eax, 1
+0011: c3             ; ret
+0012: 31 c0          ; ret0: xor eax, eax
+0014: c3             ; ret

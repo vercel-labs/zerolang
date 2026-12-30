@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "clean_0x02",
+      "params": {
+        "f": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "reserved_bit0",
+      "params": {
+        "f": 1
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "will_qos1_retain",
+      "params": {
+        "f": 46
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "will_qos3_bad",
+      "params": {
+        "f": 28
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "no_will_with_qos",
+      "params": {
+        "f": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "no_will_with_retain",
+      "params": {
+        "f": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "user_pass_clean",
+      "params": {
+        "f": 194
+      },
+      "returns": {
+        "valid": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ok_0", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "unavail_14", "steps": [{ "args": ["i32:14"], "expected": "i32:1" }] },
+    { "name": "unauth_16", "steps": [{ "args": ["i32:16"], "expected": "i32:1" }] },
+    { "name": "invalid_17", "steps": [{ "args": ["i32:17"], "expected": "i32:0" }] },
+    { "name": "max_u32", "steps": [{ "args": ["i32:-1"], "expected": "i32:0" }] }
+  ]
+}

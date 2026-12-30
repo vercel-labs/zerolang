@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 07 16                                                          ; export section
+0016: 01                                                             ; 1 export
+0017: 12 69 70 76 34 5f 69 73 5f 6c 69 6e 6b 5f 6c 6f 63 61 6c 00 00 ; export "ipv4_is_link_local" func 0
+002c: 0a 0e                                                          ; code section
+002e: 01                                                             ; 1 body
+002f: 0c                                                             ; body size (12)
+0030: 00                                                             ; 0 locals
+0031: 20 00 41 10 76 41 fe d3 02 46 0b                               ; return (ipv4 >>u 16) == 0xa9fe; end

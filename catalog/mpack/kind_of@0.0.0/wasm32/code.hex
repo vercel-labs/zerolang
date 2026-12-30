@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                         ; magic \0asm
+0004: 01 00 00 00                         ; version 1
+0008: 01 06                               ; type section
+000a: 01 60 01 7f 01 7f                   ; (i32) -> i32
+0010: 03 02                               ; function section
+0012: 01 00                               ; 1 func: type 0
+0014: 05 04                               ; memory section
+0016: 01 01 01 01                         ; 1 mem: min=1 max=1
+001a: 07 14                               ; export section
+001c: 02                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00          ; export "memory" mem 0
+0026: 07 6b 69 6e 64 5f 6f 66 00 00       ; export "kind_of" func 0
+0030: 0a bb 01                            ; code section (187 bytes)
+0033: 01                                  ; 1 body
+0034: b8 01                               ; body size (184 bytes)
+0036: 00                                  ; 0 locals
+0037: 20 00 41 ff 00 4d 04 40 41 03 0f 0b ; <= 0x7f -> 3 (pos fixint)
+0043: 20 00 41 8f 01 4d 04 40 41 08 0f 0b ; <= 0x8f -> 8 (fixmap)
+004f: 20 00 41 9f 01 4d 04 40 41 07 0f 0b ; <= 0x9f -> 7 (fixarray)
+005b: 20 00 41 bf 01 4d 04 40 41 05 0f 0b ; <= 0xbf -> 5 (fixstr)
+0067: 20 00 41 c0 01 4d 04 40 41 01 0f 0b ; <= 0xc0 -> 1 (nil)
+0073: 20 00 41 c1 01 4d 04 40 41 00 0f 0b ; <= 0xc1 -> 0 (never-used)
+007f: 20 00 41 c3 01 4d 04 40 41 02 0f 0b ; <= 0xc3 -> 2 (bool)
+008b: 20 00 41 c6 01 4d 04 40 41 06 0f 0b ; <= 0xc6 -> 6 (bin)
+0097: 20 00 41 c9 01 4d 04 40 41 09 0f 0b ; <= 0xc9 -> 9 (ext)
+00a3: 20 00 41 cb 01 4d 04 40 41 04 0f 0b ; <= 0xcb -> 4 (float)
+00af: 20 00 41 d3 01 4d 04 40 41 03 0f 0b ; <= 0xd3 -> 3 (int)
+00bb: 20 00 41 d8 01 4d 04 40 41 09 0f 0b ; <= 0xd8 -> 9 (fixext)
+00c7: 20 00 41 db 01 4d 04 40 41 05 0f 0b ; <= 0xdb -> 5 (str)
+00d3: 20 00 41 dd 01 4d 04 40 41 07 0f 0b ; <= 0xdd -> 7 (array)
+00df: 20 00 41 df 01 4d 04 40 41 08 0f 0b ; <= 0xdf -> 8 (map)
+00eb: 41 03 0b                            ; else -> 3 (neg fixint); end

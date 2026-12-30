@@ -1,0 +1,23 @@
+0000: 48 8d 47 bf          ; lea rax, [rdi - 0x41]
+0004: 48 83 f8 19          ; cmp rax, 25
+0008: 76 35                ; jbe done (-> 003f)
+000a: 48 8d 47 9f          ; lea rax, [rdi - 0x61]
+000e: 48 83 f8 19          ; cmp rax, 25
+0012: 77 05                ; ja chk_dig (-> 0019)
+0014: 48 83 c0 1a          ; add rax, 26
+0018: c3                   ; ret
+0019: 48 8d 47 d0          ; chk_dig: lea rax, [rdi - 0x30]
+001d: 48 83 f8 09          ; cmp rax, 9
+0021: 77 05                ; ja chk_dash (-> 0028)
+0023: 48 83 c0 34          ; add rax, 52
+0027: c3                   ; ret
+0028: 48 83 ff 2d          ; chk_dash: cmp rdi, 0x2d
+002c: 75 06                ; jne chk_us (-> 0034)
+002e: b8 3e 00 00 00       ; mov eax, 62
+0033: c3                   ; ret
+0034: 48 83 ff 5f          ; chk_us: cmp rdi, 0x5f
+0038: 75 06                ; jne ret_neg (-> 0040)
+003a: b8 3f 00 00 00       ; mov eax, 63
+003f: c3                   ; done: ret
+0040: 48 c7 c0 ff ff ff ff ; ret_neg: mov rax, -1
+0047: c3                   ; ret

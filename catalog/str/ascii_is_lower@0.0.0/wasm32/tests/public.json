@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "a",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "z",
+      "steps": [
+        {
+          "args": [
+            "i32:122"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "A",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "Z",
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "backtick",
+      "steps": [
+        {
+          "args": [
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "brace",
+      "steps": [
+        {
+          "args": [
+            "i32:123"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "digit_0",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "above_ascii",
+      "steps": [
+        {
+          "args": [
+            "i32:353"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

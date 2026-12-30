@@ -1,0 +1,56 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "n",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "z",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "z"
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "param",
+            "name": "n"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "ashr",
+          "a": {
+            "op": "param",
+            "name": "n"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 31
+          }
+        }
+      }
+    }
+  ]
+}

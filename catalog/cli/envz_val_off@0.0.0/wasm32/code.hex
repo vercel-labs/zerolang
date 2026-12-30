@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 19                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0c 65 6e 76 7a 5f 76 61 6c 5f 6f 66 66 00 00                   ; export "envz_val_off" func 0
+0036: 0a 7f                                                          ; code section
+0038: 01                                                             ; 1 body
+0039: 7d                                                             ; body size
+003a: 01 03 7f                                                       ; 3 i32 locals: 2=i, 3=c, 4=addr
+003d: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if len >u 65536 return -1
+004a: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if entry >u 65536 return -1
+0057: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if entry + len >u 65536 return -1
+0067: 02 40 03 40                                                    ; block $done; loop $L
+006b: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+0072: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr = entry + i; if addr >=u 65536 return -1
+0084: 20 04 2d 00 00 22 03 45 04 40 41 7f 0f 0b                      ; c = mem[addr]; if c == 0 return -1
+0092: 20 03 41 3d 46 04 40                                           ; if c == '='
+0099: 20 02 45 04 40 41 7f 0f 0b                                     ; if i == 0 return -1
+00a2: 20 02 41 01 6a 0f 0b                                           ; return i + 1; end if
+00a9: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
+00b2: 0b 0b                                                          ; end loop; end block
+00b4: 41 7f                                                          ; result -1
+00b6: 0b                                                             ; end

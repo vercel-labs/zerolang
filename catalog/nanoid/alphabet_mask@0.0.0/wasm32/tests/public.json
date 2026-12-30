@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "alpha_2_mask_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "alpha_10_mask_15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:10"
+          ],
+          "expected": "i64:15"
+        }
+      ]
+    },
+    {
+      "name": "alpha_16_mask_15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16"
+          ],
+          "expected": "i64:15"
+        }
+      ]
+    },
+    {
+      "name": "alpha_36_mask_63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:36"
+          ],
+          "expected": "i64:63"
+        }
+      ]
+    },
+    {
+      "name": "alpha_62_mask_63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:62"
+          ],
+          "expected": "i64:63"
+        }
+      ]
+    },
+    {
+      "name": "alpha_64_mask_63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:64"
+          ],
+          "expected": "i64:63"
+        }
+      ]
+    },
+    {
+      "name": "alpha_256_mask_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:256"
+          ],
+          "expected": "i64:255"
+        }
+      ]
+    }
+  ]
+}

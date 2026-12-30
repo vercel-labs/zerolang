@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "short_7", "buffers": { "payload": "00000001000002" }, "params": { "payload": { "buffer": "payload", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "error_code": -1 } },
+    { "name": "no_error_0", "buffers": { "payload": "0000000100000000" }, "params": { "payload": { "buffer": "payload", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "error_code": 0 } },
+    { "name": "enhance_your_calm_11", "buffers": { "payload": "000000070000000b6465627567" }, "params": { "payload": { "buffer": "payload", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "error_code": 11 } },
+    { "name": "max_u32_error", "buffers": { "payload": "00000000ffffffff" }, "params": { "payload": { "buffer": "payload", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "error_code": 4294967295 } }
+  ]
+}

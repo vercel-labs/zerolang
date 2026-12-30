@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "auth_ok_0", "buffers": { "buf": "520000000800000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "code": 0 } },
+    { "name": "auth_md5_5", "buffers": { "buf": "520000000c0000000511223344" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "code": 5 } },
+    { "name": "auth_sasl_10", "buffers": { "buf": "52000000080000000a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "code": 10 } },
+    { "name": "too_small_mlen_7", "buffers": { "buf": "520000000700000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "code": -1 } },
+    { "name": "short_8", "buffers": { "buf": "5200000008000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "code": -1 } }
+  ]
+}

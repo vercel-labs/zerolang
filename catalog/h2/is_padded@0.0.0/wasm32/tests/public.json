@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "short_8", "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] },
+    { "name": "data_padded", "mem_writes": [{ "offset": 16, "hex": "000010000800000001" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:1" }] },
+    { "name": "headers_padded", "mem_writes": [{ "offset": 16, "hex": "000010010c00000001" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:1" }] },
+    { "name": "push_promise_padded_high", "mem_writes": [{ "offset": 65527, "hex": "000010050800000001" }], "steps": [{ "args": ["i32:65527", "i32:9"], "expected": "i32:1" }] },
+    { "name": "ping_ignores_bit3", "mem_writes": [{ "offset": 16, "hex": "000008060800000000" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,8 @@
+; h2-arm64/frame_flags_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hdr, x1 = len -> x0 = hdr[4] (0..255), or -1 if len < 9
+0000: 3f 24 00 f1 ; cmp x1, #9
+0004: 63 00 00 54 ; b.lo fail (0010)
+0008: 00 10 40 39 ; ldrb w0, [x0, #4]
+000c: c0 03 5f d6 ; ret
+0010: 00 00 80 92 ; fail: movn x0, #0
+0014: c0 03 5f d6 ; ret

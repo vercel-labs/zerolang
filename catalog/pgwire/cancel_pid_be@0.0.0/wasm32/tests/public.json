@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "pid_4660", "mem_writes": [{ "offset": 16, "hex": "0000001004d2162e00001234deadbeef" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i64:4660" }] },
+    { "name": "pid_max_u32", "mem_writes": [{ "offset": 16, "hex": "0000001004d2162effffffff00000000" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i64:4294967295" }] },
+    { "name": "ssl_not_cancel", "mem_writes": [{ "offset": 16, "hex": "0000000804d2162f00001234deadbeef" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i64:-1" }] },
+    { "name": "high_offset_65520", "mem_writes": [{ "offset": 65520, "hex": "0000001004d2162e0000002a11223344" }], "steps": [{ "args": ["i32:65520", "i32:16"], "expected": "i64:42" }] }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:80",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "boundary_indices_and_masking",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00191a33343d3e3f407ffeff"
+        },
+        {
+          "offset": 80,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:80",
+            "i64:12"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 80,
+          "hex": "415a617a30392d5f415f2d5f"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ee00191a33343d3e3f407ffeffdd"
+        },
+        {
+          "offset": 80,
+          "hex": "aa000000000000000000000000bb"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17",
+            "i32:81",
+            "i64:12"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 80,
+          "hex": "aa415a617a30392d5f415f2d5fbb"
+        }
+      ]
+    },
+    {
+      "name": "high_offset_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65520,
+          "hex": "00191a333e3f"
+        },
+        {
+          "offset": 65530,
+          "hex": "000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65520",
+            "i32:65530",
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 65530,
+          "hex": "415a617a2d5f"
+        }
+      ]
+    },
+    {
+      "name": "oob_dst_noop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:65532",
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

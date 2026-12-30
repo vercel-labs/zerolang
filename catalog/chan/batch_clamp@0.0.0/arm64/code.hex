@@ -1,0 +1,7 @@
+; chan-arm64/batch_clamp (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = avail, x1 = want, x2 = limit (u32) -> x0 = min(avail, min(want, limit))
+0000: 1f 00 01 eb ; cmp x0, x1
+0004: 00 30 81 9a ; csel x0, x0, x1, lo
+0008: 1f 00 02 eb ; cmp x0, x2
+000c: 00 30 82 9a ; csel x0, x0, x2, lo
+0010: c0 03 5f d6 ; ret

@@ -1,0 +1,16 @@
+; chan-arm64/watermark_state (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = used, x1 = low_wm, x2 = high_wm (u32) -> x0 = 3(invalid), 2(high), 0(low), 1(mid)
+0000: 3f 00 02 eb ; cmp x1, x2
+0004: 68 01 00 54 ; b.hi ret3
+0008: 1f 00 02 eb ; cmp x0, x2
+000c: e2 00 00 54 ; b.hs ret2
+0010: 1f 00 01 eb ; cmp x0, x1
+0014: 69 00 00 54 ; b.ls ret0
+0018: 20 00 80 d2 ; mov x0, #1
+001c: c0 03 5f d6 ; ret
+0020: 00 00 80 d2 ; ret0: mov x0, #0
+0024: c0 03 5f d6 ; ret
+0028: 40 00 80 d2 ; ret2: mov x0, #2
+002c: c0 03 5f d6 ; ret
+0030: 60 00 80 d2 ; ret3: mov x0, #3
+0034: c0 03 5f d6 ; ret

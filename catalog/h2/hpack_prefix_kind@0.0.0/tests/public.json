@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "indexed_0x82", "params": { "b": 130 }, "returns": { "kind": 1 } },
+    { "name": "inc_indexing_0x40", "params": { "b": 64 }, "returns": { "kind": 2 } },
+    { "name": "size_update_0x20", "params": { "b": 32 }, "returns": { "kind": 3 } },
+    { "name": "never_indexed_0x10", "params": { "b": 16 }, "returns": { "kind": 4 } },
+    { "name": "without_indexing_0x0f", "params": { "b": 15 }, "returns": { "kind": 0 } }
+  ]
+}
