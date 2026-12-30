@@ -1,0 +1,449 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "remesh_tangential_smooth",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/remesh_tangential_smooth",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/remesh_tangential_smooth",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ddb18e5aea9158f16ad2434094fa913209723a0b60d487aac9ee4bff90c18c13",
+        "code_bytes": 218,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "v_norm_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 28
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "nbrs_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "k",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ],
+            [
+              "rdx",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 64
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 Botsch-Kobbelt tangential Laplacian vertex smoother (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
+        "tests/public.json": "sha256:2818f24808de0e6ad6ceefd20835f22e645e9b5e69ac29b15e391ff234741631",
+        "x86_64/code.hex": "sha256:572f33afeda1cc48d2e87aecc54499f88ca18d471e33c462f4c4b0be2e3a916a"
+      },
+      "bundle_digest": "sha256:1c3dbb20fde6ddb2072f60b572337cd15d82ac4079c37b016b4d7b9ba17ec219",
+      "tests_digest": "sha256:9834345d8379620c0a3e839ebcce30984716d017fad70ac1bec81c632884dd1c"
+    },
+    "arm64": {
+      "id": "geom-arm64/remesh_tangential_smooth",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/remesh_tangential_smooth",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:616567edc0b0c0b83d635f2c29541593b631c1384b2204011ec3b1d6f4b07149",
+        "code_bytes": 228,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "v_norm_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 28
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "nbrs_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "k",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 64
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 Botsch-Kobbelt tangential Laplacian vertex smoother (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:0679e8d2fb5c1685340691c9660222d859a48907bf52794c031ea096a36bb943",
+        "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
+        "tests/public.json": "sha256:2818f24808de0e6ad6ceefd20835f22e645e9b5e69ac29b15e391ff234741631"
+      },
+      "bundle_digest": "sha256:f4d13460dc082f25d62b7136558c0e4179aa73b490ac44185b1479cf555908a1",
+      "tests_digest": "sha256:9834345d8379620c0a3e839ebcce30984716d017fad70ac1bec81c632884dd1c"
+    },
+    "wasm32": {
+      "id": "geom-wasm/remesh_tangential_smooth",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/remesh_tangential_smooth",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:45fe0fec1eec88d54d5ac36bcb976941cf694177c3b2ab2150f616db8c47331b",
+        "code_bytes": 375,
+        "export": "remesh_tangential_smooth",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "v_norm_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "nbrs_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "k",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "proof_notes": "Verified wasm32 Botsch-Kobbelt tangential Laplacian vertex smoother (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
+        "wasm32/code.hex": "sha256:04f6ff961b68f9337cd708088231109d351d9d2fcd777c139e80e271be9012f5",
+        "wasm32/tests/public.json": "sha256:855b92500f3ffebb9b4fd63c69bf4c2e14023e7cb10055d4a2739f4b4f19913a"
+      },
+      "bundle_digest": "sha256:1bb482ac61a69dfc9ceba8350f33a317ccac4ef899a17fe75eacebb4a920b43f",
+      "tests_digest": "sha256:4018ebe0044b86380f724f5b181d53c77f0c0f7602a00bf56bba85c2029405c1"
+    }
+  }
+}

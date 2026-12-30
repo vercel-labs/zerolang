@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                                    ; magic
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (he_buf, n_he, edge_idx) -> status
+0012: 03 02                                                          ; func section
+0014: 01 00                                                          ; func 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; min=1 max=1
+001c: 07 1f                                                          ; export section
+001e: 02 06 6d 65 6d 6f 72 79 02 00                                  ; "memory"
+0028: 12 68 61 6c 66 65 64 67 65 5f 65 64 67 65 5f 66 6c 69 70 00 00 ; "halfedge_edge_flip"
+003d: 0a 83 03                                                       ; code section (fixed by fmt)
+0040: 01 80 03                                                       ; 1 body
+0043: 01 10 7f                                                       ; i32 3..18 (t,e1,e2,t1,t2,ep,tp,e1p,e2p,t1p,t2p,c,d,f0,f1,span)
+0046: 20 01 41 80 20 4b 04 40 41 01 0f 0b                            ; if n_he >u 4096 return 1
+0052: 20 02 20 01 4f 04 40 41 01 0f 0b                               ; if e >=u n_he return 1
+005d: 20 01 41 04 74 21 12                                           ; span = n_he * 16
+0064: 20 00 41 80 80 04 20 12 6b 4b 04 40 41 01 0f 0b                ; if he_buf >u 65536 - span return 1
+0074: 20 00 20 02 41 04 74 6a 22 08 41 f0 ff 03 4b 04 40 41 01 0f 0b ; ep = he_buf + e*16; guard
+0089: 20 08 28 02 08 22 03 20 01 4f 04 40 41 01 0f 0b                ; t = he[e].twin; if t >= n_he return 1
+0099: 20 08 28 02 04 22 04 20 01 4f 04 40 41 01 0f 0b                ; e1 = he[e].next; if e1 >= n_he return 1
+00a9: 20 08 28 02 0c 21 10                                           ; f0 = he[e].face
+00b0: 20 00 20 03 41 04 74 6a 22 09 41 f0 ff 03 4b 04 40 41 01 0f 0b ; tp
+00c5: 20 09 28 02 04 22 06 20 01 4f 04 40 41 01 0f 0b                ; t1 = he[t].next
+00d5: 20 09 28 02 0c 21 11                                           ; f1 = he[t].face
+00dc: 20 00 20 04 41 04 74 6a 22 0a 41 f0 ff 03 4b 04 40 41 01 0f 0b ; e1p
+00f1: 20 0a 28 02 04 22 05 20 01 4f 04 40 41 01 0f 0b                ; e2 = he[e1].next
+0101: 20 00 20 05 41 04 74 6a 22 0b 41 f0 ff 03 4b 04 40 41 01 0f 0b ; e2p
+0116: 20 0b 28 02 04 20 02 47 04 40 41 01 0f 0b                      ; if he[e2].next != e return 1
+0124: 20 00 20 06 41 04 74 6a 22 0c 41 f0 ff 03 4b 04 40 41 01 0f 0b ; t1p
+0139: 20 0c 28 02 04 22 07 20 01 4f 04 40 41 01 0f 0b                ; t2 = he[t1].next
+0149: 20 00 20 07 41 04 74 6a 22 0d 41 f0 ff 03 4b 04 40 41 01 0f 0b ; t2p
+015e: 20 0d 28 02 04 20 03 47 04 40 41 01 0f 0b                      ; if he[t2].next != t return 1
+016c: 20 0b 28 02 00 21 0e 20 0d 28 02 00 21 0f                      ; c = he[e2].vert; d = he[t2].vert
+017a: 20 08 20 0f 36 02 00 20 08 20 05 36 02 04                      ; he[e].vert=d; he[e].next=e2
+0188: 20 0b 20 06 36 02 04                                           ; he[e2].next=t1
+018f: 20 0c 20 02 36 02 04 20 0c 20 10 36 02 0c                      ; he[t1].next=e; he[t1].face=f0
+019d: 20 09 20 0e 36 02 00 20 09 20 07 36 02 04                      ; he[t].vert=c; he[t].next=t2
+01ab: 20 0d 20 04 36 02 04                                           ; he[t2].next=e1
+01b2: 20 0a 20 03 36 02 04 20 0a 20 11 36 02 0c                      ; he[e1].next=t; he[e1].face=f1
+01c0: 41 00 0b                                                       ; return 0

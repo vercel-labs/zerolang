@@ -1,0 +1,62 @@
+0000: 83 fa 02                         ; cmp edx, 2
+0003: 76 06                            ; jbe +6 (0x0b)
+0005: b8 01 00 00 00                   ; mov eax, 1
+000a: c3                               ; ret
+000b: f3 0f 10 07                      ; movss xmm0, [rdi]       ; a
+000f: f3 0f 10 4f 04                   ; movss xmm1, [rdi+0x04]  ; b
+0014: f3 0f 10 57 08                   ; movss xmm2, [rdi+0x08]  ; k
+0019: 83 fa 02                         ; cmp edx, 2
+001c: 75 0c                            ; jne +12 (0x2a)
+001e: b8 00 00 00 80                   ; mov eax, 0x80000000
+0023: 66 0f 6e d8                      ; movd xmm3, eax
+0027: 0f 57 cb                         ; xorps xmm1, xmm3        ; b = -b
+002a: 0f 57 db                         ; xorps xmm3, xmm3        ; 0.0f
+002d: b8 00 00 80 3f                   ; mov eax, 0x3f800000
+0032: 66 0f 6e e0                      ; movd xmm4, eax          ; 1.0f
+0036: 0f 2f d3                         ; comiss xmm2, xmm3
+0039: 77 27                            ; ja +0x27 (0x62 .smooth)
+003b: 85 d2                            ; test edx, edx
+003d: 75 07                            ; jne +7 (0x46)
+003f: 0f 2f c1                         ; comiss xmm0, xmm1
+0042: 76 0f                            ; jbe +15 (0x53 .pick_a)
+0044: eb 05                            ; jmp +5 (0x4b .pick_b)
+0046: 0f 2f c1                         ; comiss xmm0, xmm1
+0049: 73 08                            ; jae +8 (0x53 .pick_a)
+004b: 0f 28 c1                         ; movaps xmm0, xmm1       ; .pick_b
+004e: 0f 28 eb                         ; movaps xmm5, xmm3       ; h = 0.0
+0051: eb 03                            ; jmp +3 (0x56 .store)
+0053: 0f 28 ec                         ; movaps xmm5, xmm4       ; .pick_a: h = 1.0
+0056: f3 0f 11 06                      ; movss [rsi], xmm0       ; .store
+005a: f3 0f 11 6e 04                   ; movss [rsi+0x04], xmm5
+005f: 31 c0                            ; xor eax, eax
+0061: c3                               ; ret
+0062: 85 d2                            ; test edx, edx           ; .smooth
+0064: 75 09                            ; jne +9 (0x6f)
+0066: 0f 28 e9                         ; movaps xmm5, xmm1
+0069: f3 0f 5c e8                      ; subss xmm5, xmm0        ; b - a
+006d: eb 07                            ; jmp +7 (0x76)
+006f: 0f 28 e8                         ; movaps xmm5, xmm0
+0072: f3 0f 5c e9                      ; subss xmm5, xmm1        ; a - b
+0076: b8 00 00 00 3f                   ; mov eax, 0x3f000000     ; 0.5f
+007b: 66 0f 6e f0                      ; movd xmm6, eax
+007f: f3 0f 59 ee                      ; mulss xmm5, xmm6
+0083: f3 0f 5e ea                      ; divss xmm5, xmm2
+0087: f3 0f 58 ee                      ; addss xmm5, xmm6
+008b: f3 0f 5f eb                      ; maxss xmm5, xmm3
+008f: f3 0f 5d ec                      ; minss xmm5, xmm4        ; h
+0093: 0f 28 f4                         ; movaps xmm6, xmm4
+0096: f3 0f 5c f5                      ; subss xmm6, xmm5        ; 1 - h
+009a: f3 0f 59 c5                      ; mulss xmm0, xmm5        ; a * h
+009e: f3 0f 59 ce                      ; mulss xmm1, xmm6        ; b * (1 - h)
+00a2: f3 0f 58 c1                      ; addss xmm0, xmm1        ; mix
+00a6: f3 0f 59 d5                      ; mulss xmm2, xmm5        ; k * h
+00aa: f3 0f 59 d6                      ; mulss xmm2, xmm6        ; corr
+00ae: 85 d2                            ; test edx, edx
+00b0: 75 06                            ; jne +6 (0xb8)
+00b2: f3 0f 5c c2                      ; subss xmm0, xmm2
+00b6: eb 04                            ; jmp +4 (0xbc)
+00b8: f3 0f 58 c2                      ; addss xmm0, xmm2
+00bc: f3 0f 11 06                      ; movss [rsi], xmm0
+00c0: f3 0f 11 6e 04                   ; movss [rsi+0x04], xmm5
+00c5: 31 c0                            ; xor eax, eax
+00c7: c3                               ; ret

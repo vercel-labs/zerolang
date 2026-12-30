@@ -1,0 +1,23 @@
+0000: f3 0f 5a 07                      ; cvtss2sd xmm0, [rdi]
+0004: f3 0f 5a 4f 04                   ; cvtss2sd xmm1, [rdi+0x04]  ; ay
+0009: f3 0f 5a 57 08                   ; cvtss2sd xmm2, [rdi+0x08]
+000e: f3 0f 5a 5f 0c                   ; cvtss2sd xmm3, [rdi+0x0c]  ; by
+0013: f3 0f 5a 67 10                   ; cvtss2sd xmm4, [rdi+0x10]
+0018: f3 0f 5a 6f 14                   ; cvtss2sd xmm5, [rdi+0x14]  ; cy
+001d: f2 0f 5c c4                      ; subsd xmm0, xmm4
+0021: f2 0f 5c dd                      ; subsd xmm3, xmm5           ; by - cy
+0025: f2 0f 59 c3                      ; mulsd xmm0, xmm3           ; (ax-cx)*(by-cy)
+0029: f2 0f 5c cd                      ; subsd xmm1, xmm5           ; ay - cy
+002d: f2 0f 5c d4                      ; subsd xmm2, xmm4
+0031: f2 0f 59 ca                      ; mulsd xmm1, xmm2           ; (ay-cy)*(bx-cx)
+0035: f2 0f 5c c1                      ; subsd xmm0, xmm1           ; det
+0039: 66 0f 57 c9                      ; xorpd xmm1, xmm1           ; 0.0
+003d: 66 0f 2f c1                      ; comisd xmm0, xmm1
+0041: 77 05                            ; ja +5 (0x48 .pos)
+0043: 72 09                            ; jb +9 (0x4e .neg)
+0045: 31 c0                            ; xor eax, eax
+0047: c3                               ; ret
+0048: b8 01 00 00 00                   ; mov eax, 1
+004d: c3                               ; ret
+004e: b8 02 00 00 00                   ; mov eax, 2
+0053: c3                               ; ret

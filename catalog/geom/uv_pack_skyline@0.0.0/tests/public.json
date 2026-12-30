@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pack_three_rects_two_shelves",
+      "buffers": {
+        "rects_in": "040000000300000004000000020000000300000004000000",
+        "pos_out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "rects_in": { "buffer": "rects_in", "offset": 0, "len": 24 },
+        "pos_out": { "buffer": "pos_out", "offset": 0, "len": 24 },
+        "atlas_w": 8,
+        "atlas_h": 8,
+        "n_rects": 3
+      },
+      "returns": { "status": 0 },
+      "post": { "pos_out": "000000000000000004000000000000000000000003000000" }
+    },
+    {
+      "name": "atlas_overflow_returns_2",
+      "buffers": {
+        "rects_in": "06000000050000000600000005000000",
+        "pos_out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "rects_in": { "buffer": "rects_in", "offset": 0, "len": 16 },
+        "pos_out": { "buffer": "pos_out", "offset": 0, "len": 16 },
+        "atlas_w": 8,
+        "atlas_h": 8,
+        "n_rects": 2
+      },
+      "returns": { "status": 2 }
+    },
+    {
+      "name": "zero_width_rect_returns_1",
+      "buffers": {
+        "rects_in": "0000000004000000",
+        "pos_out": "0000000000000000"
+      },
+      "params": {
+        "rects_in": { "buffer": "rects_in", "offset": 0, "len": 8 },
+        "pos_out": { "buffer": "pos_out", "offset": 0, "len": 8 },
+        "atlas_w": 8,
+        "atlas_h": 8,
+        "n_rects": 1
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

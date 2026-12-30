@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "loft_two_triangular_rings",
+      "buffers": {
+        "indices_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "indices_out": { "buffer": "indices_out", "offset": 0, "len": 72 },
+        "n_rings": 2,
+        "ring_len": 3,
+        "max_tris": 6
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "indices_out": "000000000100000004000000000000000400000003000000010000000200000005000000010000000500000004000000020000000000000003000000020000000300000005000000"
+      }
+    },
+    {
+      "name": "capacity_overflow_refused",
+      "buffers": { "indices_out": "000000000000000000000000000000000000000000000000" },
+      "params": {
+        "indices_out": { "buffer": "indices_out", "offset": 0, "len": 24 },
+        "n_rings": 3,
+        "ring_len": 4,
+        "max_tris": 2
+      },
+      "returns": { "status": 1 }
+    },
+    {
+      "name": "single_ring_refused",
+      "buffers": { "indices_out": "000000000000000000000000000000000000000000000000" },
+      "params": {
+        "indices_out": { "buffer": "indices_out", "offset": 0, "len": 24 },
+        "n_rings": 1,
+        "ring_len": 4,
+        "max_tris": 2
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

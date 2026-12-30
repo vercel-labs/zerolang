@@ -1,0 +1,74 @@
+0000: e3 03 03 2a ; mov  w3, w3
+0004: e4 03 04 2a ; mov  w4, w4
+0008: e5 03 05 2a ; mov  w5, w5
+000c: 7f 08 00 71 ; cmp  w3, #2
+0010: e3 00 00 54 ; b.lo #28 (0x2c .err)
+0014: 7f 00 01 71 ; cmp  w3, #64
+0018: a8 00 00 54 ; b.hi #20
+001c: 9f 0c 00 71 ; cmp  w4, #3
+0020: 63 00 00 54 ; b.lo #12
+0024: 9f 00 01 71 ; cmp  w4, #64
+0028: 69 00 00 54 ; b.ls #12 (0x34 .check_cap)
+002c: 20 00 80 d2 ; movz x0, #1
+0030: c0 03 5f d6 ; ret
+0034: 66 7c 04 9b ; mul  x6, x3, x4
+0038: df 00 05 eb ; cmp  x6, x5
+003c: 88 ff ff 54 ; b.hi #-16 (0x2c .err)
+0040: bf 04 00 f1 ; cmp  x5, #1
+0044: 43 ff ff 54 ; b.lo #-24 (0x2c .err)
+0048: 20 00 40 bd ; ldr  s0, [x1, #0]
+004c: 21 04 40 bd ; ldr  s1, [x1, #4]
+0050: 10 10 2e 1e ; fmov s16, #1.0
+0054: f1 03 27 1e ; fmov s17, wzr
+0058: 06 01 80 d2 ; movz x6, #8
+005c: 66 7c 06 9b ; mul  x6, x3, x6
+0060: c6 20 00 d1 ; sub  x6, x6, #8
+0064: 87 01 80 d2 ; movz x7, #12
+0068: a7 7c 07 9b ; mul  x7, x5, x7
+006c: e7 30 00 d1 ; sub  x7, x7, #12
+0070: 08 00 80 d2 ; movz x8, #0
+0074: 09 00 80 d2 ; movz x9, #0
+0078: ea 03 03 aa ; mov  x10, x3
+007c: 2a 05 00 b4 ; cbz  x10, #164 (0x120 .done)
+0080: 1f 01 06 eb ; cmp  x8, x6
+0084: e8 04 00 54 ; b.hi #156
+0088: 0b 00 08 8b ; add  x11, x0, x8
+008c: 62 01 40 bd ; ldr  s2, [x11, #0]
+0090: 63 05 40 bd ; ldr  s3, [x11, #4]
+0094: 04 42 20 1e ; fmov s4, s16
+0098: 25 42 20 1e ; fmov s5, s17
+009c: ec 03 04 aa ; mov  x12, x4
+00a0: ac 03 00 b4 ; cbz  x12, #116 (0x114 .next_p)
+00a4: 3f 01 07 eb ; cmp  x9, x7
+00a8: 68 03 00 54 ; b.hi #108
+00ac: 4d 00 09 8b ; add  x13, x2, x9
+00b0: 46 08 24 1e ; fmul s6, s2, s4
+00b4: a6 01 00 bd ; str  s6, [x13, #0]
+00b8: a3 05 00 bd ; str  s3, [x13, #4]
+00bc: 46 08 25 1e ; fmul s6, s2, s5
+00c0: c6 40 21 1e ; fneg s6, s6
+00c4: a6 09 00 bd ; str  s6, [x13, #8]
+00c8: 86 08 20 1e ; fmul s6, s4, s0
+00cc: a7 08 21 1e ; fmul s7, s5, s1
+00d0: c6 38 27 1e ; fsub s6, s6, s7
+00d4: a5 08 20 1e ; fmul s5, s5, s0
+00d8: 84 08 21 1e ; fmul s4, s4, s1
+00dc: a5 28 24 1e ; fadd s5, s5, s4
+00e0: c4 40 20 1e ; fmov s4, s6
+00e4: c7 08 26 1e ; fmul s7, s6, s6
+00e8: b2 08 25 1e ; fmul s18, s5, s5
+00ec: e7 28 32 1e ; fadd s7, s7, s18
+00f0: e8 20 20 1e ; fcmp s7, #0.0
+00f4: ad 00 00 54 ; b.le #20 (0x108 .skip_norm)
+00f8: e7 c0 21 1e ; fsqrt s7, s7
+00fc: 12 1a 27 1e ; fdiv s18, s16, s7
+0100: 84 08 32 1e ; fmul s4, s4, s18
+0104: a5 08 32 1e ; fmul s5, s5, s18
+0108: 29 31 00 91 ; add  x9, x9, #12
+010c: 8c 05 00 d1 ; sub  x12, x12, #1
+0110: e4 ff ff 17 ; b    #-112 (0xa0 .sloop)
+0114: 08 21 00 91 ; add  x8, x8, #8
+0118: 4a 05 00 d1 ; sub  x10, x10, #1
+011c: d8 ff ff 17 ; b    #-160 (0x7c .ploop)
+0120: 00 00 80 d2 ; movz x0, #0
+0124: c0 03 5f d6 ; ret

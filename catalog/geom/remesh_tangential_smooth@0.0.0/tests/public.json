@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "projects_normal_component_out_and_moves_tangentially",
+      "buffers": {
+        "v_norm_in": "00000000000000000000000000000000000000000000803f0000003f",
+        "nbrs_in": "000000400000000000008040000000400000000000008040",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_norm_in": { "buffer": "v_norm_in", "offset": 0, "len": 28 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 24 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 2
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "0000803f0000000000000000" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "zero_valence_refused",
+      "buffers": {
+        "v_norm_in": "00000000000000000000000000000000000000000000803f0000003f",
+        "nbrs_in": "000000000000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_norm_in": { "buffer": "v_norm_in", "offset": 0, "len": 28 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 0 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 0
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

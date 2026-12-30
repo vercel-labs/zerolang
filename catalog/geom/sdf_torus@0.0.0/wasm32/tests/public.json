@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "on_outer_equator",
+      "mem_writes": [{ "offset": 0, "hex": "000080400000000000000000000040400000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "00000000" }]
+    },
+    {
+      "name": "at_origin_hole",
+      "mem_writes": [{ "offset": 0, "hex": "000000000000000000000000000040400000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "00000040" }]
+    },
+    {
+      "name": "inside_tube_core",
+      "mem_writes": [{ "offset": 0, "hex": "000000000000000000004040000040400000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "000080bf" }]
+    },
+    {
+      "name": "345_above_tube",
+      "mem_writes": [{ "offset": 0, "hex": "0000c0400000804000000000000040400000803f" }],
+      "steps": [{ "args": ["i32:0", "i32:64"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "00008040" }]
+    },
+    {
+      "name": "oob_rejected",
+      "steps": [{ "args": ["i32:65520", "i32:64"], "expected": "i32:1" }]
+    }
+  ]
+}

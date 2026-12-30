@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "straddling_crossing_triangles",
+      "buffers": {
+        "tris_in": "0000000000000000000080bf00000000000000000000803f0000803f0000000000000000000080bf000080bf000000000000803f000080bf00000000000000000000803f00000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "tris_in": { "buffer": "tris_in", "offset": 0, "len": 72 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "02000000060000001a000000" }
+    },
+    {
+      "name": "disjoint_parallel_planes",
+      "buffers": {
+        "tris_in": "0000000000000000000000400000803f0000000000000040000000000000803f000000400000000000000000000000000000803f0000000000000000000000000000803f00000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "tris_in": { "buffer": "tris_in", "offset": 0, "len": 72 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00000000150000002a000000" }
+    },
+    {
+      "name": "coplanar_xy_triangles",
+      "buffers": {
+        "tris_in": "0000000000000000000000000000803f0000000000000000000000000000803f00000000000000400000000000000000000040400000000000000000000000400000803f00000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "tris_in": { "buffer": "tris_in", "offset": 0, "len": 72 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "010000000000000000000000" }
+    }
+  ]
+}

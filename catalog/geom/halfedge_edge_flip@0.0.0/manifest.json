@@ -1,0 +1,362 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "halfedge_edge_flip",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/halfedge_edge_flip",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/halfedge_edge_flip",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:467b0d9f6b48048918a90c0a767b9f2cd2154ff5fc4ebe4c53c7bf9c3b18d0b4",
+        "code_bytes": 470,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "he_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_he",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16384
+            },
+            {
+              "reg": "rdx",
+              "name": "edge_idx",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16384
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 64,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/halfedge_edge_flip@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:85e5550152f645733d19880cdb8ce4a2c4ea3e20320de370b0228aea85b0a095",
+        "tests/public.json": "sha256:331beb60aa8f9f497960cea8477fc79c405d7d4b8bcc7dd57911364a2c604c9a",
+        "x86_64/code.hex": "sha256:aa95ec0ecabbfeedf55980f21db6b73b01745f2b295255e55c931844f945759c"
+      },
+      "bundle_digest": "sha256:a27744129f6ba0a919ddff928ae360af63110b89553859e312c4ad6315989b66",
+      "tests_digest": "sha256:6120ae6b3b1689399eefc512d20524be864122a2f8a55d9d634e2af434b070a1"
+    },
+    "arm64": {
+      "id": "geom-arm64/halfedge_edge_flip",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/halfedge_edge_flip",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2cd4870ee6c2fb3002af654372c9f55691dc51bfe126508517aa9a0ceeb88623",
+        "code_bytes": 288,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "he_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 16
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_he",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16384
+            },
+            {
+              "reg": "x2",
+              "name": "edge_idx",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 16384
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/halfedge_edge_flip@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:093e9df3a3f2c9e91f800ec904e171847da188b06dd1d6bd709e19f2c4792383",
+        "intent.md": "sha256:85e5550152f645733d19880cdb8ce4a2c4ea3e20320de370b0228aea85b0a095",
+        "tests/public.json": "sha256:331beb60aa8f9f497960cea8477fc79c405d7d4b8bcc7dd57911364a2c604c9a"
+      },
+      "bundle_digest": "sha256:836ab1fe28cdc3854f5eb62b1a59c6363f5c8c118bc35a2bd313f092a95883a9",
+      "tests_digest": "sha256:6120ae6b3b1689399eefc512d20524be864122a2f8a55d9d634e2af434b070a1"
+    },
+    "wasm32": {
+      "id": "geom-wasm/halfedge_edge_flip",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/halfedge_edge_flip",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:12ed564aaae24d2e204f35d6ff9d1ba77289010bf9dc2bd51f94994b97a68c21",
+        "code_bytes": 451,
+        "export": "halfedge_edge_flip",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "he_buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_he",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "edge_idx",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/halfedge_edge_flip@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:85e5550152f645733d19880cdb8ce4a2c4ea3e20320de370b0228aea85b0a095",
+        "wasm32/code.hex": "sha256:184f75d3402ccb32b964293b699e22028e4d715f593eecb0415c183c5f7f963b",
+        "wasm32/tests/public.json": "sha256:15bc93688a38bba6dbf15f6c5a89e43f12d6852195a1d8be9aee189b6e73a6eb"
+      },
+      "bundle_digest": "sha256:1418d44dd89e92a3d98220af1d751aa23076d95073b552603e6363a54d090dc1",
+      "tests_digest": "sha256:6c2496866ac6050d93ca765fe7578f450cb075f69087d354ecf0ac750cd1fec9"
+    }
+  }
+}

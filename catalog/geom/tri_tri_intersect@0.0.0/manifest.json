@@ -1,0 +1,391 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "tri_tri_intersect",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/tri_tri_intersect",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/tri_tri_intersect",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:be623ade65db57b21a95387a9ae68f71139441ddd5f6e4e26aa096124e7ae6b8",
+        "code_bytes": 565,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "tris_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 72
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom/orient3d_exact",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:a9628f7f10133cad8792e958fb01c297a383ebcec155d15984d55635cc74ca62"
+          }
+        ]
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/tri_tri_intersect@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
+        "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67",
+        "x86_64/code.hex": "sha256:b010f6ff8c0fb6fe54b8b55405d691d67433796a8ec16484074c6f39c1953c69"
+      },
+      "bundle_digest": "sha256:823beb37b6a8380b6c7d14007298eccb6d416ffc71dd5c4dc6fc136f4bc9674f",
+      "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
+    },
+    "arm64": {
+      "id": "geom-arm64/tri_tri_intersect",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/tri_tri_intersect",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4cc15f55d9c6bc1f198b93f70b5ce8596c4bbb3981a1bf8696ad619244198b95",
+        "code_bytes": 648,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "tris_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 72
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom-arm64/orient3d_exact",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:c73d488eb86e58c403baa36032062e7bea7933779ef37a47ef5eb677463fb33d"
+          }
+        ]
+      },
+      "proof_notes": "Verified arm64 implementation of geom/tri_tri_intersect@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:409ac531c837e164742761a3d536e5fdfbc6e4e7a133516dcba686d881e85587",
+        "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
+        "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67"
+      },
+      "bundle_digest": "sha256:54d83f0a19bbf43aa489917d609ede701003d2a23245c2f22d1e5b19d19b43fc",
+      "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
+    },
+    "wasm32": {
+      "id": "geom-wasm/tri_tri_intersect",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/tri_tri_intersect",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:662651ebf9e0f12a4689c9f6510c3f3674ed770a9984375b7c6e98aa3c7c6e40",
+        "code_bytes": 712,
+        "export": "tri_tri_intersect",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "tris_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 3
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "geom-wasm/orient3d_exact",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:5d990e664181ab3e415a6f0d790010947b8f4c382180a60a5f6e77d559421e03"
+          }
+        ]
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/tri_tri_intersect@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
+        "wasm32/code.hex": "sha256:9e1d6da8ac62ed6e765bdd64f6858410edfa303b3e8a83ce88394037014d0294",
+        "wasm32/tests/public.json": "sha256:79ed81c93f436bad9c7e602e380d71c0f0a05ed6f3e7fa7c3a3f34b2fd6a2f26"
+      },
+      "bundle_digest": "sha256:a58fa618205f4a32e41424b34c4e5894312891818fdde0bf26ad9e59d0a4fbaa",
+      "tests_digest": "sha256:69f973b071fad393648709dc8f053be61501632d0d8d6582a35680d939e1a04f"
+    }
+  }
+}

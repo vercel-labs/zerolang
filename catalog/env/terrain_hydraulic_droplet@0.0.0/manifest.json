@@ -1,0 +1,467 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "env",
+  "name": "terrain_hydraulic_droplet",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "env/terrain_hydraulic_droplet",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env/terrain_hydraulic_droplet",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0fc4cd62e8bd998a608ffbaaa1e047f604f13a192f4bcbc5d74e56d5a51fa9d6",
+        "code_bytes": 1305,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "h_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "drop_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "w",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            },
+            {
+              "reg": "rcx",
+              "name": "h",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            },
+            {
+              "reg": "r8",
+              "name": "n_cells",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4097
+            },
+            {
+              "reg": "r9",
+              "name": "max_steps",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "steps_taken",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 127
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 72,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 64
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 Beyer 2015 hydraulic erosion droplet tracer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:ef099a79e7ab9aa2e314ef16340444e3e2fa577d8def079b703b7a5eb234f28a",
+        "tests/public.json": "sha256:530ff9292d4fbf1ee88a096c07e85155c97b00f273644bbc19f355df3112d518",
+        "x86_64/code.hex": "sha256:d2afbccba5a33c4d514b36f18a36400a02e680894f120e4518504c9e1beaeb46"
+      },
+      "bundle_digest": "sha256:96d0ac444e8c697c840b04f5ed8f60cc55debc9fccbababc7bcd9bd380f81b6c",
+      "tests_digest": "sha256:4f11daf5ed9bbd04b4c21ff001fbe755aeb6b98e4794dec82bc99ebcbcc586ec"
+    },
+    "arm64": {
+      "id": "env-arm64/terrain_hydraulic_droplet",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "env-arm64/terrain_hydraulic_droplet",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1f088359da9787ae7d702f9890d2a9186bafbd4920cb5a8ad4d8d346e6506bba",
+        "code_bytes": 884,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "h_buf",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x4"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "drop_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "w",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            },
+            {
+              "reg": "x3",
+              "name": "h",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            },
+            {
+              "reg": "x4",
+              "name": "n_cells",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 4097
+            },
+            {
+              "reg": "x5",
+              "name": "max_steps",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "steps_taken",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 127
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 64
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 Beyer 2015 hydraulic erosion droplet tracer (Tier 2, 1e-5).",
+      "files": {
+        "arm64/code.hex": "sha256:61fc30de9be4500a82978cf84252121d1e4711b853d0eede8b842d7bcc565c87",
+        "intent.md": "sha256:ef099a79e7ab9aa2e314ef16340444e3e2fa577d8def079b703b7a5eb234f28a",
+        "tests/public.json": "sha256:530ff9292d4fbf1ee88a096c07e85155c97b00f273644bbc19f355df3112d518"
+      },
+      "bundle_digest": "sha256:982bec9ef792c1cba364a481f602375869b3fe85ffb5fa9d008a8daaebe00c3a",
+      "tests_digest": "sha256:4f11daf5ed9bbd04b4c21ff001fbe755aeb6b98e4794dec82bc99ebcbcc586ec"
+    },
+    "wasm32": {
+      "id": "env-wasm/terrain_hydraulic_droplet",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "env-wasm/terrain_hydraulic_droplet",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:3b5fa2d3f05d052cc8252ebbf34cc7a603afc0b67fd6eca8f9a5d9003da2d99f",
+        "code_bytes": 1202,
+        "export": "terrain_hydraulic_droplet",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "h_buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "drop_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "w",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "h",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "n_cells",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "max_steps",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "steps_taken",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "proof_notes": "Verified wasm32 Beyer 2015 hydraulic erosion droplet tracer (Tier 2, 1e-5).",
+      "files": {
+        "intent.md": "sha256:ef099a79e7ab9aa2e314ef16340444e3e2fa577d8def079b703b7a5eb234f28a",
+        "wasm32/code.hex": "sha256:ee57bc4725f95bf6b600ef3019d72a3689ec73ce456b7aa496dbabdb7167241d",
+        "wasm32/tests/public.json": "sha256:10d3121cdf43de4c4be80a6259a48545576ff66969486126c9f0fb690cd8f2b9"
+      },
+      "bundle_digest": "sha256:627f357912984bb66b366838d59e5721251c93bbc199f8e91a9580f2dabc5c53",
+      "tests_digest": "sha256:27039059d9d62574e7b9984a8a16da63a23e2b136cb8264e89528227b48fa1b7"
+    }
+  }
+}
