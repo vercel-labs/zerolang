@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "prefix_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 32
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "mask"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "prefix_len"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        },
+        "else": {
+          "op": "shl",
+          "a": {
+            "op": "lit",
+            "sort": "u32",
+            "v": "0xffffffff"
+          },
+          "b": {
+            "op": "sub",
+            "a": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 32
+            },
+            "b": {
+              "op": "param",
+              "name": "prefix_len"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "prefix_len",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "mask",
+      "sort": "u32"
+    }
+  ]
+}

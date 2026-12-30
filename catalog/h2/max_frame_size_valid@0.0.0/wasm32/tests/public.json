@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "below_min_16383", "steps": [{ "args": ["i32:16383"], "expected": "i32:0" }] },
+    { "name": "min_16384", "steps": [{ "args": ["i32:16384"], "expected": "i32:1" }] },
+    { "name": "mid_65536", "steps": [{ "args": ["i32:65536"], "expected": "i32:1" }] },
+    { "name": "max_16777215", "steps": [{ "args": ["i32:16777215"], "expected": "i32:1" }] },
+    { "name": "above_max_16777216", "steps": [{ "args": ["i32:16777216"], "expected": "i32:0" }] }
+  ]
+}

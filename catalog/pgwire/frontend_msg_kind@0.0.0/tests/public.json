@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "query_Q", "params": { "tag": 81 }, "returns": { "kind": 1 } },
+    { "name": "parse_P", "params": { "tag": 80 }, "returns": { "kind": 2 } },
+    { "name": "bind_B", "params": { "tag": 66 }, "returns": { "kind": 2 } },
+    { "name": "sync_S", "params": { "tag": 83 }, "returns": { "kind": 3 } },
+    { "name": "password_p", "params": { "tag": 112 }, "returns": { "kind": 4 } },
+    { "name": "copy_data_d", "params": { "tag": 100 }, "returns": { "kind": 5 } },
+    { "name": "terminate_X", "params": { "tag": 88 }, "returns": { "kind": 6 } },
+    { "name": "unknown_Z", "params": { "tag": 90 }, "returns": { "kind": 0 } }
+  ]
+}

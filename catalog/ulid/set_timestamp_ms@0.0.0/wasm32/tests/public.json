@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_ts_preserves_rand",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "000000000000aaaaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "ulid_spec_ts",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000123456789abcdef01122"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:1469918176504"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "01563df364f8123456789abcdef01122"
+        }
+      ]
+    },
+    {
+      "name": "high_bits_masked",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000fedcba98765432100000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:-279829418968656"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "017f22e279b0fedcba98765432100000"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ee000000000000112233445566778899aaff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17",
+            "i64:281474976710655"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "eeffffffffffff112233445566778899aaff"
+        }
+      ]
+    }
+  ]
+}

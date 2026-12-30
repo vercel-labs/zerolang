@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "nine",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:57"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:97"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_f",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:102"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_g",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:103"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "upper_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "slash",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "colon",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:58"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "high",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

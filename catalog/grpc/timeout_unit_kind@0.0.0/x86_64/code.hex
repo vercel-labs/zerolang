@@ -1,0 +1,29 @@
+; grpc/timeout_unit_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = u (0..255) -> rax = gRPC timeout unit: 1='H', 2='M', 3='S', 4='m', 5='u', 6='n', else 0
+0000: 31 d2    ; xor edx, edx
+0002: 83 ff 48 ; cmp edi, 0x48
+0005: 74 1c    ; je ret1 (0023)
+0007: 83 ff 4d ; cmp edi, 0x4d
+000a: 74 1b    ; je ret2 (0027)
+000c: 83 ff 53 ; cmp edi, 0x53
+000f: 74 1a    ; je ret3 (002b)
+0011: 83 ff 6d ; cmp edi, 0x6d
+0014: 74 19    ; je ret4 (002f)
+0016: 83 ff 75 ; cmp edi, 0x75
+0019: 74 18    ; je ret5 (0033)
+001b: 83 ff 6e ; cmp edi, 0x6e
+001e: 74 17    ; je ret6 (0037)
+0020: 31 c0    ; xor eax, eax
+0022: c3       ; ret
+0023: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+0026: c3       ; ret
+0027: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+002a: c3       ; ret
+002b: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+002e: c3       ; ret
+002f: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+0032: c3       ; ret
+0033: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+0036: c3       ; ret
+0037: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+003a: c3       ; ret

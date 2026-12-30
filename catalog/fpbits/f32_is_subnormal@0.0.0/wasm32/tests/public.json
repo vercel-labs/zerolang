@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pos_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-2147483648"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pos_min_subnormal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pos_max_subnormal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8388607"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_min_subnormal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-2147483647"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_max_subnormal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-2139095041"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "min_normal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8388608"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pos_inf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2139095040"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qnan",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2143289344"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

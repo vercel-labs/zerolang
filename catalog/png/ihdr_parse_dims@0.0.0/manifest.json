@@ -254,6 +254,58 @@
       },
       "bundle_digest": "sha256:0970a73e825beedb99d67e25c4228e7afd10caf73a9c5d11a086ed9f48716e8d",
       "tests_digest": "sha256:35b02af74c1f1b14e631e574de0fa4e109070f5649d287132a8ced9fbc0406f5"
+    },
+    "wasm32": {
+      "id": "png-wasm/ihdr_parse_dims",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "png-wasm/ihdr_parse_dims",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:18d1740fe1084be6db1f3e3708038aad4304379f8dd4d6d83f047fe7ddb905eb",
+        "code_bytes": 347,
+        "export": "ihdr_parse_dims",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "packed",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ce742d0dc224ee10707f893235e555170489dedb0bc7a60bb467d7cc22ab3586",
+        "wasm32/code.hex": "sha256:b77e6c4d9ac91ae256c31972072a04845dfc42364a45b1b54be9658ad959daef",
+        "wasm32/spec.json": "sha256:0e19f29b4ea634c19289072270f78629758f1cdf6ad1ced4d9eda5bbad674a74",
+        "wasm32/tests/public.json": "sha256:ef63ac664821a8a1c20b5158114575a733c0bd91064f444a5ac944a5eb52c068"
+      },
+      "bundle_digest": "sha256:6dbb012c550444f5ee24b35058605790647bf2c457e3f9cd4e0d0cd9fb905700",
+      "tests_digest": "sha256:ce4661c96b3b800e50b6f98f4d47e7fa459316e7bb9561f83c21e8dba11660d7"
     }
   }
 }

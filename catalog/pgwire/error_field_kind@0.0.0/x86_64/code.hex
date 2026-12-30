@@ -1,0 +1,33 @@
+; pgwire/error_field_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (0..255) -> rax = 1=Severity('S'/'V'), 2=Code('C'), 3=Msg('M'), 4=Detail('D'), 5=Hint('H'), 6=Pos('P'/'p'), else 0
+0000: 31 d2    ; xor edx, edx
+0002: 83 ff 53 ; cmp edi, 0x53 ; 'S'
+0005: 74 26    ; je ret1 (002d)
+0007: 83 ff 56 ; cmp edi, 0x56 ; 'V'
+000a: 74 21    ; je ret1 (002d)
+000c: 83 ff 43 ; cmp edi, 0x43 ; 'C'
+000f: 74 20    ; je ret2 (0031)
+0011: 83 ff 4d ; cmp edi, 0x4d ; 'M'
+0014: 74 1f    ; je ret3 (0035)
+0016: 83 ff 44 ; cmp edi, 0x44 ; 'D'
+0019: 74 1e    ; je ret4 (0039)
+001b: 83 ff 48 ; cmp edi, 0x48 ; 'H'
+001e: 74 1d    ; je ret5 (003d)
+0020: 83 ff 50 ; cmp edi, 0x50 ; 'P'
+0023: 74 1c    ; je ret6 (0041)
+0025: 83 ff 70 ; cmp edi, 0x70 ; 'p'
+0028: 74 17    ; je ret6 (0041)
+002a: 31 c0    ; xor eax, eax
+002c: c3       ; ret
+002d: 8d 42 01 ; ret1: lea eax, [rdx + 1]
+0030: c3       ; ret
+0031: 8d 42 02 ; ret2: lea eax, [rdx + 2]
+0034: c3       ; ret
+0035: 8d 42 03 ; ret3: lea eax, [rdx + 3]
+0038: c3       ; ret
+0039: 8d 42 04 ; ret4: lea eax, [rdx + 4]
+003c: c3       ; ret
+003d: 8d 42 05 ; ret5: lea eax, [rdx + 5]
+0040: c3       ; ret
+0041: 8d 42 06 ; ret6: lea eax, [rdx + 6]
+0044: c3       ; ret

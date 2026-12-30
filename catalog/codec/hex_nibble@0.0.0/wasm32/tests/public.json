@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "digit_0",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "digit_9",
+      "steps": [
+        {
+          "args": [
+            "i32:57"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "upper_A",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "upper_F",
+      "steps": [
+        {
+          "args": [
+            "i32:70"
+          ],
+          "expected": "i32:15"
+        }
+      ]
+    },
+    {
+      "name": "lower_a",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "lower_f",
+      "steps": [
+        {
+          "args": [
+            "i32:102"
+          ],
+          "expected": "i32:15"
+        }
+      ]
+    },
+    {
+      "name": "slash_below_0",
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "colon_above_9",
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "at_below_A",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "upper_G_above_F",
+      "steps": [
+        {
+          "args": [
+            "i32:71"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "backtick_below_a",
+      "steps": [
+        {
+          "args": [
+            "i32:96"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "lower_g_above_f",
+      "steps": [
+        {
+          "args": [
+            "i32:103"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

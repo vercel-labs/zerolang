@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "v0_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:49"
+        }
+      ]
+    },
+    {
+      "name": "v8_9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:8"
+          ],
+          "expected": "i64:57"
+        }
+      ]
+    },
+    {
+      "name": "v9_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9"
+          ],
+          "expected": "i64:65"
+        }
+      ]
+    },
+    {
+      "name": "v16_H",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16"
+          ],
+          "expected": "i64:72"
+        }
+      ]
+    },
+    {
+      "name": "v17_J",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:17"
+          ],
+          "expected": "i64:74"
+        }
+      ]
+    },
+    {
+      "name": "v21_N",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:21"
+          ],
+          "expected": "i64:78"
+        }
+      ]
+    },
+    {
+      "name": "v22_P",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:22"
+          ],
+          "expected": "i64:80"
+        }
+      ]
+    },
+    {
+      "name": "v32_Z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:90"
+        }
+      ]
+    },
+    {
+      "name": "v33_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:33"
+          ],
+          "expected": "i64:97"
+        }
+      ]
+    },
+    {
+      "name": "v43_k",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:43"
+          ],
+          "expected": "i64:107"
+        }
+      ]
+    },
+    {
+      "name": "v44_m",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:44"
+          ],
+          "expected": "i64:109"
+        }
+      ]
+    },
+    {
+      "name": "v57_z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:57"
+          ],
+          "expected": "i64:122"
+        }
+      ]
+    }
+  ]
+}

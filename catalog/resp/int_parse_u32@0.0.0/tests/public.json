@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "buffers": { "buf": "3a300d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "val": 0 } },
+    { "name": "answer_1000", "buffers": { "buf": "3a313030300d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "val": 1000 } },
+    { "name": "max_9_digits", "buffers": { "buf": "3a3939393939393939390d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "val": 999999999 } },
+    { "name": "ten_digits_err", "buffers": { "buf": "3a313030303030303030300d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "val": -1 } },
+    { "name": "neg_rejected", "buffers": { "buf": "3a2d310d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "val": -1 } },
+    { "name": "missing_lf", "buffers": { "buf": "3a350d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "val": -1 } }
+  ]
+}

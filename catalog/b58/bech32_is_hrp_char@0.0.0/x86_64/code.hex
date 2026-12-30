@@ -1,0 +1,7 @@
+0000: 48 83 ef 21          ; sub rdi, 33
+0004: 48 83 ff 5d          ; cmp rdi, 93
+0008: 77 06                ; ja ret_zero (-> 0010)
+000a: b8 01 00 00 00       ; mov eax, 1
+000f: c3                   ; ret
+0010: 31 c0                ; ret_zero: xor eax, eax
+0012: c3                   ; ret

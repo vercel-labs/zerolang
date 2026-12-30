@@ -1,0 +1,7 @@
+; pb-arm64/sint32_zigzag_dec (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = z (u32) -> x0 = (z >>u 1) ^ (0 - (z & 1)) (32-bit result zero-extended)
+0000: 01 7c 01 53 ; lsr w1, w0, #1
+0004: 02 00 00 12 ; and w2, w0, #1
+0008: e2 03 02 4b ; neg w2, w2
+000c: 20 00 02 4a ; eor w0, w1, w2
+0010: c0 03 5f d6 ; ret

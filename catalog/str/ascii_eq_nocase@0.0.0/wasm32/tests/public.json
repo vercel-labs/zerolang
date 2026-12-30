@@ -1,0 +1,157 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "exact",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "48656c6c6f2d313233"
+        },
+        {
+          "offset": 4096,
+          "hex": "48656c6c6f2d313233"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mixed_case",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "436f6e74656e742d54797065"
+        },
+        {
+          "offset": 4096,
+          "hex": "636f6e74656e742d74797065"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:12"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "all_upper_lower",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "415a617a3039"
+        },
+        {
+          "offset": 4096,
+          "hex": "617a415a3039"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "diff_first",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "416c706861"
+        },
+        {
+          "offset": 4096,
+          "hex": "426c706861"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "diff_last",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "6874747031"
+        },
+        {
+          "offset": 4096,
+          "hex": "6874747032"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "non_alpha_diff_0x20",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5b6162635d"
+        },
+        {
+          "offset": 4096,
+          "hex": "7b6162637d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

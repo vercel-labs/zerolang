@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:54abcfa6edc7fc7bdb9d62e5e1a2437f84fa4e881b232019cd33984359245c9a",
       "tests_digest": "sha256:dedcc1ab54eb8490164b066c43be21579bef18603c5e2af4d98886d966574a66"
+    },
+    "wasm32": {
+      "id": "png-wasm/chunk_type_valid",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "png-wasm/chunk_type_valid",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:39f13a2c1bb10d666dfba9e821fcc97ab9dd0e09a07a766038811c7608dc89d7",
+        "code_bytes": 151,
+        "export": "chunk_type_valid",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c53b324360ec77521de69505e41e8a5165d10f802fee518c45bf9b8bb5e19b2c",
+        "wasm32/code.hex": "sha256:7f901c5152e96a15bd72d153182c8bea014b96289a7b5a311f51d89b40a51e3d",
+        "wasm32/spec.json": "sha256:1b4c66323eb16bcbd43021dc97b639901b73a6d60a82357b156f97cfab509ab3",
+        "wasm32/tests/public.json": "sha256:a0d134a4ce4325c1d485169fa7a7cfe290040ba28837d63e30833ce36af35969"
+      },
+      "bundle_digest": "sha256:1f05f1e109f4dff27fc92e802741310f528449ec219ed381300385b83f91cb8f",
+      "tests_digest": "sha256:c5c748005a7a6a7457201c04a98e2988813dd7d22276a3dfb505c6cf003830fa"
     }
   }
 }

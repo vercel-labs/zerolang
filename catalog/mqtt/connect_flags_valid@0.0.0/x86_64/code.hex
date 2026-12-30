@@ -1,0 +1,17 @@
+; mqtt/connect_flags_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = f (0..255) -> rax = 1 if valid MQTT v5.0 §3.1.2.3 CONNECT flags (bit0=0, will_qos!=3, will_flag==0 => will_qos==0 && will_retain==0), else 0
+0000: 89 f8          ; mov eax, edi
+0002: a8 01          ; test al, 1
+0004: 75 18          ; jne ret0
+0006: 83 e0 18       ; and eax, 0x18
+0009: 83 f8 18       ; cmp eax, 0x18
+000c: 74 10          ; je ret0
+000e: 89 f8          ; mov eax, edi
+0010: a8 04          ; test al, 4
+0012: 75 04          ; jne ret1
+0014: a8 38          ; test al, 0x38
+0016: 75 06          ; jne ret0
+0018: b8 01 00 00 00 ; ret1: mov eax, 1
+001d: c3             ; ret
+001e: 31 c0          ; ret0: xor eax, eax
+0020: c3             ; ret

@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ok_200", "params": { "http": 200 }, "returns": { "code": 0 } },
+    { "name": "bad_req_400", "params": { "http": 400 }, "returns": { "code": 13 } },
+    { "name": "unauth_401", "params": { "http": 401 }, "returns": { "code": 16 } },
+    { "name": "forbid_403", "params": { "http": 403 }, "returns": { "code": 7 } },
+    { "name": "not_found_404", "params": { "http": 404 }, "returns": { "code": 12 } },
+    { "name": "rate_limit_429", "params": { "http": 429 }, "returns": { "code": 14 } },
+    { "name": "bad_gw_502", "params": { "http": 502 }, "returns": { "code": 14 } },
+    { "name": "unavail_503", "params": { "http": 503 }, "returns": { "code": 14 } },
+    { "name": "gw_timeout_504", "params": { "http": 504 }, "returns": { "code": 14 } },
+    { "name": "other_500", "params": { "http": 500 }, "returns": { "code": 2 } }
+  ]
+}

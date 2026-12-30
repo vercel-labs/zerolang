@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "hyphen", "steps": [{ "args": ["i32:45"], "expected": "i32:1" }] },
+    { "name": "underscore", "steps": [{ "args": ["i32:95"], "expected": "i32:1" }] },
+    { "name": "plus_bad", "steps": [{ "args": ["i32:43"], "expected": "i32:0" }] },
+    { "name": "eq_bad", "steps": [{ "args": ["i32:61"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "add_3",
+      "params": {
+        "idx": 2,
+        "delta": 3,
+        "mask": 15
+      },
+      "returns": {
+        "next": 5
+      }
+    },
+    {
+      "name": "wrap",
+      "params": {
+        "idx": 14,
+        "delta": 5,
+        "mask": 15
+      },
+      "returns": {
+        "next": 3
+      }
+    },
+    {
+      "name": "u32_wrap",
+      "params": {
+        "idx": 4294967294,
+        "delta": 4,
+        "mask": 63
+      },
+      "returns": {
+        "next": 2
+      }
+    },
+    {
+      "name": "zero_mask",
+      "params": {
+        "idx": 10,
+        "delta": 5,
+        "mask": 0
+      },
+      "returns": {
+        "next": 0
+      }
+    }
+  ]
+}

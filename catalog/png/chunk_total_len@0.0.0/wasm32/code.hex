@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 07                                                                                                 ; type section
+000a: 01 60 02 7f 7f 01 7e                                                                                  ; (i32, i32) -> i64
+0011: 03 02                                                                                                 ; function section
+0013: 01 00                                                                                                 ; func 0 -> type 0
+0015: 05 04                                                                                                 ; memory section
+0017: 01 01 01 01                                                                                           ; 1 memory, min=1, max=1 page
+001b: 07 1c                                                                                                 ; export section
+001d: 02                                                                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                            ; "memory" -> mem 0
+0027: 0f 63 68 75 6e 6b 5f 74 6f 74 61 6c 5f 6c 65 6e 00 00                                                 ; "chunk_total_len" -> func 0
+0039: 0a 97 01                                                                                              ; code section
+003c: 01                                                                                                    ; 1 body
+003d: 94 01                                                                                                 ; body size
+003f: 01 01 7f                                                                                              ; 1 i32 local (b0)
+0042: 20 01 41 08 49 04 40 42 7f 0f 0b                                                                      ; if len <u 8 return -1
+004d: 20 00 41 f8 ff 03 4b 04 40 42 7f 0f 0b                                                                ; if buf >u 65528 return -1
+005a: 20 00 2d 00 04 41 20 72 41 e1 00 6b 41 19 4d                                                          ; alpha(buf[4])
+0069: 20 00 2d 00 05 41 20 72 41 e1 00 6b 41 19 4d 71                                                       ; && alpha(buf[5])
+0079: 20 00 2d 00 06 41 20 72 41 e1 00 6b 41 19 4d 71                                                       ; && alpha(buf[6])
+0089: 20 00 2d 00 07 41 20 72 41 e1 00 6b 41 19 4d 71                                                       ; && alpha(buf[7])
+0099: 45 04 40 42 7f 0f 0b                                                                                  ; if !valid_type return -1
+00a0: 20 00 2d 00 00 22 02 41 ff 00 4b 04 40 42 7f 0f 0b                                                    ; b0 = buf[0]; if b0 >u 127 return -1
+00b1: 20 02 41 18 74 20 00 2d 00 01 41 10 74 72 20 00 2d 00 02 41 08 74 72 20 00 2d 00 03 72 ad 42 0c 7c 0b ; u64(be32(buf)) + 12, end

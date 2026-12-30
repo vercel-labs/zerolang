@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 06                                                             ; type section
+000a: 01 60 01 7f 01 7f                                                 ; (i32) -> i32
+0010: 03 02                                                             ; function section
+0012: 01 00                                                             ; func 0 -> type 0
+0014: 05 04                                                             ; memory section
+0016: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001a: 07 20                                                             ; export section
+001c: 02                                                                ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0026: 13 73 74 72 65 61 6d 5f 69 64 5f 69 73 5f 73 65 72 76 65 72 00 00 ; export "stream_id_is_server" func 0
+003c: 0a 1c                                                             ; code section
+003e: 01                                                                ; 1 body
+003f: 1a                                                                ; body size
+0040: 00                                                                ; 0 locals
+0041: 20 00 41 ff ff ff ff 07 71 22 00 45 04 40 41 00 0f 0b             ; s = sid & 0x7fffffff; if s == 0 return 0
+0053: 20 00 41 01 71 45 0b                                              ; return (s & 1) == 0; end

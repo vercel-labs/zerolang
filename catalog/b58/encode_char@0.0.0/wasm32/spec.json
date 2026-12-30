@@ -1,0 +1,189 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "val",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "ch",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "val"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 57
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ch"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "param",
+            "name": "val"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          }
+        },
+        "then": {
+          "op": "add",
+          "a": {
+            "op": "param",
+            "name": "val"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 49
+          }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "val"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 16
+            }
+          },
+          "then": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "val"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 56
+            }
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "val"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 21
+              }
+            },
+            "then": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "val"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 57
+              }
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 32
+                }
+              },
+              "then": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 58
+                }
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "ule",
+                  "a": {
+                    "op": "param",
+                    "name": "val"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 43
+                  }
+                },
+                "then": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "val"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 64
+                  }
+                },
+                "else": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "val"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 65
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,74 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "param",
+                "name": "avail"
+              },
+              "b": {
+                "op": "param",
+                "name": "want"
+              }
+            },
+            "then": {
+              "op": "param",
+              "name": "avail"
+            },
+            "else": {
+              "op": "param",
+              "name": "want"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "limit"
+          }
+        },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "avail"
+            },
+            "b": {
+              "op": "param",
+              "name": "want"
+            }
+          },
+          "then": {
+            "op": "param",
+            "name": "avail"
+          },
+          "else": {
+            "op": "param",
+            "name": "want"
+          }
+        },
+        "else": {
+          "op": "param",
+          "name": "limit"
+        }
+      }
+    }
+  ]
+}

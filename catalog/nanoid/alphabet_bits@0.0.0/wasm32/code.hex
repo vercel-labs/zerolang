@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7e 01 7e                                     ; (alpha_len: i64) -> bits: i64
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1a                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0d 61 6c 70 68 61 62 65 74 5f 62 69 74 73 00 00       ; export "alphabet_bits" func 0
+0036: 0a 55                                                 ; code section (85 bytes)
+0038: 01 53                                                 ; 1 body (83 bytes)
+003a: 00                                                    ; 0 locals (1B)
+003b: 20 00 42 02 58 04 40 42 01 0f 0b                      ; if <=2 ret 1 (11B)
+0046: 20 00 42 04 58 04 40 42 02 0f 0b                      ; if <=4 ret 2 (11B)
+0051: 20 00 42 08 58 04 40 42 03 0f 0b                      ; if <=8 ret 3 (11B)
+005c: 20 00 42 10 58 04 40 42 04 0f 0b                      ; if <=16 ret 4 (11B)
+0067: 20 00 42 20 58 04 40 42 05 0f 0b                      ; if <=32 ret 5 (11B)
+0072: 20 00 42 c0 00 58 04 40 42 06 0f 0b                   ; if <=64 ret 6 (12B)
+007e: 20 00 42 80 01 58 04 40 42 07 0f 0b                   ; if <=128 ret 7 (12B)
+008a: 42 08 0b                                              ; ret 8 (3B)

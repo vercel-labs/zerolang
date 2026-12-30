@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "eq_1",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "42"
+        },
+        {
+          "offset": 4096,
+          "hex": "42"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ne_1",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "42"
+        },
+        {
+          "offset": 4096,
+          "hex": "43"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "eq_4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "deadbeef"
+        },
+        {
+          "offset": 4096,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ne_first",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00adbeef"
+        },
+        {
+          "offset": 4096,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ne_last",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "deadbeef"
+        },
+        {
+          "offset": 4096,
+          "hex": "deadbeee"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "eq_16",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabbccddeeff"
+        },
+        {
+          "offset": 4096,
+          "hex": "00112233445566778899aabbccddeeff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ne_mid_16",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabbccddeeff"
+        },
+        {
+          "offset": 4096,
+          "hex": "00112233445566768899aabbccddeeff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "zeros_8",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 4096,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ff_vs_00",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ffffffff"
+        },
+        {
+          "offset": 4096,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

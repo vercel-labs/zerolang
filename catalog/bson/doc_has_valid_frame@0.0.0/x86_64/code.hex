@@ -1,0 +1,19 @@
+; bson/doc_has_valid_frame (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 5, 5 <= doc_len <= min(len, 0x7fffffff), and buf[doc_len - 1] == 0, else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 24          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 83 f8 05       ; cmp eax, 5
+000b: 72 1d          ; jb ret0
+000d: 3d ff ff ff 7f ; cmp eax, 0x7fffffff
+0012: 77 16          ; ja ret0
+0014: 48 39 f0       ; cmp rax, rsi
+0017: 77 11          ; ja ret0
+0019: 48 ff c8       ; dec rax
+001c: 0f b6 04 07    ; movzx eax, byte ptr [rdi + rax]
+0020: 85 c0          ; test eax, eax
+0022: 75 06          ; jne ret0
+0024: b8 01 00 00 00 ; mov eax, 1
+0029: c3             ; ret
+002a: 31 c0          ; ret0: xor eax, eax
+002c: c3             ; ret

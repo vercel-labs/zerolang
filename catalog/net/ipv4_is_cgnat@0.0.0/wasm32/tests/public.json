@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_boundary",
+      "steps": [
+        {
+          "args": [
+            "i32:1681915903"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "start",
+      "steps": [
+        {
+          "args": [
+            "i32:1681915904"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tailscale_mid",
+      "steps": [
+        {
+          "args": [
+            "i32:1684300900"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "end",
+      "steps": [
+        {
+          "args": [
+            "i32:1686110207"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_boundary",
+      "steps": [
+        {
+          "args": [
+            "i32:1686110208"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "loopback",
+      "steps": [
+        {
+          "args": [
+            "i32:2130706433"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

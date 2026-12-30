@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "avail_min",
+      "params": {
+        "avail": 3,
+        "want": 10,
+        "limit": 8
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "want_min",
+      "params": {
+        "avail": 10,
+        "want": 4,
+        "limit": 8
+      },
+      "returns": {
+        "count": 4
+      }
+    },
+    {
+      "name": "limit_min",
+      "params": {
+        "avail": 10,
+        "want": 9,
+        "limit": 6
+      },
+      "returns": {
+        "count": 6
+      }
+    },
+    {
+      "name": "zero",
+      "params": {
+        "avail": 0,
+        "want": 5,
+        "limit": 5
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "u32_max",
+      "params": {
+        "avail": 4294967295,
+        "want": 4294967295,
+        "limit": 100
+      },
+      "returns": {
+        "count": 100
+      }
+    }
+  ]
+}

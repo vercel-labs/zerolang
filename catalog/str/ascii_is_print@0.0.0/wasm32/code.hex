@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 07 12                                              ; export section
+0016: 01                                                 ; 1 export
+0017: 0e 61 73 63 69 69 5f 69 73 5f 70 72 69 6e 74 00 00 ; export "ascii_is_print" func 0
+0028: 0a 0d                                              ; code section
+002a: 01                                                 ; 1 body
+002b: 0b                                                 ; body size (11)
+002c: 00                                                 ; 0 locals
+002d: 20 00 41 20 6b 41 de 00 4d 0b                      ; (ch - 0x20) <=u 0x5e; end
