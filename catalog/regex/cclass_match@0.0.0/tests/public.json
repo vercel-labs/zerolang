@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "digit_0_in_digits", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 48 }, "returns": { "matched": 1 } },
+    { "name": "digit_9_in_digits", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 57 }, "returns": { "matched": 1 } },
+    { "name": "colon_not_in_digits", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 58 }, "returns": { "matched": 0 } },
+    { "name": "slash_not_in_digits", "buffers": { "bitmap": "000000000000ff03000000000000000000000000000000000000000000000000" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 47 }, "returns": { "matched": 0 } },
+    { "name": "byte_0_set", "buffers": { "bitmap": "0100000000000000000000000000000000000000000000000000000000000080" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 0 }, "returns": { "matched": 1 } },
+    { "name": "byte_255_set", "buffers": { "bitmap": "0100000000000000000000000000000000000000000000000000000000000080" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 255 }, "returns": { "matched": 1 } },
+    { "name": "byte_254_clear", "buffers": { "bitmap": "0100000000000000000000000000000000000000000000000000000000000080" }, "params": { "bitmap": { "buffer": "bitmap", "offset": 0, "len": 32 }, "ch": 254 }, "returns": { "matched": 0 } }
+  ]
+}
