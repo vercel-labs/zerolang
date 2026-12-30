@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "no_esc",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f20776f726c64"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:11"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "leading_esc",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1b5b306d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:4"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "middle_esc",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "6869201b5b316d626f6c64"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:11"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_guard",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65530",
+            "i64:10"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

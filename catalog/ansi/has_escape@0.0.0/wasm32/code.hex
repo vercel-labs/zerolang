@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7e 01 7e                               ; (buf: i32, len: i64) -> has_esc: i64
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 17                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0a 68 61 73 5f 65 73 63 61 70 65 00 00             ; export "has_escape" func 0
+0034: 0a 59                                              ; code section (89 bytes)
+0036: 01 57                                              ; 1 body (87 bytes)
+0038: 01 02 7f                                           ; 2=n, 3=i (3B)
+003b: 20 01 42 80 80 01 56 04 40 42 00 0f 0b             ; if len >u 16384 return 0 (13B)
+0048: 20 01 a7 22 02 41 80 80 01 4b 04 40 42 00 0f 0b    ; n=i32(len); if n >u 16384 return 0 (16B)
+0058: 20 00 41 80 80 03 4b 04 40 42 00 0f 0b             ; if buf >u 49152 return 0 (13B)
+0065: 02 40 03 40 20 03 20 02 4f 0d 01                   ; block; loop; if i >=u n br 1 (11B)
+0070: 20 00 20 03 6a 2d 00 00 41 1b 46 04 40 42 01 0f 0b ; if buf[i]==0x1b return 1 (17B)
+0081: 20 03 41 01 6a 21 03 0c 00 0b 0b 42 00 0b          ; i+=1; br 0; return 0 (14B)

@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "semicolon",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:59"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "qmark_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:63"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "slash_below",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "at_above",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:64"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "letter_m",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:109"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

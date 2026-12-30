@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7e 01 7e                                  ; (ch: i64) -> valid: i64
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 19                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0c 69 73 5f 63 73 69 5f 66 69 6e 61 6c 00 00       ; export "is_csi_final" func 0
+0035: 0a 0e                                              ; code section (14 bytes)
+0037: 01 0c                                              ; 1 body (12 bytes)
+0039: 00                                                 ; 0 locals (1B)
+003a: 20 00 42 c0 00 7d 42 3e 58 ad 0b                   ; zext((ch - 0x40) <=u 0x3e) (11B)
