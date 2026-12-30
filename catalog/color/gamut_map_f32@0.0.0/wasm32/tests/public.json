@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "oog_neg_and_hdr_plus_in_gamut",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "d0b3593e5917373f98dd933d"
+        },
+        {
+          "offset": 64,
+          "hex": "e17ad43f8fc2f5bd0ad7a3bce17a14bfd7a3903fcdccccbdcdcc4c3e0000003fcdcc4c3f"
+        },
+        {
+          "offset": 16,
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:3",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0000803ff615803d36f2eb3d00000000e4df6b3fba6b843ececc4c3e0000003fcdcc4c3f"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "d0b3593e5917373f98dd933d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:0",
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

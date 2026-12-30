@@ -1,0 +1,60 @@
+0000: 42 07 00 b4 ; cbz x2, ok
+0004: 64 00 40 b9 ; ldr w4, [x3, #0]
+0008: 9f 40 00 f1 ; cmp x4, #16
+000c: 49 00 00 54 ; b.ls r_ok
+0010: 04 02 80 d2 ; movz x4, #16
+0014: 65 04 80 b9 ; r_ok: ldrsw x5, [x3, #4]
+0018: 47 04 00 d1 ; sub x7, x2, #1
+001c: ec 1f 80 d2 ; movz x12, #255
+0020: 26 00 40 39 ; ldrb w6, [x1, #0]
+0024: 88 04 00 91 ; add x8, x4, #1
+0028: c6 7c 08 9b ; mul x6, x6, x8
+002c: 28 00 80 d2 ; movz x8, #1
+0030: 1f 01 04 eb ; init_loop: cmp x8, x4
+0034: 48 01 00 54 ; b.hi init_done
+0038: e9 03 08 aa ; mov x9, x8
+003c: 29 2d 40 92 ; and x9, x9, #0xfff
+0040: 3f 01 02 eb ; cmp x9, x2
+0044: 43 00 00 54 ; b.lo init_inb
+0048: e9 03 07 aa ; mov x9, x7
+004c: 2a 68 69 38 ; init_inb: ldrb w10, [x1, x9]
+0050: c6 00 0a 8b ; add x6, x6, x10
+0054: 08 05 00 91 ; add x8, x8, #1
+0058: f6 ff ff 17 ; b init_loop
+005c: 08 00 80 d2 ; init_done: movz x8, #0
+0060: 1f 01 02 eb ; main_loop: cmp x8, x2
+0064: 22 04 00 54 ; b.hs ok
+0068: ca 7c 05 9b ; mul x10, x6, x5
+006c: 4a 21 40 91 ; add x10, x10, #32768
+0070: 4a fd 50 93 ; asr x10, x10, #16
+0074: 5f 01 00 f1 ; cmp x10, #0
+0078: ea b3 8a 9a ; csel x10, xzr, x10, lt
+007c: 5f 01 0c eb ; cmp x10, x12
+0080: 8a c1 8a 9a ; csel x10, x12, x10, gt
+0084: 0a 68 28 38 ; strb w10, [x0, x8]
+0088: 09 01 04 8b ; add x9, x8, x4
+008c: 29 05 00 91 ; add x9, x9, #1
+0090: 3f 01 02 eb ; cmp x9, x2
+0094: 43 00 00 54 ; b.lo add_pre
+0098: e9 03 07 aa ; mov x9, x7
+009c: 29 2d 40 92 ; add_pre: and x9, x9, #0xfff
+00a0: 3f 01 02 eb ; cmp x9, x2
+00a4: 43 00 00 54 ; b.lo add_inb
+00a8: e9 03 07 aa ; mov x9, x7
+00ac: 2a 68 69 38 ; add_inb: ldrb w10, [x1, x9]
+00b0: c6 00 0a 8b ; add x6, x6, x10
+00b4: 1f 01 04 eb ; cmp x8, x4
+00b8: 62 00 00 54 ; b.hs sub_calc
+00bc: 09 00 80 d2 ; movz x9, #0
+00c0: 02 00 00 14 ; b sub_chk
+00c4: 09 01 04 cb ; sub_calc: sub x9, x8, x4
+00c8: 29 2d 40 92 ; sub_chk: and x9, x9, #0xfff
+00cc: 3f 01 02 eb ; cmp x9, x2
+00d0: 43 00 00 54 ; b.lo sub_inb
+00d4: e9 03 07 aa ; mov x9, x7
+00d8: 2a 68 69 38 ; sub_inb: ldrb w10, [x1, x9]
+00dc: c6 00 0a cb ; sub x6, x6, x10
+00e0: 08 05 00 91 ; add x8, x8, #1
+00e4: df ff ff 17 ; b main_loop
+00e8: 00 00 80 d2 ; ok: movz x0, #0
+00ec: c0 03 5f d6 ; ret

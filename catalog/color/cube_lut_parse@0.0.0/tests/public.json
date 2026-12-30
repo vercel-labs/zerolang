@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "standard_17_cube",
+      "buffers": {
+        "buf": "232046696c6d204c6f6f6b0a5449544c4520225761726d220a4c55545f33445f53495a452031370a444f4d41494e5f4d494e20302e3020302e3020302e300a302e30303020302e30303020302e3030300a",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 81
+        },
+        "len": 81,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "110000003f000000"
+      }
+    },
+    {
+      "name": "crlf_33_cube",
+      "buffers": {
+        "buf": "4c55545f33445f53495a452033330d0a20202e31323520302e35303020312e3030300d0a",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 36
+        },
+        "len": 36,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "out": "2100000012000000"
+      }
+    },
+    {
+      "name": "invalid_size_99",
+      "buffers": {
+        "buf": "4c55545f33445f53495a452039390a302e3020302e3020302e300a",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": -1
+      },
+      "post": {
+        "out": "0000000000000000"
+      }
+    },
+    {
+      "name": "missing_size",
+      "buffers": {
+        "buf": "23206e6f206865616465720a302e3020302e3020302e300a",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": -1
+      },
+      "post": {
+        "out": "0000000000000000"
+      }
+    }
+  ]
+}

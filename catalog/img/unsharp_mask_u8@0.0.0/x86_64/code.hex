@@ -1,0 +1,35 @@
+0000: 53                    ; push rbx
+0001: 41 54                 ; push r12
+0003: 41 55                 ; push r13
+0005: 4d 63 10              ; movsxd r10, dword [r8]
+0008: 4d 63 58 04           ; movsxd r11, dword [r8+4]
+000c: 45 31 c9              ; xor r9d, r9d
+000f: 45 31 e4              ; xor r12d, r12d
+0012: 41 bd ff 00 00 00     ; mov r13d, 255
+0018: 49 39 c9              ; loop: cmp r9, rcx
+001b: 73 48                 ; jae ok
+001d: 42 0f b6 04 0e        ; movzx eax, byte [rsi+r9]
+0022: 42 0f b6 1c 0a        ; movzx ebx, byte [rdx+r9]
+0027: 48 f7 db              ; neg rbx
+002a: 48 01 c3              ; add rbx, rax
+002d: 49 89 d8              ; mov r8, rbx
+0030: 49 f7 d8              ; neg r8
+0033: 4c 0f 48 c3           ; cmovs r8, rbx
+0037: 4d 39 d8              ; cmp r8, r11
+003a: 7c 20                 ; jl store
+003c: 49 0f af da           ; imul rbx, r10
+0040: 48 81 c3 80 00 00 00  ; add rbx, 128
+0047: 48 c1 fb 08           ; sar rbx, 8
+004b: 48 01 d8              ; add rax, rbx
+004e: 48 85 c0              ; test rax, rax
+0051: 49 0f 48 c4           ; cmovs rax, r12
+0055: 4c 39 e8              ; cmp rax, r13
+0058: 49 0f 4f c5           ; cmovg rax, r13
+005c: 42 88 04 0f           ; store: mov byte [rdi+r9], al
+0060: 49 ff c1              ; inc r9
+0063: eb b3                 ; jmp loop
+0065: 31 c0                 ; ok: xor eax, eax
+0067: 41 5d                 ; pop r13
+0069: 41 5c                 ; pop r12
+006b: 5b                    ; pop rbx
+006c: c3                    ; ret

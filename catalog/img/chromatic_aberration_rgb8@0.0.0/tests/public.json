@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "radial_rb_shift_5px",
+      "buffers": {
+        "dst": "000000000000000000000000000000",
+        "src": "0a141e28323c46505a646e78828c96",
+        "params": "0200000000080000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 15
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 15
+        },
+        "width": 5,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0a143c28323c46505a826e5a828c78"
+      }
+    },
+    {
+      "name": "zero_shift_identity",
+      "buffers": {
+        "dst": "000000000000",
+        "src": "010203040506",
+        "params": "0100000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "width": 2,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "010203040506"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "params": "0000000000040000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "width": 0,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "shift_exceeds_1023_clamps_to_edge",
+      "buffers": {
+        "dst": "000000000000000000000000000000000000",
+        "src": "0a141e28323c46505a646e78828c96c8d2dc",
+        "params": "0000000000c01200"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 18
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 18
+        },
+        "width": 6,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0a141ec8321ec8501ec86e1ec88c1ec8d21e"
+      }
+    }
+  ]
+}

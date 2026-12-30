@@ -1,0 +1,26 @@
+0000: 85 00 80 b9 ; ldrsw x5, [x4, #0]
+0004: 86 04 80 b9 ; ldrsw x6, [x4, #4]
+0008: 07 00 80 d2 ; movz x7, #0
+000c: ec 1f 80 d2 ; movz x12, #255
+0010: ff 00 03 eb ; loop: cmp x7, x3
+0014: 62 02 00 54 ; b.hs ok
+0018: 28 68 67 38 ; ldrb w8, [x1, x7]
+001c: 49 68 67 38 ; ldrb w9, [x2, x7]
+0020: 0a 01 09 cb ; sub x10, x8, x9
+0024: eb 03 0a eb ; negs x11, x10
+0028: 4b b1 8b 9a ; csel x11, x10, x11, lt
+002c: 7f 01 06 eb ; cmp x11, x6
+0030: 2b 01 00 54 ; b.lt store
+0034: 4a 7d 05 9b ; mul x10, x10, x5
+0038: 4a 01 02 91 ; add x10, x10, #128
+003c: 4a fd 48 93 ; asr x10, x10, #8
+0040: 08 01 0a 8b ; add x8, x8, x10
+0044: 1f 01 00 f1 ; cmp x8, #0
+0048: e8 b3 88 9a ; csel x8, xzr, x8, lt
+004c: 1f 01 0c eb ; cmp x8, x12
+0050: 88 c1 88 9a ; csel x8, x12, x8, gt
+0054: 08 68 27 38 ; store: strb w8, [x0, x7]
+0058: e7 04 00 91 ; add x7, x7, #1
+005c: ed ff ff 17 ; b loop
+0060: 00 00 80 d2 ; ok: movz x0, #0
+0064: c0 03 5f d6 ; ret

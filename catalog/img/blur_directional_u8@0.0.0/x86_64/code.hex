@@ -1,0 +1,88 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 48 85 d2              ; test rdx, rdx
+000d: 0f 84 0b 01 00 00     ; jz ok
+0013: 4c 63 21              ; movsxd r12, dword [rcx]
+0016: 4c 63 69 04           ; movsxd r13, dword [rcx+4]
+001a: 4d 85 e4              ; test r12, r12
+001d: 0f 8e ff 00 00 00     ; jle err
+0023: 4d 85 ed              ; test r13, r13
+0026: 0f 8e f6 00 00 00     ; jle err
+002c: 49 81 fc 00 10 00 00  ; cmp r12, 4096
+0033: 0f 8f e9 00 00 00     ; jg err
+0039: 49 81 fd 00 10 00 00  ; cmp r13, 4096
+0040: 0f 8f dc 00 00 00     ; jg err
+0046: 4d 89 e6              ; mov r14, r12
+0049: 4d 0f af f5           ; imul r14, r13
+004d: 49 39 d6              ; cmp r14, rdx
+0050: 0f 87 cc 00 00 00     ; ja err
+0056: 4c 8d 7a ff           ; lea r15, [rdx-1]
+005a: 45 31 c0              ; xor r8d, r8d
+005d: 45 31 d2              ; xor r10d, r10d
+0060: 45 31 db              ; xor r11d, r11d
+0063: 4d 39 f0              ; pix_loop: cmp r8, r14
+0066: 0f 83 b2 00 00 00     ; jae ok
+006c: 49 39 d0              ; cmp r8, rdx
+006f: 0f 83 a9 00 00 00     ; jae ok
+0075: 31 db                 ; xor ebx, ebx
+0077: 31 ed                 ; xor ebp, ebp
+0079: 48 83 fd 05           ; tap_loop: cmp rbp, 5
+007d: 73 73                 ; jae tap_done
+007f: 48 8d 45 fe           ; lea rax, [rbp-2]
+0083: 4c 63 49 0c           ; movsxd r9, dword [rcx+12]
+0087: 4c 0f af c8           ; imul r9, rax
+008b: 49 81 c1 80 00 00 00  ; add r9, 128
+0092: 49 c1 f9 08           ; sar r9, 8
+0096: 4d 01 d9              ; add r9, r11
+0099: 4d 85 c9              ; test r9, r9
+009c: 79 03                 ; jns sy_ge0
+009e: 45 31 c9              ; xor r9d, r9d
+00a1: 4d 39 e9              ; sy_ge0: cmp r9, r13
+00a4: 7c 04                 ; jl sy_ok
+00a6: 4d 8d 4d ff           ; lea r9, [r13-1]
+00aa: 4d 0f af cc           ; sy_ok: imul r9, r12
+00ae: 0f af 41 08           ; imul eax, dword [rcx+8]
+00b2: 48 63 c0              ; movsxd rax, eax
+00b5: 48 05 80 00 00 00     ; add rax, 128
+00bb: 48 c1 f8 08           ; sar rax, 8
+00bf: 4c 01 d0              ; add rax, r10
+00c2: 48 85 c0              ; test rax, rax
+00c5: 79 02                 ; jns sx_ge0
+00c7: 31 c0                 ; xor eax, eax
+00c9: 4c 39 e0              ; sx_ge0: cmp rax, r12
+00cc: 7c 05                 ; jl sx_ok
+00ce: 49 8d 44 24 ff        ; lea rax, [r12-1]
+00d3: 49 01 c1              ; sx_ok: add r9, rax
+00d6: 41 81 e1 ff 0f 00 00  ; and r9d, 0xfff
+00dd: 49 39 d1              ; cmp r9, rdx
+00e0: 72 03                 ; jb idx_ok
+00e2: 4d 89 f9              ; mov r9, r15
+00e5: 42 0f b6 04 0e        ; idx_ok: movzx eax, byte [rsi+r9]
+00ea: 48 01 c3              ; add rbx, rax
+00ed: 48 ff c5              ; inc rbp
+00f0: eb 87                 ; jmp tap_loop
+00f2: 48 69 db 33 33 00 00  ; tap_done: imul rbx, rbx, 13107
+00f9: 48 81 c3 00 80 00 00  ; add rbx, 32768
+0100: 48 c1 fb 10           ; sar rbx, 16
+0104: 42 88 1c 07           ; mov byte [rdi+r8], bl
+0108: 49 ff c2              ; inc r10
+010b: 4d 39 e2              ; cmp r10, r12
+010e: 72 06                 ; jb next_pix
+0110: 45 31 d2              ; xor r10d, r10d
+0113: 49 ff c3              ; inc r11
+0116: 49 ff c0              ; next_pix: inc r8
+0119: e9 45 ff ff ff        ; jmp pix_loop
+011e: 31 c0                 ; ok: xor eax, eax
+0120: eb 07                 ; jmp epi
+0122: 48 c7 c0 ff ff ff ff  ; err: mov rax, -1
+0129: 41 5f                 ; epi: pop r15
+012b: 41 5e                 ; pop r14
+012d: 41 5d                 ; pop r13
+012f: 41 5c                 ; pop r12
+0131: 5d                    ; pop rbp
+0132: 5b                    ; pop rbx
+0133: c3                    ; ret
