@@ -1,0 +1,147 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "code",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "cls",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "code"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 65535
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "cls"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "param",
+            "name": "code"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1000
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "code"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1015
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 2999
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 2
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "code"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 3999
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 3
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "ule",
+                  "a": {
+                    "op": "param",
+                    "name": "code"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 4999
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 4
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

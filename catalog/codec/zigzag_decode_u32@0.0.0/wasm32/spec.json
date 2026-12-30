@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "u",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "decoded",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "decoded"
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "param",
+            "name": "u"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "sub",
+          "a": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          },
+          "b": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "u"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

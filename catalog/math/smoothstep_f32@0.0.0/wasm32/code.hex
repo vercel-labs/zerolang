@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                                                                       ; magic \0asm
+0004: 01 00 00 00                                                                                                       ; version 1
+0008: 01 08                                                                                                             ; type section
+000a: 01 60 03 7d 7d 7d 01 7d                                                                                           ; (edge0, edge1, x) -> f32
+0012: 03 02                                                                                                             ; function section
+0014: 01 00                                                                                                             ; func 0 -> type 0
+0016: 05 04                                                                                                             ; memory section
+0018: 01 01 01 01                                                                                                       ; 1 page min=1 max=1
+001c: 07 1b                                                                                                             ; export section
+001e: 02                                                                                                                ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                                        ; export "memory" mem 0
+0028: 0e 73 6d 6f 6f 74 68 73 74 65 70 5f 66 33 32 00 00                                                                ; export "smoothstep_f32" func 0
+0039: 0a 4f                                                                                                             ; code section
+003b: 01 4d                                                                                                             ; 1 body
+003d: 01 03 7d                                                                                                          ; 3 f32 locals: 3=denom, 4=num, 5=t
+0040: 20 01 20 00 93 22 03 43 00 00 00 00 5b 04 40 20 02 20 00 60 04 40 43 00 00 80 3f 0f 0b 43 00 00 00 00 0f 0b       ; degenerate edge0==edge1
+0064: 20 02 20 00 93 20 03 95 43 00 00 00 00 97 43 00 00 80 3f 96 22 05 20 05 94 43 00 00 40 40 20 05 20 05 92 93 94 0b ; t*t*(3 - 2*t); end

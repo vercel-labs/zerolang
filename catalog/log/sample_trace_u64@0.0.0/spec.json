@@ -1,0 +1,233 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "sampled"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "threshold"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "threshold"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffff"
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "bitxor",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "param",
+                          "name": "trace_id"
+                        },
+                        "b": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "param",
+                            "name": "trace_id"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 30
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": "0xbf58476d1ce4e5b9"
+                      }
+                    },
+                    "b": {
+                      "op": "lshr",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "param",
+                            "name": "trace_id"
+                          },
+                          "b": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "param",
+                              "name": "trace_id"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 30
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": "0xbf58476d1ce4e5b9"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 27
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "0x94d049bb133111eb"
+                  }
+                },
+                "b": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "mul",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "param",
+                            "name": "trace_id"
+                          },
+                          "b": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "param",
+                              "name": "trace_id"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 30
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": "0xbf58476d1ce4e5b9"
+                        }
+                      },
+                      "b": {
+                        "op": "lshr",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitxor",
+                            "a": {
+                              "op": "param",
+                              "name": "trace_id"
+                            },
+                            "b": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "trace_id"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 30
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": "0xbf58476d1ce4e5b9"
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 27
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0x94d049bb133111eb"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 31
+                  }
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "threshold"
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            },
+            "else": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          }
+        }
+      }
+    }
+  ]
+}

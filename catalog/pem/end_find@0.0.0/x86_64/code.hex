@@ -1,0 +1,35 @@
+; pem/end_find (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = line-start offset of "-----END " (0..len-9), or -1
+0000: 31 c0                ; xor eax, eax
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 41 b9 45 4e 44 20    ; mov r9d, 0x20444e45
+000b: 48 39 f0             ; loop: cmp rax, rsi
+000e: 73 54                ; jae fail (0x64)
+0010: 0f b6 14 07          ; movzx edx, byte ptr [rdi + rax]
+0014: 83 fa 0a             ; cmp edx, 10
+0017: 75 05                ; jne chk_st (0x1e)
+0019: 45 31 c0             ; xor r8d, r8d
+001c: eb 41                ; jmp next (0x5f)
+001e: 41 83 f8 08          ; chk_st: cmp r8d, 8
+0022: 77 3b                ; ja next (0x5f)
+0024: 41 83 f8 05          ; cmp r8d, 5
+0028: 73 08                ; jae use_pat (0x32)
+002a: 41 ba 2d 00 00 00    ; mov r10d, 45
+0030: eb 14                ; jmp cmp_c (0x46)
+0032: 41 8d 48 fb          ; use_pat: lea ecx, [r8 - 5]
+0036: c1 e1 03             ; shl ecx, 3
+0039: 4d 89 ca             ; mov r10, r9
+003c: 49 d3 ea             ; shr r10, cl
+003f: 41 81 e2 ff 00 00 00 ; and r10d, 0xff
+0046: 44 39 d2             ; cmp_c: cmp edx, r10d
+0049: 75 0e                ; jne mismatch (0x59)
+004b: 41 ff c0             ; inc r8d
+004e: 41 83 f8 09          ; cmp r8d, 9
+0052: 75 0b                ; jne next (0x5f)
+0054: 48 83 e8 08          ; sub rax, 8
+0058: c3                   ; ret
+0059: 41 b8 0f 00 00 00    ; mismatch: mov r8d, 15
+005f: 48 ff c0             ; next: inc rax
+0062: eb a7                ; jmp loop (0x0b)
+0064: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+006b: c3                   ; ret
