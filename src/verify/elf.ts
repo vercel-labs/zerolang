@@ -66,6 +66,9 @@ import {
   type SyscallSite,
   type SyscallSpan,
 } from "./syscalls.ts";
+import { decodeArm64Leaf } from "./decode-arm64.ts";
+import { decodeLeaf } from "./decode-x64.ts";
+import { verifyNativeCloneCallSites, type NativeCloneSpanRange } from "./native-thread-entry.ts";
 
 export {
   ENVELOPE_PROVED_SYSCALLS,
@@ -697,6 +700,13 @@ export type ElfVerifyOptions = {
    * images using audited `catalog/sys/mmap*` and `catalog/sys/munmap` primitives.
    */
   checkAllocLiveness?: boolean;
+  /**
+   * Opt-in static `clone` / `spawn_worker` worker-entry and stack-bounds pass
+   * (`src/verify/native-thread-entry.ts`). When omitted or `false`, default `syscallPolicy` stays
+   * fail-closed on `syscall:clone` and any `clone` site surviving a custom policy or allowlist is
+   * still refused unless covered by digest-audited `spawn_worker` verification.
+   */
+  checkNativeThreadEntry?: boolean;
 };
 
 export type SegmentFacts = {
@@ -3434,6 +3444,206 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
+  // When opt-in `checkNativeThreadEntry: true` is set on an image linking audited `syscall:clone`
+  // primitives, statically prove every non-clone executable span's worker entry VA and stack size
+  // BEFORE `syscallPolicy` so verified clone spans have their controlled worker target proved
+  // while default callers remain fail-closed (`FB2-04` / `P3.2`).
+  let verifiedCloneCallSites = false;
+  const spawnedWorkerVas = new Set<number>();
+  const runCloneEntryCheck = (requireAudited: boolean): ElfVerifyResult | null => {
+    if (arch.id !== "linux-x86_64" && arch.id !== "linux-aarch64") return null;
+    const spawnWorkerEntryVas: number[] = [];
+    const spawnWorkerRanges: NativeCloneSpanRange[] = [];
+    const verifiedWorkerEntryVas: number[] = [];
+    const nonCloneExecSpans: SyscallSpan[] = [];
+    let allSpawnAudited = true;
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding" || sp.bytes.length === 0) continue;
+      if (sp.kind === "catalog" && sp.side_effect_class === "syscall:clone") {
+        spawnWorkerEntryVas.push(sp.vaddr);
+        spawnWorkerRanges.push({ startVa: sp.vaddr, endVa: sp.vaddr + sp.bytes.length });
+        if (sp.audited !== true) allSpawnAudited = false;
+      } else {
+        nonCloneExecSpans.push(sp);
+        if (
+          sp.kind === "authored" ||
+          (sp.kind === "catalog" &&
+            sp.pinned === true &&
+            (sp.side_effect_class === undefined ||
+              sp.side_effect_class === null ||
+              !sp.side_effect_class.startsWith("syscall:")))
+        ) {
+          verifiedWorkerEntryVas.push(sp.vaddr);
+        }
+      }
+    }
+    if (spawnWorkerEntryVas.length === 0) return null;
+    if (requireAudited && !allSpawnAudited) {
+      return {
+        ...base,
+        code: "clone-unaudited-primitive",
+        message: "checkNativeThreadEntry requires every syscall:clone catalog span to be digest-audited",
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "native thread entry",
+      };
+    }
+
+    // Refuse ELF e_entry or declared indirectTargets landing inside any syscall:clone span.
+    for (let sr = 0; sr < spawnWorkerRanges.length; sr++) {
+      const range = spawnWorkerRanges[sr]!;
+      if (entry >= range.startVa && entry < range.endVa) {
+        return {
+          ...base,
+          code: "clone-direct-entry-forbidden",
+          message: `ELF entry 0x${entry.toString(16)} enters syscall:clone span [0x${range.startVa.toString(16)}, 0x${range.endVa.toString(16)}) directly without verified worker setup`,
+          offset: null,
+          bytesHex: null,
+          violatedInvariant: "native thread entry",
+        };
+      }
+      for (const indVa of indirectTargets) {
+        if (indVa >= range.startVa && indVa < range.endVa) {
+          return {
+            ...base,
+            code: "clone-indirect-transfer-forbidden",
+            message: `declared indirect target 0x${indVa.toString(16)} enters syscall:clone span [0x${range.startVa.toString(16)}, 0x${range.endVa.toString(16)})`,
+            offset: null,
+            bytesHex: null,
+            violatedInvariant: "native thread entry",
+          };
+        }
+      }
+      for (const jtVa of certifiedJumpTableTargetVas) {
+        if (jtVa >= range.startVa && jtVa < range.endVa) {
+          return {
+            ...base,
+            code: "clone-indirect-transfer-forbidden",
+            message: `jump-table target 0x${jtVa.toString(16)} enters syscall:clone span [0x${range.startVa.toString(16)}, 0x${range.endVa.toString(16)})`,
+            offset: null,
+            bytesHex: null,
+            violatedInvariant: "native thread entry",
+          };
+        }
+      }
+    }
+
+    // Collect every external entry offset into each non-clone span — from `interiorEntriesBySpan`
+    // (which includes `e_entry`, `indirectTargets`, `allowed_edges`, and cross-span branches) PLUS
+    // direct cross-span targets — so no external entry can jump over worker/stack register setup.
+    const externalEntriesBySpan = new Map<string, number[]>();
+    const addExtEntry = (spanId: string, relOff: number): void => {
+      let list = externalEntriesBySpan.get(spanId);
+      if (list === undefined) {
+        list = [];
+        externalEntriesBySpan.set(spanId, list);
+      }
+      if (list.indexOf(relOff) < 0) list.push(relOff);
+    };
+    for (let i = 0; i < nonCloneExecSpans.length; i++) {
+      const sp = nonCloneExecSpans[i]!;
+      if (entry > sp.vaddr && entry < sp.vaddr + sp.bytes.length) {
+        addExtEntry(sp.span_id, entry - sp.vaddr);
+      }
+      const existingInterior = interiorEntriesBySpan.get(sp.span_id);
+      if (existingInterior !== undefined) {
+        for (const relOff of existingInterior) {
+          addExtEntry(sp.span_id, relOff);
+        }
+      }
+      for (const jtVa of certifiedJumpTableTargetVas) {
+        if (jtVa > sp.vaddr && jtVa < sp.vaddr + sp.bytes.length) {
+          addExtEntry(sp.span_id, jtVa - sp.vaddr);
+        }
+      }
+    }
+    for (let i = 0; i < nonCloneExecSpans.length; i++) {
+      const sp = nonCloneExecSpans[i]!;
+      const dec = arch.id === "linux-x86_64" ? decodeLeaf(sp.bytes) : decodeArm64Leaf(sp.bytes);
+      if (!dec.ok) {
+        return {
+          ...base,
+          code: "clone-decode-failed",
+          message: `${dec.code}: ${dec.message}`,
+          offset: sp.file_offset + dec.offset,
+          bytesHex: null,
+          violatedInvariant: "native thread entry",
+        };
+      }
+      const spEndVa = sp.vaddr + sp.bytes.length;
+      const last = dec.insns.length > 0 ? dec.insns[dec.insns.length - 1]! : null;
+      const stopsFallthrough =
+        last !== null && (last.terminates || last.branchKind === "jmp" || last.opClass === "ret");
+      if (!stopsFallthrough) {
+        for (let sr = 0; sr < spawnWorkerRanges.length; sr++) {
+          const range = spawnWorkerRanges[sr]!;
+          if (spEndVa === range.startVa) {
+            return {
+              ...base,
+              code: "clone-fallthrough-forbidden",
+              message: `span '${sp.span_id}' falls through at 0x${spEndVa.toString(16)} directly into syscall:clone span without verified worker setup`,
+              offset: sp.file_offset + (last !== null ? last.offset : 0),
+              bytesHex: null,
+              violatedInvariant: "native thread entry",
+            };
+          }
+        }
+      }
+      for (let k = 0; k < dec.insns.length; k++) {
+        const insn = dec.insns[k]!;
+        if (
+          (insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+          insn.branchTarget !== null
+        ) {
+          const targetVa = sp.vaddr + insn.branchTarget;
+          for (let d = 0; d < nonCloneExecSpans.length; d++) {
+            const dst = nonCloneExecSpans[d]!;
+            if (dst.span_id === sp.span_id) continue;
+            if (targetVa >= dst.vaddr && targetVa < dst.vaddr + dst.bytes.length) {
+              addExtEntry(dst.span_id, targetVa - dst.vaddr);
+            }
+          }
+        }
+      }
+    }
+
+    for (let i = 0; i < nonCloneExecSpans.length; i++) {
+      const sp = nonCloneExecSpans[i]!;
+      const cloneRes = verifyNativeCloneCallSites({
+        arch: arch.id,
+        bytes: sp.bytes,
+        codeBaseVa: sp.vaddr,
+        spawnWorkerEntryVas,
+        verifiedWorkerEntryVas,
+        spawnWorkerRanges,
+        externalEntryOffsets: externalEntriesBySpan.get(sp.span_id),
+        requirePcRelativeWorkerVa: type === ET_DYN,
+      });
+      if (!cloneRes.ok) {
+        return {
+          ...base,
+          code: cloneRes.code,
+          message: cloneRes.message,
+          offset: sp.file_offset + cloneRes.offset,
+          bytesHex: null,
+          violatedInvariant: "native thread entry",
+        };
+      }
+      for (let cs = 0; cs < cloneRes.callSites.length; cs++) {
+        spawnedWorkerVas.add(cloneRes.callSites[cs]!.workerEntryVa);
+      }
+    }
+    if (allSpawnAudited) {
+      verifiedCloneCallSites = true;
+    }
+    return null;
+  };
+  if (options.checkNativeThreadEntry === true) {
+    const preCloneFail = runCloneEntryCheck(true);
+    if (preCloneFail !== null) return preCloneFail;
+  }
+
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
@@ -3447,6 +3657,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           certifiedIndirectJumpOffsets.size > 0 ? certifiedIndirectJumpOffsets : undefined,
           decodeMemo,
           layout === "standalone",
+          verifiedCloneCallSites,
+          spawnedWorkerVas.size > 0 ? spawnedWorkerVas : undefined,
         )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
@@ -3497,6 +3709,45 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           offset: allocRes.offset,
           bytesHex: allocRes.bytesHex,
           violatedInvariant: "alloc liveness",
+        };
+      }
+    }
+  }
+
+  // Defense-in-depth (never fail-open): even when `checkNativeThreadEntry` wasn't opted in (e.g.,
+  // when `allowedSyscalls` or a custom `syscallPolicy` permitted `clone`), require every `clone`
+  // syscall site to belong to a digest-audited `syscall:clone` primitive with every non-clone
+  // executable span verified by `runCloneEntryCheck(true)`.
+  let hasCloneSyscallSite = false;
+  for (let i = 0; i < policy.sites.length; i++) {
+    if (policy.sites[i]!.syscall_name === "clone") {
+      hasCloneSyscallSite = true;
+      break;
+    }
+  }
+  if (!verifiedCloneCallSites) {
+    const postCloneFail = runCloneEntryCheck(true);
+    if (postCloneFail !== null) return postCloneFail;
+  }
+  if (hasCloneSyscallSite) {
+    for (let i = 0; i < policy.sites.length; i++) {
+      const site = policy.sites[i]!;
+      if (site.syscall_name !== "clone") continue;
+      const siteSpan = syscallSpans.find((s) => s.span_id === site.span_id);
+      if (
+        !verifiedCloneCallSites ||
+        site.span_kind !== "catalog" ||
+        siteSpan === undefined ||
+        siteSpan.audited !== true ||
+        siteSpan.side_effect_class !== "syscall:clone"
+      ) {
+        return {
+          ...base,
+          code: "clone-unaudited-primitive",
+          message: `clone syscall at offset ${String(site.file_offset)} in ${site.span_kind} '${site.span_id}' is not covered by verified audited spawn_worker checking`,
+          offset: site.file_offset,
+          bytesHex: site.bytes_hex,
+          violatedInvariant: "native thread entry",
         };
       }
     }

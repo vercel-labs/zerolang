@@ -25,12 +25,27 @@ export const SPAWN_WORKER_STACK_ALIGN = 16;
 
 export type NativeThreadArch = "linux-x86_64" | "linux-aarch64";
 
+export type NativeCloneSpanRange = {
+  readonly startVa: number;
+  readonly endVa: number;
+};
+
 export type NativeCloneVerifyRequest = {
   readonly arch: NativeThreadArch;
   readonly bytes: readonly number[];
   readonly codeBaseVa: number;
   readonly spawnWorkerEntryVas: readonly number[];
   readonly verifiedWorkerEntryVas: readonly number[];
+  /** Optional full VA ranges of every `spawn_worker` span so interior branch targets fail closed. */
+  readonly spawnWorkerRanges?: readonly NativeCloneSpanRange[];
+  /** Optional span-relative offsets targeted by external branches/calls from other spans. */
+  readonly externalEntryOffsets?: readonly number[];
+  /**
+   * When true (required for `ET_DYN` static PIE images relocated by ASLR), worker entry VAs must
+   * be derived PC-relatively (`lea [rip+disp]` on x86-64; `adr`/`adrp+add` on AArch64) and not
+   * from hardcoded link-time constant immediates (`mov edi, imm` / `movz`).
+   */
+  readonly requirePcRelativeWorkerVa?: boolean;
   readonly concurrentMemoryModelVerified?: boolean;
 };
 
@@ -55,8 +70,12 @@ export type NativeCloneVerifyResult =
         | "clone-decode-failed"
         | "clone-unproved-worker-entry"
         | "clone-unverified-worker-entry"
+        | "clone-non-pie-worker-entry"
         | "clone-invalid-stack-bytes"
         | "clone-indirect-transfer-forbidden"
+        | "clone-non-call-transfer-forbidden"
+        | "clone-interior-spawn-target"
+        | "clone-misaligned-external-entry"
         | "clone-syscall-contract-failed";
       readonly offset: number;
       readonly message: string;
@@ -139,7 +158,12 @@ function collectBlockBoundaryOffsets(insns: readonly DecodedInsn[]): Set<number>
   return boundaries;
 }
 
-function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bigint>): void {
+type TrackedRegVal = {
+  readonly val: bigint;
+  readonly pcRelative: boolean;
+};
+
+function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, TrackedRegVal>): void {
   const dst = normX64Reg(insn.dstReg);
   const clearWritten = (): void => {
     for (let i = 0; i < insn.writesRegs.length; i++) {
@@ -147,36 +171,66 @@ function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bi
       if (r !== null) regs.delete(r);
     }
     if (dst !== null) regs.delete(dst);
+    if (insn.opName === "xchg" || insn.opName === "cmpxchg") {
+      const sr = normX64Reg(insn.srcReg);
+      if (sr !== null) regs.delete(sr);
+    }
   };
+  if (insn.opClass === "syscall") {
+    regs.clear();
+    return;
+  }
 
   if (insn.opClass === "lea" && dst !== null && insn.memAccess.length === 1) {
     const ma = insn.memAccess[0]!;
     if (ma.ripRelative && ma.base === null && ma.index === null) {
       const targetVa = codeBaseVa + insn.offset + insn.length + ma.disp;
       if (Number.isSafeInteger(targetVa) && targetVa >= 0) {
-        regs.set(dst, BigInt(targetVa));
-        return;
+        if (insn.opWidth === 64 && insn.dstSubReg === "full64") {
+          regs.set(dst, { val: BigInt(targetVa), pcRelative: true });
+          return;
+        }
+        if (insn.opWidth === 32 && insn.dstSubReg === "low32") {
+          // 32-bit LEA zero-extends a 32-bit truncated address into the 64-bit register;
+          // it is NOT a full 64-bit PC-relative pointer (fails PIE / >4 GiB checks).
+          regs.set(dst, { val: BigInt(targetVa) & 0xffffffffn, pcRelative: false });
+          return;
+        }
       }
     }
+    // 16-bit LEA (0x66 prefix, opWidth === 16) preserves upper 48 bits of the destination
+    // register, so invalidate the register completely rather than recording a forged pointer.
     clearWritten();
     return;
   }
 
-  if (insn.opClass === "mov" && dst !== null && insn.memAccess.length === 0) {
+  if (
+    insn.opClass === "mov" &&
+    (insn.opName === "mov" || insn.opName === "movabs") &&
+    dst !== null &&
+    (insn.dstSubReg === "full64" || insn.dstSubReg === "low32") &&
+    insn.memAccess.length === 0
+  ) {
     if (insn.srcReg !== null) {
-      const src = normX64Reg(insn.srcReg);
+      const srcLower = insn.srcReg.toLowerCase();
+      const isNarrowSrc =
+        /^[a-d][hl]$|^(?:ax|bx|cx|dx|si|di|bp|sp|sil|dil|bpl|spl)$|^r(?:8|9|10|11|12|13|14|15)[bw]$/.test(srcLower);
+      const src = isNarrowSrc ? null : normX64Reg(insn.srcReg);
       const sv = src !== null ? regs.get(src) : undefined;
       if (sv !== undefined && (insn.opWidth === 64 || insn.opWidth === 32)) {
-        regs.set(dst, insn.opWidth === 32 ? sv & 0xffffffffn : sv);
+        regs.set(dst, {
+          val: insn.opWidth === 32 ? sv.val & 0xffffffffn : sv.val,
+          pcRelative: insn.opWidth === 64 && sv.pcRelative,
+        });
         return;
       }
     } else if (insn.immediate !== null) {
       if (insn.opWidth === 32 && insn.immediate >= 0) {
-        regs.set(dst, BigInt(insn.immediate >>> 0));
+        regs.set(dst, { val: BigInt(insn.immediate >>> 0), pcRelative: false });
         return;
       }
       if (insn.opWidth === 64 && insn.immediate >= 0) {
-        regs.set(dst, BigInt(insn.immediate));
+        regs.set(dst, { val: BigInt(insn.immediate), pcRelative: false });
         return;
       }
     }
@@ -185,7 +239,7 @@ function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bi
   if (insn.opName === "xor" && dst !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
     const src = normX64Reg(insn.srcReg);
     if (src === dst && (insn.opWidth === 32 || insn.opWidth === 64)) {
-      regs.set(dst, 0n);
+      regs.set(dst, { val: 0n, pcRelative: false });
       return;
     }
   }
@@ -193,7 +247,7 @@ function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bi
   clearWritten();
 }
 
-function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bigint>): void {
+function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, TrackedRegVal>): void {
   const dst = normArm64Reg(insn.dstReg);
   const clearWritten = (): void => {
     for (let i = 0; i < insn.writesRegs.length; i++) {
@@ -204,15 +258,27 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
   };
 
   if (dst === "xzr") return;
+  if (insn.opClass === "syscall") {
+    regs.clear();
+    return;
+  }
 
-  if (insn.opClass === "adr" && dst !== null && insn.immediate !== null) {
+  if (
+    insn.opClass === "adr" &&
+    dst !== null &&
+    insn.immediate !== null &&
+    insn.opWidth === 64 &&
+    insn.dstSubReg === "full64" &&
+    insn.dstReg !== null &&
+    /^x\d+$/i.test(insn.dstReg)
+  ) {
     const pcVa = codeBaseVa + insn.offset;
     const va =
       insn.opName === "adrp"
         ? Math.floor(pcVa / 4096) * 4096 + insn.immediate
         : pcVa + insn.immediate;
     if (Number.isSafeInteger(va) && va >= 0) {
-      regs.set(dst, BigInt(va));
+      regs.set(dst, { val: BigInt(va), pcRelative: true });
       return;
     }
     clearWritten();
@@ -226,9 +292,10 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
   ) {
     const word = parseArm64WordFromHex(insn.bytesHex);
     if (word !== null) {
-      const next = updateArm64WideMove(regs.get(dst), word);
+      const cur = regs.get(dst);
+      const next = updateArm64WideMove(cur !== undefined ? cur.val : undefined, word);
       if (next !== null) {
-        regs.set(dst, next);
+        regs.set(dst, { val: next, pcRelative: false });
         return;
       }
     }
@@ -236,15 +303,25 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
     return;
   }
 
-  if (insn.opClass === "mov" && insn.opName === "mov" && dst !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+  if (
+    insn.opClass === "mov" &&
+    insn.opName === "mov" &&
+    dst !== null &&
+    (insn.dstSubReg === "full64" || insn.dstSubReg === "low32") &&
+    insn.srcReg !== null &&
+    insn.memAccess.length === 0
+  ) {
     const src = normArm64Reg(insn.srcReg);
     if (src === "xzr") {
-      regs.set(dst, 0n);
+      regs.set(dst, { val: 0n, pcRelative: false });
       return;
     }
     const sv = src !== null ? regs.get(src) : undefined;
-    if (sv !== undefined) {
-      regs.set(dst, insn.opWidth === 32 ? sv & 0xffffffffn : sv);
+    if (sv !== undefined && (insn.opWidth === 64 || insn.opWidth === 32)) {
+      regs.set(dst, {
+        val: insn.opWidth === 32 ? sv.val & 0xffffffffn : sv.val,
+        pcRelative: insn.opWidth === 64 && insn.dstSubReg === "full64" && sv.pcRelative,
+      });
       return;
     }
   }
@@ -256,12 +333,17 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
     insn.srcReg !== null &&
     insn.immediate !== null &&
     insn.memAccess.length === 0 &&
-    insn.opWidth === 64
+    insn.opWidth === 64 &&
+    insn.dstSubReg === "full64" &&
+    insn.srcSubReg === "full64"
   ) {
     const src = normArm64Reg(insn.srcReg);
     const sv = src !== null ? regs.get(src) : undefined;
     if (sv !== undefined) {
-      regs.set(dst, (sv + BigInt(insn.immediate)) & 0xffffffffffffffffn);
+      regs.set(dst, {
+        val: (sv.val + BigInt(insn.immediate)) & 0xffffffffffffffffn,
+        pcRelative: sv.pcRelative,
+      });
       return;
     }
   }
@@ -327,7 +409,58 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
 
   const insns = decoded.insns;
   const boundaries = collectBlockBoundaryOffsets(insns);
-  const regs = new Map<string, bigint>();
+  const insnOffsets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) {
+    insnOffsets.add(insns[i]!.offset);
+  }
+  if (req.externalEntryOffsets !== undefined) {
+    for (let i = 0; i < req.externalEntryOffsets.length; i++) {
+      const extOff = req.externalEntryOffsets[i]!;
+      if (!Number.isSafeInteger(extOff) || extOff < 0 || !insnOffsets.has(extOff)) {
+        return {
+          ok: false,
+          code: "clone-misaligned-external-entry",
+          offset: Number.isSafeInteger(extOff) && extOff >= 0 ? extOff : 0,
+          message: `external branch/call target at offset 0x${(Number.isSafeInteger(extOff) && extOff >= 0 ? extOff : 0).toString(16)} does not land on an instruction boundary`,
+          premises: defaultPremises,
+        };
+      }
+      boundaries.add(extOff);
+    }
+  }
+  const spawnRanges = req.spawnWorkerRanges ?? [];
+  for (let sr = 0; sr < spawnRanges.length; sr++) {
+    const r = spawnRanges[sr]!;
+    if (!Number.isSafeInteger(r.startVa) || !Number.isSafeInteger(r.endVa) || r.startVa < 0 || r.endVa <= r.startVa) {
+      return {
+        ok: false,
+        code: "clone-invalid-input",
+        offset: 0,
+        message: `invalid spawnWorkerRange [${String(r.startVa)}, ${String(r.endVa)})`,
+        premises: defaultPremises,
+      };
+    }
+  }
+  // Fail closed if any internal branch target lands mid-instruction inside this span.
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (
+      (insn.branchKind === "jmp" || insn.branchKind === "jcc" || insn.branchKind === "call") &&
+      insn.branchTarget !== null &&
+      insn.branchTarget >= 0 &&
+      insn.branchTarget < req.bytes.length &&
+      !insnOffsets.has(insn.branchTarget)
+    ) {
+      return {
+        ok: false,
+        code: "clone-misaligned-external-entry",
+        offset: insn.offset,
+        message: `internal branch/call at 0x${insn.offset.toString(16)} targets misaligned offset 0x${insn.branchTarget.toString(16)}`,
+        premises: defaultPremises,
+      };
+    }
+  }
+  const regs = new Map<string, TrackedRegVal>();
   const callSites: VerifiedWorkerCallSite[] = [];
   const observations: SyscallSiteCheck[] = [];
 
@@ -340,7 +473,15 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
       regs.clear();
     }
 
-    if (insn.opClass === "jmp_indirect" || (insn.opClass === "call" && insn.branchTarget === null)) {
+    if (
+      insn.opClass === "jmp_indirect" ||
+      insn.opClass === "call_indirect" ||
+      ((insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+        insn.branchTarget === null) ||
+      (insn.opClass === "ret" &&
+        ((req.arch === "linux-aarch64" && insn.srcReg !== "x30") ||
+          (req.arch === "linux-x86_64" && insn.bytesHex !== "c3")))
+    ) {
       return {
         ok: false,
         code: "clone-indirect-transfer-forbidden",
@@ -350,16 +491,50 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
       };
     }
 
-    if ((insn.branchKind === "call" || insn.branchKind === "jmp") && insn.branchTarget !== null) {
+    if (
+      (insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+      insn.branchTarget !== null
+    ) {
       const targetVa = req.codeBaseVa + insn.branchTarget;
+      for (let sr = 0; sr < spawnRanges.length; sr++) {
+        const range = spawnRanges[sr]!;
+        if (targetVa > range.startVa && targetVa < range.endVa) {
+          return {
+            ok: false,
+            code: "clone-interior-spawn-target",
+            offset: insn.offset,
+            message: `branch/call at 0x${insn.offset.toString(16)} targets interior offset 0x${targetVa.toString(16)} of spawn_worker span [0x${range.startVa.toString(16)}, 0x${range.endVa.toString(16)})`,
+            premises: defaultPremises,
+          };
+        }
+      }
       if (spawnSet.has(targetVa)) {
-        const workerVa = bigintToSafeNonNeg(regs.get(workerReg));
-        if (workerVa === null) {
+        if (insn.branchKind !== "call") {
+          return {
+            ok: false,
+            code: "clone-non-call-transfer-forbidden",
+            offset: insn.offset,
+            message: `non-call transfer '${insn.opName}' at 0x${insn.offset.toString(16)} into spawn_worker is forbidden (must use direct call/bl so parent return slot is hardware-established)`,
+            premises: defaultPremises,
+          };
+        }
+        const workerTracked = regs.get(workerReg);
+        const workerVa = bigintToSafeNonNeg(workerTracked !== undefined ? workerTracked.val : undefined);
+        if (workerVa === null || workerTracked === undefined) {
           return {
             ok: false,
             code: "clone-unproved-worker-entry",
             offset: insn.offset,
             message: `spawn_worker call at 0x${insn.offset.toString(16)} has statically unknown ${workerReg} worker entry target`,
+            premises: defaultPremises,
+          };
+        }
+        if (req.requirePcRelativeWorkerVa === true && !workerTracked.pcRelative) {
+          return {
+            ok: false,
+            code: "clone-non-pie-worker-entry",
+            offset: insn.offset,
+            message: `spawn_worker call at 0x${insn.offset.toString(16)} passes non-PC-relative ${workerReg} worker address 0x${workerVa.toString(16)} on PIE image`,
             premises: defaultPremises,
           };
         }
@@ -372,7 +547,8 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
             premises: defaultPremises,
           };
         }
-        const stackBytes = bigintToSafeNonNeg(regs.get(stackReg));
+        const stackTracked = regs.get(stackReg);
+        const stackBytes = bigintToSafeNonNeg(stackTracked !== undefined ? stackTracked.val : undefined);
         if (
           stackBytes === null ||
           stackBytes < SPAWN_WORKER_MIN_STACK_BYTES ||
