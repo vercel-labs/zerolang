@@ -1,0 +1,113 @@
+; font/cmap_fmt12_lookup (linux-x86_64, zerolang-func-v2)
+; rdi=buf, rsi=len, rdx=cp -> rax=glyph_id (>=0) or -1
+0000: 48 83 fe 10             ; cmp rsi, 16
+0004: 0f 82 9a 01 00 00       ; jb fail
+000a: 80 3f 00                ; cmp byte [rdi], 0
+000d: 0f 85 91 01 00 00       ; jne fail
+0013: 80 7f 01 0c             ; cmp byte [rdi+1], 12
+0017: 0f 85 87 01 00 00       ; jne fail
+001d: 66 83 7f 02 00          ; cmp word [rdi+2], 0
+0022: 0f 85 7c 01 00 00       ; jne fail
+0028: 44 0f b6 4f 0c          ; movzx r9d, byte [rdi+12]
+002d: 41 c1 e1 08             ; shl r9d, 8
+0031: 0f b6 47 0d             ; movzx eax, byte [rdi+13]
+0035: 41 09 c1                ; or r9d, eax
+0038: 41 c1 e1 08             ; shl r9d, 8
+003c: 0f b6 47 0e             ; movzx eax, byte [rdi+14]
+0040: 41 09 c1                ; or r9d, eax
+0043: 41 c1 e1 08             ; shl r9d, 8
+0047: 0f b6 47 0f             ; movzx eax, byte [rdi+15]
+004b: 41 09 c1                ; or r9d, eax
+004e: 49 81 f9 00 01 00 00    ; cmp r9, 256
+0055: 0f 87 49 01 00 00       ; ja fail
+005b: 4b 8d 04 49             ; lea rax, [r9 + r9*2]
+005f: 48 c1 e0 02             ; shl rax, 2
+0063: 48 83 c0 10             ; add rax, 16
+0067: 48 39 f0                ; cmp rax, rsi
+006a: 0f 87 34 01 00 00       ; ja fail
+0070: 31 c9                   ; xor ecx, ecx
+0072: 41 b8 10 00 00 00       ; mov r8d, 16
+0078: 4c 39 c9                ; loop: cmp rcx, r9
+007b: 0f 83 20 01 00 00       ; jae not_found
+0081: 49 39 f0                ; cmp r8, rsi
+0084: 0f 83 1a 01 00 00       ; jae fail
+008a: 46 0f b6 14 07          ; movzx r10d, byte [rdi+r8]
+008f: 49 ff c0                ; inc r8
+0092: 49 39 f0                ; cmp r8, rsi
+0095: 0f 83 09 01 00 00       ; jae fail
+009b: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+00a0: 41 c1 e2 08             ; shl r10d, 8
+00a4: 41 09 c2                ; or r10d, eax
+00a7: 49 ff c0                ; inc r8
+00aa: 49 39 f0                ; cmp r8, rsi
+00ad: 0f 83 f1 00 00 00       ; jae fail
+00b3: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+00b8: 41 c1 e2 08             ; shl r10d, 8
+00bc: 41 09 c2                ; or r10d, eax
+00bf: 49 ff c0                ; inc r8
+00c2: 49 39 f0                ; cmp r8, rsi
+00c5: 0f 83 d9 00 00 00       ; jae fail
+00cb: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+00d0: 41 c1 e2 08             ; shl r10d, 8
+00d4: 41 09 c2                ; or r10d, eax
+00d7: 49 ff c0                ; inc r8
+00da: 49 39 f0                ; cmp r8, rsi
+00dd: 0f 83 c1 00 00 00       ; jae fail
+00e3: 46 0f b6 1c 07          ; movzx r11d, byte [rdi+r8]
+00e8: 49 ff c0                ; inc r8
+00eb: 49 39 f0                ; cmp r8, rsi
+00ee: 0f 83 b0 00 00 00       ; jae fail
+00f4: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+00f9: 41 c1 e3 08             ; shl r11d, 8
+00fd: 41 09 c3                ; or r11d, eax
+0100: 49 ff c0                ; inc r8
+0103: 49 39 f0                ; cmp r8, rsi
+0106: 0f 83 98 00 00 00       ; jae fail
+010c: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+0111: 41 c1 e3 08             ; shl r11d, 8
+0115: 41 09 c3                ; or r11d, eax
+0118: 49 ff c0                ; inc r8
+011b: 49 39 f0                ; cmp r8, rsi
+011e: 0f 83 80 00 00 00       ; jae fail
+0124: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+0129: 41 c1 e3 08             ; shl r11d, 8
+012d: 41 09 c3                ; or r11d, eax
+0130: 49 ff c0                ; inc r8
+0133: 4c 39 d2                ; cmp rdx, r10
+0136: 72 05                   ; jb next_grp
+0138: 4c 39 da                ; cmp rdx, r11
+013b: 76 0c                   ; jbe hit
+013d: 49 83 c0 04             ; next_grp: add r8, 4
+0141: 48 ff c1                ; inc rcx
+0144: e9 2f ff ff ff          ; jmp loop
+0149: 49 39 f0                ; hit: cmp r8, rsi
+014c: 73 56                   ; jae fail
+014e: 46 0f b6 1c 07          ; movzx r11d, byte [rdi+r8]
+0153: 49 ff c0                ; inc r8
+0156: 49 39 f0                ; cmp r8, rsi
+0159: 73 49                   ; jae fail
+015b: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+0160: 41 c1 e3 08             ; shl r11d, 8
+0164: 41 09 c3                ; or r11d, eax
+0167: 49 ff c0                ; inc r8
+016a: 49 39 f0                ; cmp r8, rsi
+016d: 73 35                   ; jae fail
+016f: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+0174: 41 c1 e3 08             ; shl r11d, 8
+0178: 41 09 c3                ; or r11d, eax
+017b: 49 ff c0                ; inc r8
+017e: 49 39 f0                ; cmp r8, rsi
+0181: 73 21                   ; jae fail
+0183: 42 0f b6 04 07          ; movzx eax, byte [rdi+r8]
+0188: 41 c1 e3 08             ; shl r11d, 8
+018c: 41 09 c3                ; or r11d, eax
+018f: 48 89 d0                ; mov rax, rdx
+0192: 4c 29 d0                ; sub rax, r10
+0195: 4c 01 d8                ; add rax, r11
+0198: 48 3d ff ff ff 7f       ; cmp rax, 0x7fffffff
+019e: 77 04                   ; ja fail
+01a0: c3                      ; ret
+01a1: 31 c0                   ; not_found: xor eax, eax
+01a3: c3                      ; ret
+01a4: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
+01ab: c3                      ; ret

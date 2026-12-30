@@ -1,0 +1,45 @@
+; font-arm64/gvar_tuple_scalar (linux-aarch64, zerolang-func-arm64-v2)
+; x0=coord, x1=peak, x2=start, x3=end (F2DOT14 i32) -> x0=F2DOT14 scalar (0..16384) or -1
+0000: 00 7c 40 93  ; sxtw x0, w0
+0004: 21 7c 40 93  ; sxtw x1, w1
+0008: 42 7c 40 93  ; sxtw x2, w2
+000c: 63 7c 40 93  ; sxtw x3, w3
+0010: 5f 00 01 eb  ; cmp x2, x1
+0014: 8c 04 00 54  ; b.gt bad
+0018: 3f 00 03 eb  ; cmp x1, x3
+001c: 4c 04 00 54  ; b.gt bad
+0020: 04 00 88 d2  ; movz x4, #16384
+0024: e5 ff 87 92  ; movn x5, #16383  ; x5 = -16384
+0028: 5f 00 05 eb  ; cmp x2, x5
+002c: cb 03 00 54  ; b.lt bad
+0030: 7f 00 04 eb  ; cmp x3, x4
+0034: 8c 03 00 54  ; b.gt bad
+0038: 1f 00 05 eb  ; cmp x0, x5
+003c: 4b 03 00 54  ; b.lt bad
+0040: 1f 00 04 eb  ; cmp x0, x4
+0044: 0c 03 00 54  ; b.gt bad
+0048: a1 02 00 b4  ; cbz x1, ret_one
+004c: 1f 00 01 eb  ; cmp x0, x1
+0050: 60 02 00 54  ; b.eq ret_one
+0054: 1f 00 02 eb  ; cmp x0, x2
+0058: ed 01 00 54  ; b.le ret_zero
+005c: 1f 00 03 eb  ; cmp x0, x3
+0060: aa 01 00 54  ; b.ge ret_zero
+0064: 1f 00 01 eb  ; cmp x0, x1
+0068: cc 00 00 54  ; b.gt hi_side
+006c: 00 00 02 cb  ; sub x0, x0, x2
+0070: 00 c4 72 d3  ; lsl x0, x0, #14
+0074: 24 00 02 cb  ; sub x4, x1, x2
+0078: 00 0c c4 9a  ; sdiv x0, x0, x4
+007c: c0 03 5f d6  ; ret
+0080: 60 00 00 cb  ; hi_side: sub x0, x3, x0
+0084: 00 c4 72 d3  ; lsl x0, x0, #14
+0088: 64 00 01 cb  ; sub x4, x3, x1
+008c: 00 0c c4 9a  ; sdiv x0, x0, x4
+0090: c0 03 5f d6  ; ret
+0094: 00 00 80 d2  ; ret_zero: movz x0, #0
+0098: c0 03 5f d6  ; ret
+009c: 00 00 88 d2  ; ret_one: movz x0, #16384
+00a0: c0 03 5f d6  ; ret
+00a4: 00 00 80 92  ; bad: movn x0, #0
+00a8: c0 03 5f d6  ; ret

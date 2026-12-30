@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "flux4",
+      "buffers": {
+        "cur_mag": "0000803f000000400000003f00004040",
+        "prev_mag": "0000003f000020400000003f0000803f",
+        "out_stats": "000000000000000000000000"
+      },
+      "params": {
+        "cur_mag": {
+          "buffer": "cur_mag",
+          "offset": 0,
+          "len": 16
+        },
+        "prev_mag": {
+          "buffer": "prev_mag",
+          "offset": 0,
+          "len": 16
+        },
+        "out_stats": {
+          "buffer": "out_stats",
+          "offset": 0,
+          "len": 12
+        },
+        "bins": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "prev_mag": "0000803f000000400000003f00004040",
+        "out_stats": "000040410000d04000002040"
+      }
+    }
+  ]
+}

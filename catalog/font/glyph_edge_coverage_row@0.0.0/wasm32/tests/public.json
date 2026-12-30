@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "left_edge_at_x_1_25",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "40010000000000004001000000010000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:64", "i32:0"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000c0000000400000000000000000000000000000" }]
+    },
+    {
+      "name": "right_edge_at_x_3_75_upward",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000c0000000400000000000000000000000000000" },
+        { "offset": 64, "hex": "c003000000010000c003000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:64", "i32:0"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000c000000040000000c0ffff0040ffff00000000" }]
+    },
+    {
+      "name": "diagonal_half_scanline",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "00000000800000000002000080010000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:3", "i32:64", "i32:0"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "004000000040000000000000" }]
+    },
+    {
+      "name": "left_clipped_negative_x",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "00ffffff0000000000ffffff00010000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:0"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000010000000000" }]
+    },
+    {
+      "name": "horizontal_edge_ignored",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "00000000800000000002000080000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:0"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000000000" }]
+    },
+    {
+      "name": "above_scanline_missed",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "00010000000000000001000000010000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000000000" }]
+    }
+  ]
+}

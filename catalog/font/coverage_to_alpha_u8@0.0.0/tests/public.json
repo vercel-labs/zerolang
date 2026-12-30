@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "box_1_25_to_3_75",
+      "buffers": {
+        "out": "000000000000",
+        "cov": "0000000000c000000040000000c0ffff0040ffff00000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 6 },
+        "cov": { "buffer": "cov", "offset": 0, "len": 24 },
+        "width": 6
+      },
+      "returns": { "written": 6 },
+      "post": { "out": "00c0ffc00000" }
+    },
+    {
+      "name": "negative_winding_and_clamp",
+      "buffers": {
+        "out": "000000",
+        "cov": "0080ffff0080feff00000200"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 3 },
+        "cov": { "buffer": "cov", "offset": 0, "len": 12 },
+        "width": 3
+      },
+      "returns": { "written": 3 },
+      "post": { "out": "80ff00" }
+    },
+    {
+      "name": "empty_row",
+      "buffers": { "out": "", "cov": "" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 0 },
+        "cov": { "buffer": "cov", "offset": 0, "len": 0 },
+        "width": 0
+      },
+      "returns": { "written": 0 },
+      "post": { "out": "" }
+    }
+  ]
+}

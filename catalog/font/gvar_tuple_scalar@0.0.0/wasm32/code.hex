@@ -1,0 +1,24 @@
+; font-wasm/gvar_tuple_scalar (wasm32-browser, zerolang-wasm32-browser-v1)
+; (coord: i32, peak: i32, start: i32, end: i32) -> i32 F2DOT14 scalar (0..16384) or -1
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 09                                                                   ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                              ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                   ; func section
+0015: 01 00                                                                   ; 1 func: type 0
+0017: 05 04                                                                   ; memory section
+0019: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001d: 07 1e                                                                   ; export section
+001f: 02                                                                      ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0029: 11 67 76 61 72 5f 74 75 70 6c 65 5f 73 63 61 6c 61 72 00 00             ; export "gvar_tuple_scalar" func 0
+003d: 0a 95 01                                                                ; code section (fixed by zero fmt --fix-sizes)
+0040: 01                                                                      ; 1 body
+0041: 92 01                                                                   ; body size
+0043: 01 04 7e                                                                ; 4 i64 locals: 4=c, 5=p, 6=s, 7=e
+0046: 20 00 ac 21 04 20 01 ac 21 05 20 02 ac 21 06 20 03 ac 21 07             ; sign-extend args to i64
+005a: 20 06 20 05 55 20 05 20 07 55 72 20 06 42 80 80 7f 53 72 20 07 42 80 80 01 55 72 20 04 42 80 80 7f 53 72 20 04 42 80 80 01 55 72 04 40 41 7f 0f 0b ; validate -> -1
+008b: 20 05 50 20 04 20 05 51 72 04 40 41 80 80 01 0f 0b                      ; peak==0 || coord==peak -> 16384
+009c: 20 04 20 06 57 20 04 20 07 59 72 04 40 41 00 0f 0b                      ; coord<=start || coord>=end -> 0
+00ad: 20 04 20 05 53 04 40 20 04 20 06 7d 42 0e 86 20 05 20 06 7d 7f a7 0f 0b ; coord<peak -> ((c-s)<<14)/(p-s)
+00c5: 20 07 20 04 7d 42 0e 86 20 07 20 05 7d 7f a7 0b                         ; else -> ((e-c)<<14)/(e-p)

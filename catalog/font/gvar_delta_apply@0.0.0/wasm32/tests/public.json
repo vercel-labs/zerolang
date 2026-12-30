@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "half_weight_4_coords",
+      "mem_writes": [
+        { "offset": 16, "hex": "64000000c80000002c01000090010000" },
+        { "offset": 64, "hex": "32000000ceffffff0000000001000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:8192"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 16, "hex": "7d000000af0000002c01000091010000" }]
+    },
+    {
+      "name": "full_positive_scalar",
+      "mem_writes": [
+        { "offset": 16, "hex": "0a00000014000000" },
+        { "offset": 64, "hex": "fbffffff05000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:16384"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 16, "hex": "0500000019000000" }]
+    },
+    {
+      "name": "negative_scalar_half",
+      "mem_writes": [
+        { "offset": 16, "hex": "64000000" },
+        { "offset": 64, "hex": "14000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1", "i32:-8192"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "5a000000" }]
+    },
+    {
+      "name": "zero_count",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:0", "i32:8192"], "expected": "i32:0" }]
+    },
+    {
+      "name": "invalid_scalar_oob",
+      "mem_writes": [
+        { "offset": 16, "hex": "11223344" },
+        { "offset": 64, "hex": "01000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1", "i32:20000"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "11223344" }]
+    }
+  ]
+}

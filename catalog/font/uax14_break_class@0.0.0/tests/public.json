@@ -1,0 +1,26 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ascii_A", "params": { "cp": 65 }, "returns": { "cls": 0 } },
+    { "name": "space", "params": { "cp": 32 }, "returns": { "cls": 1 } },
+    { "name": "tab", "params": { "cp": 9 }, "returns": { "cls": 1 } },
+    { "name": "lf", "params": { "cp": 10 }, "returns": { "cls": 2 } },
+    { "name": "cr", "params": { "cp": 13 }, "returns": { "cls": 2 } },
+    { "name": "ps_2029", "params": { "cp": 8233 }, "returns": { "cls": 2 } },
+    { "name": "hyphen", "params": { "cp": 45 }, "returns": { "cls": 3 } },
+    { "name": "em_dash", "params": { "cp": 8212 }, "returns": { "cls": 3 } },
+    { "name": "open_paren", "params": { "cp": 40 }, "returns": { "cls": 4 } },
+    { "name": "open_dquote", "params": { "cp": 8220 }, "returns": { "cls": 4 } },
+    { "name": "close_bracket", "params": { "cp": 93 }, "returns": { "cls": 5 } },
+    { "name": "close_dquote", "params": { "cp": 8221 }, "returns": { "cls": 5 } },
+    { "name": "period", "params": { "cp": 46 }, "returns": { "cls": 6 } },
+    { "name": "question", "params": { "cp": 63 }, "returns": { "cls": 6 } },
+    { "name": "nbsp", "params": { "cp": 160 }, "returns": { "cls": 7 } },
+    { "name": "word_joiner", "params": { "cp": 8288 }, "returns": { "cls": 7 } },
+    { "name": "bom_feff", "params": { "cp": 65279 }, "returns": { "cls": 7 } },
+    { "name": "hiragana_a", "params": { "cp": 12354 }, "returns": { "cls": 8 } },
+    { "name": "cjk_4e00", "params": { "cp": 19968 }, "returns": { "cls": 8 } },
+    { "name": "cjk_9fff", "params": { "cp": 40959 }, "returns": { "cls": 8 } },
+    { "name": "after_cjk_a000", "params": { "cp": 40960 }, "returns": { "cls": 0 } }
+  ]
+}
