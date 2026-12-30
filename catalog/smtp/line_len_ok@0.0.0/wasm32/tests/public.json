@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_1",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "min_2",
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cmd_512",
+      "steps": [
+        {
+          "args": [
+            "i32:512",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cmd_513",
+      "steps": [
+        {
+          "args": [
+            "i32:513",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "txt_513",
+      "steps": [
+        {
+          "args": [
+            "i32:513",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "txt_1000",
+      "steps": [
+        {
+          "args": [
+            "i32:1000",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "txt_1001",
+      "steps": [
+        {
+          "args": [
+            "i32:1001",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short",
+      "buffers": {
+        "buf": "444154"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "exact",
+      "buffers": {
+        "buf": "44415441"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "lower_cr",
+      "buffers": {
+        "buf": "646174610d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "mixed_cr",
+      "buffers": {
+        "buf": "446154610d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "trailing_sp",
+      "buffers": {
+        "buf": "4441544120"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "rset",
+      "buffers": {
+        "buf": "525345540d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "match": 0
+      }
+    }
+  ]
+}
