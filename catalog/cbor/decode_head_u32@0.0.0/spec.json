@@ -2,17 +2,37 @@
   "schema": "zerolang-spec-v1",
   "lets": {
     "b0": {
-      "op": "zext",
-      "target": "u64",
-      "x": {
-        "op": "load_u8",
-        "mem": "pre",
-        "ptr": "buf",
-        "off": {
+      "op": "ite",
+      "cond": {
+        "op": "ugt",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
           "op": "lit",
           "sort": "u64",
           "v": 0
         }
+      },
+      "then": {
+        "op": "zext",
+        "target": "u64",
+        "x": {
+          "op": "load_u8",
+          "mem": "pre",
+          "ptr": "buf",
+          "off": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
       }
     },
     "ai": {
