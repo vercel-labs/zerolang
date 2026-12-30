@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "str_0x02",
+      "params": {
+        "t": 2
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "doc_0x03",
+      "params": {
+        "t": 3
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "arr_0x04",
+      "params": {
+        "t": 4
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "bin_0x05",
+      "params": {
+        "t": 5
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "zero",
+      "params": {
+        "t": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "minkey",
+      "params": {
+        "t": 255
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}
