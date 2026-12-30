@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7e                                  ; (i32, i32) -> i64
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 64 65 63 6f 64 65 5f 68 65 61 64 5f 75 33 32 00 00 ; export "decode_head_u32" func 0
+0039: 0a fd 01                                              ; code section (253 bytes)
+003c: 01                                                    ; 1 body
+003d: fa 01                                                 ; body size (250 bytes)
+003f: 01 02 7f                                              ; 2 i32 locals: 2=ib, 3=ai
+0042: 20 01 45 04 40 42 7f 0f 0b                            ; if len == 0 return -1
+004b: 20 00 41 ff ff 03 4b 04 40 42 7f 0f 0b                ; if buf >u 65535 return -1
+0058: 20 00 2d 00 00 21 02                                  ; ib = buf[0]
+005f: 20 02 41 05 76 41 07 46 04 40 42 7f 0f 0b             ; if (ib >>u 5) == 7 return -1
+006d: 20 02 41 1f 71 21 03                                  ; ai = ib & 0x1f
+0074: 20 03 41 17 4d 04 40 42 80 80 80 80 10 20 03 ad 7c 0f 0b ; if ai <= 23 return 0x100000000 + ai
+0087: 20 03 41 18 46 04 40                                  ; if ai == 24 {
+008e:   20 01 41 02 49 04 40 42 7f 0f 0b                    ;   if len <u 2 return -1
+0099:   20 00 41 fe ff 03 4b 04 40 42 7f 0f 0b              ;   if buf >u 65534 return -1
+00a6:   42 80 80 80 80 20 20 00 2d 00 01 ad 7c 0f 0b        ;   return 0x200000000 + buf[1] }
+00b5: 20 03 41 19 46 04 40                                  ; if ai == 25 {
+00bc:   20 01 41 03 49 04 40 42 7f 0f 0b                    ;   if len <u 3 return -1
+00c7:   20 00 41 fd ff 03 4b 04 40 42 7f 0f 0b              ;   if buf >u 65533 return -1
+00d4:   42 80 80 80 80 30 20 00 2d 00 01 41 08 74 20 00 2d 00 02 72 ad 7c 0f 0b ; return 0x300000000 + u16be }
+00ec: 20 03 41 1a 46 04 40                                  ; if ai == 26 {
+00f3:   20 01 41 05 49 04 40 42 7f 0f 0b                    ;   if len <u 5 return -1
+00fe:   20 00 41 fb ff 03 4b 04 40 42 7f 0f 0b              ;   if buf >u 65531 return -1
+010b:   42 80 80 80 80 d0 00                                ;   0x500000000
+0112:   20 00 2d 00 01 41 18 74 20 00 2d 00 02 41 10 74 72 20 00 2d 00 03 41 08 74 72 20 00 2d 00 04 72 ad 7c 0f 0b ; + u32be }
+0136: 42 7f 0b                                              ; return -1; end

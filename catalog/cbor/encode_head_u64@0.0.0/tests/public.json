@@ -1,0 +1,183 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "inline_uint_23",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 0,
+        "val": 23
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "17aaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "u8_nint_100",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 1,
+        "val": 100
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "3864aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "u16_tstr_1000",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 3,
+        "val": 1000
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "7903e8aaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "u32_arr_1000000",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 4,
+        "val": 1000000
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "9a000f4240aaaaaaaaaa"
+      }
+    },
+    {
+      "name": "u64_uint_big",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 0,
+        "val": 4294967296
+      },
+      "returns": {
+        "written": 9
+      },
+      "post": {
+        "dst": "1b0000000100000000aa"
+      }
+    },
+    {
+      "name": "u64_max",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 6,
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "written": 9
+      },
+      "post": {
+        "dst": "dbffffffffffffffffaa"
+      }
+    },
+    {
+      "name": "bad_mt7",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "cap": 10,
+        "mt": 7,
+        "val": 0
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "cap_too_small",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "mt": 0,
+        "val": 1000000
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aaaaaaaa"
+      }
+    }
+  ]
+}

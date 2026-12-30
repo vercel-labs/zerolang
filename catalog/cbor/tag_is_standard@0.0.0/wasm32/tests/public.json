@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "datetime_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bigfloat_5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:5"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "unassigned_6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:6"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "b64url_21",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:21"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "cbor_24",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:24"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "unassigned_25",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:25"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "uri_32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mime_36",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:36"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "self_desc_55799",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:55799"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "other_99999",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:99999"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

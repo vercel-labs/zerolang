@@ -1,0 +1,94 @@
+; cbor/encode_head_u64 (linux-x86_64, zerolang-func-v2)
+; rdi = dst, rsi = cap, rdx = mt (0..255), rcx = val (u64) -> rax = bytes written (1, 2, 3, 5, 9), or 0
+0000: 48 83 fa 06          ; cmp rdx, 6
+0004: 76 03                ; jbe L_mt_ok
+0006: 31 c0                ; xor eax, eax
+0008: c3                   ; ret
+0009: c1 e2 05             ; L_mt_ok: shl edx, 5
+000c: 48 83 f9 18          ; cmp rcx, 24
+0010: 73 13                ; jae chk_u8
+0012: 48 83 fe 01          ; cmp rsi, 1
+0016: 73 03                ; jae L1_wr
+0018: 31 c0                ; xor eax, eax
+001a: c3                   ; ret
+001b: 09 ca                ; L1_wr: or edx, ecx
+001d: 88 17                ; mov byte ptr [rdi], dl
+001f: b8 01 00 00 00       ; mov eax, 1
+0024: c3                   ; ret
+0025: 48 81 f9 00 01 00 00 ; chk_u8: cmp rcx, 256
+002c: 73 17                ; jae chk_u16
+002e: 48 83 fe 02          ; cmp rsi, 2
+0032: 73 03                ; jae L2_wr
+0034: 31 c0                ; xor eax, eax
+0036: c3                   ; ret
+0037: 83 ca 18             ; L2_wr: or edx, 24
+003a: 88 17                ; mov byte ptr [rdi], dl
+003c: 88 4f 01             ; mov byte ptr [rdi + 1], cl
+003f: b8 02 00 00 00       ; mov eax, 2
+0044: c3                   ; ret
+0045: 48 81 f9 00 00 01 00 ; chk_u16: cmp rcx, 65536
+004c: 73 1f                ; jae chk_u32
+004e: 48 83 fe 03          ; cmp rsi, 3
+0052: 73 03                ; jae L3_wr
+0054: 31 c0                ; xor eax, eax
+0056: c3                   ; ret
+0057: 83 ca 19             ; L3_wr: or edx, 25
+005a: 88 17                ; mov byte ptr [rdi], dl
+005c: 89 c8                ; mov eax, ecx
+005e: c1 e8 08             ; shr eax, 8
+0061: 88 47 01             ; mov byte ptr [rdi + 1], al
+0064: 88 4f 02             ; mov byte ptr [rdi + 2], cl
+0067: b8 03 00 00 00       ; mov eax, 3
+006c: c3                   ; ret
+006d: 48 89 c8             ; chk_u32: mov rax, rcx
+0070: 48 c1 e8 20          ; shr rax, 32
+0074: 48 85 c0             ; test rax, rax
+0077: 75 2f                ; jnz do_u64
+0079: 48 83 fe 05          ; cmp rsi, 5
+007d: 73 03                ; jae L5_wr
+007f: 31 c0                ; xor eax, eax
+0081: c3                   ; ret
+0082: 83 ca 1a             ; L5_wr: or edx, 26
+0085: 88 17                ; mov byte ptr [rdi], dl
+0087: 89 c8                ; mov eax, ecx
+0089: c1 e8 18             ; shr eax, 24
+008c: 88 47 01             ; mov byte ptr [rdi + 1], al
+008f: 89 c8                ; mov eax, ecx
+0091: c1 e8 10             ; shr eax, 16
+0094: 88 47 02             ; mov byte ptr [rdi + 2], al
+0097: 89 c8                ; mov eax, ecx
+0099: c1 e8 08             ; shr eax, 8
+009c: 88 47 03             ; mov byte ptr [rdi + 3], al
+009f: 88 4f 04             ; mov byte ptr [rdi + 4], cl
+00a2: b8 05 00 00 00       ; mov eax, 5
+00a7: c3                   ; ret
+00a8: 48 83 fe 09          ; do_u64: cmp rsi, 9
+00ac: 73 03                ; jae L9_wr
+00ae: 31 c0                ; xor eax, eax
+00b0: c3                   ; ret
+00b1: 83 ca 1b             ; L9_wr: or edx, 27
+00b4: 88 17                ; mov byte ptr [rdi], dl
+00b6: 48 89 c8             ; mov rax, rcx
+00b9: 48 c1 e8 38          ; shr rax, 56
+00bd: 88 47 01             ; mov byte ptr [rdi + 1], al
+00c0: 48 89 c8             ; mov rax, rcx
+00c3: 48 c1 e8 30          ; shr rax, 48
+00c7: 88 47 02             ; mov byte ptr [rdi + 2], al
+00ca: 48 89 c8             ; mov rax, rcx
+00cd: 48 c1 e8 28          ; shr rax, 40
+00d1: 88 47 03             ; mov byte ptr [rdi + 3], al
+00d4: 48 89 c8             ; mov rax, rcx
+00d7: 48 c1 e8 20          ; shr rax, 32
+00db: 88 47 04             ; mov byte ptr [rdi + 4], al
+00de: 48 89 c8             ; mov rax, rcx
+00e1: 48 c1 e8 18          ; shr rax, 24
+00e5: 88 47 05             ; mov byte ptr [rdi + 5], al
+00e8: 48 89 c8             ; mov rax, rcx
+00eb: 48 c1 e8 10          ; shr rax, 16
+00ef: 88 47 06             ; mov byte ptr [rdi + 6], al
+00f2: 48 89 c8             ; mov rax, rcx
+00f5: 48 c1 e8 08          ; shr rax, 8
+00f9: 88 47 07             ; mov byte ptr [rdi + 7], al
+00fc: 88 4f 08             ; mov byte ptr [rdi + 8], cl
+00ff: b8 09 00 00 00       ; mov eax, 9
+0104: c3                   ; ret

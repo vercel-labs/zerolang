@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7e 01 7f                               ; (i64) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 1a                                           ; export section
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0026: 0d 61 72 67 5f 61 64 64 6c 5f 69 6e 66 6f 00 00 ; export "arg_addl_info" func 0
+0036: 0a 2b                                           ; code section (43 bytes)
+0038: 01                                              ; 1 body
+0039: 29                                              ; body size (41 bytes)
+003a: 00                                              ; 0 locals
+003b: 20 00 42 18 54 04 40 20 00 a7 0f 0b             ; if val <u 24 return (i32)val
+0047: 41 18                                           ; 24
+0049: 20 00 42 80 02 5a 6a                            ; + (val >=u 256)
+0050: 20 00 42 80 80 04 5a 6a                         ; + (val >=u 65536)
+0058: 20 00 42 80 80 80 80 10 5a 6a                   ; + (val >=u 2^32)
+0062: 0b                                              ; end
