@@ -138,6 +138,78 @@
       },
       "bundle_digest": "sha256:39b017a85119f85c0871758a8c43aee0a3610f53894abf80c82343b9f5f8cfc7",
       "tests_digest": "sha256:880d31af3b0d70bd99c3fb2a944204c8436d885ad96f72998b9e1d680246b6f6"
+    },
+    "wasm32": {
+      "id": "shade-wasm/brdf_ggx_eval",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/brdf_ggx_eval",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9148b777c65de9ca13daa13385a1a1f79e7902c4c1a2e09cdde41ab56edc043c",
+        "code_bytes": 1280,
+        "export": "brdf_ggx_eval",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "mat",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "v",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "l",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "n",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "t",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "pdf",
+              "type": "f32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:2374510319e96b3fee28c9f70f08fa2fd59a312369e6a952f33c04055f579d1e",
+        "wasm32/code.hex": "sha256:34b8e82429b4ef27c90843ffa81eb3b9a1d6102bf997be9fd2e23dfd99bc44c7",
+        "wasm32/tests/public.json": "sha256:7ad2216df21db317eb984aa361ef2ae6e5de3c622cf187a670ac18c4b6cab265"
+      },
+      "bundle_digest": "sha256:205c57ac5dd6c825d62b81008c45eb1d144afcf1cef36926163be15f8faf3246",
+      "tests_digest": "sha256:09c0fe4d48fd026a9c3a383e370155ce6a86d8ca8ac5ddbd8fabdf649993c275"
     }
   }
 }

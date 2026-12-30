@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "origin",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:42"
+          ],
+          "expected": "i32:16"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0000000000003e3f00003c3f00000000"
+        }
+      ]
+    },
+    {
+      "name": "negative_point",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "9a9959c00000e8400000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:16"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ecf8283ed287fe3e94a27dbe00000000"
+        }
+      ]
+    }
+  ]
+}
