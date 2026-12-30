@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "cleared"
+      },
+      "b": {
+        "op": "param",
+        "name": "cap"
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "states",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "param",
+        "name": "cap"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "i",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "cap"
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "post",
+          "ptr": "states",
+          "off": {
+            "op": "var",
+            "name": "i"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

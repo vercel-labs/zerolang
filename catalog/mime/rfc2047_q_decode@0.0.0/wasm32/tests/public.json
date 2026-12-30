@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "underscore_and_hex", "mem_writes": [{ "offset": 64, "hex": "48656c6c6f5f3d43333d41393d3346" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:15"], "expected": "i32:9" }], "mem_checks": [{ "offset": 16, "hex": "48656c6c6f20c3a93f" }] },
+    { "name": "truncated_eq_err", "mem_writes": [{ "offset": 64, "hex": "613d34" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:3"], "expected": "i32:-1" }] },
+    { "name": "bad_hex_err", "mem_writes": [{ "offset": 64, "hex": "3d4730" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:3"], "expected": "i32:-1" }] }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "bitmap",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "text",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "span_len",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "span_len"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    }
+  ]
+}

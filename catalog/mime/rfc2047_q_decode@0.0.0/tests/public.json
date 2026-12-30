@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "dst": "", "src": "" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 0 }, "src": { "buffer": "src", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "written": 0 } },
+    { "name": "underscore_and_hex", "buffers": { "dst": "000000000000000000000000000000", "src": "48656c6c6f5f3d43333d41393d3346" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 15 }, "src": { "buffer": "src", "offset": 0, "len": 15 }, "len": 15 }, "returns": { "written": 9 }, "post": { "dst": "48656c6c6f20c3a93f000000000000" } },
+    { "name": "truncated_eq_err", "buffers": { "dst": "000000", "src": "613d34" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": -1 } },
+    { "name": "bad_hex_err", "buffers": { "dst": "000000", "src": "3d4730" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "written": -1 } }
+  ]
+}

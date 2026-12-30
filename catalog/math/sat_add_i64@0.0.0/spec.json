@@ -1,0 +1,102 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "result"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "bitxor",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "a"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "b"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "a"
+              }
+            },
+            "b": {
+              "op": "bitxor",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "a"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "b"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "b"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x8000000000000000"
+          }
+        },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "a"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0x8000000000000000"
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x8000000000000000"
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x7fffffffffffffff"
+          }
+        },
+        "else": {
+          "op": "add",
+          "a": {
+            "op": "param",
+            "name": "a"
+          },
+          "b": {
+            "op": "param",
+            "name": "b"
+          }
+        }
+      }
+    }
+  ]
+}

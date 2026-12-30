@@ -1,0 +1,26 @@
+; mime-arm64/multipart_delim_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 0 (none), 1 (--boundary), 2 (--boundary--)
+0000: 3f 0c 00 f1 ; cmp x1, #3
+0004: a3 02 00 54 ; b.lo ret0 (0x58)
+0008: 02 00 40 39 ; ldrb w2, [x0, #0]
+000c: 5f b4 00 71 ; cmp w2, #0x2d
+0010: 41 02 00 54 ; b.ne ret0 (0x58)
+0014: 02 04 40 39 ; ldrb w2, [x0, #1]
+0018: 5f b4 00 71 ; cmp w2, #0x2d
+001c: e1 01 00 54 ; b.ne ret0 (0x58)
+0020: 3f 14 00 f1 ; cmp x1, #5
+0024: 63 01 00 54 ; b.lo ret1 (0x50)
+0028: 23 08 00 d1 ; sub x3, x1, #2
+002c: 02 68 63 38 ; ldrb w2, [x0, x3]
+0030: 5f b4 00 71 ; cmp w2, #0x2d
+0034: e1 00 00 54 ; b.ne ret1 (0x50)
+0038: 23 04 00 d1 ; sub x3, x1, #1
+003c: 02 68 63 38 ; ldrb w2, [x0, x3]
+0040: 5f b4 00 71 ; cmp w2, #0x2d
+0044: 61 00 00 54 ; b.ne ret1 (0x50)
+0048: 40 00 80 d2 ; movz x0, #2
+004c: c0 03 5f d6 ; ret
+0050: 20 00 80 d2 ; ret1: movz x0, #1
+0054: c0 03 5f d6 ; ret
+0058: 00 00 80 d2 ; ret0: movz x0, #0
+005c: c0 03 5f d6 ; ret

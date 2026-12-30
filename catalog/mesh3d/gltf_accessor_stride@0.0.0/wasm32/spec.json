@@ -1,0 +1,623 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "component_type",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "type_code",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "count",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "byte_offset",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "byte_stride",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "view_len",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "effective_stride",
+      "sort": "u32"
+    }
+  ],
+  "lets": {
+    "ctOk": {
+      "op": "and",
+      "args": [
+        {
+          "op": "ule",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "component_type"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 5120
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 6
+          }
+        },
+        {
+          "op": "ne",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "component_type"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 5120
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4
+          }
+        }
+      ]
+    },
+    "cs": {
+      "op": "ite",
+      "cond": {
+        "op": "uge",
+        "a": {
+          "op": "sub",
+          "a": {
+            "op": "param",
+            "name": "component_type"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 5120
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 5
+        }
+      },
+      "then": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 4
+      },
+      "else": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "component_type"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 5120
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 2
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 2
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      }
+    },
+    "elem": {
+      "op": "ite",
+      "cond": {
+        "op": "ule",
+        "a": {
+          "op": "param",
+          "name": "type_code"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 3
+        }
+      },
+      "then": {
+        "op": "mul",
+        "a": {
+          "op": "add",
+          "a": {
+            "op": "param",
+            "name": "type_code"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "let",
+          "name": "cs"
+        }
+      },
+      "else": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "type_code"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4
+          }
+        },
+        "then": {
+          "op": "shl",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "shl",
+                "a": {
+                  "op": "let",
+                  "name": "cs"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 3
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": "0xfffffffc"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "type_code"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 5
+            }
+          },
+          "then": {
+            "op": "mul",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "let",
+                    "name": "cs"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 3
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 3
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": "0xfffffffc"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 3
+            }
+          },
+          "else": {
+            "op": "shl",
+            "a": {
+              "op": "let",
+              "name": "cs"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 4
+            }
+          }
+        }
+      }
+    },
+    "stride": {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": {
+          "op": "param",
+          "name": "byte_stride"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      },
+      "then": {
+        "op": "let",
+        "name": "elem"
+      },
+      "else": {
+        "op": "param",
+        "name": "byte_stride"
+      }
+    },
+    "ans": {
+      "op": "ite",
+      "cond": {
+        "op": "and",
+        "args": [
+          {
+            "op": "let",
+            "name": "ctOk"
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "type_code"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 6
+            }
+          },
+          {
+            "op": "ne",
+            "a": {
+              "op": "param",
+              "name": "count"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "count"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 65536
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "byte_offset"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1048576
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "byte_offset"
+              },
+              "b": {
+                "op": "sub",
+                "a": {
+                  "op": "let",
+                  "name": "cs"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "byte_stride"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 0
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "ule",
+                    "a": {
+                      "op": "param",
+                      "name": "byte_stride"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 252
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "param",
+                        "name": "byte_stride"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 3
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 0
+                    }
+                  },
+                  {
+                    "op": "uge",
+                    "a": {
+                      "op": "param",
+                      "name": "byte_stride"
+                    },
+                    "b": {
+                      "op": "let",
+                      "name": "elem"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "view_len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 16777216
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "sub",
+                    "a": {
+                      "op": "param",
+                      "name": "count"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 1
+                    }
+                  },
+                  "b": {
+                    "op": "let",
+                    "name": "stride"
+                  }
+                },
+                "b": {
+                  "op": "let",
+                  "name": "elem"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "byte_offset"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "view_len"
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "let",
+        "name": "stride"
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u32",
+        "v": "0xffffffff"
+      }
+    }
+  },
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "component_type"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 65535
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "type_code"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 15
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "count"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 65536
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "byte_offset"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 1048576
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "byte_stride"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 4096
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "view_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 16777216
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "effective_stride"
+      },
+      "b": {
+        "op": "let",
+        "name": "ans"
+      }
+    }
+  ]
+}

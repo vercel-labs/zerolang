@@ -17,10 +17,11 @@ type RoutineMeta = {
   dir: string;
   pure: boolean;
   expectedBytes: number;
+  expectedFiles?: number;
 };
 
 const GROUP_B_ROUTINES: readonly RoutineMeta[] = [
-  { id: "core/fnv1a_64", dir: "catalog/core/fnv1a_64@0.0.0/x86_64", pure: true, expectedBytes: 41 },
+  { id: "core/fnv1a_64", dir: "catalog/core/fnv1a_64@0.0.0/x86_64", pure: true, expectedBytes: 41, expectedFiles: 5 },
   { id: "core/hash64_fast", dir: "catalog/core/hash64_fast@0.0.0/x86_64", pure: true, expectedBytes: 125 },
   { id: "core/parse_u64_dec", dir: "catalog/core/parse_u64_dec@0.0.0/x86_64", pure: true, expectedBytes: 87 },
   { id: "core/parse_i64_dec", dir: "catalog/core/parse_i64_dec@0.0.0/x86_64", pure: true, expectedBytes: 127 },
@@ -93,7 +94,7 @@ test("all 9 Group B catalog bundles pass `catalog validate --dir` and `--contrac
     assert.equal(dirReport.id, routine.id);
     assert.equal(dirReport.version, "0.0.0");
     assert.equal(dirReport.codeBytes, routine.expectedBytes);
-    assert.equal(dirReport.checkedFiles, 3);
+    assert.equal(dirReport.checkedFiles, routine.expectedFiles ?? 3);
 
     const contractRes = runCli([
       "catalog",
