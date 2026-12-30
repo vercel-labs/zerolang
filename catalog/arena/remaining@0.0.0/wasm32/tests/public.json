@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "full_4096",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:4096" }]
+    },
+    {
+      "name": "partial_3968",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:3968" }]
+    },
+    {
+      "name": "exhausted_zero",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000200000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:0" }]
+    },
+    {
+      "name": "corrupt_end_lt_cur_returns_zero",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000300000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:0" }]
+    },
+    {
+      "name": "high_64bit_addresses",
+      "mem_writes": [{ "offset": 64, "hex": "000000000000008001000000000000800001000000000080" }],
+      "steps": [{ "args": ["i32:64"], "expected": "i64:255" }]
+    },
+    {
+      "name": "oob_ptr_returns_zero",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65513"], "expected": "i64:0" }]
+    }
+  ]
+}

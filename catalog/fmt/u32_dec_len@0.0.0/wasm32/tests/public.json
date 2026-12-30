@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "nine",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:9"], "expected": "i32:1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "ten",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:10"], "expected": "i32:2" }],
+      "mem_checks": []
+    },
+    {
+      "name": "thousand",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:1000"], "expected": "i32:4" }],
+      "mem_checks": []
+    },
+    {
+      "name": "million",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:1000000"], "expected": "i32:7" }],
+      "mem_checks": []
+    },
+    {
+      "name": "max_9_digits",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:999999999"], "expected": "i32:9" }],
+      "mem_checks": []
+    },
+    {
+      "name": "billion",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:1000000000"], "expected": "i32:10" }],
+      "mem_checks": []
+    },
+    {
+      "name": "u32_max",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:-1"], "expected": "i32:10" }],
+      "mem_checks": []
+    }
+  ]
+}

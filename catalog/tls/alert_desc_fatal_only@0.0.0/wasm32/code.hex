@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                                                     ; magic \0asm
+0004: 01 00 00 00                                                                                     ; version 1
+0008: 01 06                                                                                           ; type section
+000a: 01 60 01 7f 01 7f                                                                               ; (i32) -> i32
+0010: 03 02                                                                                           ; function section
+0012: 01 00                                                                                           ; 1 func: type 0
+0014: 05 04                                                                                           ; memory section
+0016: 01 01 01 01                                                                                     ; 1 mem: min=1 max=1
+001a: 07 22                                                                                           ; export section
+001c: 02                                                                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                                      ; export "memory" mem 0
+0026: 15 61 6c 65 72 74 5f 64 65 73 63 5f 66 61 74 61 6c 5f 6f 6e 6c 79 00 00                         ; export "alert_desc_fatal_only" func 0
+003e: 0a 41                                                                                           ; code section
+0040: 01                                                                                              ; 1 body
+0041: 3f                                                                                              ; body size (63)
+0042: 00                                                                                              ; 0 locals
+0043: 20 00 41 c0 00 49 04 40 42 80 88 c0 82 80 a0 ff 07 20 00 ad 88 a7 41 01 71 0f 0b                ; if d <u 64: return (mask_lo >>u d) & 1
+005e: 20 00 41 80 01 49 04 40 42 c0 81 84 82 80 80 d8 88 01 20 00 41 c0 00 6b ad 88 a7 41 01 71 0f 0b ; if d <u 128: return (mask_hi >>u (d-64)) & 1
+007e: 41 00 0b                                                                                        ; return 0; end

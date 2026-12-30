@@ -1,0 +1,311 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "inline_23",
+      "buffers": {
+        "buf": "17"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u8_ok_24",
+      "buffers": {
+        "buf": "1818"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u8_nonmin_23",
+      "buffers": {
+        "buf": "1817"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "simple_f8_20_ok",
+      "buffers": {
+        "buf": "f820"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "simple_f8_1f_bad",
+      "buffers": {
+        "buf": "f81f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "u16_ok_256",
+      "buffers": {
+        "buf": "190100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u16_nonmin_255",
+      "buffers": {
+        "buf": "1900ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "f16_ok",
+      "buffers": {
+        "buf": "f90000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u32_ok",
+      "buffers": {
+        "buf": "1a00010000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u32_nonmin",
+      "buffers": {
+        "buf": "1a0000ffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "f32_ok",
+      "buffers": {
+        "buf": "fa00000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u64_ok",
+      "buffers": {
+        "buf": "1b0000000100000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "u64_nonmin",
+      "buffers": {
+        "buf": "1b00000000ffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "f64_ok",
+      "buffers": {
+        "buf": "fb0000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "indef_rejected",
+      "buffers": {
+        "buf": "9f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "break_rejected",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "reserved_28",
+      "buffers": {
+        "buf": "1c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

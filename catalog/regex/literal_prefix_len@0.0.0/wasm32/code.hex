@@ -1,0 +1,39 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 6c 69 74 65 72 61 6c 5f 70 72 65 66 69 78 5f 6c 65 6e 00 00 ; export "literal_prefix_len" func 0
+003c: 0a 7a                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 78                                                             ; body size
+0040: 01 02 7f                                                       ; 2 i32 locals: 2=i, 3=c
+0043: 02 40                                                          ; block $done
+0045: 03 40                                                          ; loop $scan
+0047: 20 02 20 01 4f 0d 01                                           ; if i >=u len br $done
+004e: 20 00 20 02 6a 2d 00 00 22 03                                  ; c = pat[i]
+0058: 41 24 46                                                       ; c == '$'
+005b: 20 03 41 28 6b 41 03 4d 72                                     ; || (c - 40) <=u 3
+0064: 20 03 41 2e 46 72                                              ; || c == '.'
+006a: 20 03 41 3f 46 72                                              ; || c == '?'
+0070: 20 03 41 db 00 6b 41 03 4d 72                                  ; || (c - 91) <=u 3
+007a: 20 03 41 fb 00 6b 41 02 4d 72                                  ; || (c - 123) <=u 2
+0084: 04 40                                                          ; if meta
+0086: 20 02 04 40                                                    ; if i > 0
+008a: 20 03 41 2a 46 20 03 41 3f 46 72 20 03 41 fb 00 46 72 04 40    ; if c in {'*','?','{'}
+009e: 20 02 41 01 6b 0f 0b                                           ; return i - 1; end
+00a5: 0b                                                             ; end if i > 0
+00a6: 20 02 0f                                                       ; return i
+00a9: 0b                                                             ; end if meta
+00aa: 20 02 41 01 6a 21 02                                           ; i += 1
+00b1: 0c 00                                                          ; br $scan
+00b3: 0b                                                             ; end loop
+00b4: 0b                                                             ; end block
+00b5: 20 02                                                          ; result i
+00b7: 0b                                                             ; end

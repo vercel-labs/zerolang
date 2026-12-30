@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "cp",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "pair",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "pair"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "cp"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 65536
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "cp"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1114111
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "bitor",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "lshr",
+              "a": {
+                "op": "sub",
+                "a": {
+                  "op": "param",
+                  "name": "cp"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 65536
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 10
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 55296
+            }
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "cp"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 65536
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1023
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 56320
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 16
+            }
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

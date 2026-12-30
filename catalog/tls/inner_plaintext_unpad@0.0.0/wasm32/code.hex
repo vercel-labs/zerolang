@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; 1 func: type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001b: 07 22                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 15 69 6e 6e 65 72 5f 70 6c 61 69 6e 74 65 78 74 5f 75 6e 70 61 64 00 00 ; export "inner_plaintext_unpad" func 0
+003f: 0a 6b                                                                   ; code section
+0041: 01                                                                      ; 1 body
+0042: 69                                                                      ; body size (105)
+0043: 01 04 7f                                                                ; 4 i32 locals: 2=i, 3=last_pos, 4=last_b, 5=b
+0046: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                                  ; if buf >u 61440: return -1
+0053: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                     ; if len >u 4096: return -1
+005f: 20 01 45 04 40 41 7f 0f 0b                                              ; if len == 0: return -1
+0068: 41 7f 21 03                                                             ; last_pos = -1
+006c: 03 40                                                                   ; loop (insn 23 = 0x17)
+006e: 20 00 20 02 6a 2d 00 00 22 05 04 40 20 02 21 03 20 05 21 04 0b          ; b = buf[i]; if b != 0: last_pos=i; last_b=b
+0083: 20 02 41 01 6a 22 02 20 01 49 0d 00                                     ; i++; br_if 0 (i <u len)
+008f: 0b                                                                      ; end loop
+0090: 20 03 20 01 4f 04 40 41 7f 0f 0b                                        ; if last_pos >=u len: return -1
+009b: 20 04 41 14 6b 41 04 4b 04 40 41 7f 0f 0b                               ; if last_b - 20 >u 4: return -1
+00a9: 20 03 0b                                                                ; return last_pos; end

@@ -1,0 +1,25 @@
+; utf16/decode_first_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = (bytes_consumed << 24) | cp (bytes=2 or 4), or -1
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 72 43             ; jb fail
+0006: 0f b7 07          ; movzx eax, word ptr [rdi]
+0009: 8d 88 00 28 ff ff ; lea ecx, [rax - 0xd800]
+000f: 81 f9 ff 07 00 00 ; cmp ecx, 0x07ff
+0015: 76 06             ; jbe surr
+0017: 05 00 00 00 02    ; add eax, 0x02000000
+001c: c3                ; ret
+001d: 81 f9 ff 03 00 00 ; surr: cmp ecx, 0x03ff
+0023: 77 24             ; ja fail
+0025: 48 83 fe 04       ; cmp rsi, 4
+0029: 72 1e             ; jb fail
+002b: 0f b7 57 02       ; movzx edx, word ptr [rdi + 2]
+002f: 81 ea 00 dc 00 00 ; sub edx, 0xdc00
+0035: 81 fa ff 03 00 00 ; cmp edx, 0x03ff
+003b: 77 0c             ; ja fail
+003d: c1 e1 0a          ; shl ecx, 10
+0040: 01 d1             ; add ecx, edx
+0042: 8d 81 00 00 01 04 ; lea eax, [rcx + 0x04010000]
+0048: c3                ; ret
+0049: 31 c0             ; fail: xor eax, eax
+004b: 48 ff c8          ; dec rax
+004e: c3                ; ret

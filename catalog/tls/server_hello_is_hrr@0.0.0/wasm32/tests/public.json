@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "hrr_exact",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0303cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:34"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "hrr_1bit_flip",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0303cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:34"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "wrong_ver",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0301cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:34"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "normal_sh",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "03031111111111111111111111111111111111111111111111111111111111111111"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:34"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "short",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0303cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

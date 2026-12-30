@@ -1,0 +1,14 @@
+0000: 48 83 fe 3c          ; cmp rsi, 60
+0004: 77 1e                ; ja err (-> 0024)
+0006: 89 f1                ; mov ecx, esi
+0008: ba 01 00 00 00       ; mov edx, 1
+000d: 48 d3 e2             ; shl rdx, cl           ; blk = 1 << order
+0010: 48 89 d0             ; mov rax, rdx
+0013: 48 83 e8 01          ; sub rax, 1            ; mask = blk - 1
+0017: 48 85 f8             ; test rax, rdi         ; offset & mask
+001a: 75 08                ; jnz err (-> 0024)
+001c: 48 89 f8             ; mov rax, rdi
+001f: 48 31 d0             ; xor rax, rdx          ; offset ^ blk
+0022: eb 07                ; jmp done (-> 002b)
+0024: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+002b: c3                   ; done: ret

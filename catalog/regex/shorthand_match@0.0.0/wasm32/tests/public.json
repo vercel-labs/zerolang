@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "digit_yes", "steps": [{ "args": ["i32:0", "i32:53"], "expected": "i32:1" }] },
+    { "name": "digit_no", "steps": [{ "args": ["i32:0", "i32:97"], "expected": "i32:0" }] },
+    { "name": "nondigit_yes", "steps": [{ "args": ["i32:1", "i32:97"], "expected": "i32:1" }] },
+    { "name": "nondigit_no", "steps": [{ "args": ["i32:1", "i32:48"], "expected": "i32:0" }] },
+    { "name": "word_upper", "steps": [{ "args": ["i32:2", "i32:90"], "expected": "i32:1" }] },
+    { "name": "word_lower", "steps": [{ "args": ["i32:2", "i32:97"], "expected": "i32:1" }] },
+    { "name": "word_underscore", "steps": [{ "args": ["i32:2", "i32:95"], "expected": "i32:1" }] },
+    { "name": "word_digit", "steps": [{ "args": ["i32:2", "i32:57"], "expected": "i32:1" }] },
+    { "name": "word_hyphen_no", "steps": [{ "args": ["i32:2", "i32:45"], "expected": "i32:0" }] },
+    { "name": "nonword_hyphen", "steps": [{ "args": ["i32:3", "i32:45"], "expected": "i32:1" }] },
+    { "name": "space_tab", "steps": [{ "args": ["i32:4", "i32:9"], "expected": "i32:1" }] },
+    { "name": "space_sp", "steps": [{ "args": ["i32:4", "i32:32"], "expected": "i32:1" }] },
+    { "name": "nonspace_a", "steps": [{ "args": ["i32:5", "i32:97"], "expected": "i32:1" }] },
+    { "name": "hspace_tab", "steps": [{ "args": ["i32:6", "i32:9"], "expected": "i32:1" }] },
+    { "name": "hspace_nl_no", "steps": [{ "args": ["i32:6", "i32:10"], "expected": "i32:0" }] },
+    { "name": "vspace_cr", "steps": [{ "args": ["i32:7", "i32:13"], "expected": "i32:1" }] },
+    { "name": "vspace_sp_no", "steps": [{ "args": ["i32:7", "i32:32"], "expected": "i32:0" }] },
+    { "name": "invalid_cls_id", "steps": [{ "args": ["i32:8", "i32:97"], "expected": "i32:0" }] }
+  ]
+}

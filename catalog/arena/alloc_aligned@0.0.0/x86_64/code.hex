@@ -1,0 +1,29 @@
+0000: 48 85 d2             ; test rdx, rdx
+0003: 74 48                ; jz err (-> 004d)
+0005: 48 89 d1             ; mov rcx, rdx
+0008: 48 83 e9 01          ; sub rcx, 1
+000c: 48 85 d1             ; test rcx, rdx
+000f: 75 3c                ; jnz err (-> 004d)
+0011: 4c 8b 07             ; mov r8, [rdi]        ; base
+0014: 48 8b 47 08          ; mov rax, [rdi+8]     ; cur
+0018: 4c 8b 4f 10          ; mov r9, [rdi+16]     ; end
+001c: 4c 39 c0             ; cmp rax, r8          ; cur vs base
+001f: 72 2c                ; jb err (-> 004d)
+0021: 49 39 c1             ; cmp r9, rax          ; end vs cur
+0024: 72 27                ; jb err (-> 004d)
+0026: 48 01 c8             ; add rax, rcx         ; cur + mask
+0029: 72 22                ; jb err (-> 004d)
+002b: 48 f7 d1             ; not rcx              ; ~mask
+002e: 48 21 c8             ; and rax, rcx         ; aligned
+0031: 48 89 c1             ; mov rcx, rax
+0034: 48 01 f1             ; add rcx, rsi         ; next = aligned + size
+0037: 72 14                ; jb err (-> 004d)
+0039: 4c 39 c9             ; cmp rcx, r9          ; next vs end
+003c: 77 0f                ; ja err (-> 004d)
+003e: 4c 29 c0             ; sub rax, r8          ; off = aligned - base
+0041: 48 83 f8 ff          ; cmp rax, -1
+0045: 74 06                ; jz err (-> 004d)
+0047: 48 89 4f 08          ; mov [rdi+8], rcx     ; commit cursor
+004b: eb 07                ; jmp done (-> 0054)
+004d: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+0054: c3                   ; done: ret

@@ -1,0 +1,22 @@
+; cbor/simple_value_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = ib (0..255) -> rax = mt7 kind (1=false, 2=true, 3=null, 4=undef, 5=simple1, 6=simple2, 7=f16, 8=f32, 9=f64, 10=break, else 0)
+0000: 81 ff e0 00 00 00 ; cmp edi, 0xe0
+0006: 72 3a             ; jb ret0
+0008: 81 ff f3 00 00 00 ; cmp edi, 0xf3
+000e: 77 06             ; ja chk_f4
+0010: b8 05 00 00 00    ; mov eax, 5
+0015: c3                ; ret
+0016: 81 ff f7 00 00 00 ; chk_f4: cmp edi, 0xf7
+001c: 77 07             ; ja chk_f8
+001e: 8d 87 0d ff ff ff ; lea eax, [rdi - 0xf3]
+0024: c3                ; ret
+0025: 81 ff fb 00 00 00 ; chk_f8: cmp edi, 0xfb
+002b: 77 07             ; ja chk_ff
+002d: 8d 87 0e ff ff ff ; lea eax, [rdi - 0xf2]
+0033: c3                ; ret
+0034: 81 ff ff 00 00 00 ; chk_ff: cmp edi, 0xff
+003a: 75 06             ; jne ret0
+003c: b8 0a 00 00 00    ; mov eax, 10
+0041: c3                ; ret
+0042: 31 c0             ; ret0: xor eax, eax
+0044: c3                ; ret
