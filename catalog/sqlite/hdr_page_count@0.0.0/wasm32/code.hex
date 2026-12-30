@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7e                                        ; (i32, i32) -> i64
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; func 0 -> type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1b                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 0e 68 64 72 5f 70 61 67 65 5f 63 6f 75 6e 74 00 00          ; export "hdr_page_count" func 0
+0038: 0a 78                                                       ; code section (120 bytes)
+003a: 01                                                          ; 1 body
+003b: 76                                                          ; body size (118 bytes)
+003c: 00                                                          ; 0 locals
+003d: 20 01 41 e4 00 49 04 40 42 7f 0f 0b                         ; if len <u 100 return -1
+0049: 20 00 28 00 00 41 d3 a2 b1 ca 06 47 04 40 42 7f 0f 0b       ; buf[0..4] != "SQLi"
+005b: 20 00 28 00 04 41 f4 ca 81 b1 06 47 04 40 42 7f 0f 0b       ; buf[4..8] != "te f"
+006d: 20 00 28 00 08 41 ef e4 b5 8b 06 47 04 40 42 7f 0f 0b       ; buf[8..12] != "orma"
+007f: 20 00 28 00 0c 41 f4 c0 cc 01 47 04 40 42 7f 0f 0b          ; buf[12..16] != "t 3\0"
+0090: 20 00 2d 00 1c 41 18 74                                     ; buf[28] << 24
+0098: 20 00 2d 00 1d 41 10 74 72                                  ; | (buf[29] << 16)
+00a1: 20 00 2d 00 1e 41 08 74 72                                  ; | (buf[30] << 8)
+00aa: 20 00 2d 00 1f 72 ad 0b                                     ; | buf[31]; extend_i32_u; end

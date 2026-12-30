@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7e 01 7e                                        ; (buf: i32, len: i64) -> valid: i64
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1d                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 10 62 75 69 6c 64 5f 6d 65 74 61 5f 76 61 6c 69 64 00 00    ; export "build_meta_valid" func 0
+003a: 0a 90 01                                                    ; code section (144 bytes)
+003d: 01 8d 01                                                    ; 1 body (141 bytes)
+0040: 01 03 7f                                                    ; 2=i, 3=c, 4=seg (3B)
+0043: 20 01 50 20 01 42 80 20 56 72 04 40 42 00 0f 0b             ; if len==0||len>4096 return 0 (16B)
+0053: 20 00 41 80 e0 03 4b 04 40 42 00 0f 0b                      ; if buf>61440 return 0 (13B)
+0060: 02 40 03 40 20 02 20 01 a7 4f 0d 01 20 02 41 80 20 4f 0d 01 ; loop header (20B)
+0074: 20 00 20 02 6a 2d 00 00 22 03 41 2e 46 04 40 20 04 45 04 40 42 00 0f 0b 41 00 21 04 05 20 03 41 30 6b 41 09 4d 20 03 41 20 72 41 e1 00 6b 41 19 4d 72 20 03 41 2d 46 72 45 04 40 42 00 0f 0b 20 04 41 01 6a 21 04 0b ; dot or ident char (71B)
+00bb: 20 02 41 01 6a 21 02 0c 00 0b 0b 20 04 41 00 47 ad 0b       ; i+=1; return zext(seg!=0) (18B)

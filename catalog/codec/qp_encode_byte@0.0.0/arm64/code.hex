@@ -1,0 +1,30 @@
+; codec-arm64/qp_encode_byte (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (write, 3 B), x1 = byte (0..255) -> x0 = 1 | 3
+; preserve x1; clobber x0, x2, x3, flags
+0000: 22 84 00 51 ; sub w2, w1, #33
+0004: 5f 74 01 71 ; cmp w2, #93
+0008: c8 00 00 54 ; b.hi encode_hex
+000c: 3f f4 00 71 ; cmp w1, #61
+0010: 80 00 00 54 ; b.eq encode_hex
+0014: 01 00 00 39 ; strb w1, [x0]
+0018: 20 00 80 d2 ; mov x0, #1
+001c: c0 03 5f d6 ; ret
+0020: a2 07 80 52 ; encode_hex: mov w2, #61
+0024: 02 00 00 39 ; strb w2, [x0]
+0028: 22 7c 04 53 ; lsr w2, w1, #4
+002c: 42 0c 00 12 ; and w2, w2, #15
+0030: 5f 28 00 71 ; cmp w2, #10
+0034: 63 00 00 54 ; b.lo hi_dig
+0038: 42 dc 00 11 ; add w2, w2, #55
+003c: 02 00 00 14 ; b hi_st
+0040: 42 c0 00 11 ; hi_dig: add w2, w2, #48
+0044: 02 04 00 39 ; hi_st: strb w2, [x0, #1]
+0048: 22 0c 00 12 ; and w2, w1, #15
+004c: 5f 28 00 71 ; cmp w2, #10
+0050: 63 00 00 54 ; b.lo lo_dig
+0054: 42 dc 00 11 ; add w2, w2, #55
+0058: 02 00 00 14 ; b lo_st
+005c: 42 c0 00 11 ; lo_dig: add w2, w2, #48
+0060: 02 08 00 39 ; lo_st: strb w2, [x0, #2]
+0064: 60 00 80 d2 ; mov x0, #3
+0068: c0 03 5f d6 ; ret

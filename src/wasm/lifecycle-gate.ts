@@ -12,7 +12,21 @@
  *      `non_reentrant_imports` (`"module.name"`), failing closed on undeclared imports.
  */
 import { decodeWasmModule } from "./decode.ts";
+import type { BrowserHostImportSpec } from "./host-imports.ts";
+import type { WasmFeatureSet, WasmProfile } from "./types.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
+
+export type WasmLifecycleDecodeOptions = {
+  readonly simd?: boolean;
+  readonly memory64?: boolean;
+  readonly threads?: boolean;
+  readonly features?: WasmFeatureSet;
+  readonly profile?: WasmProfile;
+  readonly allowBoundedMemoryGrow?: boolean;
+  readonly allowUnboundedMemory?: boolean;
+  readonly hostImports?: readonly BrowserHostImportSpec[];
+  readonly skipOracle?: boolean;
+};
 
 export type WasmImportId = {
   readonly module: string;
@@ -51,11 +65,31 @@ export type WasmLifecycleGateReport = {
 export function evaluateWasmLifecycleGate(
   moduleBytes: readonly number[] | Uint8Array,
   policy: WasmLifecyclePolicy = {},
+  decodeOptions: WasmLifecycleDecodeOptions = {},
 ): WasmLifecycleGateReport {
   const violations: WasmLifecycleViolation[] = [];
-  const arr = Array.isArray(moduleBytes) ? moduleBytes : Array.from(moduleBytes);
-  const val = validateWasmModuleBytes(arr, { simd: true });
-  const dec = decodeWasmModule(arr, { simd: true });
+  const arr: number[] = [];
+  for (let i = 0; i < moduleBytes.length; i++) {
+    arr.push(moduleBytes[i] as number);
+  }
+  const opts = {
+    simd: decodeOptions.simd ?? true,
+    memory64: decodeOptions.memory64 ?? false,
+    threads: decodeOptions.threads ?? false,
+    features: decodeOptions.features,
+    profile: decodeOptions.profile,
+    allowBoundedMemoryGrow: decodeOptions.allowBoundedMemoryGrow,
+    allowUnboundedMemory: decodeOptions.allowUnboundedMemory,
+    hostImports: decodeOptions.hostImports,
+    skipOracle: decodeOptions.skipOracle,
+  };
+  const val = validateWasmModuleBytes(arr, opts);
+  const dec = decodeWasmModule(arr, {
+    simd: opts.simd,
+    memory64: opts.memory64,
+    threads: opts.threads,
+    features: opts.features,
+  });
 
   if (!val.ok || !dec.ok) {
     violations.push({
@@ -79,12 +113,20 @@ export function evaluateWasmLifecycleGate(
   }
 
   const m = dec.module;
+  const importedFuncCount = m.imports.filter((imp) => imp.desc.kind === "func").length;
   const hasStart = m.start !== null;
-  if (hasStart) {
-    if (policy.verified_start_func_index === undefined || policy.verified_start_func_index !== m.start) {
+  if (m.start !== null) {
+    if (
+      policy.verified_start_func_index === undefined ||
+      policy.verified_start_func_index !== m.start ||
+      m.start < importedFuncCount
+    ) {
       violations.push({
         code: "wasm-unverified-start-function",
-        message: `module defines start function ${String(m.start)} without matching verified_start_func_index`,
+        message:
+          m.start < importedFuncCount
+            ? `module start function ${String(m.start)} targets an imported host function`
+            : `module defines start function ${String(m.start)} without matching verified_start_func_index`,
       });
     }
   }

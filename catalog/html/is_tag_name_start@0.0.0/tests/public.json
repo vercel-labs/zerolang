@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "upper_A", "params": { "ch": 65 }, "returns": { "valid": 1 } },
+    { "name": "lower_z", "params": { "ch": 122 }, "returns": { "valid": 1 } },
+    { "name": "digit_0", "params": { "ch": 48 }, "returns": { "valid": 0 } },
+    { "name": "slash", "params": { "ch": 47 }, "returns": { "valid": 0 } },
+    { "name": "underscore", "params": { "ch": 95 }, "returns": { "valid": 0 } }
+  ]
+}

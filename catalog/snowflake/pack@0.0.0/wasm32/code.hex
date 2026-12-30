@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                      ; magic \0asm
+0004: 01 00 00 00                      ; version 1
+0008: 01 08                            ; type section
+000a: 01 60 03 7e 7f 7f 01 7e          ; (i64, i32, i32) -> i64
+0012: 03 02                            ; function section
+0014: 01 00                            ; func 0 -> type 0
+0016: 05 04                            ; memory section
+0018: 01 01 01 01                      ; 1 memory, min=1, max=1 page
+001c: 07 11                            ; export section
+001e: 02                               ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00       ; "memory" -> mem 0
+0028: 04 70 61 63 6b 00 00             ; "pack" -> func 0
+002f: 0a 1f                            ; code section
+0031: 01                               ; 1 body
+0032: 1d                               ; body size
+0033: 00                               ; 0 locals
+0034: 20 00 42 17 86 42 01 88          ; (ts_ms << 23) >>u 1
+003c: 20 01 41 ff 07 71 ad 42 0c 86 84 ; | (u64(node_id & 0x3ff) << 12)
+0047: 20 02 41 ff 1f 71 ad 84 0b       ; | u64(seq & 0xfff), end

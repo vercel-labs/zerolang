@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "simple_div", "mem_writes": [{ "offset": 16, "hex": "3c6469763e" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:4" }] },
+    { "name": "gt_inside_dquote", "mem_writes": [{ "offset": 16, "hex": "3c6120743d22613e62223e" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:10" }] },
+    { "name": "unterminated", "mem_writes": [{ "offset": 16, "hex": "3c64697620613d223e" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:-1" }] }
+  ]
+}

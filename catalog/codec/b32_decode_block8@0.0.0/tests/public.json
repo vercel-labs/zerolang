@@ -1,0 +1,205 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc4648_fooba",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "4d5a585736595442"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": 5
+      },
+      "post": {
+        "dst": "666f6f6261"
+      }
+    },
+    {
+      "name": "hello",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "4a42535759334450"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": 5
+      },
+      "post": {
+        "dst": "48656c6c6f"
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "4141414141414141"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": 5
+      },
+      "post": {
+        "dst": "0000000000"
+      }
+    },
+    {
+      "name": "all_ff",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "3737373737373737"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": 5
+      },
+      "post": {
+        "dst": "ffffffffff"
+      }
+    },
+    {
+      "name": "seq_01234",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "414552554b5a344a"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": 5
+      },
+      "post": {
+        "dst": "0123456789"
+      }
+    },
+    {
+      "name": "reject_lowercase",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "6d7a787736797462"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "aaaaaaaaaa"
+      }
+    },
+    {
+      "name": "reject_digit_0",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "4d5a585730595442"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "aaaaaaaaaa"
+      }
+    },
+    {
+      "name": "reject_pad_char",
+      "buffers": {
+        "dst": "aaaaaaaaaa",
+        "src": "4d5a58573659543d"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "decoded_or_err": -22
+      },
+      "post": {
+        "dst": "aaaaaaaaaa"
+      }
+    }
+  ]
+}

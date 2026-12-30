@@ -1,0 +1,94 @@
+; html/tag_kind (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = 0..5
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 0f 82 21 01 00 00    ; jb ret0 (0x12b)
+000a: 0f b6 07             ; movzx eax, byte ptr [rdi]
+000d: 83 f8 3c             ; cmp eax, 60
+0010: 0f 85 15 01 00 00    ; jne ret0 (0x12b)
+0016: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
+001a: 89 c8                ; mov eax, ecx
+001c: 83 c8 20             ; or eax, 0x20
+001f: 83 e8 61             ; sub eax, 97
+0022: 83 f8 19             ; cmp eax, 25
+0025: 77 06                ; ja chk_slash (0x2d)
+0027: b8 01 00 00 00       ; mov eax, 1
+002c: c3                   ; ret
+002d: 83 f9 2f             ; chk_slash: cmp ecx, 47
+0030: 75 23                ; jne chk_bang (0x55)
+0032: 48 83 fe 03          ; cmp rsi, 3
+0036: 0f 82 ef 00 00 00    ; jb ret0 (0x12b)
+003c: 0f b6 47 02          ; movzx eax, byte ptr [rdi + 2]
+0040: 83 c8 20             ; or eax, 0x20
+0043: 83 e8 61             ; sub eax, 97
+0046: 83 f8 19             ; cmp eax, 25
+0049: 0f 87 dc 00 00 00    ; ja ret0 (0x12b)
+004f: b8 02 00 00 00       ; mov eax, 2
+0054: c3                   ; ret
+0055: 83 f9 21             ; chk_bang: cmp ecx, 33
+0058: 0f 85 cd 00 00 00    ; jne ret0 (0x12b)
+005e: 48 83 fe 04          ; cmp rsi, 4
+0062: 0f 82 c3 00 00 00    ; jb ret0 (0x12b)
+0068: 0f b6 47 02          ; movzx eax, byte ptr [rdi + 2]
+006c: 83 f8 2d             ; cmp eax, 45
+006f: 75 13                ; jne chk_doc (0x84)
+0071: 0f b6 47 03          ; movzx eax, byte ptr [rdi + 3]
+0075: 83 f8 2d             ; cmp eax, 45
+0078: 0f 85 ad 00 00 00    ; jne ret0 (0x12b)
+007e: b8 03 00 00 00       ; mov eax, 3
+0083: c3                   ; ret
+0084: 48 83 fe 09          ; chk_doc: cmp rsi, 9
+0088: 0f 82 9d 00 00 00    ; jb ret0 (0x12b)
+008e: 89 c2                ; mov edx, eax
+0090: 83 ca 20             ; or edx, 0x20
+0093: 83 fa 64             ; cmp edx, 100
+0096: 75 52                ; jne chk_cdata (0xea)
+0098: 0f b6 57 03          ; movzx edx, byte ptr [rdi + 3]
+009c: 83 ca 20             ; or edx, 0x20
+009f: 83 fa 6f             ; cmp edx, 111
+00a2: 0f 85 83 00 00 00    ; jne ret0 (0x12b)
+00a8: 0f b6 57 04          ; movzx edx, byte ptr [rdi + 4]
+00ac: 83 ca 20             ; or edx, 0x20
+00af: 83 fa 63             ; cmp edx, 99
+00b2: 75 77                ; jne ret0 (0x12b)
+00b4: 0f b6 57 05          ; movzx edx, byte ptr [rdi + 5]
+00b8: 83 ca 20             ; or edx, 0x20
+00bb: 83 fa 74             ; cmp edx, 116
+00be: 75 6b                ; jne ret0 (0x12b)
+00c0: 0f b6 57 06          ; movzx edx, byte ptr [rdi + 6]
+00c4: 83 ca 20             ; or edx, 0x20
+00c7: 83 fa 79             ; cmp edx, 121
+00ca: 75 5f                ; jne ret0 (0x12b)
+00cc: 0f b6 57 07          ; movzx edx, byte ptr [rdi + 7]
+00d0: 83 ca 20             ; or edx, 0x20
+00d3: 83 fa 70             ; cmp edx, 112
+00d6: 75 53                ; jne ret0 (0x12b)
+00d8: 0f b6 57 08          ; movzx edx, byte ptr [rdi + 8]
+00dc: 83 ca 20             ; or edx, 0x20
+00df: 83 fa 65             ; cmp edx, 101
+00e2: 75 47                ; jne ret0 (0x12b)
+00e4: b8 04 00 00 00       ; mov eax, 4
+00e9: c3                   ; ret
+00ea: 83 f8 5b             ; chk_cdata: cmp eax, 91
+00ed: 75 3c                ; jne ret0 (0x12b)
+00ef: 0f b6 57 03          ; movzx edx, byte ptr [rdi + 3]
+00f3: 83 fa 43             ; cmp edx, 67
+00f6: 75 33                ; jne ret0 (0x12b)
+00f8: 0f b6 57 04          ; movzx edx, byte ptr [rdi + 4]
+00fc: 83 fa 44             ; cmp edx, 68
+00ff: 75 2a                ; jne ret0 (0x12b)
+0101: 0f b6 57 05          ; movzx edx, byte ptr [rdi + 5]
+0105: 83 fa 41             ; cmp edx, 65
+0108: 75 21                ; jne ret0 (0x12b)
+010a: 0f b6 57 06          ; movzx edx, byte ptr [rdi + 6]
+010e: 83 fa 54             ; cmp edx, 84
+0111: 75 18                ; jne ret0 (0x12b)
+0113: 0f b6 57 07          ; movzx edx, byte ptr [rdi + 7]
+0117: 83 fa 41             ; cmp edx, 65
+011a: 75 0f                ; jne ret0 (0x12b)
+011c: 0f b6 57 08          ; movzx edx, byte ptr [rdi + 8]
+0120: 83 fa 5b             ; cmp edx, 91
+0123: 75 06                ; jne ret0 (0x12b)
+0125: b8 05 00 00 00       ; mov eax, 5
+012a: c3                   ; ret
+012b: 31 c0                ; ret0: xor eax, eax
+012d: c3                   ; ret

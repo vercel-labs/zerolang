@@ -14,6 +14,7 @@
  * output includes the edited span plus every error or refusal anywhere else, and the exit
  * status matches an unscoped run.
  */
+import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById, type ArchDescriptor } from "../arch/descriptor.ts";
@@ -49,6 +50,7 @@ import {
   verifyStandaloneElf,
 } from "../verify/elf-project.ts";
 import { verifyLeaf, type LeafProfile, type VerifyResult } from "../verify/index.ts";
+import { runSpecSecondChecker, type SpecSecondCheckResult } from "../verify/spec-second-checker.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
 import { checkWasmOffsets, lintWasmSource } from "../wasm/hex-tools.ts";
@@ -109,6 +111,7 @@ import {
   resolveScopeForElf,
   resolveScopeForHexSource,
   resolveScopeForWasmBinary,
+  type ScopedSecondCheckerSummary,
 } from "./scope.ts";
 import type { ScopeSpec } from "./types.ts";
 
@@ -639,7 +642,7 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
     );
   }
 
-  const result: VerifyResult = verifyLeaf(
+  let result: VerifyResult = verifyLeaf(
     parsed.bytes,
     profile,
     callCtx,
@@ -647,6 +650,43 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
     parsed.lines,
     parsed.wordOrder,
   );
+  const useSecondChecker = hasFlagToken(args, "--second-checker");
+  let secondCheckerSummary: ScopedSecondCheckerSummary | null = null;
+  if (useSecondChecker) {
+    if (arch.id !== "linux-x86_64" && arch.id !== "linux-aarch64") {
+      result = {
+        ...result,
+        ok: false,
+        code: "second-checker-unsupported-arch",
+        message: `independent second spec checker supports linux-x86_64 and linux-aarch64, got '${arch.id}'`,
+      };
+    } else {
+      const stmtId = createHash("sha256")
+        .update(`zerolang-verify-leaf-v1\n${arch.id}\n${profile.id}\n${result.leaf.sha256}\n`, "utf8")
+        .digest("hex");
+      const sc: SpecSecondCheckResult = runSpecSecondChecker({
+        arch: arch.id,
+        bytes: parsed.bytes,
+        statement_id: stmtId,
+      });
+      secondCheckerSummary = {
+        checker_id: sc.verdict.checker_id,
+        accepted: sc.verdict.accepted,
+        code: sc.verdict.code,
+        insnCount: sc.insnCount,
+        reason: sc.reason,
+        statement_id: sc.verdict.statement_id,
+      };
+      if (result.ok && !sc.verdict.accepted) {
+        result = {
+          ...result,
+          ok: false,
+          code: "second-checker-rejected",
+          message: `independent second spec checker rejected leaf (${sc.verdict.code}): ${sc.reason ?? "refused"}`,
+        };
+      }
+    }
+  }
   const mapped = fileArg !== null ? parseHexWithMap(text, fileArg) : null;
   const source =
     mapped !== null && mapped.ok === true && result.offset !== null
@@ -667,6 +707,7 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
           profile: result.leaf.profile,
           instructions: result.instructions.length,
           scope: resolvedScope.scope.spec,
+          second_checker: secondCheckerSummary !== null ? secondCheckerSummary : undefined,
         }),
       );
     }
@@ -681,10 +722,11 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
         violatedInvariant: result.violatedInvariant,
         source,
         scope: resolvedScope.scope.spec,
+        second_checker: secondCheckerSummary !== null ? secondCheckerSummary : undefined,
       }),
     );
   }
-  const payload = buildScopedVerifyLeafPayload(result, resolvedScope.scope, source);
+  const payload = buildScopedVerifyLeafPayload(result, resolvedScope.scope, source, secondCheckerSummary);
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, payload);
 }
 

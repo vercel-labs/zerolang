@@ -1,0 +1,35 @@
+; sqlite/wal_hdr_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 (LE WAL 0x377f0682), 2 (BE WAL 0x377f0683), else 0
+0000: 48 83 fe 20    ; cmp rsi, 32
+0004: 72 5b          ; jb ret0 (0061)
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: b9 01 00 00 00 ; mov ecx, 1
+000d: 3d 37 7f 06 82 ; cmp eax, 0x82067f37
+0012: 74 0c          ; je chk_ver (0020)
+0014: b9 02 00 00 00 ; mov ecx, 2
+0019: 3d 37 7f 06 83 ; cmp eax, 0x83067f37
+001e: 75 41          ; jne ret0 (0061)
+0020: 8b 47 04       ; chk_ver: mov eax, dword ptr [rdi + 4]
+0023: 3d 00 2d e2 18 ; cmp eax, 0x18e22d00 (3007000 BE)
+0028: 75 37          ; jne ret0 (0061)
+002a: 0f b6 47 08    ; movzx eax, byte ptr [rdi + 8]
+002e: c1 e0 08       ; shl eax, 8
+0031: 0f b6 57 09    ; movzx edx, byte ptr [rdi + 9]
+0035: 09 d0          ; or eax, edx
+0037: c1 e0 08       ; shl eax, 8
+003a: 0f b6 57 0a    ; movzx edx, byte ptr [rdi + 10]
+003e: 09 d0          ; or eax, edx
+0040: c1 e0 08       ; shl eax, 8
+0043: 0f b6 57 0b    ; movzx edx, byte ptr [rdi + 11]
+0047: 09 d0          ; or eax, edx
+0049: 3d 00 02 00 00 ; cmp eax, 512
+004e: 72 11          ; jb ret0 (0061)
+0050: 3d 00 00 01 00 ; cmp eax, 65536
+0055: 77 0a          ; ja ret0 (0061)
+0057: 8d 50 ff       ; lea edx, [rax - 1]
+005a: 85 c2          ; test edx, eax
+005c: 75 03          ; jnz ret0 (0061)
+005e: 89 c8          ; mov eax, ecx
+0060: c3             ; ret
+0061: 31 c0          ; ret0: xor eax, eax
+0063: c3             ; ret

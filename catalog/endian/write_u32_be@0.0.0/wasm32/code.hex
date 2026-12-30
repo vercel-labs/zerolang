@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7e 01 7e                            ; (dst: i32, value: i64) -> written: i64
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 19                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0c 77 72 69 74 65 5f 75 33 32 5f 62 65 00 00    ; export "write_u32_be" func 0
+0036: 0a 38                                           ; code section (56 bytes)
+0038: 01 36                                           ; 1 body (54 bytes)
+003a: 00                                              ; 0 locals
+003b: 20 00 41 fc ff 03 4b 04 40 42 00 0f 0b          ; if dst >u 65532 return 0
+0048: 20 00 20 01 42 18 88 3c 00 00                   ; [dst+0] = value >> 24
+0052: 20 00 20 01 42 10 88 3c 00 01                   ; [dst+1] = value >> 16
+005c: 20 00 20 01 42 08 88 3c 00 02                   ; [dst+2] = value >> 8
+0066: 20 00 20 01 3c 00 03                            ; [dst+3] = value
+006d: 42 04 0b                                        ; return 4

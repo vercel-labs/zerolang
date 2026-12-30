@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_id",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "discord_example",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:175928847299117063"
+          ],
+          "expected": "i64:41944705796"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_valid_id",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807"
+          ],
+          "expected": "i64:2199023255551"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ignores_sign_bit",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036850581504"
+          ],
+          "expected": "i64:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
