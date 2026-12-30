@@ -985,6 +985,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "url/percent_encode", code: "capacity-overflow" },
   { id: "url/query_encode", code: "capacity-overflow" },
   { id: "url/scheme_is_special", code: "capacity-overflow" },
+  // Stdlib HTML (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
+  { id: "html/tag_kind", code: "capacity-overflow" },
+  { id: "html/is_void_tag", code: "capacity-overflow" },
+  { id: "html/escape_text", code: "capacity-overflow" },
+  { id: "html/char_ref_decode", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

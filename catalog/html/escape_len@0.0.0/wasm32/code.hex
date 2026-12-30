@@ -1,0 +1,27 @@
+; html-wasm/escape_len (wasm32-core, zerolang-wasm32-simd-v1)
+; (buf: i32, len: i32) -> i32
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; func section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 17                                                          ; export section (23B)
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory"
+0027: 0a 65 73 63 61 70 65 5f 6c 65 6e 00 00                         ; export "escape_len"
+0034: 0a 69                                                          ; code section (105B)
+0036: 01                                                             ; 1 body
+0037: 67                                                             ; body size (103B)
+0038: 01 03 7f                                                       ; 3 locals: 2=i, 3=out, 4=c
+003b: 02 40 03 40                                                    ; block $done; loop $scan
+003f: 20 02 20 01 4f 0d 01                                           ; if (i >=u len) br $done
+0046: 20 00 20 02 6a 2d 00 00 22 04                                  ; c = buf[i]
+0050: 41 22 46 04 40 20 03 41 06 6a 21 03                            ; if (c == 34) out += 6
+005c: 05 20 04 41 26 46 20 04 41 27 46 72 04 40 20 03 41 05 6a 21 03 ; else if (c==38||c==39) out += 5
+0071: 05 20 04 41 3c 46 20 04 41 3e 46 72 04 40 20 03 41 04 6a 21 03 ; else if (c==60||c==62) out += 4
+0086: 05 20 03 41 01 6a 21 03 0b 0b 0b                               ; else out += 1; end; end; end
+0091: 20 02 41 01 6a 21 02 0c 00 0b 0b                               ; i += 1; br 0; end; end
+009c: 20 03 0b                                                       ; result out; end

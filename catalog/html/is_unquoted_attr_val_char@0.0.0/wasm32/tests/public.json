@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "slash_ok", "steps": [{ "args": ["i32:47"], "expected": "i32:1" }] },
+    { "name": "backtick_forbid", "steps": [{ "args": ["i32:96"], "expected": "i32:0" }] },
+    { "name": "lt_forbid", "steps": [{ "args": ["i32:60"], "expected": "i32:0" }] }
+  ]
+}
