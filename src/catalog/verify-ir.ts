@@ -598,6 +598,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "AArch64 scaled `n_states * 8` NFA instruction table indexing",
   },
+  {
+    id: "utf8/lossy_copy",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length drivers (`dst_cap` and `src_len`)",
+  },
+  {
+    id: "utf8-arm64/lossy_copy",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 dual dynamic length drivers (`dst_cap` and `src_len`)",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(
