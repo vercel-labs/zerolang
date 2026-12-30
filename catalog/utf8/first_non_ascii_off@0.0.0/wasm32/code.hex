@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7f 7f 01 7f                                              ; (i32, i32) -> i32
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; 1 func: type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 20                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 13 66 69 72 73 74 5f 6e 6f 6e 5f 61 73 63 69 69 5f 6f 66 66 00 00 ; export "first_non_ascii_off" func 0
+003d: 0a 49                                                             ; code section
+003f: 01 47                                                             ; 1 body
+0041: 01 01 7f                                                          ; 1 i32 local (2=i)
+0044: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                               ; if len > 4096 ret -1
+0050: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                            ; if buf > 61440 ret -1
+005d: 02 40 03 40                                                       ; block $done; loop $scan
+0061: 20 02 20 01 4f 0d 01                                              ; if i >= len br $done
+0068: 20 00 20 02 6a 2d 00 00 41 ff 00 4b 04 40 20 02 0f 0b             ; if buf[i] > 0x7f ret i
+007a: 20 02 41 01 6a 21 02 0c 00 0b 0b                                  ; i++; br $scan
+0085: 41 7f 0b                                                          ; ret -1
