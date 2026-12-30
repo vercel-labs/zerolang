@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 07                                                                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                     ; (i32, i32) -> i32
+0011: 03 02                                                                                                    ; function section
+0013: 01 00                                                                                                    ; func 0 -> type 0
+0015: 05 04                                                                                                    ; memory section
+0017: 01 01 01 01                                                                                              ; 1 page min=1 max=1
+001b: 07 23                                                                                                    ; export section
+001d: 02                                                                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" mem 0
+0027: 16 65 78 72 5f 68 65 61 64 65 72 5f 6d 61 67 69 63 5f 70 61 72 73 65 00 00                               ; export "exr_header_magic_parse" func 0
+0040: 0a 60                                                                                                    ; code section
+0042: 01 5e                                                                                                    ; 1 body
+0044: 01 01 7f                                                                                                 ; 1 i32 local: 2=f
+0047: 20 01 41 08 49 04 40 41 7f 0f 0b                                                                         ; if len <u 8 return -1
+0052: 20 00 28 00 00 41 f6 de c4 09 47 20 00 2d 00 04 41 02 47 72 20 00 2f 00 06 41 00 47 72 04 40 41 7f 0f 0b ; magic, ver==2, bytes6..7==0
+0075: 20 00 2d 00 05 22 02 41 e1 01 71 04 40 41 7f 0f 0b                                                       ; reserved bits (0xe1) clear
+0086: 20 02 41 01 76 22 02 41 01 71 20 02 41 0c 71 41 00 47 71 04 40 41 7f 0f 0b                               ; tiled & (deep|multipart) forbidden
+009f: 20 02 0b                                                                                                 ; return flags; end

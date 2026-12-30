@@ -114,6 +114,63 @@
       },
       "bundle_digest": "sha256:e32eafcc500665494128d4bf2db7897b54c5166d4f81230b1559e8c87e547f3c",
       "tests_digest": "sha256:381db3b54257ae2bc9e827c75af78db33a0f69600520e46c16629d175b224e41"
+    },
+    "wasm32": {
+      "id": "img-wasm/fmt_ppm_header",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "img-wasm/fmt_ppm_header",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d8b39de748dfabad99f36a087f1f1bb3e74acebc29019c99fea2f40bd0c14112",
+        "code_bytes": 462,
+        "export": "fmt_ppm_header",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "width",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "height",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "written",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:efe9af443a93486ce6a48adee5a931506af1f78322ef7f150c22270f18377d8a",
+        "wasm32/code.hex": "sha256:f0cd9ef70652ee6022d2e91e3605cfbebdbd1b2f43714c0040f1be0de6fd12a7",
+        "wasm32/tests/public.json": "sha256:1aaa32f61ded3ee08b4e4e01f0676404cd8df5daecb6680672877e492222fe33"
+      },
+      "bundle_digest": "sha256:2e092009058e4e413f85d715148c18d5a750aced7167d8c2af05d8f36a1c573f",
+      "tests_digest": "sha256:4698ca9a6d2d006a0d27053c21760dff91601a7d11383d1420fbcca5f80e0f49"
     }
   }
 }

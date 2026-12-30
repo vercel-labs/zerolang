@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 09                                                                            ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                       ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                            ; function section
+0015: 01 00                                                                            ; func 0 -> type 0
+0017: 05 04                                                                            ; memory section
+0019: 01 01 01 01                                                                      ; 1 page min=1 max=1
+001d: 07 1b                                                                            ; export section
+001f: 02                                                                               ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0029: 0e 71 6f 69 5f 70 69 78 65 6c 5f 68 61 73 68 00 00                               ; export "qoi_pixel_hash" func 0
+003a: 0a 1e                                                                            ; code section
+003c: 01 1c                                                                            ; 1 body
+003e: 00                                                                               ; 0 locals
+003f: 20 00 41 03 6c 20 01 41 05 6c 6a 20 02 41 07 6c 6a 20 03 41 0b 6c 6a 41 3f 71 0b ; (r*3+g*5+b*7+a*11)&63; end

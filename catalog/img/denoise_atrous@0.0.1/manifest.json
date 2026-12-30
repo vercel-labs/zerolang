@@ -236,6 +236,78 @@
       },
       "bundle_digest": "sha256:8bd140db4230ad115212627b45a508848359437a5e4e85a52d59200a46f8d9a4",
       "tests_digest": "sha256:632c469cfe4c0145ede67677c297a4733bb07f1a4c2bbaab2d9b5900b7eedc8e"
+    },
+    "wasm32": {
+      "id": "img-wasm/denoise_atrous",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "img-wasm/denoise_atrous",
+        "version": "0.0.1",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:156e4a98bec8a1564a80ce54a0150b54032f17aed6bc780202f0a10010adaaa2",
+        "code_bytes": 891,
+        "export": "denoise_atrous",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "color_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "normal_in",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "depth_in",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "params",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "n_pixels",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:5644f82b24919282bdd0da7e2837fe3cc227c948fa5f89fdf57743cab3d81380",
+        "wasm32/code.hex": "sha256:69cdd66e9fb42760a8b30311ae469fd1a9babc078b654521f39ea19b9a1bd6e6",
+        "wasm32/tests/public.json": "sha256:bde560b18995d9bdead438ce2c20bbe5a3891cb3197e860d9db4a7ded87d24a0"
+      },
+      "bundle_digest": "sha256:8379413e756a8cc0ef39e2597d0808f93d9c43953bfddac79a8c9ced1941f58a",
+      "tests_digest": "sha256:51ed0c666f063a9598f39c9975c2b28becd1db26f86376cc572378c3bc3f14ca"
     }
   }
 }

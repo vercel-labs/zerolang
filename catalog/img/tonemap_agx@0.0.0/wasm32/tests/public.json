@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mid_gray",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "b5ac573f60602d3d17922d3d00000000cca1a03d52e3603fcca1a03d000000001040a23dda21a23d840f613f000000005533993f5eaa58bdc8f858bd000000002cbfc8bd9071933f01cbc8bd000000001cd0cabd29accabd6256933f000000003baa3840abaaaa3ecdcc4c3e2549123effe6db2e38954741103e783d0000803f000078415c8f20c214aeff41a8c6dbc0bf0edc3eb3eaf33d240b18bb00000000"
+        },
+        {
+          "offset": 256,
+          "hex": "ec51383eec51383eec51383e00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:272",
+            "i32:0",
+            "i32:256"
+          ],
+          "expected": "i32:272"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 272,
+          "hex": "534cfe3e5055fe3eec55fe3e00000000"
+        }
+      ]
+    },
+    {
+      "name": "bright_red",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "b5ac573f60602d3d17922d3d00000000cca1a03d52e3603fcca1a03d000000001040a23dda21a23d840f613f000000005533993f5eaa58bdc8f858bd000000002cbfc8bd9071933f01cbc8bd000000001cd0cabd29accabd6256933f000000003baa3840abaaaa3ecdcc4c3e2549123effe6db2e38954741103e783d0000803f000078415c8f20c214aeff41a8c6dbc0bf0edc3eb3eaf33d240b18bb00000000"
+        },
+        {
+          "offset": 256,
+          "hex": "00000041cdcccc3dcdcc4c3d00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:272",
+            "i32:0",
+            "i32:256"
+          ],
+          "expected": "i32:272"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 272,
+          "hex": "0000803fcf32233fd3d21d3f00000000"
+        }
+      ]
+    }
+  ]
+}
