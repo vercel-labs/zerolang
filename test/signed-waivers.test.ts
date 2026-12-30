@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
+import { computeProjectWaiverStatementId } from "../src/audit/exceptions.ts";
 import { generateEd25519KeyPairPem } from "../src/receipt/ed25519.ts";
 import {
   REVIEWER_WAIVER_SCHEMA,
@@ -8,6 +13,9 @@ import {
   verifyReviewerWaiver,
   type ReviewerWaiverPayload,
 } from "../src/receipt/signed-waivers.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
+import { ROOT } from "./harness.ts";
 
 const IMG = "a".repeat(64);
 const STMT = "b".repeat(64);
@@ -110,4 +118,120 @@ test("verifyReviewerWaiver negative controls reject tampered fields, expiry, inv
   const nonStringRange = verifyReviewerWaiver({ ...signed, range_id: 123 as unknown as string }, baseOpts);
   assert.equal(nonStringRange.ok, false);
   if (!nonStringRange.ok) assert.equal(nonStringRange.code, "waiver-schema-invalid");
+});
+
+test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.json fail-closed", () => {
+  const work = mkdtempSync(join(tmpdir(), "zerolang-proj-signed-waiver-"));
+  try {
+    const fixtureSrc = join(ROOT, "test/fixtures/exceptions/valid-mem-bounds");
+    const hexText = readFileSync(join(fixtureSrc, "code.hex"), "utf8");
+    const parsedHex = parseHexInput(hexText);
+    assert.equal(parsedHex.ok, true);
+    if (!parsedHex.ok) return;
+    mkdirSync(join(work, "tests"), { recursive: true });
+    const appBytes = Buffer.from(parsedHex.bytes);
+    writeFileSync(join(work, "app"), appBytes);
+    writeFileSync(join(work, "intent.md"), "# valid-mem-bounds\n");
+    writeFileSync(join(work, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(join(work, "project.json"), readFileSync(join(fixtureSrc, "project.json"), "utf8"));
+    writeFileSync(join(work, "exceptions.json"), readFileSync(join(fixtureSrc, "exceptions.json"), "utf8"));
+    const imageSha = createHash("sha256").update(appBytes).digest("hex");
+    const projectJson = JSON.parse(readFileSync(join(work, "project.json"), "utf8")) as {
+      target: string;
+      abi: string;
+    };
+    const statementId = computeProjectWaiverStatementId({
+      target: projectJson.target,
+      abi: projectJson.abi,
+      image_sha256: imageSha,
+    });
+
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const pubPem = publicKey.export({ type: "spki", format: "pem" }).toString();
+    const privPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+    const keyring = { "rev-1": pubPem };
+
+    // 1. Negative: unsigned exceptions.json fails closed when requireSignedWaivers: true.
+    const unsignedRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(unsignedRes.ok, false, "unsigned exceptions must fail when requireSignedWaivers=true");
+    assert.equal(unsignedRes.code, "waiver-signature-required");
+
+    // 2. Positive: attaching a valid Ed25519 reviewer_waiver passes verifyProject with requireSignedWaivers: true.
+    const exPath = join(work, "exceptions.json");
+    const exDoc = JSON.parse(readFileSync(exPath, "utf8")) as {
+      schema: string;
+      max_exceptions: number;
+      exceptions: Array<Record<string, unknown>>;
+    };
+    const first = exDoc.exceptions[0]!;
+    const validWaiver = signReviewerWaiver(
+      {
+        schema: REVIEWER_WAIVER_SCHEMA,
+        image_sha256: imageSha,
+        statement_id: statementId,
+        range_id: String(first.range_id),
+        axis: "spatial",
+        code: String(first.kind),
+        reason: String(first.invariant),
+        reviewer_key_id: "rev-1",
+        expires_utc: "2027-01-31T00:00:00Z",
+      },
+      privPem,
+    );
+    first.reviewer_waiver = validWaiver;
+    writeFileSync(exPath, JSON.stringify(exDoc, null, 2) + "\n", "utf8");
+
+    const signedOk = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(signedOk.ok, true, signedOk.message);
+    assert.equal(signedOk.verdict, "verified_with_waivers");
+
+    // 3. Negative: expired signed waiver fails closed.
+    const expiredRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2027-02-01T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(expiredRes.ok, false);
+    assert.equal(expiredRes.code, "waiver-expired");
+
+    // 4. Negative: missing keyring fails closed whenever reviewer_waiver is present.
+    const noKeyRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+    });
+    assert.equal(noKeyRes.ok, false);
+    assert.equal(noKeyRes.code, "waiver-untrusted-key");
+
+    // 5. Negative: forged signature fails closed.
+    const rawSig = Buffer.from(validWaiver.signature_base64, "base64");
+    rawSig[0] = (rawSig[0]! ^ 0xff) & 0xff;
+    first.reviewer_waiver = { ...validWaiver, signature_base64: rawSig.toString("base64") };
+    writeFileSync(exPath, JSON.stringify(exDoc, null, 2) + "\n", "utf8");
+    const forgedRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(forgedRes.ok, false);
+    assert.equal(forgedRes.code, "waiver-signature-invalid");
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
