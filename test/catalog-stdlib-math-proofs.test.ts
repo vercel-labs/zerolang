@@ -57,9 +57,12 @@ test("Stdlib Area 5 (math-proofs): all 16 bundles seal and validate their 28 new
   }
 });
 
-test("Stdlib Area 5 (math-proofs): all 28 new native obligations prove live when ZERO_REQUIRE_Z3=1", (t) => {
-  if (process.env.ZERO_REQUIRE_Z3 !== "1") {
-    t.skip("set ZERO_REQUIRE_Z3=1 to run all 28 live Z3 proofs in-process (CI runs sharded live proofs)");
+test("Stdlib Area 5 (math-proofs): all 28 new native obligations prove live when Z3 is available", (t) => {
+  try {
+    execFileSync("z3", ["--version"], { stdio: "pipe" });
+  } catch (err) {
+    if (process.env.ZERO_REQUIRE_Z3 === "1") throw err;
+    t.skip("z3 not available on PATH");
     return;
   }
 
