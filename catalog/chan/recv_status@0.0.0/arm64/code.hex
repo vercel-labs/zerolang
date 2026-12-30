@@ -1,0 +1,16 @@
+; chan-arm64/recv_status (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = head, x1 = tail, x2 = cap, x3 = closed (u32) -> x0 = 0(ready), 1(empty_open), 2(closed_empty), 3(invalid)
+0000: 82 01 00 b4 ; cbz x2, ret3
+0004: 24 00 00 4b ; sub w4, w1, w0
+0008: 9f 00 02 eb ; cmp x4, x2
+000c: 28 01 00 54 ; b.hi ret3
+0010: 64 00 00 b4 ; cbz x4, is_empty
+0014: 00 00 80 d2 ; mov x0, #0
+0018: c0 03 5f d6 ; ret
+001c: 63 00 00 b5 ; is_empty: cbnz x3, ret2
+0020: 20 00 80 d2 ; mov x0, #1
+0024: c0 03 5f d6 ; ret
+0028: 40 00 80 d2 ; ret2: mov x0, #2
+002c: c0 03 5f d6 ; ret
+0030: 60 00 80 d2 ; ret3: mov x0, #3
+0034: c0 03 5f d6 ; ret

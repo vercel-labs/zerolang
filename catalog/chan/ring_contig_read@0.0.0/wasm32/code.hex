@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 08                                                    ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                  ; (i32, i32, i32) -> i32
+0012: 03 02                                                    ; function section
+0014: 01 00                                                    ; 1 func: type 0
+0016: 05 04                                                    ; memory section
+0018: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001c: 07 1d                                                    ; export section
+001e: 02                                                       ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0028: 10 72 69 6e 67 5f 63 6f 6e 74 69 67 5f 72 65 61 64 00 00 ; export "ring_contig_read" func 0
+003b: 0a 4d                                                    ; code section (77 bytes)
+003d: 01                                                       ; 1 body
+003e: 4b                                                       ; body size (75 bytes)
+003f: 01 03 7f                                                 ; 3 i32 locals: 3=m, 4=u, 5=to_end
+0042: 20 02 45 20 02 41 80 80 80 80 04 4b 72 04 40 41 7f 0f 0b ; if cap == 0 || cap >u 2^30 return -1
+0055: 20 02 41 01 6b 22 03 20 02 71 04 40 41 7f 0f 0b          ; m = cap - 1; if (cap & m) != 0 return -1
+0065: 20 01 20 00 6b 22 04 20 02 4b 04 40 41 7f 0f 0b          ; u = tail - head; if u >u cap return -1
+0075: 20 02 20 00 20 03 71 6b 21 05                            ; to_end = cap - (head & m)
+007f: 20 04 20 05 20 04 20 05 49 1b                            ; min(u, to_end)
+0089: 0b                                                       ; end

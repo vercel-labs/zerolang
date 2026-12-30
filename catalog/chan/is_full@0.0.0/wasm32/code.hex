@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 08                                     ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                   ; (i32, i32, i32) -> i32
+0012: 03 02                                     ; function section
+0014: 01 00                                     ; 1 func: type 0
+0016: 05 04                                     ; memory section
+0018: 01 01 01 01                               ; 1 mem: min=1 max=1
+001c: 07 14                                     ; export section
+001e: 02                                        ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0028: 07 69 73 5f 66 75 6c 6c 00 00             ; export "is_full" func 0
+0032: 0a 12                                     ; code section (18 bytes)
+0034: 01                                        ; 1 body
+0035: 10                                        ; body size (16 bytes)
+0036: 00                                        ; 0 locals
+0037: 20 02 41 00 47 20 01 20 00 6b 20 02 4f 71 ; (cap != 0) & ((tail - head) >=u cap)
+0045: 0b                                        ; end

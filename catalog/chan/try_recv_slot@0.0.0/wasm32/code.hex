@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 08                                           ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                         ; (i32, i32, i32) -> i32
+0012: 03 02                                           ; function section
+0014: 01 00                                           ; 1 func: type 0
+0016: 05 04                                           ; memory section
+0018: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001c: 07 1a                                           ; export section
+001e: 02                                              ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0028: 0d 74 72 79 5f 72 65 63 76 5f 73 6c 6f 74 00 00 ; export "try_recv_slot" func 0
+0038: 0a 45                                           ; code section (69 bytes)
+003a: 01                                              ; 1 body
+003b: 43                                              ; body size (67 bytes)
+003c: 01 02 7f                                        ; 2 i32 locals: 3=m, 4=u
+003f: 20 02 45 04 40 41 7f 0f 0b                      ; if cap == 0 return -1
+0048: 20 02 41 01 6b 22 03 41 00 48 04 40 41 7f 0f 0b ; m = cap - 1; if m <s 0 return -1
+0058: 20 02 20 03 71 04 40 41 7f 0f 0b                ; if (cap & m) != 0 return -1
+0063: 20 01 20 00 6b 22 04 45 04 40 41 7f 0f 0b       ; u = tail - head; if u == 0 return -1
+0071: 20 00 20 03 71 41 7f 20 04 20 02 4d 1b          ; select(head & m, -1, u <=u cap)
+007e: 0b                                              ; end
