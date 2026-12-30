@@ -429,6 +429,75 @@ test("spec-strength shares deep repeated let chains in O(|lets|) and fails close
   if (!over.ok) {
     assert.equal(over.code, "spec-strength-budget-exceeded");
   }
+
+  // Deep doubling let DAG seeded by a pre-memory load reached from ret_exprs:
+  // must stay linear in DAG size with bounded diagnostic count and fail closed on tight step budget.
+  const dagLets: Record<string, unknown> = {
+    d0: { op: "load_u64", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+  };
+  for (let i = 1; i <= 31; i++) {
+    const prev = `d${String(i - 1)}`;
+    dagLets[`d${String(i)}`] = { op: "add", a: { op: "let", name: prev }, b: { op: "let", name: prev } };
+  }
+  const dagSpec = mustParseSpec({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 }],
+    returns: [{ name: "r", sort: "u64" }],
+    lets: dagLets,
+    requires: [],
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "r" }, b: { op: "let", name: "d31" } },
+    ],
+  });
+  const dagHintsParsed = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      ret_exprs: { r: { op: "let", name: "d31" } },
+    }),
+    dagSpec,
+  );
+  assert.equal(dagHintsParsed.ok, true);
+  if (dagHintsParsed.ok) {
+    const tDag = Date.now();
+    const dagErrs = checkHintRetExprSoundness(dagHintsParsed.hints, dagSpec);
+    const dagMs = Date.now() - tDag;
+    assert.ok(dagMs < 1000, `expected linear S0 DAG check, took ${String(dagMs)}ms`);
+    assert.equal(dagErrs.length, 1, `expected bounded single diagnostic per ret_expr, got ${String(dagErrs.length)}`);
+    assert.ok(dagErrs[0]!.includes("reads entry ('pre') memory"));
+
+    const dagRep = evaluateSpecStrength({ spec: dagSpec, hints: dagHintsParsed.hints, solver: "none" });
+    assert.equal(dagRep.ok, false);
+    assert.equal(dagRep.code, "spec-strength-hint-result-bypass");
+    assert.equal(dagRep.hintBypassErrors.length, 1);
+
+    // Tight walker step budget fails closed cleanly
+    const budgetErrs = checkHintRetExprSoundness(dagHintsParsed.hints, dagSpec, 5);
+    assert.equal(budgetErrs.length, 1);
+    assert.ok(budgetErrs[0]!.includes("step budget"));
+  }
+});
+
+test("zero spec-strength --require-trusted-solver refuses unpinned PATH solver", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-spec-trusted-cli-"));
+  try {
+    const specPath = join(tmp, "f0.spec.json");
+    writeFileSync(specPath, JSON.stringify(F0_CONSTANT_SPEC), "utf8");
+    const env: NodeJS.ProcessEnv = { ...process.env, HOME: tmp };
+    delete env["ZEROLANG_SOLVER_CONFIG"];
+    const res = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-strength", "--spec", specPath, "--solver", "z3", "--require-trusted-solver"],
+      { cwd: ROOT, env, encoding: "utf8" },
+    );
+    assert.equal(res.status, 1, `expected exit 1: ${res.stdout}${res.stderr}`);
+    const out = JSON.parse(res.stdout) as { ok: boolean; code: string };
+    assert.equal(out.ok, false);
+    assert.equal(out.code, "prove-untrusted-solver");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 test("validateBaseRef rejects option-injection refs and accepts valid refs", () => {

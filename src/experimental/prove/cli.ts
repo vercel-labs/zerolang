@@ -5300,10 +5300,59 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
     rlimit = parsed;
   }
   const allowRelational = flags.some((f) => f.name === "allow-relational");
+  const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
+  let effectiveSolver: "none" | "z3" | "bitwuzla" | "auto" = solverRaw;
+  if (requireTrustedSolver && solverRaw !== "none") {
+    if (solverRaw === "z3" || solverRaw === "bitwuzla") {
+      const preAttest = attestSolverBinary(solverRaw, null, null);
+      if (preAttest.error !== null) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({ ok: false, code: "prove-solver-attestation-failed", message: preAttest.error }),
+        );
+      }
+      if (!preAttest.trusted) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run spec-strength with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        );
+      }
+    } else {
+      const z3Pre = attestSolverBinary("z3", null, null);
+      const bwPre = attestSolverBinary("bitwuzla", null, null);
+      if (z3Pre.error === null && z3Pre.trusted) {
+        effectiveSolver = "z3";
+      } else if (bwPre.error === null && bwPre.trusted) {
+        effectiveSolver = "bitwuzla";
+      } else {
+        const preErr = z3Pre.error ?? bwPre.error;
+        if (preErr !== null) {
+          return jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({ ok: false, code: "prove-solver-attestation-failed", message: preErr }),
+          );
+        }
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run spec-strength with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        );
+      }
+    }
+  }
   const report = evaluateSpecStrength({
     spec: loaded.spec.spec,
     hints,
-    solver: solverRaw,
+    solver: effectiveSolver,
     timeoutMs,
     rlimit,
     allowRelational,

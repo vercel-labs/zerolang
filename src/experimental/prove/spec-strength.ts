@@ -75,6 +75,8 @@ export type SpecStrengthQuery = {
 
 export const MAX_SPEC_STRENGTH_LOWER_STEPS = 100_000;
 export const MAX_SPEC_STRENGTH_SMT_CHARS = 2_000_000;
+export const MAX_HINT_BYPASS_ERRORS = 64;
+export const MAX_HINT_WALK_STEPS = 50_000;
 
 export type SpecStrengthQueryOutcome = {
   readonly name: string;
@@ -274,12 +276,14 @@ function evalSyntacticConstBool(expr: SpecExpr, depth: number = 0): boolean | nu
 
 /**
  * S0: Detect result-defining `ret_exprs` in `ProofHints` that bypass code execution.
- * Resolves spec-level `let` aliases transitively (memoized, cycle-safe, O(|lets|)) so
- * forbidden `pre`-memory reads, quantifiers, or folds cannot hide behind a `let` alias.
+ * Resolves spec-level `let` aliases transitively with single-reason memoization per `let`,
+ * a strict walker step budget, and a bounded diagnostic cap so DAG-shaped `lets` run in
+ * linear time O(|V| + |E|) with bounded output size.
  */
 export function checkHintRetExprSoundness(
   hints: ProofHints | null | undefined,
   spec?: RoutineSpec | null,
+  maxSteps: number = MAX_HINT_WALK_STEPS,
 ): string[] {
   if (hints === null || hints === undefined || hints.retExprs === undefined || hints.retExprs.length === 0) {
     return [];
@@ -292,98 +296,109 @@ export function checkHintRetExprSoundness(
     }
   }
   const errors: string[] = [];
-  // Cache forbidden reasons per let name so DAG-shaped lets are checked once in O(|lets|).
-  const letForbiddenCache = new Map<string, readonly string[]>();
-  const letInProgress = new Set<string>();
+  const seenErrors = new Set<string>();
+  const pushErr = (msg: string): void => {
+    if (errors.length >= MAX_HINT_BYPASS_ERRORS || seenErrors.has(msg)) return;
+    seenErrors.add(msg);
+    errors.push(msg);
+  };
 
-  const collectForbidden = (expr: SpecExpr, origin: string, out: string[]): void => {
+  // Single representative forbidden reason per let (`null` = verified clean) -> O(|lets|) time & space.
+  const letReasonCache = new Map<string, string | null>();
+  const letInProgress = new Set<string>();
+  let steps = 0;
+  let budgetExceeded = false;
+
+  const findFirstForbiddenInExpr = (expr: SpecExpr): string | null => {
+    steps += 1;
+    if (steps > maxSteps) {
+      budgetExceeded = true;
+      return `hint soundness walker exceeded step budget (${String(maxSteps)} steps)`;
+    }
     switch (expr.op) {
       case "quant":
-        out.push(`${origin} uses forbidden quantifier '${expr.quant}'`);
-        return;
+        return `uses forbidden quantifier '${expr.quant}'`;
       case "fold_at":
-        out.push(`${origin} uses forbidden fold_at '${expr.name}'`);
-        return;
+        return `uses forbidden fold_at '${expr.name}'`;
       case "load":
         if (expr.mem === "pre") {
-          out.push(`${origin} reads entry ('pre') memory from pointer '${expr.ptr}'`);
+          return `reads entry ('pre') memory from pointer '${expr.ptr}'`;
         }
-        collectForbidden(expr.off, origin, out);
-        return;
+        return findFirstForbiddenInExpr(expr.off);
       case "let": {
-        const cached = letForbiddenCache.get(expr.name);
-        if (cached !== undefined) {
-          for (let i = 0; i < cached.length; i++) {
-            out.push(`${origin} via let '${expr.name}': ${cached[i]!}`);
-          }
-          return;
-        }
+        const cached = letReasonCache.get(expr.name);
+        if (cached !== undefined) return cached;
         const def = letMap.get(expr.name);
         if (def === undefined) {
-          out.push(`${origin} references unresolved let '${expr.name}'`);
-          return;
+          const reason = `references unresolved let '${expr.name}'`;
+          letReasonCache.set(expr.name, reason);
+          return reason;
         }
         if (letInProgress.has(expr.name)) {
-          out.push(`${origin} contains cyclic let reference '${expr.name}'`);
-          return;
+          return `contains cyclic let reference '${expr.name}'`;
         }
         letInProgress.add(expr.name);
-        const sub: string[] = [];
-        collectForbidden(def.expr, `let '${expr.name}'`, sub);
+        const inner = findFirstForbiddenInExpr(def.expr);
         letInProgress.delete(expr.name);
-        letForbiddenCache.set(expr.name, sub);
-        for (let i = 0; i < sub.length; i++) {
-          out.push(`${origin} via let '${expr.name}': ${sub[i]!}`);
+        const reason =
+          inner === null ? null : inner.length > 240 ? inner : `via let '${expr.name}': ${inner}`;
+        if (!budgetExceeded) {
+          letReasonCache.set(expr.name, reason);
         }
-        return;
+        return reason;
       }
       case "bin":
       case "cmp":
-        collectForbidden(expr.a, origin, out);
-        collectForbidden(expr.b, origin, out);
-        return;
+      case "fp_bin":
+      case "fp_cmp": {
+        const a = findFirstForbiddenInExpr(expr.a);
+        return a !== null ? a : findFirstForbiddenInExpr(expr.b);
+      }
       case "bitnot":
       case "zext":
       case "sext":
       case "trunc":
       case "not":
-        collectForbidden(expr.x, origin, out);
-        return;
-      case "and":
-      case "or":
-        for (let i = 0; i < expr.args.length; i++) collectForbidden(expr.args[i]!, origin, out);
-        return;
-      case "ite":
-        collectForbidden(expr.cond, origin, out);
-        collectForbidden(expr.thenExpr, origin, out);
-        collectForbidden(expr.elseExpr, origin, out);
-        return;
-      case "frame_outside":
-        collectForbidden(expr.off, origin, out);
-        collectForbidden(expr.len, origin, out);
-        return;
-      case "fp_bin":
-      case "fp_cmp":
-        collectForbidden(expr.a, origin, out);
-        collectForbidden(expr.b, origin, out);
-        return;
-      case "fp_fma":
-        collectForbidden(expr.a, origin, out);
-        collectForbidden(expr.b, origin, out);
-        collectForbidden(expr.c, origin, out);
-        return;
       case "fp_un":
       case "fp_pred":
       case "fp_cast":
-        collectForbidden(expr.x, origin, out);
-        return;
+        return findFirstForbiddenInExpr(expr.x);
+      case "and":
+      case "or":
+        for (let i = 0; i < expr.args.length; i++) {
+          const r = findFirstForbiddenInExpr(expr.args[i]!);
+          if (r !== null) return r;
+        }
+        return null;
+      case "ite": {
+        const c = findFirstForbiddenInExpr(expr.cond);
+        if (c !== null) return c;
+        const t = findFirstForbiddenInExpr(expr.thenExpr);
+        return t !== null ? t : findFirstForbiddenInExpr(expr.elseExpr);
+      }
+      case "frame_outside": {
+        const o = findFirstForbiddenInExpr(expr.off);
+        return o !== null ? o : findFirstForbiddenInExpr(expr.len);
+      }
+      case "fp_fma": {
+        const a = findFirstForbiddenInExpr(expr.a);
+        if (a !== null) return a;
+        const b = findFirstForbiddenInExpr(expr.b);
+        return b !== null ? b : findFirstForbiddenInExpr(expr.c);
+      }
       default:
-        return;
+        return null;
     }
   };
+
   for (let i = 0; i < hints.retExprs.length; i++) {
+    if (errors.length >= MAX_HINT_BYPASS_ERRORS) break;
     const re = hints.retExprs[i]!;
-    collectForbidden(re.expr, `ret_exprs['${re.result}']`, errors);
+    const reason = findFirstForbiddenInExpr(re.expr);
+    if (reason !== null) {
+      pushErr(`ret_exprs['${re.result}'] ${reason}`);
+    }
+    if (budgetExceeded) break;
   }
   return errors;
 }
