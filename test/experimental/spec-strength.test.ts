@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   evaluateCatalogSpecStrengthRatchet,
   scanCatalogSpecStrength,
+  validateBaseRef,
 } from "../../scripts/check-spec-strength.ts";
 import { parseProofHints } from "../../src/experimental/prove/hints.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
@@ -19,6 +20,7 @@ import {
   evaluateSpecStrength,
   type SpecStrengthReport,
 } from "../../src/experimental/prove/spec-strength.ts";
+import { classifyRawSpecMemoryCoupling } from "../../src/verify/strong-spec-coverage.ts";
 import { ROOT } from "../harness.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -335,8 +337,111 @@ test("dynamic catalog spec-strength ratchet rejects newly added safety-only spec
   }
 });
 
+test("S0 catches let-aliased pre-memory bypass in ret_exprs and standalone spec.json + contract.json bundles", () => {
+  const aliasedSpecObj = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 16 },
+    ],
+    returns: [{ name: "out", sort: "u8" }],
+    lets: {
+      hidden_b0: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: 0 } },
+      alias_b0: { op: "let", name: "hidden_b0" },
+    },
+    requires: [],
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "out" }, b: { op: "let", name: "alias_b0" } },
+    ],
+  };
+  const aliasedSpec = mustParseSpec(aliasedSpecObj);
+  const maliciousHintsJson = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-x86_64",
+    ret_exprs: { out: { op: "let", name: "alias_b0" } },
+  });
+  const parsedHints = parseProofHints(maliciousHintsJson, aliasedSpec);
+  assert.equal(parsedHints.ok, true);
+  if (parsedHints.ok) {
+    const errs = checkHintRetExprSoundness(parsedHints.hints, aliasedSpec);
+    assert.ok(errs.length > 0, "expected S0 to reject pre-memory read hidden behind spec.lets alias");
+    assert.ok(errs.some((e) => e.includes("alias_b0") && e.includes("hidden_b0")));
+
+    // Calling without spec also fails closed on unresolved let reference
+    const noSpecErrs = checkHintRetExprSoundness(parsedHints.hints);
+    assert.ok(noSpecErrs.length > 0);
+  }
+
+  // Raw classifier also handles object-keyed `lets` (so aliasedSpec is NOT misclassified as safety-only!)
+  const rawCoupling = classifyRawSpecMemoryCoupling(JSON.stringify(aliasedSpecObj), null);
+  assert.equal(rawCoupling.safetyOnly, false);
+  assert.equal(rawCoupling.readBlind, false);
+
+  // Standalone spec.json alongside a contract.json still runs hint-bypass checks in scanCatalogSpecStrength
+  const tmp = mkdtempSync(join(tmpdir(), "zl-spec-standalone-hints-"));
+  try {
+    const bdir = join(tmp, "demo", "aliased@0.0.0");
+    mkdirSync(bdir, { recursive: true });
+    writeFileSync(
+      join(bdir, "contract.json"),
+      JSON.stringify({ id: "demo/aliased", version: "0.0.0", target: "linux-x86_64" }),
+      "utf8",
+    );
+    writeFileSync(join(bdir, "spec.json"), JSON.stringify(aliasedSpecObj), "utf8");
+    writeFileSync(join(bdir, "proof.json"), maliciousHintsJson, "utf8");
+    const scan = scanCatalogSpecStrength(tmp);
+    assert.ok(scan.hintBypassErrors.length > 0, "standalone spec.json + contract.json must not skip hint-bypass check");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("spec-strength shares deep repeated let chains in O(|lets|) and fails closed on work budget overflow", () => {
+  // 32-deep doubling chain (2^32 naive expansion): shared SMT constants keep lowering linear & fast.
+  const lets: Record<string, unknown> = {
+    l0: { op: "add", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } },
+  };
+  for (let i = 1; i <= 31; i++) {
+    const prev = `l${String(i - 1)}`;
+    lets[`l${String(i)}`] = { op: "add", a: { op: "let", name: prev }, b: { op: "let", name: prev } };
+  }
+  const deepLetSpec = mustParseSpec({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    lets,
+    requires: [],
+    ensures: [
+      { op: "mem_unchanged_all" },
+      { op: "eq", a: { op: "result", name: "r" }, b: { op: "let", name: "l31" } },
+    ],
+  });
+  const t0 = Date.now();
+  const rep = evaluateSpecStrength({ spec: deepLetSpec, solver: "none" });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(rep.ok, true, rep.message);
+  assert.ok(elapsedMs < 2000, `expected linear shared lowering, took ${String(elapsedMs)}ms`);
+  assert.ok(rep.queries.some((q) => q.kind === "post_satisfiable"));
+
+  // Tight budget fails closed with spec-strength-budget-exceeded (even under --solver none path)
+  const over = buildSpecStrengthQueries(deepLetSpec, { maxSteps: 10 });
+  assert.equal(over.ok, false);
+  if (!over.ok) {
+    assert.equal(over.code, "spec-strength-budget-exceeded");
+  }
+});
+
+test("validateBaseRef rejects option-injection refs and accepts valid refs", () => {
+  assert.equal(validateBaseRef("--orphan").ok, false);
+  assert.equal(validateBaseRef("-f").ok, false);
+  assert.equal(validateBaseRef("a..b").ok, false);
+  assert.equal(validateBaseRef("main;id").ok, false);
+  assert.equal(validateBaseRef("origin/main").ok, true);
+  assert.equal(validateBaseRef("f1e28cf52963e5a2b9dcbcdb4663bfc10e683c18").ok, true);
+});
+
 test(
-  "S1+S2 live Z3 determinacy accepts F0 and full memcpy, rejects partial neon_find_lf and unreviewed slim_teddy_4b",
+  "S1+S2 live Z3 determinacy accepts F0 and full memcpy, rejects unsatisfiable postcondition, partial neon_find_lf, and unreviewed slim_teddy_4b",
   { skip: !HAS_Z3 && !REQUIRE_Z3 },
   () => {
     if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
@@ -348,6 +453,25 @@ test(
     const memcpyOk = evaluateSpecStrength({ spec: mustParseSpec(MEMCPY_FULL_SPEC), solver: "z3" });
     assert.equal(memcpyOk.ok, true, memcpyOk.message);
     assert.equal(memcpyOk.classification, "deterministic-functional");
+
+    // Unsatisfiable postcondition (`r == 0 && r == 1`) must NOT pass as deterministic-functional!
+    const unsatPost = evaluateSpecStrength({
+      spec: mustParseSpec({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 1 } },
+        ],
+      }),
+      solver: "z3",
+    });
+    assert.equal(unsatPost.ok, false);
+    assert.equal(unsatPost.code, "spec-unsatisfiable-postcondition");
+    assert.equal(unsatPost.classification, "vacuous");
 
     const findLf = evaluateSpecStrength({ spec: mustParseSpec(PARTIAL_FIND_LF_SPEC), solver: "z3" });
     assert.equal(findLf.ok, false);

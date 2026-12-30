@@ -167,9 +167,9 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
-            if ! git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
-              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          if [ "$EVENT_NAME" = "pull_request" ] && [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            if ! git rev-parse --verify --end-of-options "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags --depth=1 origin -- "$BASE_SHA"
             fi
             node scripts/check-spec-strength.ts --base-ref "$BASE_SHA"
           else

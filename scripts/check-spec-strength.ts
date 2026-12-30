@@ -95,11 +95,17 @@ export function scanCatalogSpecStrength(catalogRoot: string): CatalogSpecStrengt
     }
 
     if (proofPath !== null && existsSync(proofPath)) {
-      const parsedSpec = parseAndValidateSpec(specText, contractText);
-      if (parsedSpec.ok) {
+      let parsedSpec = parseAndValidateSpec(specText, contractText);
+      if (!parsedSpec.ok && contractText !== null) {
+        // Standalone spec.json declares its own params/returns even when a sibling contract.json exists.
+        parsedSpec = parseAndValidateSpec(specText, null);
+      }
+      if (!parsedSpec.ok) {
+        hintBypassErrors.push(`${obligationId}: failed to parse spec for hint-bypass check: ${parsedSpec.message}`);
+      } else {
         const parsedHints = parseProofHints(readFileSync(proofPath, "utf8"), parsedSpec.spec);
         if (parsedHints.ok) {
-          const errs = checkHintRetExprSoundness(parsedHints.hints);
+          const errs = checkHintRetExprSoundness(parsedHints.hints, parsedSpec.spec);
           for (const e of errs) {
             hintBypassErrors.push(`${obligationId}: ${e}`);
           }
@@ -235,6 +241,20 @@ export function evaluateCatalogSpecStrengthRatchet(
   };
 }
 
+export function validateBaseRef(baseRef: string): { readonly ok: true; readonly ref: string } | { readonly ok: false; readonly message: string } {
+  const trimmed = baseRef.trim();
+  if (trimmed.length === 0 || trimmed.length > 256) {
+    return { ok: false, message: "invalid --base-ref: must be 1..256 characters" };
+  }
+  if (trimmed.startsWith("-") || trimmed.includes("..") || trimmed.includes("@{")) {
+    return { ok: false, message: `invalid --base-ref '${trimmed}': leading '-', '..', and '@{' are forbidden` };
+  }
+  if (!/^[A-Za-z0-9._/@^~-]+$/.test(trimmed)) {
+    return { ok: false, message: `invalid --base-ref '${trimmed}': contains disallowed characters` };
+  }
+  return { ok: true, ref: trimmed };
+}
+
 function main(argv: readonly string[]): number {
   const flag = (name: string): string | undefined => {
     const idx = argv.indexOf(name);
@@ -253,8 +273,22 @@ function main(argv: readonly string[]): number {
     if (baseCatalogFlag !== undefined && baseCatalogFlag.length > 0) {
       base = scanCatalogSpecStrength(resolve(baseCatalogFlag));
     } else if (baseRef !== undefined && baseRef.length > 0) {
+      const checked = validateBaseRef(baseRef);
+      if (!checked.ok) {
+        process.stderr.write(`check-spec-strength: ${checked.message}\n`);
+        return 2;
+      }
+      const resolvedSha = execFileSync("git", ["rev-parse", "--verify", "--end-of-options", `${checked.ref}^{commit}`], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      }).trim();
+      if (!/^[0-9a-f]{40}$/.test(resolvedSha)) {
+        process.stderr.write(`check-spec-strength: could not resolve --base-ref '${checked.ref}' to a commit SHA\n`);
+        return 2;
+      }
       tmpWorktree = mkdtempSync(join(tmpdir(), "zl-spec-strength-base-"));
-      execFileSync("git", ["worktree", "add", "--detach", tmpWorktree, baseRef], {
+      execFileSync("git", ["worktree", "add", "--detach", "--", tmpWorktree, resolvedSha], {
         cwd: repoRoot,
         stdio: ["ignore", "ignore", "pipe"],
       });

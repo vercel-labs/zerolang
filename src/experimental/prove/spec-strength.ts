@@ -67,11 +67,14 @@ export type SpecMemoryCouplingReport = {
 
 export type SpecStrengthQuery = {
   readonly name: string;
-  readonly kind: "non_vacuity" | "tautology" | "determinacy" | "determinacy_output";
+  readonly kind: "non_vacuity" | "tautology" | "post_satisfiable" | "determinacy" | "determinacy_output";
   readonly expected: "sat" | "unsat";
   readonly smt2: string;
   readonly sha256: string;
 };
+
+export const MAX_SPEC_STRENGTH_LOWER_STEPS = 100_000;
+export const MAX_SPEC_STRENGTH_SMT_CHARS = 2_000_000;
 
 export type SpecStrengthQueryOutcome = {
   readonly name: string;
@@ -269,65 +272,110 @@ function evalSyntacticConstBool(expr: SpecExpr, depth: number = 0): boolean | nu
   return null;
 }
 
-/** S0: Detect result-defining `ret_exprs` in `ProofHints` that bypass code execution. */
-export function checkHintRetExprSoundness(hints: ProofHints | null | undefined): string[] {
+/**
+ * S0: Detect result-defining `ret_exprs` in `ProofHints` that bypass code execution.
+ * Resolves spec-level `let` aliases transitively (memoized, cycle-safe, O(|lets|)) so
+ * forbidden `pre`-memory reads, quantifiers, or folds cannot hide behind a `let` alias.
+ */
+export function checkHintRetExprSoundness(
+  hints: ProofHints | null | undefined,
+  spec?: RoutineSpec | null,
+): string[] {
   if (hints === null || hints === undefined || hints.retExprs === undefined || hints.retExprs.length === 0) {
     return [];
   }
+  const letMap = new Map<string, SpecLet>();
+  if (spec !== null && spec !== undefined) {
+    for (let i = 0; i < spec.lets.length; i++) {
+      const l = spec.lets[i]!;
+      letMap.set(l.name, l);
+    }
+  }
   const errors: string[] = [];
-  const walk = (expr: SpecExpr, resName: string): void => {
+  // Cache forbidden reasons per let name so DAG-shaped lets are checked once in O(|lets|).
+  const letForbiddenCache = new Map<string, readonly string[]>();
+  const letInProgress = new Set<string>();
+
+  const collectForbidden = (expr: SpecExpr, origin: string, out: string[]): void => {
     switch (expr.op) {
       case "quant":
-        errors.push(`ret_exprs['${resName}'] uses forbidden quantifier '${expr.quant}'`);
+        out.push(`${origin} uses forbidden quantifier '${expr.quant}'`);
         return;
       case "fold_at":
-        errors.push(`ret_exprs['${resName}'] uses forbidden fold_at '${expr.name}'`);
+        out.push(`${origin} uses forbidden fold_at '${expr.name}'`);
         return;
       case "load":
         if (expr.mem === "pre") {
-          errors.push(`ret_exprs['${resName}'] reads entry ('pre') memory from pointer '${expr.ptr}'`);
+          out.push(`${origin} reads entry ('pre') memory from pointer '${expr.ptr}'`);
         }
-        walk(expr.off, resName);
+        collectForbidden(expr.off, origin, out);
         return;
+      case "let": {
+        const cached = letForbiddenCache.get(expr.name);
+        if (cached !== undefined) {
+          for (let i = 0; i < cached.length; i++) {
+            out.push(`${origin} via let '${expr.name}': ${cached[i]!}`);
+          }
+          return;
+        }
+        const def = letMap.get(expr.name);
+        if (def === undefined) {
+          out.push(`${origin} references unresolved let '${expr.name}'`);
+          return;
+        }
+        if (letInProgress.has(expr.name)) {
+          out.push(`${origin} contains cyclic let reference '${expr.name}'`);
+          return;
+        }
+        letInProgress.add(expr.name);
+        const sub: string[] = [];
+        collectForbidden(def.expr, `let '${expr.name}'`, sub);
+        letInProgress.delete(expr.name);
+        letForbiddenCache.set(expr.name, sub);
+        for (let i = 0; i < sub.length; i++) {
+          out.push(`${origin} via let '${expr.name}': ${sub[i]!}`);
+        }
+        return;
+      }
       case "bin":
       case "cmp":
-        walk(expr.a, resName);
-        walk(expr.b, resName);
+        collectForbidden(expr.a, origin, out);
+        collectForbidden(expr.b, origin, out);
         return;
       case "bitnot":
       case "zext":
       case "sext":
       case "trunc":
       case "not":
-        walk(expr.x, resName);
+        collectForbidden(expr.x, origin, out);
         return;
       case "and":
       case "or":
-        for (let i = 0; i < expr.args.length; i++) walk(expr.args[i]!, resName);
+        for (let i = 0; i < expr.args.length; i++) collectForbidden(expr.args[i]!, origin, out);
         return;
       case "ite":
-        walk(expr.cond, resName);
-        walk(expr.thenExpr, resName);
-        walk(expr.elseExpr, resName);
+        collectForbidden(expr.cond, origin, out);
+        collectForbidden(expr.thenExpr, origin, out);
+        collectForbidden(expr.elseExpr, origin, out);
         return;
       case "frame_outside":
-        walk(expr.off, resName);
-        walk(expr.len, resName);
+        collectForbidden(expr.off, origin, out);
+        collectForbidden(expr.len, origin, out);
         return;
       case "fp_bin":
       case "fp_cmp":
-        walk(expr.a, resName);
-        walk(expr.b, resName);
+        collectForbidden(expr.a, origin, out);
+        collectForbidden(expr.b, origin, out);
         return;
       case "fp_fma":
-        walk(expr.a, resName);
-        walk(expr.b, resName);
-        walk(expr.c, resName);
+        collectForbidden(expr.a, origin, out);
+        collectForbidden(expr.b, origin, out);
+        collectForbidden(expr.c, origin, out);
         return;
       case "fp_un":
       case "fp_pred":
       case "fp_cast":
-        walk(expr.x, resName);
+        collectForbidden(expr.x, origin, out);
         return;
       default:
         return;
@@ -335,7 +383,7 @@ export function checkHintRetExprSoundness(hints: ProofHints | null | undefined):
   };
   for (let i = 0; i < hints.retExprs.length; i++) {
     const re = hints.retExprs[i]!;
-    walk(re.expr, re.result);
+    collectForbidden(re.expr, `ret_exprs['${re.result}']`, errors);
   }
   return errors;
 }
@@ -514,18 +562,100 @@ export function classifySpecMemoryCoupling(
   };
 }
 
+type LowerWorkBudget = {
+  steps: number;
+  readonly maxSteps: number;
+  chars: number;
+  readonly maxChars: number;
+  exceededReason: string | null;
+};
+
 type LowerSpecCtx = {
   readonly spec: RoutineSpec;
   readonly paramMap: ReadonlyMap<string, SpecParam>;
   readonly retMap: ReadonlyMap<string, SpecResult>;
   readonly letMap: ReadonlyMap<string, SpecLet>;
+  readonly letSyms: ReadonlyMap<string, string>;
   readonly retPrefix: string;
   readonly postMemName: string;
   readonly vars: ReadonlyMap<string, string>;
   readonly accSym: string | null;
   readonly elemSym: string | null;
   readonly elem2Sym: string | null;
+  readonly budget: LowerWorkBudget;
 };
+
+function chargeLowerBudget(budget: LowerWorkBudget, addedChars: number): boolean {
+  budget.steps += 1;
+  budget.chars += addedChars;
+  if (budget.steps > budget.maxSteps) {
+    budget.exceededReason = `spec-strength SMT lowering exceeded work budget (${String(budget.maxSteps)} steps)`;
+    return false;
+  }
+  if (budget.chars > budget.maxChars) {
+    budget.exceededReason = `spec-strength SMT lowering exceeded output size budget (${String(budget.maxChars)} chars)`;
+    return false;
+  }
+  return true;
+}
+
+function exprDependsOnPostState(
+  expr: SpecExpr,
+  postDependentLets: ReadonlySet<string>,
+): boolean {
+  switch (expr.op) {
+    case "result":
+    case "mem_unchanged_all":
+    case "frame_outside":
+      return true;
+    case "load":
+      return expr.mem === "post" || exprDependsOnPostState(expr.off, postDependentLets);
+    case "let":
+      return postDependentLets.has(expr.name);
+    case "bin":
+    case "cmp":
+    case "fp_bin":
+    case "fp_cmp":
+      return exprDependsOnPostState(expr.a, postDependentLets) || exprDependsOnPostState(expr.b, postDependentLets);
+    case "bitnot":
+    case "zext":
+    case "sext":
+    case "trunc":
+    case "not":
+    case "fp_un":
+    case "fp_pred":
+    case "fp_cast":
+      return exprDependsOnPostState(expr.x, postDependentLets);
+    case "and":
+    case "or":
+      for (let i = 0; i < expr.args.length; i++) {
+        if (exprDependsOnPostState(expr.args[i]!, postDependentLets)) return true;
+      }
+      return false;
+    case "ite":
+      return (
+        exprDependsOnPostState(expr.cond, postDependentLets) ||
+        exprDependsOnPostState(expr.thenExpr, postDependentLets) ||
+        exprDependsOnPostState(expr.elseExpr, postDependentLets)
+      );
+    case "quant":
+      return (
+        exprDependsOnPostState(expr.lo, postDependentLets) ||
+        exprDependsOnPostState(expr.hi, postDependentLets) ||
+        exprDependsOnPostState(expr.body, postDependentLets)
+      );
+    case "fold_at":
+      return exprDependsOnPostState(expr.index, postDependentLets);
+    case "fp_fma":
+      return (
+        exprDependsOnPostState(expr.a, postDependentLets) ||
+        exprDependsOnPostState(expr.b, postDependentLets) ||
+        exprDependsOnPostState(expr.c, postDependentLets)
+      );
+    default:
+      return false;
+  }
+}
 
 function paramSym(name: string): string {
   return "p_" + name;
@@ -637,29 +767,45 @@ function lowerPtrSpanBv64(p: Extract<SpecParam, { kind: "ptr" }>, paramMap: Read
 }
 
 function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
+  if (!chargeLowerBudget(ctx.budget, 8)) return null;
+  let res: string | null = null;
   switch (expr.op) {
     case "param":
-      return paramSym(expr.name);
+      res = paramSym(expr.name);
+      break;
     case "result":
-      return retSym(ctx.retPrefix, expr.name);
+      res = retSym(ctx.retPrefix, expr.name);
+      break;
     case "var":
-      return ctx.vars.get(expr.name) ?? null;
+      res = ctx.vars.get(expr.name) ?? null;
+      break;
     case "let": {
+      // O(1) lookup of pre-declared shared SMT let symbol (prevents exponential let expansion DoS).
+      const sym = ctx.letSyms.get(expr.name);
+      if (sym !== undefined) {
+        res = sym;
+        break;
+      }
       const l = ctx.letMap.get(expr.name);
-      return l !== undefined ? lowerSpecExprToSmt(l.expr, ctx) : null;
+      res = l !== undefined ? lowerSpecExprToSmt(l.expr, ctx) : null;
+      break;
     }
     case "acc":
-      return ctx.accSym;
+      res = ctx.accSym;
+      break;
     case "elem":
-      return ctx.elemSym;
+      res = ctx.elemSym;
+      break;
     case "elem2":
-      return ctx.elem2Sym;
+      res = ctx.elem2Sym;
+      break;
     case "lit":
-      if (expr.sort === "bool") return expr.boolValue ? "true" : "false";
-      if (expr.sort === "u8") return bv8Hex(expr.value.lo);
-      if (expr.sort === "u32" || expr.sort === "f32") return bv32Hex(expr.value.lo);
-      if (expr.sort === "u64" || expr.sort === "f64") return bv64Hex(expr.value.lo, expr.value.hi);
-      return bv65Hex(expr.value);
+      if (expr.sort === "bool") res = expr.boolValue ? "true" : "false";
+      else if (expr.sort === "u8") res = bv8Hex(expr.value.lo);
+      else if (expr.sort === "u32" || expr.sort === "f32") res = bv32Hex(expr.value.lo);
+      else if (expr.sort === "u64" || expr.sort === "f64") res = bv64Hex(expr.value.lo, expr.value.hi);
+      else res = bv65Hex(expr.value);
+      break;
     case "bin": {
       const a = lowerSpecExprToSmt(expr.a, ctx);
       const b = lowerSpecExprToSmt(expr.b, ctx);
@@ -677,11 +823,13 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
         lshr: "bvlshr",
         ashr: "bvashr",
       };
-      return `(${opMap[expr.binOp]} ${a} ${b})`;
+      res = `(${opMap[expr.binOp]} ${a} ${b})`;
+      break;
     }
     case "bitnot": {
       const x = lowerSpecExprToSmt(expr.x, ctx);
-      return x !== null ? `(bvnot ${x})` : null;
+      res = x !== null ? `(bvnot ${x})` : null;
+      break;
     }
     case "zext": {
       const x = lowerSpecExprToSmt(expr.x, ctx);
@@ -689,7 +837,8 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
       const srcW = widthOfSort(inferExprSort(expr.x, ctx));
       const dstW = widthOfSort(expr.target);
       if (srcW <= 0 || dstW < srcW) return null;
-      return srcW === dstW ? x : `((_ zero_extend ${String(dstW - srcW)}) ${x})`;
+      res = srcW === dstW ? x : `((_ zero_extend ${String(dstW - srcW)}) ${x})`;
+      break;
     }
     case "sext": {
       const x = lowerSpecExprToSmt(expr.x, ctx);
@@ -697,53 +846,68 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
       const srcW = widthOfSort(inferExprSort(expr.x, ctx));
       const dstW = widthOfSort(expr.target);
       if (srcW <= 0 || dstW < srcW) return null;
-      return srcW === dstW ? x : `((_ sign_extend ${String(dstW - srcW)}) ${x})`;
+      res = srcW === dstW ? x : `((_ sign_extend ${String(dstW - srcW)}) ${x})`;
+      break;
     }
     case "trunc": {
       const x = lowerSpecExprToSmt(expr.x, ctx);
       if (x === null) return null;
       const dstW = widthOfSort(expr.target);
       if (dstW <= 0) return null;
-      return `((_ extract ${String(dstW - 1)} 0) ${x})`;
+      res = `((_ extract ${String(dstW - 1)} 0) ${x})`;
+      break;
     }
     case "cmp": {
       const a = lowerSpecExprToSmt(expr.a, ctx);
       const b = lowerSpecExprToSmt(expr.b, ctx);
       if (a === null || b === null) return null;
-      if (expr.cmpOp === "eq") return `(= ${a} ${b})`;
-      if (expr.cmpOp === "ne") return `(distinct ${a} ${b})`;
-      const cmpMap = { ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge" } as const;
-      return `(${cmpMap[expr.cmpOp]} ${a} ${b})`;
+      if (expr.cmpOp === "eq") res = `(= ${a} ${b})`;
+      else if (expr.cmpOp === "ne") res = `(distinct ${a} ${b})`;
+      else {
+        const cmpMap = { ult: "bvult", ule: "bvule", ugt: "bvugt", uge: "bvuge" } as const;
+        res = `(${cmpMap[expr.cmpOp]} ${a} ${b})`;
+      }
+      break;
     }
     case "and": {
-      if (expr.args.length === 0) return "true";
+      if (expr.args.length === 0) {
+        res = "true";
+        break;
+      }
       const parts: string[] = [];
       for (let i = 0; i < expr.args.length; i++) {
         const p = lowerSpecExprToSmt(expr.args[i]!, ctx);
         if (p === null) return null;
         parts.push(p);
       }
-      return parts.length === 1 ? parts[0]! : `(and ${parts.join(" ")})`;
+      res = parts.length === 1 ? parts[0]! : `(and ${parts.join(" ")})`;
+      break;
     }
     case "or": {
-      if (expr.args.length === 0) return "false";
+      if (expr.args.length === 0) {
+        res = "false";
+        break;
+      }
       const parts: string[] = [];
       for (let i = 0; i < expr.args.length; i++) {
         const p = lowerSpecExprToSmt(expr.args[i]!, ctx);
         if (p === null) return null;
         parts.push(p);
       }
-      return parts.length === 1 ? parts[0]! : `(or ${parts.join(" ")})`;
+      res = parts.length === 1 ? parts[0]! : `(or ${parts.join(" ")})`;
+      break;
     }
     case "not": {
       const x = lowerSpecExprToSmt(expr.x, ctx);
-      return x !== null ? `(not ${x})` : null;
+      res = x !== null ? `(not ${x})` : null;
+      break;
     }
     case "ite": {
       const c = lowerSpecExprToSmt(expr.cond, ctx);
       const t = lowerSpecExprToSmt(expr.thenExpr, ctx);
       const e = lowerSpecExprToSmt(expr.elseExpr, ctx);
-      return c !== null && t !== null && e !== null ? `(ite ${c} ${t} ${e})` : null;
+      res = c !== null && t !== null && e !== null ? `(ite ${c} ${t} ${e})` : null;
+      break;
     }
     case "load": {
       const off = lowerSpecExprToSmt(expr.off, ctx);
@@ -757,7 +921,8 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
             : off;
       const memName = expr.mem === "post" ? ctx.postMemName : "mem_pre";
       const addr = `(bvadd ${paramSym(expr.ptr)} ${off64})`;
-      return loadLeBytes(memName, addr, expr.width);
+      res = loadLeBytes(memName, addr, expr.width);
+      break;
     }
     case "quant": {
       const lo = lowerSpecExprToSmt(expr.lo, ctx);
@@ -769,34 +934,45 @@ function lowerSpecExprToSmt(expr: SpecExpr, ctx: LowerSpecCtx): string | null {
       const body = lowerSpecExprToSmt(expr.body, { ...ctx, vars: nextVars });
       if (body === null) return null;
       const inRange = `(and (bvule ${lo} ${qVar}) (bvult ${qVar} ${hi}))`;
-      if (expr.quant === "forall") {
-        return `(forall ((${qVar} (_ BitVec 64))) (=> ${inRange} ${body}))`;
-      }
-      return `(exists ((${qVar} (_ BitVec 64))) (and ${inRange} ${body}))`;
+      res =
+        expr.quant === "forall"
+          ? `(forall ((${qVar} (_ BitVec 64))) (=> ${inRange} ${body}))`
+          : `(exists ((${qVar} (_ BitVec 64))) (and ${inRange} ${body}))`;
+      break;
     }
     case "fold_at": {
       const idx = lowerSpecExprToSmt(expr.index, ctx);
       if (idx === null) return null;
       const idxSort = inferExprSort(expr.index, ctx);
       const idx64 = idxSort === "u32" ? `((_ zero_extend 32) ${idx})` : idx;
-      return `(fold_${expr.name} ${idx64})`;
+      res = `(fold_${expr.name} ${idx64})`;
+      break;
     }
     case "mem_unchanged_all":
-      return `(= ${ctx.postMemName} mem_pre)`;
+      res = `(= ${ctx.postMemName} mem_pre)`;
+      break;
     case "frame_outside": {
       const off = lowerSpecExprToSmt(expr.off, ctx);
       const len = lowerSpecExprToSmt(expr.len, ctx);
       if (off === null || len === null) return null;
       const lo = `(bvadd ${paramSym(expr.ptr)} ${off})`;
       const hi = `(bvadd ${lo} ${len})`;
-      return `(forall ((fa (_ BitVec 64))) (=> (not (and (bvule ${lo} fa) (bvult fa ${hi}))) (= (select ${ctx.postMemName} fa) (select mem_pre fa))))`;
+      res = `(forall ((fa (_ BitVec 64))) (=> (not (and (bvule ${lo} fa) (bvult fa ${hi}))) (= (select ${ctx.postMemName} fa) (select mem_pre fa))))`;
+      break;
     }
     default:
       return null;
   }
+  if (res !== null && !chargeLowerBudget(ctx.budget, res.length)) return null;
+  return res;
 }
 
-function buildBasePreamble(spec: RoutineSpec, ctx: LowerSpecCtx): { readonly ok: true; readonly lines: string[] } | { readonly ok: false; readonly message: string } {
+function buildBasePreamble(
+  spec: RoutineSpec,
+  ctx: LowerSpecCtx,
+  preLetSyms: Map<string, string>,
+  postDependentLets: ReadonlySet<string>,
+): { readonly ok: true; readonly lines: string[] } | { readonly ok: false; readonly code: string; readonly message: string } {
   const lines: string[] = [];
   lines.push("(set-logic ALL)");
   lines.push("(declare-const mem_pre (Array (_ BitVec 64) (_ BitVec 8)))");
@@ -825,7 +1001,10 @@ function buildBasePreamble(spec: RoutineSpec, ctx: LowerSpecCtx): { readonly ok:
     lines.push(`(declare-fun fold_${f.name} ((_ BitVec 64)) ${smtSortOf(f.sort)})`);
     const initTerm = lowerSpecExprToSmt(f.init, ctx);
     if (initTerm === null) {
-      return { ok: false, message: `cannot lower fold '${f.name}' init expression to SMT` };
+      if (ctx.budget.exceededReason !== null) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: ctx.budget.exceededReason };
+      }
+      return { ok: false, code: "spec-strength-lower-error", message: `cannot lower fold '${f.name}' init expression to SMT` };
     }
     lines.push(`(assert (= (fold_${f.name} ${bv64Int(0)}) ${initTerm}))`);
     const elemW: 1 | 8 = f.elem === "u64le" ? 8 : 1;
@@ -842,17 +1021,40 @@ function buildBasePreamble(spec: RoutineSpec, ctx: LowerSpecCtx): { readonly ok:
       elem2Sym: elem2,
     });
     if (stepTerm === null) {
-      return { ok: false, message: `cannot lower fold '${f.name}' step expression to SMT` };
+      if (ctx.budget.exceededReason !== null) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: ctx.budget.exceededReason };
+      }
+      return { ok: false, code: "spec-strength-lower-error", message: `cannot lower fold '${f.name}' step expression to SMT` };
     }
     lines.push(
       `(assert (forall ((fn (_ BitVec 64))) (=> (bvult fn ${bv64Hex(0xffffffff, 0xffffffff)}) (= (fold_${f.name} (bvadd fn ${bv64Int(1)})) ${stepTerm}))))`,
     );
   }
 
+  // Share pre-state spec.lets once as SMT constants in declaration order (O(|lets|), zero exponential blowup).
+  for (let i = 0; i < spec.lets.length; i++) {
+    const l = spec.lets[i]!;
+    if (postDependentLets.has(l.name)) continue;
+    const sym = `let_pre_${String(i)}_${l.name}`;
+    const lowered = lowerSpecExprToSmt(l.expr, ctx);
+    if (lowered === null) {
+      if (ctx.budget.exceededReason !== null) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: ctx.budget.exceededReason };
+      }
+      return { ok: false, code: "spec-strength-lower-error", message: `cannot lower let '${l.name}' to SMT` };
+    }
+    lines.push(`(declare-const ${sym} ${smtSortOf(l.sort)})`);
+    lines.push(`(assert (= ${sym} ${lowered}))`);
+    preLetSyms.set(l.name, sym);
+  }
+
   for (let i = 0; i < spec.requires.length; i++) {
     const reqTerm = lowerSpecExprToSmt(spec.requires[i]!, ctx);
     if (reqTerm === null) {
-      return { ok: false, message: `cannot lower requires[${String(i)}] to SMT` };
+      if (ctx.budget.exceededReason !== null) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: ctx.budget.exceededReason };
+      }
+      return { ok: false, code: "spec-strength-lower-error", message: `cannot lower requires[${String(i)}] to SMT` };
     }
     lines.push(`(assert ${reqTerm})`);
   }
@@ -861,12 +1063,15 @@ function buildBasePreamble(spec: RoutineSpec, ctx: LowerSpecCtx): { readonly ok:
 }
 
 /**
- * Emits S1 (`non_vacuity`, `tautology`) and S2 (`determinacy` + per-output determinacy)
- * SMT-LIB2 queries directly from `RoutineSpec`.
+ * Emits S1 (`non_vacuity`, `tautology`, `post_satisfiable`) and S2 (`determinacy` + per-output determinacy)
+ * SMT-LIB2 queries directly from `RoutineSpec`, sharing `lets` via SMT-LIB constants under a strict work budget.
  */
 export function buildSpecStrengthQueries(
   spec: RoutineSpec,
-): { readonly ok: true; readonly queries: readonly SpecStrengthQuery[] } | { readonly ok: false; readonly message: string } {
+  budgetLimits?: { readonly maxSteps?: number; readonly maxChars?: number },
+):
+  | { readonly ok: true; readonly queries: readonly SpecStrengthQuery[] }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
   const paramMap = new Map<string, SpecParam>();
   for (let i = 0; i < spec.params.length; i++) paramMap.set(spec.params[i]!.name, spec.params[i]!);
   const retMap = new Map<string, SpecResult>();
@@ -874,44 +1079,107 @@ export function buildSpecStrengthQueries(
   const letMap = new Map<string, SpecLet>();
   for (let i = 0; i < spec.lets.length; i++) letMap.set(spec.lets[i]!.name, spec.lets[i]!);
 
-  const ctx1: LowerSpecCtx = {
+  // Partition spec.lets into pre-state (shared globally) vs output-dependent (shared once per copy).
+  const postDependentLets = new Set<string>();
+  for (let i = 0; i < spec.lets.length; i++) {
+    const l = spec.lets[i]!;
+    if (exprDependsOnPostState(l.expr, postDependentLets)) {
+      postDependentLets.add(l.name);
+    }
+  }
+
+  const budget: LowerWorkBudget = {
+    steps: 0,
+    maxSteps: budgetLimits?.maxSteps ?? MAX_SPEC_STRENGTH_LOWER_STEPS,
+    chars: 0,
+    maxChars: budgetLimits?.maxChars ?? MAX_SPEC_STRENGTH_SMT_CHARS,
+    exceededReason: null,
+  };
+
+  const preLetSyms = new Map<string, string>();
+  const ctxPre: LowerSpecCtx = {
     spec,
     paramMap,
     retMap,
     letMap,
+    letSyms: preLetSyms,
     retPrefix: "r1_",
     postMemName: "mem_post_1",
     vars: new Map(),
     accSym: null,
     elemSym: null,
     elem2Sym: null,
-  };
-  const ctx2: LowerSpecCtx = {
-    ...ctx1,
-    retPrefix: "r2_",
-    postMemName: "mem_post_2",
+    budget,
   };
 
-  const base = buildBasePreamble(spec, ctx1);
+  const base = buildBasePreamble(spec, ctxPre, preLetSyms, postDependentLets);
   if (!base.ok) return base;
 
   const queries: SpecStrengthQuery[] = [];
-  const pushQ = (name: string, kind: SpecStrengthQuery["kind"], expected: "sat" | "unsat", lines: readonly string[]): void => {
+  const pushQ = (name: string, kind: SpecStrengthQuery["kind"], expected: "sat" | "unsat", lines: readonly string[]): boolean => {
     const smt2 = lines.join("\n") + "\n(check-sat)\n(exit)\n";
+    if (!chargeLowerBudget(budget, smt2.length)) return false;
     queries.push({ name, kind, expected, smt2, sha256: sha256Text(smt2) });
+    return true;
   };
 
   // Q1: Admissible domain non-vacuity (`SAT(requires)`)
-  pushQ("spec_non_vacuity", "non_vacuity", "sat", base.lines);
+  if (!pushQ("spec_non_vacuity", "non_vacuity", "sat", base.lines)) {
+    return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+  }
+
+  const declOutputsAndPostLets = (
+    prefix: string,
+    memName: string,
+  ):
+    | { readonly ok: true; readonly lines: string[]; readonly ctx: LowerSpecCtx }
+    | { readonly ok: false; readonly code: string; readonly message: string } => {
+    const out: string[] = [`(declare-const ${memName} (Array (_ BitVec 64) (_ BitVec 8)))`];
+    for (let i = 0; i < spec.returns.length; i++) {
+      const r = spec.returns[i]!;
+      out.push(`(declare-const ${retSym(prefix, r.name)} ${smtSortOf(r.sort)})`);
+    }
+    const copySyms = new Map<string, string>(preLetSyms);
+    const copyCtx: LowerSpecCtx = {
+      ...ctxPre,
+      letSyms: copySyms,
+      retPrefix: prefix,
+      postMemName: memName,
+    };
+    for (let i = 0; i < spec.lets.length; i++) {
+      const l = spec.lets[i]!;
+      if (!postDependentLets.has(l.name)) continue;
+      const sym = `let_${prefix}${String(i)}_${l.name}`;
+      const lowered = lowerSpecExprToSmt(l.expr, copyCtx);
+      if (lowered === null) {
+        if (budget.exceededReason !== null) {
+          return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason };
+        }
+        return { ok: false, code: "spec-strength-lower-error", message: `cannot lower let '${l.name}' to SMT` };
+      }
+      out.push(`(declare-const ${sym} ${smtSortOf(l.sort)})`);
+      out.push(`(assert (= ${sym} ${lowered}))`);
+      copySyms.set(l.name, sym);
+    }
+    return { ok: true, lines: out, ctx: copyCtx };
+  };
+
+  const out1 = declOutputsAndPostLets("r1_", "mem_post_1");
+  if (!out1.ok) return out1;
+  const out2 = declOutputsAndPostLets("r2_", "mem_post_2");
+  if (!out2.ok) return out2;
 
   // Lower ensures for output copy 1 and copy 2
   const ens1Parts: string[] = [];
   const ens2Parts: string[] = [];
   for (let i = 0; i < spec.ensures.length; i++) {
-    const e1 = lowerSpecExprToSmt(spec.ensures[i]!, ctx1);
-    const e2 = lowerSpecExprToSmt(spec.ensures[i]!, ctx2);
+    const e1 = lowerSpecExprToSmt(spec.ensures[i]!, out1.ctx);
+    const e2 = lowerSpecExprToSmt(spec.ensures[i]!, out2.ctx);
     if (e1 === null || e2 === null) {
-      return { ok: false, message: `cannot lower ensures[${String(i)}] to SMT` };
+      if (budget.exceededReason !== null) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason };
+      }
+      return { ok: false, code: "spec-strength-lower-error", message: `cannot lower ensures[${String(i)}] to SMT` };
     }
     ens1Parts.push(e1);
     ens2Parts.push(e2);
@@ -919,21 +1187,27 @@ export function buildSpecStrengthQueries(
   const ens1 = ens1Parts.length === 0 ? "true" : ens1Parts.length === 1 ? ens1Parts[0]! : `(and ${ens1Parts.join(" ")})`;
   const ens2 = ens2Parts.length === 0 ? "true" : ens2Parts.length === 1 ? ens2Parts[0]! : `(and ${ens2Parts.join(" ")})`;
 
-  const declOutputs = (prefix: string, memName: string): string[] => {
-    const out: string[] = [`(declare-const ${memName} (Array (_ BitVec 64) (_ BitVec 8)))`];
-    for (let i = 0; i < spec.returns.length; i++) {
-      const r = spec.returns[i]!;
-      out.push(`(declare-const ${retSym(prefix, r.name)} ${smtSortOf(r.sort)})`);
-    }
-    return out;
-  };
-
   // Q2: Semantic tautology check (`SAT(requires ∧ ¬ensures)` — UNSAT means tautology!)
-  pushQ("spec_non_tautology", "tautology", "sat", [
-    ...base.lines,
-    ...declOutputs("r1_", "mem_post_1"),
-    `(assert (not ${ens1}))`,
-  ]);
+  if (
+    !pushQ("spec_non_tautology", "tautology", "sat", [
+      ...base.lines,
+      ...out1.lines,
+      `(assert (not ${ens1}))`,
+    ])
+  ) {
+    return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+  }
+
+  // Q2b: Postcondition satisfiability (`SAT(requires ∧ ensures)` — UNSAT means contradictory/unsatisfiable postcondition!)
+  if (
+    !pushQ("spec_post_satisfiable", "post_satisfiable", "sat", [
+      ...base.lines,
+      ...out1.lines,
+      `(assert ${ens1})`,
+    ])
+  ) {
+    return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+  }
 
   // Q3: Determinacy queries (joint + per-output)
   const writePtrs: Extract<SpecParam, { kind: "ptr" }>[] = [];
@@ -946,8 +1220,8 @@ export function buildSpecStrengthQueries(
 
   const twoOutPreamble = [
     ...base.lines,
-    ...declOutputs("r1_", "mem_post_1"),
-    ...declOutputs("r2_", "mem_post_2"),
+    ...out1.lines,
+    ...out2.lines,
     `(assert ${ens1})`,
     `(assert ${ens2})`,
   ];
@@ -960,10 +1234,14 @@ export function buildSpecStrengthQueries(
     const d = `(distinct ${retSym("r1_", r.name)} ${retSym("r2_", r.name)})`;
     diffDisjuncts.push(d);
     if (spec.returns.length + writePtrs.length > 1) {
-      pushQ(`spec_determinacy_ret_${r.name}`, "determinacy_output", "unsat", [
-        ...twoOutPreamble,
-        `(assert ${d})`,
-      ]);
+      if (
+        !pushQ(`spec_determinacy_ret_${r.name}`, "determinacy_output", "unsat", [
+          ...twoOutPreamble,
+          `(assert ${d})`,
+        ])
+      ) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+      }
     }
   }
 
@@ -980,21 +1258,29 @@ export function buildSpecStrengthQueries(
     const d = `(and ${inSpan} (distinct (select mem_post_1 ${addrVar}) (select mem_post_2 ${addrVar})))`;
     diffDisjuncts.push(d);
     if (spec.returns.length + writePtrs.length > 1) {
-      pushQ(`spec_determinacy_mem_${wp.name}`, "determinacy_output", "unsat", [
-        ...twoOutPreamble,
-        `(declare-const ${addrVar} (_ BitVec 64))`,
-        `(assert ${d})`,
-      ]);
+      if (
+        !pushQ(`spec_determinacy_mem_${wp.name}`, "determinacy_output", "unsat", [
+          ...twoOutPreamble,
+          `(declare-const ${addrVar} (_ BitVec 64))`,
+          `(assert ${d})`,
+        ])
+      ) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+      }
     }
   }
 
   if (diffDisjuncts.length > 0) {
     const anyDiff = diffDisjuncts.length === 1 ? diffDisjuncts[0]! : `(or ${diffDisjuncts.join(" ")})`;
-    pushQ("spec_determinacy", "determinacy", "unsat", [
-      ...twoOutPreamble,
-      ...diffDecls,
-      `(assert ${anyDiff})`,
-    ]);
+    if (
+      !pushQ("spec_determinacy", "determinacy", "unsat", [
+        ...twoOutPreamble,
+        ...diffDecls,
+        `(assert ${anyDiff})`,
+      ])
+    ) {
+      return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+    }
   }
 
   return { ok: true, queries };
@@ -1021,7 +1307,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
   const rlimit = opts.rlimit ?? 100_000_000;
 
   // S0: Hint binding soundness
-  const hintBypassErrors = checkHintRetExprSoundness(opts.hints);
+  const hintBypassErrors = checkHintRetExprSoundness(opts.hints, opts.spec);
   // S3: Frozen per-pointer memory coupling + S1 syntactic tautology
   const coupling = classifySpecMemoryCoupling(opts.spec, opts.hints);
 
@@ -1060,32 +1346,33 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
 
   const built = buildSpecStrengthQueries(opts.spec);
   if (!built.ok) {
-    // If SMT lowering is unavailable for an exotic FP/hint op under --solver none, fall back cleanly on static S3.
-    if (solverChoice === "none") {
-      const ok = !coupling.safetyOnly || allowRelational;
+    // Budget overflows MUST fail closed even with --solver none.
+    if (built.code === "spec-strength-budget-exceeded" || solverChoice !== "none") {
       return {
         schema: SPEC_STRENGTH_SCHEMA,
-        ok,
-        code: ok ? "ok" : coupling.unreferencedWritePtrs.length > 0 ? "spec-write-blind" : "spec-read-blind",
-        message: ok
-          ? "static spec-strength check passed (SMT emission skipped: " + built.message + ")"
-          : `safety-only spec: unreferenced read ptrs=[${coupling.unreferencedReadPtrs.join(",")}], write ptrs=[${coupling.unreferencedWritePtrs.join(",")}]`,
-        classification: coupling.safetyOnly ? "safety-only" : "memory-coupled",
+        ok: false,
+        code: built.code,
+        message: built.message,
+        classification: "inconclusive",
         allowRelational,
-        solver: "none",
+        solver: solverChoice,
         hintBypassErrors,
         coupling,
         queries: [],
       };
     }
+    // If SMT lowering is unavailable for an exotic FP/hint op under --solver none, fall back cleanly on static S3.
+    const ok = !coupling.safetyOnly || allowRelational;
     return {
       schema: SPEC_STRENGTH_SCHEMA,
-      ok: false,
-      code: "spec-strength-lower-failed",
-      message: built.message,
-      classification: "inconclusive",
+      ok,
+      code: ok ? "ok" : coupling.unreferencedWritePtrs.length > 0 ? "spec-write-blind" : "spec-read-blind",
+      message: ok
+        ? "static spec-strength check passed (SMT emission skipped: " + built.message + ")"
+        : `safety-only spec: unreferenced read ptrs=[${coupling.unreferencedReadPtrs.join(",")}], write ptrs=[${coupling.unreferencedWritePtrs.join(",")}]`,
+      classification: coupling.safetyOnly ? "safety-only" : "memory-coupled",
       allowRelational,
-      solver: solverChoice,
+      solver: "none",
       hintBypassErrors,
       coupling,
       queries: [],
@@ -1093,16 +1380,21 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
   }
 
   if (solverChoice === "none") {
-    const outcomes: SpecStrengthQueryOutcome[] = built.queries.map((q) => ({
-      name: q.name,
-      kind: q.kind,
-      expected: q.expected,
-      status: "emitted",
-      ok: true,
-      ms: 0,
-      sha256: q.sha256,
-      detail: null,
-    }));
+    const outcomes: SpecStrengthQueryOutcome[] = [];
+    for (let i = 0; i < built.queries.length; i++) {
+      const q = built.queries[i]!;
+      const detail: string | null = null;
+      outcomes.push({
+        name: q.name,
+        kind: q.kind,
+        expected: q.expected,
+        status: "emitted",
+        ok: true,
+        ms: 0,
+        sha256: q.sha256,
+        detail,
+      });
+    }
     const ok = !coupling.safetyOnly || allowRelational;
     return {
       schema: SPEC_STRENGTH_SCHEMA,
@@ -1140,6 +1432,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
   const outcomes: SpecStrengthQueryOutcome[] = [];
   let nonVacuityFailed = false;
   let tautologyDetected = false;
+  let postUnsatDetected = false;
   let nondeterministicDetected = false;
   let inconclusiveDetected = false;
 
@@ -1147,6 +1440,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
     const q = built.queries[i]!;
     const res = runSmt2(activeSolver, q.smt2, timeoutMs, rlimit);
     const matched = res.status === q.expected;
+    const detail: string | null = res.detail.length > 0 ? res.detail : null;
     outcomes.push({
       name: q.name,
       kind: q.kind,
@@ -1155,7 +1449,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
       ok: matched || (allowRelational && (q.kind === "determinacy" || q.kind === "determinacy_output") && res.status === "sat"),
       ms: res.ms,
       sha256: q.sha256,
-      detail: res.detail.length > 0 ? res.detail : null,
+      detail,
     });
     if (res.status === "unknown" || res.status === "timeout" || res.status === "error") {
       inconclusiveDetected = true;
@@ -1163,6 +1457,8 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
       nonVacuityFailed = true;
     } else if (q.kind === "tautology" && res.status !== "sat") {
       tautologyDetected = true;
+    } else if (q.kind === "post_satisfiable" && res.status !== "sat") {
+      postUnsatDetected = true;
     } else if ((q.kind === "determinacy" || q.kind === "determinacy_output") && res.status !== "unsat") {
       nondeterministicDetected = true;
     }
@@ -1174,6 +1470,20 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
       ok: false,
       code: "spec-vacuous-requires",
       message: "spec requires[] is unsatisfiable (empty admissible input domain)",
+      classification: "vacuous",
+      allowRelational,
+      solver: activeSolver,
+      hintBypassErrors,
+      coupling,
+      queries: outcomes,
+    };
+  }
+  if (postUnsatDetected) {
+    return {
+      schema: SPEC_STRENGTH_SCHEMA,
+      ok: false,
+      code: "spec-unsatisfiable-postcondition",
+      message: "spec requires[] && ensures[] is unsatisfiable (no admissible output exists)",
       classification: "vacuous",
       allowRelational,
       solver: activeSolver,

@@ -274,21 +274,41 @@ export function classifyRawSpecMemoryCoupling(
   }
 
   const letMap = new Map<string, JsonValue>();
-  const letsArr = asArr(objGet(root, "lets"));
+  const rawLets = objGet(root, "lets");
+  const letsArr = asArr(rawLets);
   if (letsArr !== null) {
     for (let i = 0; i < letsArr.length; i++) {
       const l = asObj(letsArr[i] ?? null);
       const n = l !== null ? asString(objGet(l, "name")) : null;
       if (l !== null && n !== null) letMap.set(n, l);
     }
+  } else {
+    const letsObj = asObj(rawLets);
+    if (letsObj !== null) {
+      for (let i = 0; i < letsObj.keys.length; i++) {
+        const k = letsObj.keys[i];
+        const v = letsObj.values[i];
+        if (k !== undefined && v !== undefined) letMap.set(k, v);
+      }
+    }
   }
   const foldMap = new Map<string, JsonValue>();
-  const foldsArr = asArr(objGet(root, "folds"));
+  const rawFolds = objGet(root, "folds");
+  const foldsArr = asArr(rawFolds);
   if (foldsArr !== null) {
     for (let i = 0; i < foldsArr.length; i++) {
       const f = asObj(foldsArr[i] ?? null);
       const n = f !== null ? asString(objGet(f, "name")) : null;
       if (f !== null && n !== null) foldMap.set(n, f);
+    }
+  } else {
+    const foldsObj = asObj(rawFolds);
+    if (foldsObj !== null) {
+      for (let i = 0; i < foldsObj.keys.length; i++) {
+        const k = foldsObj.keys[i];
+        const v = foldsObj.values[i];
+        if (k !== undefined && v !== undefined) foldMap.set(k, v);
+      }
     }
   }
 

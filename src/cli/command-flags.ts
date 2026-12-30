@@ -65,6 +65,10 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["spec-parse", ["expr", "input", "spec", "contract", "target"]],
   ["spec-eval", ["spec", "contract", "target", "cases", "max-iters"]],
   [
+    "spec-strength",
+    ["spec", "contract", "target", "hints", "solver", "rlimit", "timeout-ms", "allow-relational", "require-trusted-solver", "json"],
+  ],
+  [
     "prove",
     [
       "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-tail",
