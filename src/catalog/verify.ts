@@ -46,6 +46,7 @@ import {
 } from "../verify/align.ts";
 import { negateCondition } from "../verify/cond.ts";
 import { arm64AluBound, arm64ModifierBound } from "./alu.ts";
+import { CLOSURE_FILENAME, verifyClosureBundle, type ClosureVerifyOk } from "./closure.ts";
 import { runPublicCases, type CaseReport } from "./execute.ts";
 import { parseJson } from "./json.ts";
 import {
@@ -126,6 +127,8 @@ export type CatalogVerifyReport = {
   scope?: ProfileScope;
   /** Set to `false` for verify-only profiles (`zerolang-avx512-v1`). */
   project_and_prove_supported?: boolean;
+  /** Present when a `kind: "set"` bundle with `closure.json` was verified via `verifyClosureBundle`. */
+  closure?: ClosureVerifyOk;
 };
 
 type CatWalk = {
@@ -7352,6 +7355,44 @@ export function verifyCatalogBundleWithSource(
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
     return { report: fail(validated.code, validated.message, validated.id, validated.version), source: null };
+  }
+
+  if (validated.kind === "set") {
+    let hasClosureFile = false;
+    try {
+      lstatSync(join(dirPath, CLOSURE_FILENAME));
+      hasClosureFile = true;
+    } catch {
+      hasClosureFile = false;
+    }
+    if (hasClosureFile) {
+      const cl = verifyClosureBundle(dirPath);
+      if (!cl.ok) {
+        return {
+          report: fail(
+            cl.code,
+            cl.slot_id !== null ? `[slot ${cl.slot_id}] ${cl.message}` : cl.message,
+            validated.id,
+            validated.version,
+          ),
+          source: null,
+        };
+      }
+      return {
+        report: {
+          ok: true,
+          code: "ok",
+          message: `verified closure ${cl.id}@${cl.version} (${String(cl.slots_verified)} slots, ${String(cl.edges_verified)} edges)`,
+          id: cl.id,
+          version: cl.version,
+          offset: null,
+          bytesHex: null,
+          facts: null,
+          closure: cl,
+        },
+        source: null,
+      };
+    }
   }
 
   const wasmResolved = resolveSealedWasmRoutinePaths(dirPath);

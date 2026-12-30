@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "out_val",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "src",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "consumed_or_err",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "consumed_or_err"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967285
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "consumed_or_err"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967274
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "result",
+                "name": "consumed_or_err"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "result",
+                "name": "consumed_or_err"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 10
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "result",
+                "name": "consumed_or_err"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
