@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "left_side_mode1",
+      "mem_writes": [
+        { "offset": 16, "hex": "64000000ceffffff00000000" },
+        { "offset": 64, "hex": "1e000000ecffffff0f000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:3", "i32:1"], "expected": "i32:3" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "64000000ceffffff00000000" },
+        { "offset": 64, "hex": "46000000e2fffffff1ffffff" }
+      ]
+    },
+    {
+      "name": "mid_side_mode3",
+      "mem_writes": [
+        { "offset": 16, "hex": "64000000fbffffff0000000032000000" },
+        { "offset": 64, "hex": "0100000003000000feffffff00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:3"], "expected": "i32:4" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "65000000fdffffffffffffff32000000" },
+        { "offset": 64, "hex": "64000000faffffff0100000032000000" }
+      ]
+    },
+    {
+      "name": "bad_mode_4_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "aaaaaaaa" },
+        { "offset": 64, "hex": "bbbbbbbb" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:1", "i32:4"], "expected": "i32:-1" }],
+      "mem_checks": [
+        { "offset": 16, "hex": "aaaaaaaa" },
+        { "offset": 64, "hex": "bbbbbbbb" }
+      ]
+    }
+  ]
+}

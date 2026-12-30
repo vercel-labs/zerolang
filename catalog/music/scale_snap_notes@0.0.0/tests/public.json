@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "c_major_snap_tie_down",
+      "buffers": { "notes": "3c3d3e3f4246" },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 6 },
+        "count": 6,
+        "root": 0,
+        "scale_mask": 2741
+      },
+      "returns": { "count": 6 },
+      "post": { "notes": "3c3c3e3e4145" }
+    },
+    {
+      "name": "d_minor_pentatonic_snap_up_and_down",
+      "buffers": { "notes": "00013e3f407f" },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 6 },
+        "count": 6,
+        "root": 2,
+        "scale_mask": 1193
+      },
+      "returns": { "count": 6 },
+      "post": { "notes": "00003e3e417f" }
+    },
+    {
+      "name": "note_gt_127_fails_closed_atomic",
+      "buffers": { "notes": "3d80" },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 2 },
+        "count": 2,
+        "root": 0,
+        "scale_mask": 2741
+      },
+      "returns": { "count": -1 },
+      "post": { "notes": "3d80" }
+    },
+    {
+      "name": "zero_scale_mask_fails_closed",
+      "buffers": { "notes": "3d3f" },
+      "params": {
+        "notes": { "buffer": "notes", "offset": 0, "len": 2 },
+        "count": 2,
+        "root": 0,
+        "scale_mask": 0
+      },
+      "returns": { "count": -1 },
+      "post": { "notes": "3d3f" }
+    }
+  ]
+}

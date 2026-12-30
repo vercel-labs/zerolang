@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "order1_restore",
+      "mem_writes": [{ "offset": 16, "hex": "0a00000005000000fdffffff0200000000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:5", "i32:1"], "expected": "i32:5" }],
+      "mem_checks": [{ "offset": 16, "hex": "0a0000000f0000000c0000000e0000000e000000" }]
+    },
+    {
+      "name": "order4_restore",
+      "mem_writes": [{ "offset": 16, "hex": "000000000100000010000000510000000000000018000000" }],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:4"], "expected": "i32:6" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000010000001000000051000000e800000011020000" }]
+    },
+    {
+      "name": "bad_order_5_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:5"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "aaaaaaaa" }]
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 09                                                                ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                           ; (i32*4)->i32
+0013: 03 02                                                                ; function section
+0015: 01 00                                                                ; func 0 -> type 0
+0017: 05 04                                                                ; memory section
+0019: 01 01 01 01                                                          ; 1 page min/max
+001d: 07 1d                                                                ; export section
+001f: 02                                                                   ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0029: 10 73 63 61 6c 65 5f 73 6e 61 70 5f 6e 6f 74 65 73 00 00             ; export "scale_snap_notes" func 0
+003c: 0a ab 02                                                             ; code section
+003f: 01 a8 02                                                             ; 1 body
+0042: 01 07 7f                                                             ; 7 i32 locals (4=i, 5=abs, 6=n, 7=pc, 8=d, 9=cand, 10=p)
+0045: 02 40                                                                ; block $fail
+0047: 20 01 41 80 08 4b 0d 00                                              ; count > 1024 -> $fail
+004f: 20 02 41 0b 4b 0d 00                                                 ; root > 11 -> $fail
+0056: 20 03 45 0d 00                                                       ; mask == 0 -> $fail
+005b: 20 03 41 ff 1f 4b 0d 00                                              ; mask > 0xfff -> $fail
+0063: 20 00 41 80 80 04 20 01 6b 4b 0d 00                                  ; notes OOB -> $fail
+006f: 02 40                                                                ; block $vdone
+0071: 20 01 45 0d 00                                                       ; count == 0 -> $vdone
+0076: 03 40                                                                ; loop $vlp
+0078: 20 00 20 04 6a 22 0a 41 ff ff 03 4b 0d 02                            ; p = notes+i <= 65535
+0086: 20 0a 2d 00 00 41 ff 00 4b 0d 02                                     ; notes[i] > 127 -> $fail
+0091: 20 04 41 01 6a 22 04 20 01 49 0d 00                                  ; i++; i < count -> $vlp
+009d: 0b                                                                   ; end $vlp
+009e: 0b                                                                   ; end $vdone
+009f: 20 03 20 02 74 20 03 41 0c 20 02 6b 76 72 41 ff 1f 71 21 05          ; abs = ((mask<<root)|(mask>>(12-root)))&0xfff
+00b3: 41 00 21 04                                                          ; i = 0
+00b7: 02 40                                                                ; block $done
+00b9: 20 01 45 0d 00                                                       ; count == 0 -> $done
+00be: 03 40                                                                ; loop $lp
+00c0: 20 00 20 04 6a 22 0a 41 ff ff 03 4b 0d 02                            ; p = notes+i <= 65535
+00ce: 20 0a 2d 00 00 22 06 41 0c 70 21 07                                  ; n = notes[i]; pc = n %u 12
+00da: 20 05 20 07 76 41 01 71 45 04 40                                     ; if ((abs >> pc) & 1) == 0
+00e5: 41 01 21 08                                                          ; d = 1
+00e9: 02 40                                                                ; block $found
+00eb: 03 40                                                                ; loop $dlp
+00ed: 20 06 20 08 4f 04 40                                                 ; if n >= d
+00f4: 20 07 41 0c 6a 20 08 6b 41 0c 70 21 09                               ; cand = (pc+12-d) % 12
+0101: 20 05 20 09 76 41 01 71 04 40 20 0a 20 06 20 08 6b 3a 00 00 0c 03 0b ; found dn -> store, br $found
+0118: 0b                                                                   ; end if n >= d
+0119: 20 06 20 08 6a 41 ff 00 4d 04 40                                     ; if n+d <= 127
+0124: 20 07 20 08 6a 41 0c 70 21 09                                        ; cand = (pc+d) % 12
+012e: 20 05 20 09 76 41 01 71 04 40 20 0a 20 06 20 08 6a 3a 00 00 0c 03 0b ; found up -> store, br $found
+0145: 0b                                                                   ; end if n+d <= 127
+0146: 20 08 41 01 6a 22 08 41 0c 49 0d 00                                  ; d++; d < 12 -> $dlp
+0152: 0b                                                                   ; end $dlp
+0153: 0b                                                                   ; end $found
+0154: 0b                                                                   ; end if not in scale
+0155: 20 04 41 01 6a 22 04 20 01 49 0d 00                                  ; i++; i < count -> $lp
+0161: 0b                                                                   ; end $lp
+0162: 0b                                                                   ; end $done
+0163: 20 01 0f                                                             ; count
+0166: 0b                                                                   ; end $fail
+0167: 41 7f                                                                ; i32.const -1
+0169: 0b                                                                   ; end func

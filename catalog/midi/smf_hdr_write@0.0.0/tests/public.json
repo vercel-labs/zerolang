@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "format1_4tracks_480ppqn",
+      "buffers": { "dst": "0000000000000000000000000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 14 },
+        "dst_len": 14,
+        "format": 1,
+        "ntracks": 4,
+        "division": 480
+      },
+      "returns": { "written": 14 },
+      "post": { "dst": "4d546864000000060001000401e0" }
+    },
+    {
+      "name": "format0_smpte_25fps_40tpf",
+      "buffers": { "dst": "0000000000000000000000000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 14 },
+        "dst_len": 14,
+        "format": 0,
+        "ntracks": 1,
+        "division": 59176
+      },
+      "returns": { "written": 14 },
+      "post": { "dst": "4d5468640000000600000001e728" }
+    },
+    {
+      "name": "format0_2tracks_fails_closed",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 14 },
+        "dst_len": 14,
+        "format": 0,
+        "ntracks": 2,
+        "division": 480
+      },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_smpte_fps_fails_closed",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 14 },
+        "dst_len": 14,
+        "format": 1,
+        "ntracks": 2,
+        "division": 58920
+      },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

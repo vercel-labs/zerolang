@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "standard_check_123456789",
+      "buffers": { "buf": "313233343536373839" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 },
+      "returns": { "crc32": 2309065087 }
+    },
+    {
+      "name": "ogg_page_bytes",
+      "buffers": { "buf": "4f676753000200000000000000000100000000000000000000000104deadbeef" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 32 }, "len": 32 },
+      "returns": { "crc32": 2854383592 }
+    },
+    {
+      "name": "empty_buffer_returns_zero",
+      "buffers": { "buf": "00" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 },
+      "returns": { "crc32": 0 }
+    },
+    {
+      "name": "oversized_len_fails_closed",
+      "buffers": { "buf": "00" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 4097 },
+      "returns": { "crc32": -1 }
+    }
+  ]
+}

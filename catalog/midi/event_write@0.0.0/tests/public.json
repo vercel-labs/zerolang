@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "note_on_delta_480",
+      "buffers": { "dst": "0000000000000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "dst_len": 8,
+        "delta": 480,
+        "status": 144,
+        "data1": 60,
+        "data2": 100
+      },
+      "returns": { "written": 5 },
+      "post": { "dst": "8360903c64000000" }
+    },
+    {
+      "name": "program_change_1_data_byte",
+      "buffers": { "dst": "0000000000000000" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "dst_len": 8,
+        "delta": 0,
+        "status": 192,
+        "data1": 42,
+        "data2": 255
+      },
+      "returns": { "written": 3 },
+      "post": { "dst": "00c02a0000000000" }
+    },
+    {
+      "name": "bad_status_sysex_fails_closed",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaa" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "dst_len": 8,
+        "delta": 0,
+        "status": 240,
+        "data1": 0,
+        "data2": 0
+      },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_data2_msb_fails_closed",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaa" },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 8 },
+        "dst_len": 8,
+        "delta": 0,
+        "status": 144,
+        "data1": 60,
+        "data2": 128
+      },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

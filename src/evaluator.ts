@@ -1143,6 +1143,12 @@ function inspectElfCommand(args: readonly string[]): number {
   const maxLeafBytesArg = flagValue(args, "--max-leaf-bytes");
   const maxSymbolsArg = flagValue(args, "--max-symbols");
   const noLeafAudit = args.indexOf("--no-leaf-audit") >= 0;
+  const requireHardening = args.indexOf("--require-hardening") >= 0;
+  for (let i = 0; i < args.length; i++) {
+    if ((args[i] as string).startsWith("--require-hardening=")) {
+      return usageError("--require-hardening takes no value");
+    }
+  }
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -1252,6 +1258,7 @@ function inspectElfCommand(args: readonly string[]): number {
     callerStackBytes,
     maxLeafBytes,
     maxSymbols,
+    requireHardening,
   });
   if (report.ok === false) {
     if (report.code === "invalid-abi") {

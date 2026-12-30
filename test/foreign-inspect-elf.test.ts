@@ -25,6 +25,7 @@ import {
   INSPECT_ELF_SCHEMA,
   inspectForeignElf,
   type InspectElfReport,
+  type InspectElfReportHardeningFailed,
 } from "../src/foreign/inspect-elf.ts";
 import { runCli } from "./harness.ts";
 
@@ -49,6 +50,10 @@ function buildSyntheticElf(opts: {
   machine: number;
   elfType?: number;
   withNxStack?: boolean;
+  execStack?: boolean;
+  execMemszExtra?: number;
+  badEntry?: boolean;
+  gnuProperty?: "valid" | "writable" | "malformed";
   stripped?: boolean;
   symbols: readonly { name: string; bytes: readonly number[] }[];
 }): Uint8Array {
@@ -80,7 +85,9 @@ function buildSyntheticElf(opts: {
   const shdrOff = strtabOff + ((strtabSize + 15) & ~15);
   const includeSections = opts.stripped !== true;
   const shnum = includeSections ? 4 : 0;
-  const phnum = opts.withNxStack === true ? 2 : 1;
+  const hasStackHeader = opts.withNxStack === true || opts.execStack === true;
+  const hasGnuProperty = opts.gnuProperty !== undefined;
+  const phnum = 1 + (hasStackHeader ? 1 : 0) + (hasGnuProperty ? 2 : 0);
   const totalSize = includeSections ? shdrOff + shnum * 64 : codeOff + codeLen;
   const buf = new Uint8Array(totalSize);
 
@@ -95,7 +102,7 @@ function buildSyntheticElf(opts: {
   w16(buf, 16, opts.elfType ?? 2); // ET_EXEC default
   w16(buf, 18, opts.machine);
   w32(buf, 20, 1);
-  w64(buf, 24, codeVa);
+  w64(buf, 24, opts.badEntry === true ? 0x500000 : codeVa);
   w64(buf, 32, 64);
   w64(buf, 40, includeSections ? shdrOff : 0);
   w16(buf, 52, 64);
@@ -105,7 +112,7 @@ function buildSyntheticElf(opts: {
   w16(buf, 60, shnum);
   w16(buf, 62, 0);
 
-  // PT_LOAD (PF_R | PF_X)
+  // PT_LOAD (PF_R | PF_X, optionally with zero-filled executable tail p_memsz > p_filesz)
   const ph0 = 64;
   w32(buf, ph0 + 0, 1); // PT_LOAD
   w32(buf, ph0 + 4, 5); // PF_R | PF_X
@@ -113,14 +120,55 @@ function buildSyntheticElf(opts: {
   w64(buf, ph0 + 16, codeVa);
   w64(buf, ph0 + 24, codeVa);
   w64(buf, ph0 + 32, codeLen);
-  w64(buf, ph0 + 40, codeLen);
+  w64(buf, ph0 + 40, codeLen + (opts.execMemszExtra ?? 0));
   w64(buf, ph0 + 48, 0x1000);
 
-  if (opts.withNxStack === true) {
-    const ph1 = 64 + 56;
-    w32(buf, ph1 + 0, 0x6474e551); // PT_GNU_STACK
-    w32(buf, ph1 + 4, 6); // PF_R | PF_W (non-executable)
-    w64(buf, ph1 + 48, 16);
+  let nextPh = 64 + 56;
+  if (hasStackHeader) {
+    w32(buf, nextPh + 0, 0x6474e551); // PT_GNU_STACK
+    w32(buf, nextPh + 4, opts.execStack === true ? 7 : 6); // PF_R | PF_W (| PF_X if execStack)
+    w64(buf, nextPh + 48, 16);
+    nextPh += 56;
+  }
+
+  if (hasGnuProperty) {
+    const roVa = 0x400000;
+    const propOff = 0x200;
+    const propSize = 32;
+    // Read-only PT_LOAD containing the note at offset 0x200
+    w32(buf, nextPh + 0, 1); // PT_LOAD
+    w32(buf, nextPh + 4, 4); // PF_R
+    w64(buf, nextPh + 8, 0);
+    w64(buf, nextPh + 16, roVa);
+    w64(buf, nextPh + 24, roVa);
+    w64(buf, nextPh + 32, 0x400);
+    w64(buf, nextPh + 40, 0x400);
+    w64(buf, nextPh + 48, 0x1000);
+    nextPh += 56;
+
+    // PT_GNU_PROPERTY header
+    w32(buf, nextPh + 0, 0x6474e553); // PT_GNU_PROPERTY
+    w32(buf, nextPh + 4, opts.gnuProperty === "writable" ? 6 : 4);
+    w64(buf, nextPh + 8, propOff);
+    w64(buf, nextPh + 16, roVa + propOff);
+    w64(buf, nextPh + 24, roVa + propOff);
+    w64(buf, nextPh + 32, propSize);
+    w64(buf, nextPh + 40, propSize);
+    w64(buf, nextPh + 48, 8);
+    nextPh += 56;
+
+    if (opts.gnuProperty === "valid" || opts.gnuProperty === "writable") {
+      w32(buf, propOff + 0, 4); // namesz = 4 ("GNU\0")
+      w32(buf, propOff + 4, 16); // descsz = 16
+      w32(buf, propOff + 8, 5); // NT_GNU_PROPERTY_TYPE_0
+      buf[propOff + 12] = 0x47;
+      buf[propOff + 13] = 0x4e;
+      buf[propOff + 14] = 0x55;
+      buf[propOff + 15] = 0x00;
+      w32(buf, propOff + 16, 0xc0000002); // GNU_PROPERTY_X86_FEATURE_1_AND
+      w32(buf, propOff + 20, 4);
+      w32(buf, propOff + 24, 3); // IBT | SHSTK
+    }
   }
 
   for (let i = 0; i < codeChunks.length; i++) {
@@ -388,10 +436,262 @@ test("CLI: zero inspect-elf handles flags, filters, --no-leaf-audit, --compact, 
     const helpRes = runCli(["inspect-elf", "--help"]);
     assert.equal(helpRes.status, 0, helpRes.stderr);
     assert.ok(helpRes.stdout.includes("zero inspect-elf --elf"));
+    assert.ok(helpRes.stdout.includes("--require-hardening"));
+    const helpJsonRes = runCli(["inspect-elf", "--help", "--json"]);
+    assert.equal(helpJsonRes.status, 0, helpJsonRes.stderr);
+    const helpJson = JSON.parse(helpJsonRes.stdout) as { ok: boolean; flags: string[]; usage: string[] };
+    assert.equal(helpJson.ok, true);
+    assert.ok(helpJson.flags.includes("--require-hardening"));
     assert.equal(runCli(["inspect-elf"]).status, 2);
     assert.equal(runCli(["inspect-elf", "--elf", elfPath, "--symbol", "sum_bytes", "--match", "sum"]).status, 2);
     assert.equal(runCli(["inspect-elf", "--elf", elfPath, "--no-leaf-audit", "--symbol", "sum_bytes"]).status, 2);
+    assert.equal(runCli(["inspect-elf", "--elf", elfPath, "--require-hardening=true"]).status, 2);
     assert.equal(runCli(["inspect-elf", "--elf", elfPath, "--bogus-flag"]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("inspectForeignElf: requireHardening enforces hardening and reports every failing check", () => {
+  const hardened = buildSyntheticElf({
+    machine: 62,
+    withNxStack: true,
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const missingStack = buildSyntheticElf({
+    machine: 62,
+    withNxStack: false,
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const wxTailOnly = buildSyntheticElf({
+    machine: 62,
+    withNxStack: true,
+    execMemszExtra: 0x100,
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const execStackAndWxTail = buildSyntheticElf({
+    machine: 62,
+    execStack: true,
+    execMemszExtra: 0x100,
+    badEntry: true,
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+
+  // Hardened binary succeeds with requireHardening
+  const okHardened = inspectForeignElf(hardened, { requireHardening: true });
+  if (okHardened.ok === false) assert.fail(okHardened.message);
+  assert.equal(okHardened.code, "inspected");
+  assert.equal(okHardened.tiers.container, "hardening-verified");
+  assert.equal(okHardened.container.hardening_ok, true);
+  assert.deepEqual(okHardened.container.hardening_failed_checks, []);
+
+  // Missing PT_GNU_STACK only: default stays ok: true, requireHardening fails with only nx_stack
+  const defaultMissing = inspectForeignElf(missingStack);
+  if (defaultMissing.ok === false) assert.fail(defaultMissing.message);
+  assert.equal(defaultMissing.tiers.container, "hardening-failed");
+  assert.equal(defaultMissing.container.hardening_failed_checks.length, 1);
+  assert.equal(defaultMissing.container.hardening_failed_checks[0]?.check, "nx_stack");
+  assert.equal(defaultMissing.container.hardening_failed_checks[0]?.code, "elf-stack");
+
+  const reqMissing = inspectForeignElf(missingStack, { requireHardening: true });
+  assert.equal(reqMissing.ok, false);
+  assert.equal(reqMissing.code, "hardening-failed");
+  const reqMissingReport = reqMissing as InspectElfReportHardeningFailed;
+  assert.equal(reqMissingReport.schema, INSPECT_ELF_SCHEMA);
+  assert.equal(reqMissingReport.whole_image_verified, false);
+  assert.equal(reqMissingReport.tiers.container, "hardening-failed");
+  assert.equal(reqMissingReport.leaf_audit.verified_leaf_count, 1);
+  assert.deepEqual(
+    reqMissingReport.failed_checks.map((c) => c.check),
+    ["nx_stack"],
+  );
+  assert.ok(reqMissingReport.message.includes("nx_stack"));
+  assert.ok(reqMissingReport.message.includes("elf-stack"));
+
+  // Executable zero-filled tail only: requireHardening fails with only wx
+  const reqWx = inspectForeignElf(wxTailOnly, { requireHardening: true });
+  assert.equal(reqWx.ok, false);
+  assert.equal(reqWx.code, "hardening-failed");
+  const reqWxReport = reqWx as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqWxReport.failed_checks.map((c) => c.check),
+    ["wx"],
+  );
+  assert.equal(reqWxReport.failed_checks[0]?.code, "elf-wx");
+  assert.ok(reqWxReport.message.includes("wx"));
+
+  // Executable stack + W^X tail + bad entry: all three checks are reported instead of stopping at the first
+  const reqMulti = inspectForeignElf(execStackAndWxTail, { requireHardening: true });
+  assert.equal(reqMulti.ok, false);
+  assert.equal(reqMulti.code, "hardening-failed");
+  const reqMultiReport = reqMulti as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqMultiReport.failed_checks.map((c) => c.check),
+    ["nx_stack", "wx", "entry_point"],
+  );
+  assert.deepEqual(
+    reqMultiReport.container.hardening_failed_checks.map((c) => c.check),
+    ["nx_stack", "wx", "entry_point"],
+  );
+  assert.ok(reqMultiReport.message.includes("nx_stack"));
+  assert.ok(reqMultiReport.message.includes("wx"));
+  assert.ok(reqMultiReport.message.includes("entry_point"));
+
+  // Stack failure + invalid PT_GNU_PROPERTY (writable header): both nx_stack and cet_property are reported
+  const missingStackWritableProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: false,
+    gnuProperty: "writable",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqStackWritableProp = inspectForeignElf(missingStackWritableProp, { requireHardening: true });
+  assert.equal(reqStackWritableProp.ok, false);
+  assert.equal(reqStackWritableProp.code, "hardening-failed");
+  const reqStackWritablePropReport = reqStackWritableProp as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqStackWritablePropReport.failed_checks.map((c) => c.check),
+    ["nx_stack", "cet_property"],
+  );
+  assert.equal(reqStackWritablePropReport.failed_checks[1]?.code, "elf-cet");
+  assert.ok(reqStackWritablePropReport.message.includes("nx_stack"));
+  assert.ok(reqStackWritablePropReport.message.includes("cet_property"));
+
+  // Stack failure + malformed PT_GNU_PROPERTY note: both nx_stack and cet_property are reported
+  const execStackMalformedProp = buildSyntheticElf({
+    machine: 62,
+    execStack: true,
+    gnuProperty: "malformed",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqStackMalformedProp = inspectForeignElf(execStackMalformedProp, { requireHardening: true });
+  assert.equal(reqStackMalformedProp.ok, false);
+  assert.equal(reqStackMalformedProp.code, "hardening-failed");
+  const reqStackMalformedPropReport = reqStackMalformedProp as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqStackMalformedPropReport.failed_checks.map((c) => c.check),
+    ["nx_stack", "cet_property"],
+  );
+  assert.ok(reqStackMalformedPropReport.message.includes("nx_stack"));
+  assert.ok(reqStackMalformedPropReport.message.includes("cet_property"));
+
+  // Stack failure + valid PT_GNU_PROPERTY note: only nx_stack is reported
+  const missingStackValidProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: false,
+    gnuProperty: "valid",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqStackValidProp = inspectForeignElf(missingStackValidProp, { requireHardening: true });
+  assert.equal(reqStackValidProp.ok, false);
+  assert.equal(reqStackValidProp.code, "hardening-failed");
+  const reqStackValidPropReport = reqStackValidProp as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqStackValidPropReport.failed_checks.map((c) => c.check),
+    ["nx_stack"],
+  );
+
+  // Valid NX stack + malformed PT_GNU_PROPERTY note: only cet_property is reported
+  const nxStackMalformedProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: true,
+    gnuProperty: "malformed",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqMalformedPropOnly = inspectForeignElf(nxStackMalformedProp, { requireHardening: true });
+  assert.equal(reqMalformedPropOnly.ok, false);
+  assert.equal(reqMalformedPropOnly.code, "hardening-failed");
+  const reqMalformedPropOnlyReport = reqMalformedPropOnly as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqMalformedPropOnlyReport.failed_checks.map((c) => c.check),
+    ["cet_property"],
+  );
+  assert.equal(reqMalformedPropOnlyReport.failed_checks[0]?.code, "elf-cet");
+
+  // Valid NX stack + valid PT_GNU_PROPERTY note: passes with requireHardening
+  const nxStackValidProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: true,
+    gnuProperty: "valid",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const okValidProp = inspectForeignElf(nxStackValidProp, { requireHardening: true });
+  if (okValidProp.ok === false) assert.fail(okValidProp.message);
+  assert.equal(okValidProp.tiers.container, "hardening-verified");
+  assert.deepEqual(okValidProp.container.hardening_failed_checks, []);
+});
+
+test("CLI: zero inspect-elf --require-hardening gates hardened vs non-hardened fixtures without changing default behavior", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-inspect-hardening-"));
+  try {
+    const hardenedPath = join(dir, "hardened.elf");
+    const unhardenedPath = join(dir, "unhardened.elf");
+    writeFileSync(
+      hardenedPath,
+      buildSyntheticElf({
+        machine: 62,
+        withNxStack: true,
+        symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+      }),
+    );
+    writeFileSync(
+      unhardenedPath,
+      buildSyntheticElf({
+        machine: 62,
+        withNxStack: false,
+        execMemszExtra: 0x100,
+        symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+      }),
+    );
+
+    // Default behavior on non-hardened ELF stays exit 0 with ok: true
+    const defaultUnhardened = runCli(["inspect-elf", "--elf", unhardenedPath]);
+    assert.equal(defaultUnhardened.status, 0, defaultUnhardened.stderr + defaultUnhardened.stdout);
+    const defaultReport = JSON.parse(defaultUnhardened.stdout) as InspectElfReport;
+    assert.equal(defaultReport.ok, true);
+    assert.equal(defaultReport.code, "inspected");
+    assert.equal(defaultReport.tiers.container, "hardening-failed");
+    assert.deepEqual(
+      defaultReport.container.hardening_failed_checks.map((c) => c.check),
+      ["nx_stack", "wx"],
+    );
+
+    // Hardened fixture with --require-hardening passes with exit 0 (default and --json)
+    for (const extra of [[], ["--json"], ["--no-leaf-audit"]]) {
+      const okRes = runCli(["inspect-elf", "--elf", hardenedPath, "--require-hardening", ...extra]);
+      assert.equal(okRes.status, 0, okRes.stderr + okRes.stdout);
+      assert.equal(okRes.stderr, "");
+      const okReport = JSON.parse(okRes.stdout) as InspectElfReport;
+      assert.equal(okReport.ok, true);
+      assert.equal(okReport.code, "inspected");
+      assert.equal(okReport.tiers.container, "hardening-verified");
+      assert.deepEqual(okReport.container.hardening_failed_checks, []);
+    }
+
+    // Non-hardened fixture with --require-hardening exits 1 and lists failing checks (default, --json, --compact)
+    for (const extra of [[], ["--json"], ["--compact"], ["--compact", "--json"], ["--no-leaf-audit"]]) {
+      const failRes = runCli(["inspect-elf", "--elf", unhardenedPath, "--require-hardening", ...extra]);
+      assert.equal(failRes.status, 1, failRes.stderr + failRes.stdout);
+      assert.equal(failRes.stderr, "");
+      if (extra.includes("--compact")) {
+        assert.equal(failRes.stdout.trim().includes("\n"), false);
+      }
+      const failReport = JSON.parse(failRes.stdout) as InspectElfReportHardeningFailed;
+      assert.equal(failReport.ok, false);
+      assert.equal(failReport.code, "hardening-failed");
+      assert.equal(failReport.schema, INSPECT_ELF_SCHEMA);
+      assert.equal(failReport.whole_image_verified, false);
+      assert.equal(failReport.tiers.container, "hardening-failed");
+      assert.ok(failReport.message.includes("nx_stack"));
+      assert.ok(failReport.message.includes("wx"));
+      assert.deepEqual(
+        failReport.failed_checks.map((c) => c.check),
+        ["nx_stack", "wx"],
+      );
+      assert.deepEqual(
+        failReport.container.hardening_failed_checks.map((c) => c.check),
+        ["nx_stack", "wx"],
+      );
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

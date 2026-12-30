@@ -1,0 +1,252 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "music",
+  "name": "note_chord_classify",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "music/note_chord_classify",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music/note_chord_classify",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8861d96de90934036eeb0532f195dc44f1e84c799330f6fe4e313b41dea04e4b",
+        "code_bytes": 237,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pitch_mask",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "rsi",
+              "name": "root",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "quality",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 12
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:cad68a5420382f98d062059f6da5b4cc02372897fc4020e9a8f8d30cf3d521f7",
+        "tests/public.json": "sha256:e86d07c0be3206e849c8fcc6a2dbd56bb7eae9be760df6d85862aff637fd9204",
+        "x86_64/code.hex": "sha256:99a7d295f34efc644864e63146bab693c76ab05b0f17673b780c0e7f25a6a53e"
+      },
+      "bundle_digest": "sha256:100b27e2ad45496520d0a3944d6fed1dcbae0282ed6fcafc9069811deee5cbcd",
+      "tests_digest": "sha256:93de9c45b910eb8b5bc7d963b86cc524c1d73153240ddd84dec3a4ca761b6a73"
+    },
+    "arm64": {
+      "id": "music-arm64/note_chord_classify",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "music-arm64/note_chord_classify",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5668537b53086ef8c4a3cf7eb2ead0fe07129363d9f5d60156e95be041018004",
+        "code_bytes": 204,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "pitch_mask",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "x1",
+              "name": "root",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "quality",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 12
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:888fa741abd5db610fa2890436073a6958f1d10e2ec767c19adb7448699e1dae",
+        "intent.md": "sha256:cad68a5420382f98d062059f6da5b4cc02372897fc4020e9a8f8d30cf3d521f7",
+        "tests/public.json": "sha256:e86d07c0be3206e849c8fcc6a2dbd56bb7eae9be760df6d85862aff637fd9204"
+      },
+      "bundle_digest": "sha256:44d4b6a476e073f4bbb81a15cf645fd8d75dd43f0856a398fd911c99ea093801",
+      "tests_digest": "sha256:93de9c45b910eb8b5bc7d963b86cc524c1d73153240ddd84dec3a4ca761b6a73"
+    },
+    "wasm32": {
+      "id": "music-wasm/note_chord_classify",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "music-wasm/note_chord_classify",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:57e8c42af3176d67a88f141052c3fbcce748adef361829ebf20dc4460be6acb1",
+        "code_bytes": 263,
+        "export": "note_chord_classify",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pitch_mask",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "root",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "quality",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:cad68a5420382f98d062059f6da5b4cc02372897fc4020e9a8f8d30cf3d521f7",
+        "wasm32/code.hex": "sha256:b2dc056637ffa17ef57c4c08e38f3e44c4f7b0ee6b7e0cc2e9fc397f9b47c1d6",
+        "wasm32/tests/public.json": "sha256:ece71c7cfb6ba1ed09b53d4bb172280690f7e374e16bd4d914e71ac4b3e6e4f5"
+      },
+      "bundle_digest": "sha256:59e6d39cf9653ffe1c7e7eb394ea199ef43b33df6dd5e678c109bc5474e9ac03",
+      "tests_digest": "sha256:5ffb4032b36089568a3eff71d015633f95cbf7c796d8320435b230bd76399aad"
+    }
+  }
+}

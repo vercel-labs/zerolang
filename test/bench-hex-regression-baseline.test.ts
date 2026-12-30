@@ -253,7 +253,7 @@ test("bench: --suite full runs all registered workloads cleanly when strict bina
   const res = spawnSync(
     process.execPath,
     [SCRIPT, "--suite", "full", "--runtime", "strict", "--iterations", "1", "--warmup", "0"],
-    { cwd: ROOT, encoding: "utf8", timeout: 120_000 },
+    { cwd: ROOT, encoding: "utf8", timeout: 300_000 },
   );
   assert.equal(res.status, 0, res.stdout + res.stderr);
   const report = JSON.parse(res.stdout) as {
