@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; func 0 -> type 0
+0014: 07 16                                                          ; export section
+0016: 01                                                             ; 1 export
+0017: 12 69 73 5f 74 73 76 5f 65 73 63 61 70 65 5f 63 68 61 72 00 00 ; export "is_tsv_escape_char" func 0
+002c: 0a 25                                                          ; code section
+002e: 01                                                             ; 1 body
+002f: 23                                                             ; body size
+0030: 00                                                             ; 0 locals
+0031: 20 00 41 f4 00 46                                              ; ch == 't'
+0037: 20 00 41 ee 00 46 72                                           ; || 'n'
+003e: 20 00 41 f2 00 46 72                                           ; || 'r'
+0045: 20 00 41 dc 00 46 72                                           ; || '\\'
+004c: 20 00 41 30 46 72 0b                                           ; || '0'; end

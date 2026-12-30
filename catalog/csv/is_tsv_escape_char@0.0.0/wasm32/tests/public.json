@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "t", "steps": [{ "args": ["i32:116"], "expected": "i32:1" }] },
+    { "name": "bslash", "steps": [{ "args": ["i32:92"], "expected": "i32:1" }] },
+    { "name": "zero", "steps": [{ "args": ["i32:48"], "expected": "i32:1" }] },
+    { "name": "letter_x", "steps": [{ "args": ["i32:120"], "expected": "i32:0" }] }
+  ]
+}

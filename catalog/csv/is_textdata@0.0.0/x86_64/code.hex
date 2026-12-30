@@ -1,0 +1,13 @@
+; csv/is_textdata (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 4180 §2 TEXTDATA (0x20..0x7e excluding '"' and ','), else 0
+0000: 8d 47 e0       ; lea eax, [rdi - 0x20]
+0003: 83 f8 5e       ; cmp eax, 0x5e
+0006: 77 10          ; ja ret0 (0018)
+0008: 83 ff 22       ; cmp edi, 0x22
+000b: 74 0b          ; je ret0 (0018)
+000d: 83 ff 2c       ; cmp edi, 0x2c
+0010: 74 06          ; je ret0 (0018)
+0012: b8 01 00 00 00 ; mov eax, 1
+0017: c3             ; ret
+0018: 31 c0          ; ret0: xor eax, eax
+001a: c3             ; ret
