@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_align",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "non_pow2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100",
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "align_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:123",
+            "i64:1"
+          ],
+          "expected": "i64:123"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "align_16",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:31",
+            "i64:16"
+          ],
+          "expected": "i64:16"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "exact_4096",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:8192",
+            "i64:4096"
+          ],
+          "expected": "i64:8192"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "u64_max_4096",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:4096"
+          ],
+          "expected": "i64:-4096"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

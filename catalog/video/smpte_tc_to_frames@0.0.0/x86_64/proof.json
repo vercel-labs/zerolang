@@ -1,0 +1,151 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "packed_tc": "rdi",
+    "fps": "rsi",
+    "drop_frame": "rdx"
+  },
+  "ret_bindings": {
+    "frames": "rax"
+  },
+  "invariants": [
+    {
+      "label": "fps_ok",
+      "offset": "0x32",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "packed_tc"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "fps"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "drop_frame"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "drop_frame"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "fps"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 24
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "fps"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 25
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "fps"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 30
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "fps"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 48
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "fps"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 50
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "fps"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 60
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

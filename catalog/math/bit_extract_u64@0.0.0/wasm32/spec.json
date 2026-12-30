@@ -1,0 +1,142 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "x",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "start",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "width",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "bits",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "bits"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ult",
+              "a": {
+                "op": "param",
+                "name": "start"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 64
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "param",
+                "name": "width"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "width"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 64
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "x"
+            },
+            "b": {
+              "op": "param",
+              "name": "start"
+            }
+          },
+          "b": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "width"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 64
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffff"
+            },
+            "else": {
+              "op": "sub",
+              "a": {
+                "op": "shl",
+                "a": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                },
+                "b": {
+                  "op": "param",
+                  "name": "width"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            }
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

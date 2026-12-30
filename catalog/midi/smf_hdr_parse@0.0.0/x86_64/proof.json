@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "buf": "rdi",
+    "len": "rsi",
+    "out": "rdx"
+  },
+  "ret_bindings": {
+    "hdr_bytes": "rax"
+  },
+  "invariants": [
+    {
+      "label": "emit",
+      "offset": "0xc8",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { templateEnvelope, TEMPLATES } from "../src/templates/templates.ts";
+import { verifyStartupEnvelope } from "../src/verify/envelope-verify.ts";
 import { parseHexSource } from "../src/verify/parse-hex.ts";
 
 export type TrustedBlobKind = "startup_envelope" | "native_runtime" | "audited_syscall_bundle";
@@ -49,13 +50,23 @@ export function buildTrustedBlobCensus(repoRoot: string): TrustedBlobCensusRepor
     const env = templateEnvelope(t);
     if (env === null) continue;
     const u8 = Uint8Array.from(env);
+    const id = `envelope:${t.target}:${t.name}`;
+    const envVerified =
+      t.envelope_offset !== null
+        ? verifyStartupEnvelope({
+            id: `${t.target}:${t.name}`,
+            arch: t.target,
+            bytes: Array.from(u8),
+            expectedLeafRelativeOffset: t.file_offset - t.envelope_offset,
+          }).ok
+        : false;
     blobs.push({
-      id: `envelope:${t.target}:${t.name}`,
+      id,
       kind: "startup_envelope",
       arch: t.target,
       bytes: u8.length,
       sha256: sha256Buf(u8),
-      proved: false,
+      proved: envVerified,
     });
   }
 

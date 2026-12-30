@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7e 01 7f                            ; (i64) -> i32
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; func 0 -> type 0
+0014: 05 04                                        ; memory section
+0016: 01 01 01 01                                  ; 1 memory, min=1, max=1 page
+001a: 07 17                                        ; export section
+001c: 02                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                   ; "memory" -> mem 0
+0026: 0a 70 6f 70 63 6e 74 5f 75 36 34 00 00       ; "popcnt_u64" -> func 0
+0033: 0a 2e                                        ; code section
+0035: 01                                           ; 1 body
+0036: 2c                                           ; body size
+0037: 01 02 7f                                     ; 2 i32 locals (i, cnt)
+003a: 02 40                                        ; block $done
+003c: 03 40                                        ; loop $scan
+003e: 20 01 41 c0 00 4f 0d 01                      ; if i >=u 64 br $done
+0046: 20 02 20 00 20 01 ad 88 a7 41 01 71 6a 21 02 ; cnt += i32(x >>u i) & 1
+0055: 20 01 41 01 6a 21 01 0c 00                   ; i += 1; br $scan
+005e: 0b 0b 20 02 0b                               ; end loop, end block, local.get cnt, end
