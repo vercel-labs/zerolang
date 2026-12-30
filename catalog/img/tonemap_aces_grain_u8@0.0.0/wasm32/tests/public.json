@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "black_zero", "args": ["i32:0", "i32:256", "i32:0", "i32:0"], "expected": "i32:0" },
+    { "name": "unit_shoulder", "args": ["i32:255", "i32:256", "i32:0", "i32:0"], "expected": "i32:191" },
+    { "name": "hdr_2x_peak", "args": ["i32:255", "i32:512", "i32:0", "i32:0"], "expected": "i32:255" },
+    { "name": "mid_with_grain", "args": ["i32:160", "i32:320", "i32:16", "i32:12345"], "expected": "i32:146" },
+    { "name": "dark_with_grain", "args": ["i32:4", "i32:256", "i32:32", "i32:7"], "expected": "i32:9" }
+  ]
+}

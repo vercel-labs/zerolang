@@ -289,10 +289,11 @@
       "proof_notes": "Verified arm64 Lévy 2002 LSCM per-triangle conformal Jacobian row builder (Tier 2, 1e-5).",
       "files": {
         "arm64/code.hex": "sha256:c3823ed3be3b5348cca290f227bddf3fd0ce681c886c852b01c920ee1f194ac9",
+        "arm64/spec.json": "sha256:f58d829a93503857058f386db149a75a60b4255438612a05122fbdf1d71c0a9d",
         "intent.md": "sha256:e1c5fcf8f7c645485ac6a5494a6caa2d1d4cf6ec4e2dcbb923b8b61448c877b9",
         "tests/public.json": "sha256:113d7bd6ccc5976a81d8bd8c590291377642867fd57792656f2b58e60be84072"
       },
-      "bundle_digest": "sha256:9634b000e9b4a17440d8e4aa4a1a323fc64891d936aa09b7e3823d0287d3478d",
+      "bundle_digest": "sha256:07a66e932e225f4636a7ec38b0b7175cdc6a494a3ee3288aec395f7ab875e1d2",
       "tests_digest": "sha256:9bdb86d83e6429b6711389bbd33d24ea2e7ed670bf1b919c8318203cfec2c3c7"
     },
     "wasm32": {
@@ -343,9 +344,10 @@
       "files": {
         "intent.md": "sha256:e1c5fcf8f7c645485ac6a5494a6caa2d1d4cf6ec4e2dcbb923b8b61448c877b9",
         "wasm32/code.hex": "sha256:ccdd2acaccd1d4e3193aac4cc9cb74ff36b5eb643fd30e9ac26dfbc47eb7b486",
+        "wasm32/spec.json": "sha256:323d356de9f82646ddaeae062de0dcebdee76506b42369f03ff73fd197d1008b",
         "wasm32/tests/public.json": "sha256:7f3fda650b93f2cddf15995db268c32ee6f1e6319183b46952184ae78042b515"
       },
-      "bundle_digest": "sha256:5c875d057b1a44b84e88b7a909013eef67776ec83638292edea130f6b5b2ed7d",
+      "bundle_digest": "sha256:30ffb4d4e34e0fcc10bfa767c7737e0af3629d66a55389e0d4a43f54f93b46b8",
       "tests_digest": "sha256:6962f531ca9cd8ea68b5a62bf9ce6a66ad2a0489f54d57f6ca3c3b3585decb5f"
     }
   }

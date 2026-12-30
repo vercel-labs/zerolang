@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "MXCSR",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "sign"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 2
+      }
+    }
+  ]
+}

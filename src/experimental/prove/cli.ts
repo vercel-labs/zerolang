@@ -5173,6 +5173,52 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     return usageError("verify-receipt --require-functional, --require-ct, and --require-secret-erasure require --policy <id>");
   }
 
+  const hwFlags = flags.filter((f) => f.name === "hw-attestation");
+  let hwAttestationPath: string | null = null;
+  if (hwFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --hw-attestation <path>");
+  }
+  if (hwFlags.length === 1) {
+    const rawHw = hwFlags[0]!.value;
+    if (rawHw === null || rawHw.length === 0) {
+      return usageError("verify-receipt --hw-attestation requires a file path");
+    }
+    hwAttestationPath = rawHw;
+  }
+  const hwKeyringFlags = flags.filter((f) => f.name === "hw-attestation-keyring");
+  let hwAttestationKeyringPath: string | null = null;
+  if (hwKeyringFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --hw-attestation-keyring <path>");
+  }
+  if (hwKeyringFlags.length === 1) {
+    const rawKr = hwKeyringFlags[0]!.value;
+    if (rawKr === null || rawKr.length === 0) {
+      return usageError("verify-receipt --hw-attestation-keyring requires a file path");
+    }
+    hwAttestationKeyringPath = rawKr;
+  }
+  const hwClockFlags = flags.filter((f) => f.name === "hw-attestation-clock-utc");
+  let hwAttestationClockUtc: string | null = null;
+  if (hwClockFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --hw-attestation-clock-utc <utc>");
+  }
+  if (hwClockFlags.length === 1) {
+    const rawClk = hwClockFlags[0]!.value;
+    if (rawClk === null || rawClk.length === 0) {
+      return usageError("verify-receipt --hw-attestation-clock-utc requires an ISO-8601 UTC timestamp");
+    }
+    hwAttestationClockUtc = rawClk;
+  }
+  const requireShstk = flags.some((f) => f.name === "require-shstk");
+  const requireIbt = flags.some((f) => f.name === "require-ibt");
+  const requireBti = flags.some((f) => f.name === "require-bti");
+  const requireDit = flags.some((f) => f.name === "require-dit");
+  if ((requireShstk || requireIbt || requireBti || requireDit) && hwAttestationPath === null) {
+    return usageError(
+      "verify-receipt --require-shstk, --require-ibt, --require-bti, and --require-dit require --hw-attestation <path>",
+    );
+  }
+
   const res = verifyProofReceiptFile({
     receiptPath,
     hexPath,
@@ -5189,6 +5235,13 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     requireFunctional,
     requireConstantTime,
     requireSecretErasure,
+    hwAttestationPath,
+    hwAttestationKeyringPath,
+    hwAttestationClockUtc,
+    requireShstk,
+    requireIbt,
+    requireBti,
+    requireDit,
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }
