@@ -1,0 +1,66 @@
+; regex-arm64/shorthand_match (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cls_id (0..7), x1 = ch (0..255) -> x0 = 0 | 1
+; preserve x1; clobber x0, x2, x3, x4, flags
+0000: 3f fc 03 f1 ; cmp x1, #255
+0004: a8 06 00 54 ; b.hi ret0 (0xd8)
+0008: 1f 1c 00 f1 ; cmp x0, #7
+000c: 68 06 00 54 ; b.hi ret0 (0xd8)
+0010: 02 00 00 12 ; and w2, w0, #1       ; inv = cls_id & 1
+0014: 03 7c 01 53 ; lsr w3, w0, #1       ; kind = cls_id >> 1
+0018: c3 01 00 34 ; cbz w3, is_d         ; -> 0x50
+001c: 7f 04 00 71 ; cmp w3, #1
+0020: 40 02 00 54 ; b.eq is_w            ; -> 0x68
+0024: 7f 08 00 71 ; cmp w3, #2
+0028: c0 03 00 54 ; b.eq is_s            ; -> 0xa0
+; is_hv (0x2c):
+002c: 1f 18 00 71 ; cmp w0, #6
+0030: a1 04 00 54 ; b.ne is_v            ; -> 0xc4
+; is_h (0x34):
+0034: 3f 80 00 71 ; cmp w1, #0x20
+0038: e0 17 9f 1a ; cset w0, eq
+003c: 3f 24 00 71 ; cmp w1, #9
+0040: e4 17 9f 1a ; cset w4, eq
+0044: 00 00 04 2a ; orr w0, w0, w4
+0048: 00 00 00 12 ; and w0, w0, #1
+004c: c0 03 5f d6 ; ret
+; is_d (0x50):
+0050: 24 c0 00 51 ; sub w4, w1, #0x30
+0054: 9f 24 00 71 ; cmp w4, #9
+0058: e0 87 9f 1a ; cset w0, ls
+005c: 00 00 02 4a ; eor w0, w0, w2
+0060: 00 00 00 12 ; and w0, w0, #1
+0064: c0 03 5f d6 ; ret
+; is_w (0x68):
+0068: 24 c0 00 51 ; sub w4, w1, #0x30
+006c: 9f 24 00 71 ; cmp w4, #9
+0070: e0 87 9f 1a ; cset w0, ls
+0074: 24 00 1b 32 ; orr w4, w1, #0x20
+0078: 84 84 01 51 ; sub w4, w4, #0x61
+007c: 9f 64 00 71 ; cmp w4, #25
+0080: e3 87 9f 1a ; cset w3, ls
+0084: 00 00 03 2a ; orr w0, w0, w3
+0088: 3f 7c 01 71 ; cmp w1, #0x5f
+008c: e3 17 9f 1a ; cset w3, eq
+0090: 00 00 03 2a ; orr w0, w0, w3
+0094: 00 00 02 4a ; eor w0, w0, w2
+0098: 00 00 00 12 ; and w0, w0, #1
+009c: c0 03 5f d6 ; ret
+; is_s (0xa0):
+00a0: 24 24 00 51 ; sub w4, w1, #9
+00a4: 9f 10 00 71 ; cmp w4, #4
+00a8: e0 87 9f 1a ; cset w0, ls
+00ac: 3f 80 00 71 ; cmp w1, #0x20
+00b0: e3 17 9f 1a ; cset w3, eq
+00b4: 00 00 03 2a ; orr w0, w0, w3
+00b8: 00 00 02 4a ; eor w0, w0, w2
+00bc: 00 00 00 12 ; and w0, w0, #1
+00c0: c0 03 5f d6 ; ret
+; is_v (0xc4):
+00c4: 24 28 00 51 ; sub w4, w1, #10
+00c8: 9f 0c 00 71 ; cmp w4, #3
+00cc: e0 87 9f 1a ; cset w0, ls
+00d0: 00 00 00 12 ; and w0, w0, #1
+00d4: c0 03 5f d6 ; ret
+; ret0 (0xd8):
+00d8: 00 00 80 52 ; mov w0, #0
+00dc: c0 03 5f d6 ; ret

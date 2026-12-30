@@ -1,0 +1,37 @@
+; regex-arm64/find_literal (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hay (span x1), x1 = hay_len, x2 = needle (span x3), x3 = needle_len -> x0 = offset | -1
+; preserve x1, x2, x3; clobber x0, x4..x9, flags
+0000: e4 03 00 aa ; mov x4, x0
+0004: 00 00 80 d2 ; mov x0, #0
+0008: 03 03 00 b4 ; cbz x3, done (0x68)
+000c: 7f 00 01 eb ; cmp x3, x1
+0010: e8 02 00 54 ; b.hi fail (0x6c)
+0014: 25 00 03 cb ; sub x5, x1, x3
+0018: a5 04 00 91 ; add x5, x5, #1
+; outer (0x1c):
+001c: 1f 00 01 eb ; cmp x0, x1
+0020: 62 02 00 54 ; b.hs fail (0x6c)
+0024: 1f 00 05 eb ; cmp x0, x5
+0028: 22 02 00 54 ; b.hs fail (0x6c)
+002c: 06 00 80 d2 ; mov x6, #0           ; j = 0
+0030: e7 03 00 aa ; mov x7, x0           ; k = i
+; inner (0x34):
+0034: df 00 03 eb ; cmp x6, x3
+0038: 82 01 00 54 ; b.hs done (0x68)
+003c: ff 00 01 eb ; cmp x7, x1
+0040: 62 01 00 54 ; b.hs fail (0x6c)
+0044: 88 68 67 38 ; ldrb w8, [x4, x7]
+0048: 49 68 66 38 ; ldrb w9, [x2, x6]
+004c: 1f 01 09 6b ; cmp w8, w9
+0050: 81 00 00 54 ; b.ne next_i (0x60)
+0054: c6 04 00 91 ; add x6, x6, #1
+0058: e7 04 00 91 ; add x7, x7, #1
+005c: f6 ff ff 17 ; b inner (0x34)
+; next_i (0x60):
+0060: 00 04 00 91 ; add x0, x0, #1
+0064: ee ff ff 17 ; b outer (0x1c)
+; done (0x68):
+0068: c0 03 5f d6 ; ret
+; fail (0x6c):
+006c: 00 00 80 92 ; mov x0, #-1
+0070: c0 03 5f d6 ; ret

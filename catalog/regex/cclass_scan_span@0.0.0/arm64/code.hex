@@ -1,0 +1,19 @@
+; regex-arm64/cclass_scan_span (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = bitmap (32 bytes), x1 = text (span x2), x2 = len -> x0 = leading span matching bitmap
+; preserve x1, x2; clobber x0, x3, x4, x5, x6, flags
+0000: e3 03 00 aa ; mov x3, x0           ; bitmap
+0004: 00 00 80 d2 ; mov x0, #0           ; i = 0
+; loop (0x08):
+0008: 1f 00 02 eb ; cmp x0, x2
+000c: 42 01 00 54 ; b.hs done (0x34)
+0010: 24 68 60 38 ; ldrb w4, [x1, x0]    ; b = text[i]
+0014: 85 7c 03 53 ; lsr w5, w4, #3
+0018: a5 10 00 12 ; and w5, w5, #31
+001c: 66 68 65 38 ; ldrb w6, [x3, x5]    ; bitmap[(b >> 3) & 31]
+0020: 85 08 00 12 ; and w5, w4, #7
+0024: c6 24 c5 1a ; lsrv w6, w6, w5
+0028: 66 00 00 36 ; tbz w6, #0, done (0x34)
+002c: 00 04 00 91 ; add x0, x0, #1
+0030: f6 ff ff 17 ; b loop (0x08)
+; done (0x34):
+0034: c0 03 5f d6 ; ret

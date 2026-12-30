@@ -1,0 +1,62 @@
+0000: 00 61 73 6d                                                                                                 ; magic \0asm
+0004: 01 00 00 00                                                                                                 ; version 1
+0008: 01 09                                                                                                       ; type section
+000a: 01 60 04 7f 7f 7e 7f 01 7e                                                                                  ; (i32, i32, i64, i32) -> i64
+0013: 03 02                                                                                                       ; function section
+0015: 01 00                                                                                                       ; 1 func: type 0
+0017: 05 04                                                                                                       ; memory section
+0019: 01 01 01 01                                                                                                 ; 1 mem: min=1 max=1
+001d: 07 15                                                                                                       ; export section
+001f: 02                                                                                                          ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                                  ; export "memory" mem 0
+0029: 08 6e 66 61 5f 73 74 65 70 00 00                                                                            ; export "nfa_step" func 0
+0034: 0a 8b 03                                                                                                    ; code section
+0037: 01                                                                                                          ; 1 body
+0038: 88 03                                                                                                       ; body size
+003a: 02 0a 7f 01 7e                                                                                              ; 10 i32 locals (4=s,5=addr,6=op,7=a0,8=a1,9=fl,10=o0,11=c,12=m,13=k) + 1 i64 local (14=next)
+003f: 20 01 45 04 40 42 00 0f 0b                                                                                  ; if n_states == 0 return 0
+0048: 20 01 41 c0 00 4b 04 40 42 00 0f 0b                                                                         ; if n_states >u 64 return 0
+0054: 20 03 41 ff 01 4b 04 40 42 00 0f 0b                                                                         ; if ch >u 255 return 0
+0060: 20 00 41 80 fc 03 4b 04 40 42 00 0f 0b                                                                      ; if prog >u 65024 return 0
+006d: 02 40                                                                                                       ; block $done
+006f: 03 40                                                                                                       ; loop $scan
+0071: 20 04 20 01 4f 0d 01                                                                                        ; if s >=u n_states br $done
+0078: 20 02 20 04 ad 88 42 01 83 42 00 52 04 40                                                                   ; if ((cur_mask >>u s) & 1) != 0
+0086: 20 00 20 04 41 3f 71 41 03 74 6a 22 05                                                                      ; addr = prog + ((s & 63) << 3)
+0093: 2d 00 04 22 0a 20 01 49 04 40                                                                               ; if (o0 = mem[addr+4]) <u n_states
+009d: 20 05 2d 00 00 21 06                                                                                        ; op = mem[addr]
+00a4: 20 05 2d 00 01 21 07                                                                                        ; a0 = mem[addr+1]
+00ab: 20 05 2d 00 02 21 08                                                                                        ; a1 = mem[addr+2]
+00b2: 20 05 2d 00 03 21 09                                                                                        ; fl = mem[addr+3]
+00b9: 20 03 21 0b                                                                                                 ; c = ch
+00bd: 20 09 41 01 71 04 40 20 0b 41 c1 00 6b 41 19 4d 04 40 20 0b 41 20 72 21 0b 0b 0b                            ; if (fl&1) && isupper(c): c |= 0x20
+00d8: 41 00 21 0c                                                                                                 ; m = 0
+00dc: 20 06 41 01 46 04 40                                                                                        ; if op == 1 (CHAR)
+00e3: 20 09 41 01 71 04 40 20 07 41 c1 00 6b 41 19 4d 04 40 20 07 41 20 72 21 07 0b 0b                            ; if (fl&1) && isupper(a0): a0 |= 0x20
+00fe: 20 0b 20 07 46 21 0c                                                                                        ; m = (c == a0)
+0105: 05                                                                                                          ; else
+0106: 20 06 41 02 46 04 40                                                                                        ; if op == 2 (ANY)
+010d: 20 07 41 00 47 20 03 41 0a 47 72 21 0c                                                                      ; m = (a0 != 0) | (ch != 10)
+011a: 05                                                                                                          ; else
+011b: 20 06 41 03 46 04 40                                                                                        ; if op == 3 (RANGE)
+0122: 20 0b 20 07 4f 20 0b 20 08 4d 71 21 0c                                                                      ; m = (c >=u a0) & (c <=u a1)
+012f: 05                                                                                                          ; else
+0130: 20 06 41 04 46 04 40                                                                                        ; if op == 4 (CLASS)
+0137: 20 07 41 05 4d 04 40                                                                                        ; if a0 <=u 5
+013e: 20 07 41 01 76 22 0d                                                                                        ; k = a0 >> 1
+0145: 45 04 40                                                                                                    ; if k == 0 (\d/\D)
+0148: 20 03 41 30 6b 41 09 4d 20 07 41 01 71 73 21 0c                                                             ; m = isdigit ^ (a0&1)
+0158: 05                                                                                                          ; else
+0159: 20 0d 41 01 46 04 40                                                                                        ; if k == 1 (\w/\W)
+0160: 20 03 41 30 6b 41 09 4d 20 03 41 20 72 41 e1 00 6b 41 19 4d 72 20 03 41 df 00 46 72 20 07 41 01 71 73 21 0c ; m = isword ^ (a0&1)
+0184: 05                                                                                                          ; else (k == 2, \s/\S)
+0185: 20 03 41 20 46 20 03 41 09 6b 41 04 4d 72 20 07 41 01 71 73 21 0c                                           ; m = isspace ^ (a0&1)
+019b: 0b 0b 0b 0b 0b 0b 0b                                                                                        ; end k==1; end k==0; end a0<=5; end op==4; end op==3; end op==2; end op==1
+01a2: 20 0c 04 40 20 0e 42 01 20 0a ad 86 84 21 0e 0b                                                             ; if m: next |= (1i64 << o0)
+01b2: 0b 0b                                                                                                       ; end if o0<n; end if active
+01b4: 20 04 41 01 6a 21 04                                                                                        ; s += 1
+01bb: 0c 00                                                                                                       ; br $scan
+01bd: 0b                                                                                                          ; end loop
+01be: 0b                                                                                                          ; end block
+01bf: 20 0e                                                                                                       ; return next
+01c1: 0b                                                                                                          ; end

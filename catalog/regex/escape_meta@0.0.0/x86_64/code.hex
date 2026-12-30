@@ -1,0 +1,39 @@
+; regex/escape_meta (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (span rsi), rsi = len, rdx = out (span rcx), rcx = out_len -> rax = written | -1
+0000: 31 c0                ; xor eax, eax
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 49 39 f0             ; loop: cmp r8, rsi
+0008: 73 5b                ; jae done
+000a: 46 0f b6 0c 07       ; movzx r9d, byte ptr [rdi + r8]
+000f: 41 83 f9 24          ; cmp r9d, 0x24
+0013: 74 2a                ; je is_meta
+0015: 45 8d 51 d8          ; lea r10d, [r9 - 0x28]
+0019: 41 83 fa 03          ; cmp r10d, 3
+001d: 76 20                ; jbe is_meta
+001f: 41 83 f9 2e          ; cmp r9d, 0x2e
+0023: 74 1a                ; je is_meta
+0025: 41 83 f9 3f          ; cmp r9d, 0x3f
+0029: 74 14                ; je is_meta
+002b: 45 8d 51 a5          ; lea r10d, [r9 - 0x5b]
+002f: 41 83 fa 03          ; cmp r10d, 3
+0033: 76 0a                ; jbe is_meta
+0035: 45 8d 51 85          ; lea r10d, [r9 - 0x7b]
+0039: 41 83 fa 02          ; cmp r10d, 2
+003d: 77 15                ; ja write_c
+003f: 48 39 c8             ; is_meta: cmp rax, rcx
+0042: 73 22                ; jae fail
+0044: 4c 8d 50 01          ; lea r10, [rax + 1]
+0048: 49 39 ca             ; cmp r10, rcx
+004b: 73 19                ; jae fail
+004d: c6 04 02 5c          ; mov byte ptr [rdx + rax], 0x5c
+0051: 48 ff c0             ; inc rax
+0054: 48 39 c8             ; write_c: cmp rax, rcx
+0057: 73 0d                ; jae fail
+0059: 44 88 0c 02          ; mov byte ptr [rdx + rax], r9b
+005d: 48 ff c0             ; inc rax
+0060: 49 ff c0             ; inc r8
+0063: eb a0                ; jmp loop
+0065: c3                   ; done: ret
+0066: 31 c0                ; fail: xor eax, eax
+0068: 48 ff c8             ; dec rax
+006b: c3                   ; ret

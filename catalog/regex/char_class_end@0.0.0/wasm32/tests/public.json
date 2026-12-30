@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:-1" }] },
+    { "name": "empty_class_rejected", "mem_writes": [{ "offset": 16, "hex": "5b5d" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:-1" }] },
+    { "name": "negated_empty_rejected", "mem_writes": [{ "offset": 16, "hex": "5b5e5d" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:-1" }] },
+    { "name": "simple_range", "mem_writes": [{ "offset": 16, "hex": "5b612d7a5d2b" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:4" }] },
+    { "name": "leading_rbrack_literal", "mem_writes": [{ "offset": 16, "hex": "5b5d615d" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:3" }] },
+    { "name": "negated_leading_rbrack", "mem_writes": [{ "offset": 16, "hex": "5b5e5d615d" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:4" }] },
+    { "name": "escaped_rbrack", "mem_writes": [{ "offset": 16, "hex": "5b615c5d625d" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:5" }] },
+    { "name": "escaped_bslash", "mem_writes": [{ "offset": 16, "hex": "5b5c5c5d78" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:3" }] },
+    { "name": "unclosed_after_esc", "mem_writes": [{ "offset": 16, "hex": "5b5c5d" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:-1" }] },
+    { "name": "not_lbrack", "mem_writes": [{ "offset": 16, "hex": "615d" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:-1" }] },
+    { "name": "posix_alpha_class", "mem_writes": [{ "offset": 16, "hex": "5b5b3a616c7068613a5d5d" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:10" }] },
+    { "name": "posix_digit_plus_range", "mem_writes": [{ "offset": 16, "hex": "5b5b3a64696769743a5d612d665d" }], "steps": [{ "args": ["i32:16", "i32:14"], "expected": "i32:13" }] },
+    { "name": "posix_negated_space", "mem_writes": [{ "offset": 16, "hex": "5b5e5b3a73706163653a5d5d" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:11" }] },
+    { "name": "posix_equiv_class", "mem_writes": [{ "offset": 16, "hex": "5b5b3d613d5d5d" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:6" }] },
+    { "name": "posix_collating_elem", "mem_writes": [{ "offset": 16, "hex": "5b5b2e63682e5d5d" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:7" }] },
+    { "name": "posix_unclosed_outer", "mem_writes": [{ "offset": 16, "hex": "5b5b3a616c7068613a5d" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:-1" }] },
+    { "name": "literal_inner_lbrack", "mem_writes": [{ "offset": 16, "hex": "5b615b625d" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:4" }] }
+  ]
+}

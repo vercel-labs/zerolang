@@ -1,0 +1,46 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                     ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; 1 func: type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 18                                                          ; export section
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 0b 65 73 63 61 70 65 5f 6d 65 74 61 00 00                      ; export "escape_meta" func 0
+0037: 0a e6 01                                                       ; code section
+003a: 01                                                             ; 1 body
+003b: e3 01                                                          ; body size
+003d: 01 04 7f                                                       ; 4 i32 locals: 4=i, 5=w, 6=c, 7=addr
+0040: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if len >u 65536 return -1
+004d: 20 03 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if out_len >u 65536 return -1
+005a: 02 40                                                          ; block $done
+005c: 03 40                                                          ; loop $scan
+005e: 20 04 20 01 4f 0d 01                                           ; if i >=u len br $done
+0065: 20 00 20 04 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr = buf + i; if addr >=u 65536 return -1
+0077: 20 07 2d 00 00 22 06                                           ; c = mem[addr]
+007e: 41 24 46                                                       ; c == '$'
+0081: 20 06 41 28 6b 41 03 4d 72                                     ; || (c - 40) <=u 3
+008a: 20 06 41 2e 46 72                                              ; || c == '.'
+0090: 20 06 41 3f 46 72                                              ; || c == '?'
+0096: 20 06 41 db 00 6b 41 03 4d 72                                  ; || (c - 91) <=u 3
+00a0: 20 06 41 fb 00 6b 41 02 4d 72                                  ; || (c - 123) <=u 2
+00aa: 04 40                                                          ; if meta
+00ac: 20 05 20 03 4f 04 40 41 7f 0f 0b                               ; if w >=u out_len return -1
+00b7: 20 05 41 01 6a 20 03 4f 04 40 41 7f 0f 0b                      ; if w + 1 >=u out_len return -1
+00c5: 20 02 20 05 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr = out + w; if addr >=u 65536 return -1
+00d7: 20 07 41 dc 00 3a 00 00                                        ; mem[addr] = '\'
+00df: 20 05 41 01 6a 21 05                                           ; w += 1
+00e6: 0b                                                             ; end if meta
+00e7: 20 05 20 03 4f 04 40 41 7f 0f 0b                               ; if w >=u out_len return -1
+00f2: 20 02 20 05 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr = out + w; if addr >=u 65536 return -1
+0104: 20 07 20 06 3a 00 00                                           ; mem[addr] = c
+010b: 20 05 41 01 6a 21 05                                           ; w += 1
+0112: 20 04 41 01 6a 21 04                                           ; i += 1
+0119: 0c 00                                                          ; br $scan
+011b: 0b                                                             ; end loop
+011c: 0b                                                             ; end block
+011d: 20 05                                                          ; return w
+011f: 0b                                                             ; end

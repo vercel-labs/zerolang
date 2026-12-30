@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "plain_ident", "mem_writes": [{ "offset": 16, "hex": "68656c6c6f5f776f726c642d3132332f70617468" }], "steps": [{ "args": ["i32:16", "i32:20"], "expected": "i32:0" }] },
+    { "name": "has_dot", "mem_writes": [{ "offset": 16, "hex": "66696c652e747874" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:1" }] },
+    { "name": "has_plus", "mem_writes": [{ "offset": 16, "hex": "632b2b" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:1" }] },
+    { "name": "has_pipe", "mem_writes": [{ "offset": 16, "hex": "617c62" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:1" }] },
+    { "name": "has_bslash", "mem_writes": [{ "offset": 16, "hex": "615c62" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:1" }] },
+    { "name": "has_dollar", "mem_writes": [{ "offset": 16, "hex": "24313030" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] },
+    { "name": "has_qmark", "mem_writes": [{ "offset": 16, "hex": "7768793f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] }
+  ]
+}

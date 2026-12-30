@@ -1,0 +1,54 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 09                                                                   ; type section
+000a: 01 60 04 7f 7f 7e 7f 01 7e                                              ; (i32, i32, i64, i32) -> i64
+0013: 03 02                                                                   ; function section
+0015: 01 00                                                                   ; 1 func: type 0
+0017: 05 04                                                                   ; memory section
+0019: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001d: 07 1e                                                                   ; export section
+001f: 02                                                                      ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0029: 11 6e 66 61 5f 65 70 73 69 6c 6f 6e 5f 63 6c 6f 73 65 00 00             ; export "nfa_epsilon_close" func 0
+003d: 0a 96 02                                                                ; code section
+0040: 01                                                                      ; 1 body
+0041: 93 02                                                                   ; body size
+0043: 02 05 7f 02 7e                                                          ; 5 i32 locals (4=pass,5=s,6=addr,7=op,8=t) + 2 i64 locals (9=mask,10=next)
+0048: 20 01 45 04 40 42 00 0f 0b                                              ; if n_states == 0 return 0i64
+0051: 20 01 41 c0 00 4b 04 40 42 00 0f 0b                                     ; if n_states >u 64 return 0i64
+005d: 20 00 41 80 fc 03 4b 04 40 42 00 0f 0b                                  ; if prog >u 65024 return 0i64 (65536 - 512 = 65024)
+006a: 20 02 21 09                                                             ; mask = arg2
+006e: 20 01 41 c0 00 49 04 40                                                 ; if n_states <u 64
+0076: 20 09 42 01 20 01 ad 86 42 01 7d 83 21 09 0b                            ; mask &= (1i64 << n_states) - 1; end
+0085: 02 40                                                                   ; block $outer_done
+0087: 03 40                                                                   ; loop $outer
+0089: 20 04 20 01 4f 0d 01                                                    ; if pass >=u n_states br $outer_done
+0090: 20 09 21 0a                                                             ; next = mask
+0094: 41 00 21 05                                                             ; s = 0
+0098: 02 40                                                                   ; block $inner_done
+009a: 03 40                                                                   ; loop $inner
+009c: 20 05 20 01 4f 0d 01                                                    ; if s >=u n_states br $inner_done
+00a3: 20 09 20 05 ad 88 42 01 83 42 00 52 04 40                               ; if ((mask >>u s) & 1) != 0
+00b1: 20 00 20 05 41 3f 71 41 03 74 6a 22 06                                  ; addr = prog + ((s & 63) << 3)
+00be: 2d 00 00 21 07                                                          ; op = mem[addr]
+00c3: 20 07 41 05 46 04 40                                                    ; if op == 5 (SPLIT)
+00ca: 20 06 2d 00 04 22 08 20 01 49 04 40 20 0a 42 01 20 08 ad 86 84 21 0a 0b ; o0 < n_states -> next |= 1<<o0
+00e2: 20 06 2d 00 05 22 08 20 01 49 04 40 20 0a 42 01 20 08 ad 86 84 21 0a 0b ; o1 < n_states -> next |= 1<<o1
+00fa: 05                                                                      ; else
+00fb: 20 07 41 06 46 20 03 41 01 71 71                                        ; (op == 6) & (anchor & 1)
+0106: 20 07 41 07 46 20 03 41 02 71 41 00 47 71 72                            ; | ((op == 7) & ((anchor & 2) != 0))
+0115: 04 40                                                                   ; if BOL or EOL fires
+0117: 20 06 2d 00 04 22 08 20 01 49 04 40 20 0a 42 01 20 08 ad 86 84 21 0a 0b ; o0 < n_states -> next |= 1<<o0
+012f: 0b 0b 0b                                                                ; end if BOL/EOL; end if SPLIT; end if active
+0132: 20 05 41 01 6a 21 05                                                    ; s += 1
+0139: 0c 00                                                                   ; br $inner
+013b: 0b                                                                      ; end loop $inner
+013c: 0b                                                                      ; end block $inner_done
+013d: 20 0a 20 09 51 0d 01                                                    ; if next == mask br $outer_done
+0144: 20 0a 21 09                                                             ; mask = next
+0148: 20 04 41 01 6a 21 04                                                    ; pass += 1
+014f: 0c 00                                                                   ; br $outer
+0151: 0b                                                                      ; end loop $outer
+0152: 0b                                                                      ; end block $outer_done
+0153: 20 09                                                                   ; return mask
+0155: 0b                                                                      ; end

@@ -1,0 +1,66 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1a                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 0d 67 72 6f 75 70 5f 65 6e 64 5f 6f 66 66 00 00          ; export "group_end_off" func 0
+0037: 0a a9 03                                                 ; code section
+003a: 01                                                       ; 1 body
+003b: a6 03                                                    ; body size
+003d: 01 05 7f                                                 ; 5 i32 locals: 2=i, 3=st, 4=depth, 5=pdelim, 6=c
+0040: 20 01 41 02 49 04 40 41 7f 0f 0b                         ; if len <u 2 return -1
+004b: 20 00 2d 00 00 41 28 47 04 40 41 7f 0f 0b                ; if buf[0] != '(' return -1
+0059: 41 01 21 02 41 01 21 04                                  ; i = 1; depth = 1
+0061: 02 40                                                    ; block $fail
+0063: 03 40                                                    ; loop $scan
+0065: 20 02 20 01 4f 0d 01                                     ; if i >=u len br $fail
+006c: 20 00 20 02 6a 2d 00 00 21 06                            ; c = buf[i]
+0076: 02 40                                                    ; block $next
+0078: 20 03 45 04 40                                           ; if st == 0 (outside class)
+007d: 20 06 41 dc 00 46 04 40 41 01 21 03 0c 02 0b             ; if c == '\' { st = 1; br $next }
+008c: 20 06 41 db 00 46 04 40 41 05 21 03 0c 02 0b             ; if c == '[' { st = 5; br $next }
+009b: 20 06 41 29 46 04 40                                     ; if c == ')'
+00a2: 20 04 41 01 6b 22 04 45 04 40 20 02 0f 0b                ; if --depth == 0 return i
+00b0: 0c 02 0b                                                 ; br $next; end
+00b3: 20 06 41 28 46 04 40 20 04 41 01 6a 21 04 0b             ; if c == '(' depth += 1
+00c2: 0c 01 0b                                                 ; br $next; end (st==0)
+00c5: 20 03 41 01 46 04 40 41 00 21 03 0c 01 0b                ; if st == 1 { st = 0; br $next }
+00d3: 20 03 41 03 46 04 40 41 02 21 03 0c 01 0b                ; if st == 3 { st = 2; br $next }
+00e1: 20 03 41 05 46 04 40                                     ; if st == 5 (after '[')
+00e8: 20 06 41 de 00 46 04 40 41 04 21 03 0c 02 0b             ; if c == '^' { st = 4; br $next }
+00f7: 41 02 21 03                                              ; st = 2
+00fb: 20 06 41 dc 00 46 04 40 41 03 21 03 0c 02 0b             ; if c == '\' { st = 3; br $next }
+010a: 20 06 41 db 00 46 04 40 41 06 21 03 0b                   ; if c == '[' st = 6
+0117: 0c 01 0b                                                 ; br $next; end (st==5)
+011a: 20 03 41 04 46 04 40                                     ; if st == 4 (after '[^')
+0121: 41 02 21 03                                              ; st = 2
+0125: 20 06 41 dc 00 46 04 40 41 03 21 03 0c 02 0b             ; if c == '\' { st = 3; br $next }
+0134: 20 06 41 db 00 46 04 40 41 06 21 03 0b                   ; if c == '[' st = 6
+0141: 0c 01 0b                                                 ; br $next; end (st==4)
+0144: 20 03 41 07 46 04 40                                     ; if st == 7 (POSIX body)
+014b: 20 06 20 05 46 04 40 41 08 21 03 0b                      ; if c == pdelim st = 8
+0157: 0c 01 0b                                                 ; br $next; end (st==7)
+015a: 20 03 41 08 46 04 40                                     ; if st == 8 (POSIX after delim)
+0161: 20 06 41 dd 00 46 04 40 41 02 21 03 0c 02 0b             ; if c == ']' { st = 2; br $next }
+0170: 20 06 20 05 47 04 40 41 07 21 03 0b                      ; if c != pdelim st = 7
+017c: 0c 01 0b                                                 ; br $next; end (st==8)
+017f: 20 03 41 06 46 04 40                                     ; if st == 6 (saw '[' in class)
+0186: 20 06 41 3a 46 20 06 41 3d 46 72 20 06 41 2e 46 72 04 40 ; if c in {':','=','.'}
+0199: 20 06 21 05 41 07 21 03 0c 02 0b                         ; pdelim = c; st = 7; br $next; end
+01a4: 41 02 21 03 0b                                           ; st = 2; end (fall through to st==2)
+01a9: 20 06 41 dd 00 46 04 40 41 00 21 03 0c 01 0b             ; if c == ']' { st = 0; br $next }
+01b8: 20 06 41 dc 00 46 04 40 41 03 21 03 0c 01 0b             ; if c == '\' { st = 3; br $next }
+01c7: 20 06 41 db 00 46 04 40 41 06 21 03 0b                   ; if c == '[' st = 6
+01d4: 0b                                                       ; end $next
+01d5: 20 02 41 01 6a 21 02                                     ; i += 1
+01dc: 0c 00                                                    ; br $scan
+01de: 0b                                                       ; end $scan
+01df: 0b                                                       ; end $fail
+01e0: 41 7f                                                    ; return -1
+01e2: 0b                                                       ; end

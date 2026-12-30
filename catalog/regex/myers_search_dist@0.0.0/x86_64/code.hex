@@ -1,0 +1,72 @@
+; regex/myers_search_dist (linux-x86_64, zerolang-func-v2)
+; rdi = peq (2048 B, align 8), rsi = pat_len (1..64), rdx = text (span rcx), rcx = text_len -> rax = min_dist | -1
+; stack_bytes: 40 (push rbx, r12, r13, r14, r15)
+0000: 53                         ; push rbx
+0001: 41 54                      ; push r12
+0003: 41 55                      ; push r13
+0005: 41 56                      ; push r14
+0007: 41 57                      ; push r15
+0009: 48 85 f6                   ; test rsi, rsi
+000c: 0f 84 97 00 00 00          ; jz fail (0xa9)
+0012: 48 83 fe 40                ; cmp rsi, 64
+0016: 0f 87 8d 00 00 00          ; ja fail (0xa9)
+001c: 48 89 f0                   ; mov rax, rsi               ; best = pat_len
+001f: 49 89 f0                   ; mov r8, rsi                ; score = pat_len
+0022: 49 c7 c1 ff ff ff ff       ; mov r9, -1                 ; Pv = ~0
+0029: 45 31 d2                   ; xor r10d, r10d             ; Mv = 0
+002c: 41 bb 01 00 00 00          ; mov r11d, 1
+0032: 49 89 cc                   ; mov r12, rcx               ; save text_len
+0035: 8d 4e ff                   ; lea ecx, [rsi - 1]
+0038: 49 d3 e3                   ; shl r11, cl                ; high_bit = 1 << (pat_len - 1)
+003b: 4c 89 e1                   ; mov rcx, r12               ; restore text_len
+003e: 31 db                      ; xor ebx, ebx               ; i = 0
+; loop (0040):
+0040: 48 39 cb                   ; cmp rbx, rcx
+0043: 73 69                      ; jae epilogue (0xae)
+0045: 44 0f b6 24 1a             ; movzx r12d, byte ptr [rdx + rbx]
+004a: 4e 8b 24 e7                ; mov r12, qword ptr [rdi + r12*8] ; Eq = peq[ch]
+004e: 4d 89 e5                   ; mov r13, r12
+0051: 4d 09 d5                   ; or r13, r10                ; Xv = Eq | Mv
+0054: 4d 89 e6                   ; mov r14, r12
+0057: 4d 21 ce                   ; and r14, r9                ; Eq & Pv
+005a: 4d 01 ce                   ; add r14, r9                ; (Eq & Pv) + Pv
+005d: 4d 31 ce                   ; xor r14, r9                ; ((Eq & Pv) + Pv) ^ Pv
+0060: 4d 09 e6                   ; or r14, r12                ; Xh = ... | Eq
+0063: 4d 89 f7                   ; mov r15, r14
+0066: 4d 21 cf                   ; and r15, r9                ; Mh = Pv & Xh
+0069: 4d 09 ce                   ; or r14, r9                 ; Xh | Pv
+006c: 49 f7 d6                   ; not r14                    ; ~(Xh | Pv)
+006f: 4d 09 d6                   ; or r14, r10                ; Ph = Mv | ~(Xh | Pv)
+0072: 4d 85 de                   ; test r14, r11              ; Ph & high_bit
+0075: 74 05                      ; jz chk_mh
+0077: 49 ff c0                   ; inc r8                     ; score += 1
+007a: eb 08                      ; jmp chk_best
+; chk_mh (007c):
+007c: 4d 85 df                   ; test r15, r11              ; Mh & high_bit
+007f: 74 03                      ; jz chk_best
+0081: 49 ff c8                   ; dec r8                     ; score -= 1
+; chk_best (0084):
+0084: 49 39 c0                   ; cmp r8, rax
+0087: 73 03                      ; jae adv_vec
+0089: 4c 89 c0                   ; mov rax, r8                ; best = score
+; adv_vec (008c):
+008c: 49 d1 e6                   ; shl r14, 1                 ; Ph <<= 1
+008f: 49 d1 e7                   ; shl r15, 1                 ; Mh <<= 1
+0092: 4d 89 f2                   ; mov r10, r14
+0095: 4d 21 ea                   ; and r10, r13               ; Mv = Ph & Xv
+0098: 4d 89 e9                   ; mov r9, r13
+009b: 4d 09 f1                   ; or r9, r14                 ; Xv | Ph
+009e: 49 f7 d1                   ; not r9                     ; ~(Xv | Ph)
+00a1: 4d 09 f9                   ; or r9, r15                 ; Pv = Mh | ~(Xv | Ph)
+00a4: 48 ff c3                   ; inc rbx
+00a7: eb 97                      ; jmp loop (0x40)
+; fail (00a9):
+00a9: 31 c0                      ; xor eax, eax
+00ab: 48 ff c8                   ; dec rax
+; epilogue (00ae):
+00ae: 41 5f                      ; pop r15
+00b0: 41 5e                      ; pop r14
+00b2: 41 5d                      ; pop r13
+00b4: 41 5c                      ; pop r12
+00b6: 5b                         ; pop rbx
+00b7: c3                         ; ret
