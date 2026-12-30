@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "eq_61", "params": { "ch": 61 }, "returns": { "is_pad": 1 } },
+    { "name": "letter_A", "params": { "ch": 65 }, "returns": { "is_pad": 0 } }
+  ]
+}

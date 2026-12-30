@@ -1,0 +1,14 @@
+; pem-arm64/is_pem_ws (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 7468 whitespace (SP 0x20, HT 0x09, LF 0x0a, CR 0x0d), else 0
+0000: 1f 80 00 71 ; cmp w0, #0x20
+0004: 20 01 00 54 ; b.eq ret1 (0028)
+0008: 1f 28 00 71 ; cmp w0, #0x0a
+000c: e0 00 00 54 ; b.eq ret1 (0028)
+0010: 1f 34 00 71 ; cmp w0, #0x0d
+0014: a0 00 00 54 ; b.eq ret1 (0028)
+0018: 1f 24 00 71 ; cmp w0, #0x09
+001c: 60 00 00 54 ; b.eq ret1 (0028)
+0020: 00 00 80 d2 ; movz x0, #0
+0024: c0 03 5f d6 ; ret
+0028: 20 00 80 d2 ; ret1: movz x0, #1
+002c: c0 03 5f d6 ; ret

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "dek_info_high_offset", "mem_writes": [{ "offset": 65527, "hex": "44454b2d496e666f3a" }], "steps": [{ "args": ["i32:65527", "i32:9"], "expected": "i32:1" }] },
+    { "name": "short_8", "mem_writes": [{ "offset": 16, "hex": "44454b2d496e666f" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] },
+    { "name": "wrong_hdr", "mem_writes": [{ "offset": 16, "hex": "50726f632d547970653a" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:0" }] }
+  ]
+}
