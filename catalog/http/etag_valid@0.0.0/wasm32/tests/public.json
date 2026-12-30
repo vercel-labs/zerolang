@@ -1,0 +1,233 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "strong_empty",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2222"
+        }
+      ]
+    },
+    {
+      "name": "strong_hash",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:20"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2236383638393736393661376338373662376522"
+        }
+      ]
+    },
+    {
+      "name": "weak_empty",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "572f2222"
+        }
+      ]
+    },
+    {
+      "name": "weak_tag",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "572f2278797a7a7922"
+        }
+      ]
+    },
+    {
+      "name": "obs_text_allowed",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22c3a922"
+        }
+      ]
+    },
+    {
+      "name": "lowercase_w_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "772f226122"
+        }
+      ]
+    },
+    {
+      "name": "space_inside_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2261206222"
+        }
+      ]
+    },
+    {
+      "name": "del_inside_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22617f22"
+        }
+      ]
+    },
+    {
+      "name": "interior_quote_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2261226222"
+        }
+      ]
+    },
+    {
+      "name": "trailing_garbage_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "226162632278"
+        }
+      ]
+    },
+    {
+      "name": "unclosed_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22616263"
+        }
+      ]
+    },
+    {
+      "name": "unquoted_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "616263"
+        }
+      ]
+    }
+  ]
+}

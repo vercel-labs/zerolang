@@ -1,0 +1,123 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "z0": {
+      "op": "add",
+      "a": {
+        "op": "load_u64",
+        "mem": "pre",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x9e3779b97f4a7c15"
+      }
+    },
+    "z1": {
+      "op": "mul",
+      "a": {
+        "op": "bitxor",
+        "a": {
+          "op": "let",
+          "name": "z0"
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "z0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 30
+          }
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0xbf58476d1ce4e5b9"
+      }
+    },
+    "z2": {
+      "op": "mul",
+      "a": {
+        "op": "bitxor",
+        "a": {
+          "op": "let",
+          "name": "z1"
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "z1"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 27
+          }
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x94d049bb133111eb"
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "z0"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "value"
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "let",
+          "name": "z2"
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "z2"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 31
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "space_no",
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bang_yes",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dquote_no",
+      "steps": [
+        {
+          "args": [
+            "i32:34"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hash_yes",
+      "steps": [
+        {
+          "args": [
+            "i32:35"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "comma_no",
+      "steps": [
+        {
+          "args": [
+            "i32:44"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "semi_no",
+      "steps": [
+        {
+          "args": [
+            "i32:59"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "eq_yes",
+      "steps": [
+        {
+          "args": [
+            "i32:61"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bslash_no",
+      "steps": [
+        {
+          "args": [
+            "i32:92"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "tilde_yes",
+      "steps": [
+        {
+          "args": [
+            "i32:126"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "del_no",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "high_bit_no",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

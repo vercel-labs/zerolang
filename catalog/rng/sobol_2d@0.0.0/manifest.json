@@ -188,9 +188,11 @@
       "files": {
         "intent.md": "sha256:3acc7065bcf52ac09f58de2292208265e494101ecfff8224460bc4fb30fe77c4",
         "wasm32/code.hex": "sha256:7ab3d11bd266327f6571e14eae53701a76c66a8aeaba540dafa263e4bdaab0da",
+        "wasm32/proof.json": "sha256:e226630154f16ede7aef905518813c90e33de15b3a17f3604887df33cf85c00b",
+        "wasm32/spec.json": "sha256:d9ae2e08d0599064e6064a0e55780317abfaf38f164df57bda69a48a396537cf",
         "wasm32/tests/public.json": "sha256:9a69f7b3d778da9315fc09c99b13bc7aff31d6b535c96ff8911c8ad267579b5b"
       },
-      "bundle_digest": "sha256:9671a658af041e39ecb18a4174d9277db7a02a2e35444c62f298be8e3f4cd655",
+      "bundle_digest": "sha256:1f367b45f6bed26ac3d8304014bad3e02a5510f4bc92880d37ac916a035bc80f",
       "tests_digest": "sha256:094e123360a8bbf5bf427eaa912832370a6c12a7b8fa18578732aed804874930"
     }
   }
