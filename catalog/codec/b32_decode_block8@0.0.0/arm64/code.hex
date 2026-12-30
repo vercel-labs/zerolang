@@ -1,0 +1,31 @@
+; codec-arm64/b32_decode_block8 (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = dst (write, 5 B), x1 = src (read, 8 B) -> x0 = 5 | -22
+; preserve x1; clobber x0, x2..x6, flags
+0000: 02 00 80 d2 ; mov x2, #0
+0004: 03 00 80 d2 ; mov x3, #0
+0008: 7f 20 00 f1 ; loop_dec: cmp x3, #8
+000c: 82 01 00 54 ; b.hs write_out
+0010: 24 68 63 38 ; ldrb w4, [x1, x3]
+0014: 85 04 01 51 ; sub w5, w4, #65
+0018: bf 64 00 71 ; cmp w5, #25
+001c: a9 00 00 54 ; b.ls got_val
+0020: 85 c8 00 51 ; sub w5, w4, #50
+0024: bf 14 00 71 ; cmp w5, #5
+0028: 08 02 00 54 ; b.hi fail
+002c: a5 68 00 11 ; add w5, w5, #26
+0030: a2 14 02 aa ; got_val: orr x2, x5, x2, lsl #5
+0034: 63 04 00 91 ; add x3, x3, #1
+0038: f4 ff ff 17 ; b loop_dec
+003c: 46 fc 60 d3 ; write_out: lsr x6, x2, #32
+0040: 06 00 00 39 ; strb w6, [x0]
+0044: 46 fc 58 d3 ; lsr x6, x2, #24
+0048: 06 04 00 39 ; strb w6, [x0, #1]
+004c: 46 fc 50 d3 ; lsr x6, x2, #16
+0050: 06 08 00 39 ; strb w6, [x0, #2]
+0054: 46 fc 48 d3 ; lsr x6, x2, #8
+0058: 06 0c 00 39 ; strb w6, [x0, #3]
+005c: 02 10 00 39 ; strb w2, [x0, #4]
+0060: a0 00 80 d2 ; mov x0, #5
+0064: c0 03 5f d6 ; ret
+0068: a0 02 80 92 ; fail: mov x0, #-22
+006c: c0 03 5f d6 ; ret

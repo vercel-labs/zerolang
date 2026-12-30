@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "ts_ms",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "node_id",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "seq",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "id",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "id"
+      },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "bitor",
+          "a": {
+            "op": "shl",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "ts_ms"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0x1ffffffffff"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 22
+            }
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "node_id"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": "0x3ff"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 12
+            }
+          }
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "seq"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": "0xfff"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

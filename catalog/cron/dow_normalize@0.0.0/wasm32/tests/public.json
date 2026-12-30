@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_unchanged",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bit_7_sunday_folds_to_bit_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:128"
+          ],
+          "expected": "i64:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sat_and_sun7_folds_to_0x41",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:192"
+          ],
+          "expected": "i64:65"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "weekdays_unchanged",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:62"
+          ],
+          "expected": "i64:62"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "masks_high_bits",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-256"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

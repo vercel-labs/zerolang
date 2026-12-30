@@ -216,6 +216,63 @@
       },
       "bundle_digest": "sha256:3c4ade041135e1fea7d757ce024cc43cc97cd82bf1c0425560840035f9434966",
       "tests_digest": "sha256:2e8e9a40924d7c5807b26ceb64de089a921a8ce24c867ce03e6b1845dcdffdfa"
+    },
+    "wasm32": {
+      "id": "snowflake-wasm/pack",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "snowflake-wasm/pack",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2ae58d21a88e2d88827646a557421b333734d8e7d21adf3d9fa2a049f5782a56",
+        "code_bytes": 80,
+        "export": "pack",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "ts_ms",
+              "type": "i64"
+            },
+            {
+              "index": 1,
+              "name": "node_id",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "seq",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "id",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:5a4b17536a52f312c903c960d43539dcf41d5cebae895b156f33120ccdf6f1c8",
+        "wasm32/code.hex": "sha256:e8e102a3b992f47d491b647ee7c0ae5405b9b2076dc70f68f213b0369ebbe9cb",
+        "wasm32/spec.json": "sha256:1ac439e3653095967a7b9db9ffa5be8ac2efbf15ec485e045a3c806a8f1a4098",
+        "wasm32/tests/public.json": "sha256:77f88fdbf3ea0d217614dbeabbf4d77e5eebe518949340d8771a0d6303160d7e"
+      },
+      "bundle_digest": "sha256:2d7595c98d92730204d4279683ec792d7d6f80ed46fb033973c07c703611a115",
+      "tests_digest": "sha256:c19972e47d5ef74f4b2bb12eab014b34adbf168161b8c9f839d964411f610c4f"
     }
   }
 }

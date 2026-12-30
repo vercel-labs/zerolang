@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "all_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "discord_example",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:41944705796",
+            "i32:32",
+            "i32:7"
+          ],
+          "expected": "i64:175928847299117063"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_fields",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2199023255551",
+            "i32:1023",
+            "i32:4095"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "masks_high_ts_bits",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i32:1023",
+            "i32:4095"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "node_and_seq_only",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i32:512",
+            "i32:1"
+          ],
+          "expected": "i64:2097153"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

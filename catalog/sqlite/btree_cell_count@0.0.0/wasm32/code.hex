@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7f 7f 01 7f                                              ; (i32, i32) -> i32
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; func 0 -> type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 1d                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 10 62 74 72 65 65 5f 63 65 6c 6c 5f 63 6f 75 6e 74 00 00          ; export "btree_cell_count" func 0
+003a: 0a 6b                                                             ; code section (108 bytes)
+003c: 01                                                                ; 1 body
+003d: 69                                                                ; body size (106 bytes)
+003e: 01 03 7f                                                          ; locals: pt(2), hdr(3), k(4)
+0041: 20 01 41 08 49 04 40 41 7f 0f 0b                                  ; if len <u 8 return -1
+004c: 20 00 2d 00 00 22 02                                              ; pt = page[0]
+0053: 41 0a 46 20 02 41 0d 46 72 04 40 41 08 21 03                      ; if pt==10 || pt==13 hdr=8
+0062: 05                                                                ; else
+0063: 20 02 41 02 46 20 02 41 05 46 72 04 40 41 0c 21 03 05 41 7f 0f 0b ; else if pt==2||pt==5 hdr=12 else return -1
+0079: 0b                                                                ; end if
+007a: 20 03 20 01 4b 04 40 41 7f 0f 0b                                  ; if hdr >u len return -1
+0085: 20 00 2d 00 03 41 08 74 20 00 2d 00 04 72 22 04                   ; k = (page[3]<<8)|page[4]
+0095: 41 01 74 20 03 6a 20 01 4b 04 40 41 7f 0f 0b                      ; if hdr + 2*k >u len return -1
+00a4: 20 04 0b                                                          ; return k; end

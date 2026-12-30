@@ -1,0 +1,31 @@
+; codec/qp_encode_byte (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write, 3 B), rsi = byte (0..255) -> rax = 1 | 3
+; clobbers: rax, rcx, rdx, flags
+0000: 8d 46 df                   ; lea eax, [rsi - 33]
+0003: 83 f8 5d                   ; cmp eax, 93
+0006: 77 0e                      ; ja encode_hex
+0008: 83 fe 3d                   ; cmp esi, 61
+000b: 74 09                      ; je encode_hex
+000d: 40 88 37                   ; mov byte ptr [rdi], sil
+0010: b8 01 00 00 00             ; mov eax, 1
+0015: c3                         ; ret
+0016: c6 07 3d                   ; encode_hex: mov byte ptr [rdi], 61
+0019: 89 f0                      ; mov eax, esi
+001b: c1 e8 04                   ; shr eax, 4
+001e: 83 e0 0f                   ; and eax, 15
+0021: 83 f8 0a                   ; cmp eax, 10
+0024: 72 05                      ; jb hi_dig
+0026: 83 c0 37                   ; add eax, 55
+0029: eb 03                      ; jmp hi_st
+002b: 83 c0 30                   ; hi_dig: add eax, 48
+002e: 88 47 01                   ; hi_st: mov byte ptr [rdi + 1], al
+0031: 89 f0                      ; mov eax, esi
+0033: 83 e0 0f                   ; and eax, 15
+0036: 83 f8 0a                   ; cmp eax, 10
+0039: 72 05                      ; jb lo_dig
+003b: 83 c0 37                   ; add eax, 55
+003e: eb 03                      ; jmp lo_st
+0040: 83 c0 30                   ; lo_dig: add eax, 48
+0043: 88 47 02                   ; lo_st: mov byte ptr [rdi + 2], al
+0046: b8 03 00 00 00             ; mov eax, 3
+004b: c3                         ; ret

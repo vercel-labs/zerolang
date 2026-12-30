@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "unreserved_A",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "41aaaa"
+        }
+      ]
+    },
+    {
+      "name": "unreserved_tilde",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:126"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "7eaaaa"
+        }
+      ]
+    },
+    {
+      "name": "space_20",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:32"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "253230"
+        }
+      ]
+    },
+    {
+      "name": "slash_2F",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:47"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "253246"
+        }
+      ]
+    },
+    {
+      "name": "nul_00",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "253030"
+        }
+      ]
+    },
+    {
+      "name": "high_FF",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:255"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "254646"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,193 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "core_only",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e33"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:5"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "prerelease_only",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332d616c7068612e31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:13"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "build_only",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332b6275696c642e3432"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:14"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "prerelease_and_build",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332d72632e312b7368612e35313134663835"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:22"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "dash_inside_build_is_not_prerelease",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332b666f6f2d626172"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:13"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "dangling_dash_empty",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "dangling_plus_empty",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "empty_pre_then_build",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332d2b62"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:8"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "dash_in_pre_and_build",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "312e322e332d612d622b632d64"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:13"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_guard",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:61441",
+            "i64:1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

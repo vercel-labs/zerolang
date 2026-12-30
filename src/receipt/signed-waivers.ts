@@ -136,7 +136,7 @@ export function signReviewerWaiver(
   };
 }
 
-export function verifyReviewerWaiver(
+export function verifyReviewerWaiver( // scriptc-allow SC6107 — Node crypto createPublicKey/KeyObject typings leave asymmetricKeyType untyped
   waiver: SignedReviewerWaiver,
   opts: {
     readonly expected_image_sha256: string;
@@ -192,9 +192,14 @@ export function verifyReviewerWaiver(
     return { ok: false, code: "waiver-expired", message: `waiver expired at ${waiver.expires_utc}` };
   }
 
-  const pubPem = Object.prototype.hasOwnProperty.call(opts.trusted_keys, waiver.reviewer_key_id)
-    ? opts.trusted_keys[waiver.reviewer_key_id]
-    : undefined;
+  let pubPem: string | undefined = undefined;
+  const trustedKeyIds: readonly string[] = Object.keys(opts.trusted_keys);
+  for (let i = 0; i < trustedKeyIds.length; i++) {
+    if (trustedKeyIds[i] === waiver.reviewer_key_id) {
+      pubPem = opts.trusted_keys[waiver.reviewer_key_id];
+      break;
+    }
+  }
   if (typeof pubPem !== "string" || pubPem.trim().length === 0) {
     return {
       ok: false,

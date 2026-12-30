@@ -103,9 +103,11 @@
       "files": {
         "intent.md": "sha256:7b2107d1e5b9bb61dc4c0c3a261949c3bc6a7c4cebaa000ee971d285fd7e3566",
         "tests/public.json": "sha256:50d38ee27fbb1b25c450c0126098e66112f951ed45480e177f9cc9afa9e3bf94",
-        "x86_64/code.hex": "sha256:f120606ff14ac92e3be7c9e05813d9ad9c0286c3236addd8fcb189304754f5b9"
+        "x86_64/code.hex": "sha256:f120606ff14ac92e3be7c9e05813d9ad9c0286c3236addd8fcb189304754f5b9",
+        "x86_64/proof.json": "sha256:a643bbb8a4f0c7069d9e07b7cff0ba382adf6b7ba12dabebc3d697f98f686769",
+        "x86_64/spec.json": "sha256:0ea6d5ab2c5be241e39afbf684d0fb9cd0fe2617173c704ada9ff9a67235b80f"
       },
-      "bundle_digest": "sha256:fe55659c4e05fddc93b7df2baffc757116e6f73f2f968dfe47f0413a314880e0",
+      "bundle_digest": "sha256:6d07f7a044ae998d9b9c9e2e2cfed32fc92d97350daf660e5c63091f970f1897",
       "tests_digest": "sha256:bacb910e406e499da279be5ee4336994ee9c44b6ff2291c67c0e59e77861d1f9"
     },
     "arm64": {
@@ -221,11 +223,67 @@
       },
       "files": {
         "arm64/code.hex": "sha256:ea744e3fad54f1802b688ff41f8e7894bc11a8062bed018a6963f9356a43dc17",
+        "arm64/proof.json": "sha256:5065bd99471491f4fbc32a9ec4969dc0ca4856e1e4646929b06fcab24ab15b4e",
+        "arm64/spec.json": "sha256:0ea6d5ab2c5be241e39afbf684d0fb9cd0fe2617173c704ada9ff9a67235b80f",
         "intent.md": "sha256:7b2107d1e5b9bb61dc4c0c3a261949c3bc6a7c4cebaa000ee971d285fd7e3566",
         "tests/public.json": "sha256:50d38ee27fbb1b25c450c0126098e66112f951ed45480e177f9cc9afa9e3bf94"
       },
-      "bundle_digest": "sha256:abb5d969bf5381451bc23c079cd46d20da3931349f2605edf827df0ac088919c",
+      "bundle_digest": "sha256:004df899ed371926dfc64314031b7e3687568aae71e0fbb4c8adf692256ad259",
       "tests_digest": "sha256:bacb910e406e499da279be5ee4336994ee9c44b6ff2291c67c0e59e77861d1f9"
+    },
+    "wasm32": {
+      "id": "path-wasm/ext_len",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "path-wasm/ext_len",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:3afd78854968b3a2841e65df0a9390dca30cc3220ce0aa206287af54f593ec31",
+        "code_bytes": 161,
+        "export": "ext_len",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "path",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ext_len",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:7b2107d1e5b9bb61dc4c0c3a261949c3bc6a7c4cebaa000ee971d285fd7e3566",
+        "wasm32/code.hex": "sha256:04519f098d518cfdc04414b3d5a68322c5bc41d5ce25a0a130dcc68b6f0e25c6",
+        "wasm32/proof.json": "sha256:4aacd8007f2a1fc01ebf4ba4e02ebeffdf09c5869ef23b35e7eec5180ad95b16",
+        "wasm32/spec.json": "sha256:77372783a8c427f51eec46cb7ab40119455fab6c9dbf8c1766088aa9bd748f19",
+        "wasm32/tests/public.json": "sha256:e6dc4fe3337d194af87af26d3e0a7f09ca0ad9e161d0c8bb1dbb6c5295e11f39"
+      },
+      "bundle_digest": "sha256:87fb8305802c3f5e845510b03ef2aeea79e2cdb541155f627fe511c45c2bc934",
+      "tests_digest": "sha256:a1b6620c9bad9d86bbb8d824070adf18241e58955aadc9323d693762d543077a"
     }
   }
 }

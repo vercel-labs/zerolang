@@ -1,0 +1,28 @@
+; codec/ascii85_encode_block4 (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (write, 5 B), rsi = src (read, 4 B) -> rax = 5
+; clobbers: rax, rcx, rdx, r8, r9, flags
+0000: 0f b6 06                   ; movzx eax, byte ptr [rsi]
+0003: c1 e0 08                   ; shl eax, 8
+0006: 0f b6 56 01                ; movzx edx, byte ptr [rsi + 1]
+000a: 09 d0                      ; or eax, edx
+000c: c1 e0 08                   ; shl eax, 8
+000f: 0f b6 56 02                ; movzx edx, byte ptr [rsi + 2]
+0013: 09 d0                      ; or eax, edx
+0015: c1 e0 08                   ; shl eax, 8
+0018: 0f b6 56 03                ; movzx edx, byte ptr [rsi + 3]
+001c: 09 d0                      ; or eax, edx
+001e: 41 b9 c1 c0 c0 c0          ; mov r9d, 0xc0c0c0c1
+0024: 41 b8 05 00 00 00          ; mov r8d, 5
+002a: 4d 85 c0                   ; loop_a85: test r8, r8
+002d: 74 1e                      ; jz done
+002f: 49 ff c8                   ; dec r8
+0032: 48 89 c2                   ; mov rdx, rax
+0035: 49 0f af c1                ; imul rax, r9
+0039: 48 c1 e8 26                ; shr rax, 38
+003d: 48 6b c8 55                ; imul rcx, rax, 85
+0041: 48 29 ca                   ; sub rdx, rcx
+0044: 83 c2 21                   ; add edx, 33
+0047: 42 88 14 07                ; mov byte ptr [rdi + r8], dl
+004b: eb dd                      ; jmp loop_a85
+004d: b8 05 00 00 00             ; done: mov eax, 5
+0052: c3                         ; ret
