@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:a2134d4d70d354d4c66d5b25de76029fc05c2937686ee0e59b4ecc05c9eec633",
       "tests_digest": "sha256:728568eb0db7c1864aa05b2dddee467e40a95323e213590f06085af33c7a91cf"
+    },
+    "wasm32": {
+      "id": "bmp-wasm/tiff_endian_kind",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "bmp-wasm/tiff_endian_kind",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:b5e967145ad664ed41f6231d7154f2391da1a7f4daa9a22cfb77393dcdafd77f",
+        "code_bytes": 122,
+        "export": "tiff_endian_kind",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:bc57d53cf98bbc47ac8c439cf6bfe296a18b68d30929d1600d41a3ef5c167d48",
+        "wasm32/code.hex": "sha256:7eb7cce2d839eb8ef2577a8f7baf0f5060bb3df17ea16454c2cdc1870a262c2e",
+        "wasm32/spec.json": "sha256:04e813d1125d9aca25e506e269650c2fb703a13d51a61741f15a3acdac8613c7",
+        "wasm32/tests/public.json": "sha256:160d13d5e7f95f40899bfa859d6bd486849c656d92000e508dc1d95884d98652"
+      },
+      "bundle_digest": "sha256:b3a6d7b3477cd823edc96d804bd7bc78c53d1612236b669a11cf2208150000e5",
+      "tests_digest": "sha256:110000b76deb7c1aabb5e736481ded030f59e40f7160671f938f0373b79e5419"
     }
   }
 }

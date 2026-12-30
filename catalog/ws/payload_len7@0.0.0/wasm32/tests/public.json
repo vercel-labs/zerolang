@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "zero", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] },
+    { "name": "masked_5", "steps": [{ "args": ["i32:133"], "expected": "i32:5" }] },
+    { "name": "masked_127", "steps": [{ "args": ["i32:255"], "expected": "i32:127" }] }
+  ]
+}

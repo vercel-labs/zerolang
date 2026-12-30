@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:099a6314cb9cc62bf038d589a721f5f2f6533e03e390a412b10646e46d9b05de",
       "tests_digest": "sha256:d4383c9e50c5db3f9f55cec6ee41424da47b50286f3e3901638d780953c2e953"
+    },
+    "wasm32": {
+      "id": "arch-wasm/rpm_has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arch-wasm/rpm_has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a875532a4d1a27ffcadcca894bfcf21ac543e07610934a55a54375748ccd3535",
+        "code_bytes": 98,
+        "export": "rpm_has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:7fc94578b79e018afab851d3362020addf65dbfa7571b39dc673e494e1816d18",
+        "wasm32/code.hex": "sha256:5a353b3e086680a2318ae08340a005143e2c11679d2a3667a535989ed5f750d8",
+        "wasm32/spec.json": "sha256:e9430dd02b4b4e75e1451d7b70b0c73d9813caabb37a09fa0ded1805a950533b",
+        "wasm32/tests/public.json": "sha256:d6bf7415a0cddb3226f6ddfe98c0d341631cce50cdb728aa83589a78e76841d4"
+      },
+      "bundle_digest": "sha256:bf77a03751a6b1a56ff0a785f86d7e6ed746cfa770aacbb04aaf57594483f03c",
+      "tests_digest": "sha256:bdb7a5d7a157fd3a3bdb795e8d10d077670f7fd0d1a1d5cc003db8a30930e8f3"
     }
   }
 }

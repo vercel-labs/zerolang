@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "none_0",
+      "params": {
+        "fhd": 0
+      },
+      "returns": {
+        "dict_bytes": 0
+      }
+    },
+    {
+      "name": "one_1",
+      "params": {
+        "fhd": 1
+      },
+      "returns": {
+        "dict_bytes": 1
+      }
+    },
+    {
+      "name": "two_2",
+      "params": {
+        "fhd": 2
+      },
+      "returns": {
+        "dict_bytes": 2
+      }
+    },
+    {
+      "name": "four_3",
+      "params": {
+        "fhd": 3
+      },
+      "returns": {
+        "dict_bytes": 4
+      }
+    },
+    {
+      "name": "hi_bits_2",
+      "params": {
+        "fhd": 254
+      },
+      "returns": {
+        "dict_bytes": 2
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "fhd": 255
+      },
+      "returns": {
+        "dict_bytes": 4
+      }
+    }
+  ]
+}

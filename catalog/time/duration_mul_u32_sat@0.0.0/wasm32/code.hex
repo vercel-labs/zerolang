@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7e 7f 01 7e                                                 ; (i64, i32) -> i64
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; 1 func: type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 21                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 14 64 75 72 61 74 69 6f 6e 5f 6d 75 6c 5f 75 33 32 5f 73 61 74 00 00 ; export "duration_mul_u32_sat" func 0
+003e: 0a 4c                                                                ; code section
+0040: 01                                                                   ; 1 body
+0041: 4a                                                                   ; body size
+0042: 01 04 7e                                                             ; 4 i64 locals: 2=f, 3=phi, 4=plo, 5=res
+0045: 20 01 45 04 40 42 00 0f 0b                                           ; if factor == 0 return 0
+004e: 20 01 ad 21 02                                                       ; f = u64(factor)
+0053: 20 00 42 20 88 20 02 7e 22 03                                        ; phi = (ns >>u 32) * f
+005d: 42 20 88 42 00 52 04 40 42 7f 0f 0b                                  ; if (phi >>u 32) != 0 return UINT64_MAX
+0069: 20 00 42 ff ff ff ff 0f 83 20 02 7e 21 04                            ; plo = (ns & 0xffffffff) * f
+0077: 20 03 42 20 86 20 04 7c 21 05                                        ; res = (phi << 32) + plo
+0081: 42 7f 20 05 20 05 20 04 54 1b                                        ; (res <u plo) ? UINT64_MAX : res
+008b: 0b                                                                   ; end

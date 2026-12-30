@@ -1,0 +1,91 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "origin_inside",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000000000000000000000000000000000803f0000004000004040000000000000803e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "0000a0bf"
+        }
+      ]
+    },
+    {
+      "name": "corner_outside",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000080400000c04000004040000000000000803f0000004000004040000000000000003f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "00009040"
+        }
+      ]
+    },
+    {
+      "name": "on_rounded_surface",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000a03f0000000000000000000000000000803f0000803f0000803f000000000000803e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "00000000"
+        }
+      ]
+    },
+    {
+      "name": "oob_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65520",
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,157 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "cffaedfe000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mh32_le",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "cefaedfe00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mh32_be",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "feedface00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mh64_le",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "cffaedfe00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mh64_be",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "feedfacf00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "fat32",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "cafebabe00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "fat64",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "cafebabf00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "elf_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "7f454c4600000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

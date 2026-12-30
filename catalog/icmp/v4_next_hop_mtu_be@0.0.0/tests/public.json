@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mtu_1500",
+      "buffers": {
+        "buf": "03040000000005dc"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "mtu": 1500
+      }
+    },
+    {
+      "name": "mtu_576",
+      "buffers": {
+        "buf": "0304000000000240"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "mtu": 576
+      }
+    },
+    {
+      "name": "wrong_code_3",
+      "buffers": {
+        "buf": "03030000000005dc"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "mtu": -1
+      }
+    },
+    {
+      "name": "wrong_type_11",
+      "buffers": {
+        "buf": "0b040000000005dc"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "mtu": -1
+      }
+    },
+    {
+      "name": "short_7",
+      "buffers": {
+        "buf": "03040000000005"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "mtu": -1
+      }
+    }
+  ]
+}

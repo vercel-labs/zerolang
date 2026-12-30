@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "in_range",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:50",
+            "i64:10",
+            "i64:0",
+            "i64:100"
+          ],
+          "expected": "i64:60"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "clamp_low",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:5",
+            "i64:-20",
+            "i64:0",
+            "i64:100"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "clamp_high",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:95",
+            "i64:20",
+            "i64:0",
+            "i64:100"
+          ],
+          "expected": "i64:100"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "negative_range",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-10",
+            "i64:-5",
+            "i64:-12",
+            "i64:12"
+          ],
+          "expected": "i64:-12"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

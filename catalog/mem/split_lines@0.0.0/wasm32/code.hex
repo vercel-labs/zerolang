@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 18                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 0b 73 70 6c 69 74 5f 6c 69 6e 65 73 00 00                      ; export "split_lines" func 0
+0036: 0a f2 01                                                       ; code section
+0039: 01 ef 01                                                       ; 1 body
+003c: 01 04 7f                                                       ; 4 i32 locals (3=i, 4=lines, 5=start, 6=p)
+003f: 20 01 41 80 20 4b 04 40 41 00 0f 0b                            ; if len > 4096 ret 0
+004b: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b                ; if buf > 65536 - len ret 0
+005b: 20 02 41 07 71 04 40 41 00 0f 0b                               ; if (out_spans & 7) != 0 ret 0
+0066: 20 02 41 80 80 04 20 01 41 03 74 6b 4b 04 40 41 00 0f 0b       ; if out_spans > 65536 - (len << 3) ret 0
+0079: 02 40 03 40                                                    ; block $eof; loop $scan
+007d: 20 03 20 01 4f 0d 01                                           ; if i >= len br $eof
+0084: 20 00 20 03 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b          ; p = buf + i; if p >= 65536 ret 0
+0096: 20 06 2d 00 00 41 0a 46 04 40                                  ; if mem[p] == 0x0a
+00a0: 20 04 20 01 4f 04 40 20 04 0f 0b                               ; if lines >= len ret lines
+00ab: 20 02 20 04 41 03 74 6a 22 06 41 f8 ff 03 4b 04 40 20 04 0f 0b ; p = out_spans + (lines << 3); if p > 65528 ret lines
+00c0: 20 06 20 03 20 05 6b ad 42 20 86 20 05 ad 84 37 03 00          ; store ((i - start) << 32) | start
+00d2: 20 04 41 01 6a 21 04 20 03 41 01 6a 21 05 0b                   ; lines++; start = i + 1
+00e1: 20 03 41 01 6a 21 03 0c 00 0b 0b                               ; i++; br $scan
+00ec: 20 05 20 01 49 20 04 20 01 49 71 04 40                         ; if start < len && lines < len
+00f9: 20 02 20 04 41 03 74 6a 22 06 41 f8 ff 03 4b 04 40 20 04 0f 0b ; p = out_spans + (lines << 3); if p > 65528 ret lines
+010e: 20 06 20 01 20 05 6b ad 42 20 86 20 05 ad 84 37 03 00          ; store ((len - start) << 32) | start
+0120: 20 04 41 01 6a 21 04 0b                                        ; lines++
+0128: 20 04 0b                                                       ; ret lines

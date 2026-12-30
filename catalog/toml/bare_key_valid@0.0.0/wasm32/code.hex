@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1b                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0e 62 61 72 65 5f 6b 65 79 5f 76 61 6c 69 64 00 00    ; export "bare_key_valid" func 0
+0038: 0a 7e                                                 ; code section
+003a: 01 7c                                                 ; 1 body
+003c: 01 03 7f                                              ; 3 i32 locals (2=i, 3=p, 4=c)
+003f: 20 01 45 20 01 41 80 20 4b 72 04 40 41 00 0f 0b       ; if len == 0 || len > 4096 ret 0
+004f: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b       ; if key > 65536 - len ret 0
+005f: 02 40 03 40                                           ; outer block + scan loop
+0063: 20 02 20 01 4f 0d 01                                  ; if i >= len exit
+006a: 20 00 20 02 6a 22 03 41 80 80 04 4f 04 40 41 00 0f 0b ; p = key + i; if p >= 65536 ret 0
+007c: 20 03 2d 00 00 22 04 41 2d 46 20 04 41 df 00 46 72    ; '-' || '_'
+008d: 20 04 41 30 6b 41 09 4d 72                            ; || digit
+0096: 20 04 41 20 72 41 e1 00 6b 41 19 4d 72                ; || alpha
+00a3: 45 04 40 41 00 0f 0b                                  ; if none ret 0
+00aa: 20 02 41 01 6a 21 02 0c 00 0b 0b                      ; i++; continue
+00b5: 41 01 0b                                              ; ret 1

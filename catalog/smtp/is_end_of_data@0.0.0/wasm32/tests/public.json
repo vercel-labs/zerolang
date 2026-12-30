@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "exact_eod",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lf_only",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dot_stuffed",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e2e0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "trailing_sp",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e0d0a20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "wrong_char",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "780d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

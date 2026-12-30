@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 07 0b                                                          ; export section
+0016: 01                                                             ; 1 export
+0017: 07 74 79 70 65 5f 6f 66 00 00                                  ; export "type_of" func 0
+0021: 0a 0c                                                          ; code section
+0023: 01                                                             ; 1 body
+0024: 0a                                                             ; body size
+0025: 00                                                             ; 0 locals
+0026: 20 00 41 04 76 41 03 71                                        ; (b0 >>u 4) & 3
+002e: 0b                                                             ; end

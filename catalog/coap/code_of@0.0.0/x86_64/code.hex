@@ -1,0 +1,9 @@
+; coap/code_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = u8 RFC 7252 §3 CoAP Code byte at buf[1] if len >= 4, else -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 05       ; jb fail
+0006: 0f b6 47 01 ; movzx eax, byte ptr [rdi + 1]
+000a: c3          ; ret
+000b: 31 c0       ; fail: xor eax, eax
+000d: 48 ff c8    ; dec rax
+0010: c3          ; ret

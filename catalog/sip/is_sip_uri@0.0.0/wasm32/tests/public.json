@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "736970"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lower_sip",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "7369703a616c6963654061746c616e74612e636f6d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:21"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "upper_sips",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "534950533a626f624062696c6f78692e636f6d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:19"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mixed_sip",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5369503a754068"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "sips_no_colon",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "73697073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "http_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "687474703a2f2f6578616d706c652e636f6d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:18"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

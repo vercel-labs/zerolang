@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 6c 69 6e 65 5f 63 6f 6d 6d 65 6e 74 5f 6c 65 6e 00 00 ; export "line_comment_len" func 0
+003a: 0a 6b                                                    ; code section
+003c: 01                                                       ; 1 body
+003d: 69                                                       ; body size (105)
+003e: 01 02 7f                                                 ; 2 i32 locals: 2=i, 3=c
+0041: 20 01 41 02 49 04 40 41 00 0f 0b                         ; if len <u 2: return 0
+004c: 20 01 41 80 20 4b 04 40 41 00 0f 0b                      ; if len >u 4096: return 0
+0058: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                   ; if buf >u 61440: return 0
+0065: 20 00 2f 00 00 41 ad da 00 47 04 40 41 00 0f 0b          ; if u16le(buf) != "--": return 0
+0075: 41 02 21 02                                              ; i = 2
+0079: 02 40 03 40                                              ; block; loop
+007d: 20 02 20 01 4f 0d 01                                     ; if i >=u len: br 1
+0084: 20 00 20 02 6a 2d 00 00 22 03                            ; c = buf[i]
+008e: 41 0a 46 20 03 41 0d 46 72 0d 01                         ; if c=='\n' || c=='\r': br 1
+0099: 20 02 41 01 6a 21 02 0c 00                               ; i += 1; br 0
+00a2: 0b 0b 20 02 0b                                           ; end loop; end block; return i; end

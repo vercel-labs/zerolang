@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:f6aa53311e96075160baee3d0ca8c9b4206d6e3d91955f43211e99b7c7fb1871",
       "tests_digest": "sha256:59d16decb8bc5bb3d5511565af9f7a7b2d77a682996db77b785aaa78beb3d8e2"
+    },
+    "wasm32": {
+      "id": "arch-wasm/ar_has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arch-wasm/ar_has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:cc73d015f77ce73780554cfa8b09acdb6bbde200c04059c681eb2cd6fa621769",
+        "code_bytes": 109,
+        "export": "ar_has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:06999409feb52c921713d226e725bb6e500a6573731baea7b84f09b2c98d5892",
+        "wasm32/code.hex": "sha256:3d446e1bef69858d0ed93046cb7c4c0c4c61a7af8126ec65f5ebb23f11cd8eb2",
+        "wasm32/spec.json": "sha256:09c108509e3bc080e52b51ade87982872f46a3a20caeaa70469a030e69d95187",
+        "wasm32/tests/public.json": "sha256:3f0a8b410648e25b013cfbbeb3c4d2f261227fddf4d14ca231c665bb7d226a7f"
+      },
+      "bundle_digest": "sha256:f614ee4e5ecc6b9b2791c0b3231f7527afdce1074145c04b5ff837baade34ce9",
+      "tests_digest": "sha256:7bcc85a2d42a2c0a88a7b56c8887b06377ecafcee0033803888851421b841fe3"
     }
   }
 }

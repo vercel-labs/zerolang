@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_idx": 0
+      }
+    },
+    {
+      "name": "standard_git_index",
+      "buffers": {
+        "line": "696e64657820313233343536372e2e383961626364656620313030363434"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 30
+        },
+        "len": 30
+      },
+      "returns": {
+        "is_idx": 1
+      }
+    },
+    {
+      "name": "min_4_hex_upper",
+      "buffers": {
+        "line": "696e64657820414243442e2e30313233"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_idx": 1
+      }
+    },
+    {
+      "name": "short_first_hash",
+      "buffers": {
+        "line": "696e646578206162632e2e31323334"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "is_idx": 0
+      }
+    },
+    {
+      "name": "short_second_hash",
+      "buffers": {
+        "line": "696e64657820616263642e2e313233"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "is_idx": 0
+      }
+    },
+    {
+      "name": "single_dot",
+      "buffers": {
+        "line": "696e64657820616263642e31323334"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "is_idx": 0
+      }
+    },
+    {
+      "name": "bad_hex_char",
+      "buffers": {
+        "line": "696e646578206162637a2e2e31323334"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_idx": 0
+      }
+    },
+    {
+      "name": "wrong_prefix",
+      "buffers": {
+        "line": "496e64657820616263642e2e31323334"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_idx": 0
+      }
+    }
+  ]
+}

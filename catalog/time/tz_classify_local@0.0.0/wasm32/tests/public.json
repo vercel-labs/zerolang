@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "spring_before",
+      "steps": [
+        {
+          "args": [
+            "i64:-8001",
+            "i64:10000",
+            "i64:-18000",
+            "i64:-14400"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "spring_gap_start",
+      "steps": [
+        {
+          "args": [
+            "i64:-8000",
+            "i64:10000",
+            "i64:-18000",
+            "i64:-14400"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "spring_gap_mid",
+      "steps": [
+        {
+          "args": [
+            "i64:-6000",
+            "i64:10000",
+            "i64:-18000",
+            "i64:-14400"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "spring_after",
+      "steps": [
+        {
+          "args": [
+            "i64:-4400",
+            "i64:10000",
+            "i64:-18000",
+            "i64:-14400"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "fall_before",
+      "steps": [
+        {
+          "args": [
+            "i64:-8001",
+            "i64:10000",
+            "i64:-14400",
+            "i64:-18000"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "fall_fold_start",
+      "steps": [
+        {
+          "args": [
+            "i64:-8000",
+            "i64:10000",
+            "i64:-14400",
+            "i64:-18000"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "fall_fold_mid",
+      "steps": [
+        {
+          "args": [
+            "i64:-6000",
+            "i64:10000",
+            "i64:-14400",
+            "i64:-18000"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "fall_after",
+      "steps": [
+        {
+          "args": [
+            "i64:-4400",
+            "i64:10000",
+            "i64:-14400",
+            "i64:-18000"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "no_change_before",
+      "steps": [
+        {
+          "args": [
+            "i64:9999",
+            "i64:10000",
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "no_change_after",
+      "steps": [
+        {
+          "args": [
+            "i64:10000",
+            "i64:10000",
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

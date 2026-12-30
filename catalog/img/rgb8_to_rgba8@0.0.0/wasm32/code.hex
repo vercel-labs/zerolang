@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                                                                    ; magic \0asm
+0004: 01 00 00 00                                                                                                    ; version 1
+0008: 01 09                                                                                                          ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                                     ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                                          ; function section
+0015: 01 00                                                                                                          ; func 0 -> type 0
+0017: 05 04                                                                                                          ; memory section
+0019: 01 01 01 01                                                                                                    ; 1 page min=1 max=1
+001d: 07 1a                                                                                                          ; export section
+001f: 02                                                                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; export "memory" mem 0
+0029: 0d 72 67 62 38 5f 74 6f 5f 72 67 62 61 38 00 00                                                                ; export "rgb8_to_rgba8" func 0
+0039: 0a 98 01                                                                                                       ; code section
+003c: 01 95 01                                                                                                       ; 1 body
+003f: 01 03 7f                                                                                                       ; 3 i32 locals: 4=i, 5=sp, 6=dp
+0042: 20 02 41 80 80 01 4b 04 40 41 7f 0f 0b                                                                         ; if npixels >u 16384 return -1
+004f: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 20 01 41 80 80 04 20 02 41 03 6c 6b 4b 72 04 40 41 7f 0f 0b             ; guard dst(4N), src(3N)
+0070: 41 00 21 04                                                                                                    ; i = 0
+0074: 02 40 03 40                                                                                                    ; block; loop
+0078: 20 04 20 02 4f 0d 01                                                                                           ; if i >=u npixels break
+007f: 20 01 20 04 41 03 6c 6a 22 05 41 fd ff 03 4b 0d 01 20 00 20 04 41 02 74 6a 22 06 41 fc ff 03 4b 0d 01          ; sp<=65533, dp<=65532
+00a1: 20 06 20 05 2d 00 00 3a 00 00 20 06 20 05 2d 00 01 3a 00 01 20 06 20 05 2d 00 02 3a 00 02 20 06 20 03 3a 00 03 ; R,G,B,alpha
+00c6: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                                               ; i++; continue
+00d1: 41 00 0b                                                                                                       ; return 0; end

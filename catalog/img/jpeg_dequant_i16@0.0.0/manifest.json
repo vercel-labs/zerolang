@@ -302,6 +302,63 @@
       },
       "bundle_digest": "sha256:1082dd671445089a4da16c8a9b7e0d95da95b385dc0bc7f1c1eb9b749830509e",
       "tests_digest": "sha256:ea4ffcdc0a44332e386731fc6297dd65c9f0ef3ffda238806c8542cb64eec97c"
+    },
+    "wasm32": {
+      "id": "img-wasm/jpeg_dequant_i16",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "img-wasm/jpeg_dequant_i16",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ad8973fc00f2796bd7f92a8bc50e384a208d70c10e64325ebb9af22e66734bfe",
+        "code_bytes": 190,
+        "export": "jpeg_dequant_i16",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "coeff",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "qtable",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "rc",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d1dd75aa80e817c69c366540328bb7c8a982a9d23532f265d2e3ae6a5498c37b",
+        "wasm32/code.hex": "sha256:0a0e00490603f803c66baa9352a0c8621a216d96cff73d10ad1cc359b1db9391",
+        "wasm32/tests/public.json": "sha256:311bae0cd4720b36bf7b7931d25537811d8989995dd4e00935ab2449d175e6f7"
+      },
+      "bundle_digest": "sha256:5e1c2b452068718b736bb42473c3b6906b0a0f36cd0aaa09408fa0b00756de8d",
+      "tests_digest": "sha256:ccd037b56b99a693090102a99c2e7d39aa83b798c5e23b4296bda4430aaa455a"
     }
   }
 }

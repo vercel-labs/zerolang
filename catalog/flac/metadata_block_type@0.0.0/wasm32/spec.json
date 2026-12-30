@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "hdr_byte",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "block_type",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "hdr_byte"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "block_type"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "hdr_byte"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 127
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 6
+          }
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "param",
+            "name": "hdr_byte"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 127
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 4294967295
+        }
+      }
+    }
+  ]
+}

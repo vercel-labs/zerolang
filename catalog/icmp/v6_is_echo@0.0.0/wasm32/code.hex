@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 07                                  ; type section
+000a: 01 60 02 7f 7f 01 7f                   ; (i32, i32) -> i32
+0011: 03 02                                  ; function section
+0013: 01 00                                  ; 1 func: type 0
+0015: 05 04                                  ; memory section
+0017: 01 01 01 01                            ; 1 mem: min=1 max=1
+001b: 07 17                                  ; export section
+001d: 02                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00             ; export "memory" mem 0
+0027: 0a 76 36 5f 69 73 5f 65 63 68 6f 00 00 ; export "v6_is_echo" func 0
+0034: 0a 2f                                  ; code section (47 bytes)
+0036: 01                                     ; 1 body
+0037: 2d                                     ; body size (45 bytes)
+0038: 00                                     ; 0 locals
+0039: 20 01 41 08 49 04 40 41 00 0f 0b       ; if len <u 8 -> 0
+0044: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b ; if buf >u 61440 -> 0
+0051: 20 00 2d 00 01 45                      ; buf[1] == 0
+0057: 20 00 2d 00 00 41 80 01 6b 41 01 4d 71 ; & ((buf[0] - 128) <=u 1)
+0064: 0b                                     ; end

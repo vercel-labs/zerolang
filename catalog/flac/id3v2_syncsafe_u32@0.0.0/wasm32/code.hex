@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 07                                                                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                               ; (i32, i32) -> i32
+0011: 03 02                                                                                              ; function section
+0013: 01 00                                                                                              ; func 0 -> type 0
+0015: 05 04                                                                                              ; memory section
+0017: 01 01 01 01                                                                                        ; 1 page min=1 max=1
+001b: 07 1f                                                                                              ; export section
+001d: 02                                                                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0027: 12 69 64 33 76 32 5f 73 79 6e 63 73 61 66 65 5f 75 33 32 00 00                                     ; export "id3v2_syncsafe_u32" func 0
+003c: 0a 41                                                                                              ; code section
+003e: 01 3f                                                                                              ; 1 body
+0040: 00                                                                                                 ; 0 locals
+0041: 20 01 41 04 49 04 40 41 7f 0f 0b                                                                   ; if len <u 4 return -1
+004c: 20 00 28 00 00 41 80 81 82 84 78 71 04 40 41 7f 0f 0b                                              ; if any bit7 set return -1
+005e: 20 00 2d 00 00 41 15 74 20 00 2d 00 01 41 0e 74 72 20 00 2d 00 02 41 07 74 72 20 00 2d 00 03 72 0b ; return synchsafe; end

@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:3acf7c544fa66c2ef76badb970fbfaec79082f861538b043949170ed32d11e72",
       "tests_digest": "sha256:efe60063a014d5e60a06be2fd999aea0687563e351a19aa09ee4939dc53fe113"
+    },
+    "wasm32": {
+      "id": "macho-wasm/sizeofcmds_le64",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "macho-wasm/sizeofcmds_le64",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:530451674b5320632a25964c73ccc07a96343202f25025acf5809bd5f32b3a91",
+        "code_bytes": 110,
+        "export": "sizeofcmds_le64",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "sz",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:0d0e4f3cc1c55e7feadad50ba76e10be192e9815481b2e3cdc5c588b596e459e",
+        "wasm32/code.hex": "sha256:9c609431a61b570a3ca451082de738fee747e42f8af9971fc6d58e123ed99c73",
+        "wasm32/spec.json": "sha256:db2a18b9ff30b1a1c649098716b423a1aae2148f0d4e22ecfafc1033b74acc27",
+        "wasm32/tests/public.json": "sha256:9da288d2264f4feaa81c0f2fbc488ea92d8c134443859a0203aff9a6442367d0"
+      },
+      "bundle_digest": "sha256:de4ce8ed77fbf98d61e0613821bccd1010e711edde650bc617f0d3f68d50e9ce",
+      "tests_digest": "sha256:bee5fdcc48b05daafbbd7a1f09e3ac17086a42d851411ba044b644dc6fbc0665"
     }
   }
 }

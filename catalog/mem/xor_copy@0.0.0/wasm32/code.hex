@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 09                                                 ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                            ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                 ; function section
+0015: 01 00                                                 ; 1 func: type 0
+0017: 05 04                                                 ; memory section
+0019: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001d: 07 15                                                 ; export section
+001f: 02                                                    ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0029: 08 78 6f 72 5f 63 6f 70 79 00 00                      ; export "xor_copy" func 0
+0034: 0a 84 01                                              ; code section
+0037: 01 81 01                                              ; 1 body
+003a: 01 03 7f                                              ; 3 i32 locals (4=i, 5=pd, 6=ps)
+003d: 20 03 41 ff 01 71 21 03                               ; key &= 0xff
+0045: 20 02 41 80 20 4b 04 40 41 00 0f 0b                   ; if len > 4096 ret 0
+0051: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 00 0f 0b       ; if dst > 65536 - len ret 0
+0061: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 00 0f 0b       ; if src > 65536 - len ret 0
+0071: 02 40 03 40                                           ; block $done; loop $scan
+0075: 20 04 20 02 4f 0d 01                                  ; if i >= len br $done
+007c: 20 00 20 04 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b ; pd = dst + i; if pd >= 65536 ret 0
+008e: 20 01 20 04 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b ; ps = src + i; if ps >= 65536 ret 0
+00a0: 20 05 20 06 2d 00 00 20 03 73 3a 00 00                ; mem[pd] = mem[ps] ^ key
+00ad: 20 04 41 01 6a 21 04 0c 00 0b 0b                      ; i++; br $scan
+00b8: 20 02 0b                                              ; ret len

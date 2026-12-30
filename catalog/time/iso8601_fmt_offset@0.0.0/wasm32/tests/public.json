@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "utc_zero",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:0"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2b30303a3030"
+        }
+      ]
+    },
+    {
+      "name": "plus_05_30",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:19800"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000000000"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2b30353a3330"
+        }
+      ]
+    },
+    {
+      "name": "minus_08_00",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:-28800"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffffffffffff"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2d30383a3030"
+        }
+      ]
+    },
+    {
+      "name": "plus_23_59",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:86340"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000000000"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2b32333a3539"
+        }
+      ]
+    },
+    {
+      "name": "minus_23_59",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:-86340"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000000000"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2d32333a3539"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary_offset_1",
+      "steps": [
+        {
+          "args": [
+            "i32:65",
+            "i64:-10620"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aa000000000000bb"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "aa2d30323a3537bb"
+        }
+      ]
+    }
+  ]
+}

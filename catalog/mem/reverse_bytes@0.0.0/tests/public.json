@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": "a5a5"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "buf": "a5a5"
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "42"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "buf": "42"
+      }
+    },
+    {
+      "name": "even_4",
+      "buffers": {
+        "buf": "01020304"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "buf": "04030201"
+      }
+    },
+    {
+      "name": "odd_5",
+      "buffers": {
+        "buf": "68656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "buf": "6f6c6c6568"
+      }
+    }
+  ]
+}

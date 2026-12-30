@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "leading_amp",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "26613d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "leading_hash",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "23746f70"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "first_of_two_pairs",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "666f6f3d6261722662617a3d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:13"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "last_pair_to_eof",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "62617a3d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "stops_at_fragment",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6b3d762366726167"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "bare_flag_before_amp",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "646562756726783d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:9"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "encoded_amp_stays_inside",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "713d6125323662267a3d30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:11"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    }
+  ]
+}

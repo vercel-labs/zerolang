@@ -1,0 +1,22 @@
+; flac/id3v2_syncsafe_u32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 28-bit synchsafe u32 if len >= 4 and all 4 bytes < 0x80, else -1
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 2d          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: a9 80 80 80 80 ; test eax, 0x80808080
+000d: 75 24          ; jne fail
+000f: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0012: c1 e0 15       ; shl eax, 21
+0015: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
+0019: c1 e1 0e       ; shl ecx, 14
+001c: 09 c8          ; or eax, ecx
+001e: 0f b6 4f 02    ; movzx ecx, byte ptr [rdi + 2]
+0022: c1 e1 07       ; shl ecx, 7
+0025: 09 c8          ; or eax, ecx
+0027: 0f b6 4f 03    ; movzx ecx, byte ptr [rdi + 3]
+002b: 09 c8          ; or eax, ecx
+002d: 25 ff ff ff 0f ; and eax, 0x0fffffff
+0032: c3             ; ret
+0033: 31 c0          ; fail: xor eax, eax
+0035: 48 ff c8       ; dec rax
+0038: c3             ; ret

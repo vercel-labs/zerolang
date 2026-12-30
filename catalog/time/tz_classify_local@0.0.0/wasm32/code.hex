@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7e 7e 7e 7e 01 7f                                     ; (i64, i64, i64, i64) -> i32
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; 1 func: type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 1e                                                          ; export section
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 11 74 7a 5f 63 6c 61 73 73 69 66 79 5f 6c 6f 63 61 6c 00 00    ; export "tz_classify_local" func 0
+003d: 0a 5b                                                          ; code section
+003f: 01                                                             ; 1 body
+0040: 59                                                             ; body size
+0041: 01 02 7e                                                       ; 2 i64 locals: 4=wb, 5=wa
+0044: 20 01 20 02 7c 21 04                                           ; wb = trans_utc + old_off
+004b: 20 01 20 03 7c 21 05                                           ; wa = trans_utc + new_off
+0052: 20 03 20 02 55 04 40                                           ; if new_off >s old_off (spring forward)
+0059: 20 00 20 04 53 04 40 41 00 0f 0b                               ; if local <s wb return 0
+0064: 20 00 20 05 59 04 40 41 01 0f 0b                               ; if local >=s wa return 1
+006f: 41 02 0f 0b                                                    ; return 2 (GAP)
+0073: 20 03 20 02 53 04 40                                           ; if new_off <s old_off (fall back)
+007a: 20 00 20 05 53 04 40 41 00 0f 0b                               ; if local <s wa return 0
+0085: 20 00 20 04 59 04 40 41 01 0f 0b                               ; if local >=s wb return 1
+0090: 41 03 0f 0b                                                    ; return 3 (FOLD)
+0094: 20 00 20 04 59                                                 ; result (local >=s wb)
+0099: 0b                                                             ; end

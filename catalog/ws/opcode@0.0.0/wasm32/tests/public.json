@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "text_0x81", "steps": [{ "args": ["i32:129"], "expected": "i32:1" }] },
+    { "name": "close_0x88", "steps": [{ "args": ["i32:136"], "expected": "i32:8" }] },
+    { "name": "pong_0x8a", "steps": [{ "args": ["i32:138"], "expected": "i32:10" }] }
+  ]
+}

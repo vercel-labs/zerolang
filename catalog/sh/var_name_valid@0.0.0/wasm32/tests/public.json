@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "path_var", "mem_writes": [{ "offset": 16, "hex": "5f5041544832" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:1" }] },
+    { "name": "digit_start", "mem_writes": [{ "offset": 16, "hex": "3141" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] },
+    { "name": "dash_bad", "mem_writes": [{ "offset": 16, "hex": "412d42" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] }
+  ]
+}

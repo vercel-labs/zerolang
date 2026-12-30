@@ -1,0 +1,23 @@
+; ws-arm64/close_code_class (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (0..65535) -> x0 = RFC 6455 §7.4 close code class: 1=1000..1015, 2=1016..2999, 3=3000..3999, 4=4000..4999, else 0
+0000: 1f a0 0f 71 ; cmp w0, #1000
+0004: 83 01 00 54 ; b.lo ret_0 (0034)
+0008: 1f dc 0f 71 ; cmp w0, #1015
+000c: 89 01 00 54 ; b.ls ret_1 (003c)
+0010: 1f dc 2e 71 ; cmp w0, #2999
+0014: 89 01 00 54 ; b.ls ret_2 (0044)
+0018: 1f 7c 3e 71 ; cmp w0, #3999
+001c: 89 01 00 54 ; b.ls ret_3 (004c)
+0020: e1 70 82 52 ; movz w1, #4999
+0024: 1f 00 01 6b ; cmp w0, w1
+0028: 68 00 00 54 ; b.hi ret_0 (0034)
+002c: 80 00 80 d2 ; movz x0, #4
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 d2 ; ret_0: movz x0, #0
+0038: c0 03 5f d6 ; ret
+003c: 20 00 80 d2 ; ret_1: movz x0, #1
+0040: c0 03 5f d6 ; ret
+0044: 40 00 80 d2 ; ret_2: movz x0, #2
+0048: c0 03 5f d6 ; ret
+004c: 60 00 80 d2 ; ret_3: movz x0, #3
+0050: c0 03 5f d6 ; ret

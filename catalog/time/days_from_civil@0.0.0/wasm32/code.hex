@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 08                                                                   ; type section
+000a: 01 60 03 7f 7f 7f 01 7e                                                 ; (i32, i32, i32) -> i64
+0012: 03 02                                                                   ; function section
+0014: 01 00                                                                   ; 1 func: type 0
+0016: 05 04                                                                   ; memory section
+0018: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001c: 07 1c                                                                   ; export section
+001e: 02                                                                      ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0028: 0f 64 61 79 73 5f 66 72 6f 6d 5f 63 69 76 69 6c 00 00                   ; export "days_from_civil" func 0
+003a: 0a 7a                                                                   ; code section
+003c: 01                                                                      ; 1 body
+003d: 78                                                                      ; body size
+003e: 01 05 7e                                                                ; 5 i64 locals: 3=y, 4=era, 5=yoe, 6=doy, 7=doe
+0041: 20 00 ad 20 01 41 02 4d ad 7d 22 03                                     ; y = u64(year) - (month <=u 2)
+004d: 20 03 42 8f 03 7d 20 03 42 00 59 1b 42 90 03 7f 21 04                   ; era = (y >=s 0 ? y : y - 399) /s 400
+005f: 20 03 20 04 42 90 03 7e 7d 21 05                                        ; yoe = y - era * 400
+006a: 20 01 41 03 6b 20 01 41 09 6a 20 01 41 02 4b 1b ad                      ; mp = u64(month > 2 ? month - 3 : month + 9)
+007b: 42 99 01 7e 42 02 7c 42 05 80 20 02 ad 7c 42 01 7d 21 06                ; doy = (153*mp + 2)/5 + day - 1
+008e: 20 05 42 ed 02 7e 20 05 42 04 80 7c 20 05 42 e4 00 80 7d 20 06 7c 21 07 ; doe = yoe*365 + yoe/4 - yoe/100 + doy
+00a6: 20 04 42 b1 f5 08 7e 20 07 7c 42 ec f4 2b 7d                            ; era * 146097 + doe - 719468
+00b5: 0b                                                                      ; end

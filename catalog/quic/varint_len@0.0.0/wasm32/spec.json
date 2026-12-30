@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "b0",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "len",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "b0"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "len"
+      },
+      "b": {
+        "op": "shl",
+        "a": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "b": {
+          "op": "bitand",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "b0"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 6
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 3
+          }
+        }
+      }
+    }
+  ]
+}

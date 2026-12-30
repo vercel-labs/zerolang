@@ -1,0 +1,15 @@
+; gzip-arm64/zlib_window_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cmf (0..255) -> x0 = 256 << (cmf >> 4) if CM==8 && CINFO<=7, else 0
+0000: 00 1c 00 12 ; and w0, w0, #0xff
+0004: 1f fc 01 71 ; cmp w0, #0x7f
+0008: 28 01 00 54 ; b.hi ret0
+000c: 01 0c 00 12 ; and w1, w0, #0x0f
+0010: 3f 20 00 71 ; cmp w1, #8
+0014: c1 00 00 54 ; b.ne ret0
+0018: 01 7c 04 53 ; lsr w1, w0, #4
+001c: 00 20 80 52 ; movz w0, #256
+0020: 00 20 c1 1a ; lslv w0, w0, w1
+0024: 00 3c 00 12 ; and w0, w0, #0xffff
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 d2 ; ret0: movz x0, #0
+0030: c0 03 5f d6 ; ret

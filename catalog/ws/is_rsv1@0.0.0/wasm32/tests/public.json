@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "plain_0x81", "steps": [{ "args": ["i32:129"], "expected": "i32:0" }] },
+    { "name": "deflated_0xc1", "steps": [{ "args": ["i32:193"], "expected": "i32:1" }] },
+    { "name": "rsv2_only_0xa1", "steps": [{ "args": ["i32:161"], "expected": "i32:0" }] }
+  ]
+}

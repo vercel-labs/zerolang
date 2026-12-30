@@ -1,0 +1,27 @@
+; sip/is_sips_uri (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 5 and buf[0..5) matches ASCII case-insensitive "sips:" (RFC 3261 §19.1), else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 35          ; jb ret0
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 0c 20          ; or al, 0x20
+000b: 3c 73          ; cmp al, 0x73
+000d: 75 2c          ; jne ret0
+000f: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0013: 0c 20          ; or al, 0x20
+0015: 3c 69          ; cmp al, 0x69
+0017: 75 22          ; jne ret0
+0019: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+001d: 0c 20          ; or al, 0x20
+001f: 3c 70          ; cmp al, 0x70
+0021: 75 18          ; jne ret0
+0023: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+0027: 0c 20          ; or al, 0x20
+0029: 3c 73          ; cmp al, 0x73
+002b: 75 0e          ; jne ret0
+002d: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0031: 3c 3a          ; cmp al, 0x3a
+0033: 75 06          ; jne ret0
+0035: b8 01 00 00 00 ; mov eax, 1
+003a: c3             ; ret
+003b: 31 c0          ; ret0: xor eax, eax
+003d: c3             ; ret

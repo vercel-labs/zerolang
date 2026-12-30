@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "standard_hunk",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d34322c37202b34352c3920404020666e20662829"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:24"
+          ],
+          "expected": "i32:45"
+        }
+      ]
+    },
+    {
+      "name": "deleted_file_zero",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d312c33202b302c30204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "single_line_space_term",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d31202b3132204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "max_9_digits",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d31202b3939393939393939392c31204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:21"
+          ],
+          "expected": "i32:999999999"
+        }
+      ]
+    },
+    {
+      "name": "overflow_10_digits",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d31202b31303030303030303030204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:20"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "missing_plus",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d31202d32204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "early_at_before_plus",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d314040202b32204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}
