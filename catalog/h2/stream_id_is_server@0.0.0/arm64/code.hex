@@ -1,0 +1,9 @@
+; h2-arm64/stream_id_is_server (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = sid (u32) -> x0 = 1 if server-initiated HTTP/2 stream ID (non-zero even 31-bit), else 0
+0000: 00 78 00 12 ; and w0, w0, #0x7fffffff
+0004: 80 00 00 34 ; cbz w0, ret0 (0014)
+0008: 60 00 00 37 ; tbnz w0, #0, ret0 (0014)
+000c: 20 00 80 d2 ; movz x0, #1
+0010: c0 03 5f d6 ; ret
+0014: 00 00 80 d2 ; ret0: movz x0, #0
+0018: c0 03 5f d6 ; ret
