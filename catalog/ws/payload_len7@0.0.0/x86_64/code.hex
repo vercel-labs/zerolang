@@ -1,0 +1,5 @@
+; ws/payload_len7 (linux-x86_64, zerolang-leaf-v1)
+; rdi = b1 (0..255) -> rax = 7-bit RFC 6455 §5.2 payload len field (b1 & 0x7f, 0..127)
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 7f ; and eax, 0x7f
+0005: c3       ; ret

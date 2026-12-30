@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "params": { "b1": 0 }, "returns": { "len7": 0 } },
+    { "name": "masked_5", "params": { "b1": 133 }, "returns": { "len7": 5 } },
+    { "name": "masked_126", "params": { "b1": 254 }, "returns": { "len7": 126 } },
+    { "name": "masked_127", "params": { "b1": 255 }, "returns": { "len7": 127 } }
+  ]
+}

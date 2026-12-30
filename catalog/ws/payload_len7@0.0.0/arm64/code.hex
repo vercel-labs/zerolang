@@ -1,0 +1,4 @@
+; ws-arm64/payload_len7 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b1 (0..255) -> x0 = 7-bit RFC 6455 §5.2 payload len field (b1 & 0x7f, 0..127)
+0000: 00 18 00 12 ; and w0, w0, #0x7f
+0004: c0 03 5f d6 ; ret
