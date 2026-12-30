@@ -1212,6 +1212,9 @@ export type ElfRequest = {
   readyTimeoutMs?: number;
   /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
   maxCoverageSteps?: number;
+  /** Optional head/tail canary bytes armed around writable non-exec PT_LOAD segment slack. */
+  canaryHead?: Uint8Array | null;
+  canaryTail?: Uint8Array | null;
 };
 
 export type ElfReadyEvent =
@@ -1330,6 +1333,22 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
     if (req.maxCoverageSteps !== undefined) {
       args.push("--max-coverage-steps", String(clamp(req.maxCoverageSteps, 1, 100_000_000)));
     }
+  }
+  if (
+    req.canaryHead !== undefined &&
+    req.canaryHead !== null &&
+    req.canaryTail !== undefined &&
+    req.canaryTail !== null &&
+    req.canaryHead.length > 0 &&
+    req.canaryHead.length === req.canaryTail.length
+  ) {
+    let headHex = "";
+    let tailHex = "";
+    for (let i = 0; i < req.canaryHead.length; i++) {
+      headHex += (req.canaryHead[i] as number).toString(16).padStart(2, "0");
+      tailHex += (req.canaryTail[i] as number).toString(16).padStart(2, "0");
+    }
+    args.push("--canary-head-hex", headHex, "--canary-tail-hex", tailHex);
   }
   /* One argument per flag, in the order the caller gave them. */
   for (const value of req.argv) args.push("--argv", value);
@@ -1477,6 +1496,8 @@ export function runElf(req: ElfRequest): RunReply {
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
       coverage: req.coverage ?? null,
+      canaryHead: req.canaryHead ?? null,
+      canaryTail: req.canaryTail ?? null,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
   }

@@ -131,6 +131,9 @@ export type EmuElfOptions = {
   breakOffsets?: readonly number[];
   watchpoints?: readonly EmuWatchpoint[];
   coverage?: Arm64CoverageSink | null;
+  /** Optional head/tail canary bytes placed around writable non-exec PT_LOAD segment slack. */
+  canaryHead?: Uint8Array | null;
+  canaryTail?: Uint8Array | null;
 };
 
 export type EmuReply = {
@@ -1037,6 +1040,21 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
   const mem = new EmuMemory(opts.limits.rssBytes);
 
   // Map every PT_LOAD segment and load its bytes.
+  type EmuCanarySlot = {
+    readonly addr: number;
+    readonly len: number;
+    readonly side: "underflow" | "overflow";
+    readonly expected: Uint8Array;
+    readonly expOff: number;
+  };
+  const canaryHead: Uint8Array | null = opts.canaryHead ?? null;
+  const canaryTail: Uint8Array | null = opts.canaryTail ?? null;
+  const canaryLen: number =
+    canaryHead !== null && canaryTail !== null && canaryHead.length === canaryTail.length && canaryHead.length > 0
+      ? canaryHead.length
+      : 0;
+  const canarySlots: EmuCanarySlot[] = [];
+
   let highestSegEnd: number = 0;
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i] as ElfSegment;
@@ -1045,6 +1063,24 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
     }
     if (seg.fileSize > 0) {
       mem.loadBytes(seg.vaddr, elf, seg.fileOffset, seg.fileSize);
+    }
+    if (canaryLen > 0 && (seg.perms & PERM_W) !== 0 && (seg.perms & PERM_X) === 0) {
+      const pageDelta: number = seg.vaddr - seg.mapBase;
+      if (pageDelta > 0) {
+        const headLen: number = canaryLen < pageDelta ? canaryLen : pageDelta;
+        const expOff: number = canaryLen - headLen;
+        const addr: number = seg.vaddr - headLen;
+        mem.loadBytes(addr, canaryHead!, expOff, headLen);
+        canarySlots.push({ addr, len: headLen, side: "underflow", expected: canaryHead!, expOff });
+      }
+      const declaredEnd: number = seg.vaddr + seg.memSize;
+      const mappedEnd: number = seg.mapBase + seg.mapSize;
+      if (declaredEnd < mappedEnd) {
+        const slack: number = mappedEnd - declaredEnd;
+        const tailLen: number = canaryLen < slack ? canaryLen : slack;
+        mem.loadBytes(declaredEnd, canaryTail!, 0, tailLen);
+        canarySlots.push({ addr: declaredEnd, len: tailLen, side: "overflow", expected: canaryTail!, expOff: 0 });
+      }
     }
     const name: string =
       (seg.perms & PERM_X) !== 0 ? "text" : ((seg.perms & PERM_W) !== 0 ? "data" : "rodata");
@@ -1464,6 +1500,40 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
     trace: [],
     wallUs: Math.max(0, nowUs() - startUs),
   };
+
+  if (canarySlots.length > 0) {
+    let hasUnderflow = false;
+    let hasOverflow = false;
+    let firstByteOffset = 0;
+    let firstExpected = 0;
+    let firstActual = 0;
+    let recordedFirst = false;
+    for (let s = 0; s < canarySlots.length; s++) {
+      const slot = canarySlots[s]!;
+      for (let b = 0; b < slot.len; b++) {
+        const actual = mem.peekByte(slot.addr + b);
+        const expected = slot.expected[slot.expOff + b]!;
+        if (actual !== expected) {
+          if (slot.side === "underflow") hasUnderflow = true;
+          else hasOverflow = true;
+          if (!recordedFirst) {
+            recordedFirst = true;
+            firstByteOffset = b;
+            firstExpected = expected;
+            firstActual = actual < 0 ? 0 : actual;
+          }
+        }
+      }
+    }
+    if (hasUnderflow || hasOverflow) {
+      run.canaryViolation = {
+        side: hasUnderflow && hasOverflow ? "both" : hasUnderflow ? "underflow" : "overflow",
+        byteOffset: firstByteOffset,
+        expectedByte: firstExpected,
+        actualByte: firstActual,
+      };
+    }
+  }
 
   if (cov !== null && mem.execCodeTampered) {
     if (cov.onCodeTampered !== undefined) cov.onCodeTampered();
