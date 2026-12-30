@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_6",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5349502f322e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "exact_sip20",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5349502f322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "response_line",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5349502f322e3020323030204f4b0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "sip10_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5349502f312e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "http_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "485454502f312e31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

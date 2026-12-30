@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 66 72 61 67 6d 65 6e 74 5f 73 74 61 72 74 5f 6f 66 66 00 00 ; export "fragment_start_off" func 0
+003c: 0a 68                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 66                                                             ; body size
+0040: 01 02 7f                                                       ; 2 i32 locals (2=i, 3=addr)
+0043: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if len >u 65536 return -1
+0050: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if uri >u 65536 return -1
+005d: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if uri + len >u 65536 return -1
+006d: 02 40 03 40                                                    ; block $done; loop $L
+0071: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+0078: 20 00 20 02 6a 22 03 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr=uri+i; if addr >=u 65536 return -1
+008a: 20 03 2d 00 00 41 23 46 04 40 20 02 0f 0b                      ; if mem[addr] == '#' return i
+0098: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
+00a1: 0b 0b                                                          ; end $L; end $done
+00a3: 41 7f                                                          ; result -1
+00a5: 0b                                                             ; end

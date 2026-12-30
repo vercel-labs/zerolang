@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bit7_clear",
+      "params": {
+        "b0": 127
+      },
+      "returns": {
+        "tag": 0
+      }
+    },
+    {
+      "name": "old_tag0",
+      "params": {
+        "b0": 128
+      },
+      "returns": {
+        "tag": 0
+      }
+    },
+    {
+      "name": "old_tag6",
+      "params": {
+        "b0": 153
+      },
+      "returns": {
+        "tag": 6
+      }
+    },
+    {
+      "name": "old_tag15",
+      "params": {
+        "b0": 191
+      },
+      "returns": {
+        "tag": 15
+      }
+    },
+    {
+      "name": "new_tag0",
+      "params": {
+        "b0": 192
+      },
+      "returns": {
+        "tag": 0
+      }
+    },
+    {
+      "name": "new_tag18",
+      "params": {
+        "b0": 210
+      },
+      "returns": {
+        "tag": 18
+      }
+    },
+    {
+      "name": "new_tag63",
+      "params": {
+        "b0": 255
+      },
+      "returns": {
+        "tag": 63
+      }
+    }
+  ]
+}

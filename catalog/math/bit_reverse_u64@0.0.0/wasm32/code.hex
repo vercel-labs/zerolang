@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7e 01 7e                                     ; (i64) -> i64
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; func 0 -> type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 memory, min=1, max=1 page
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; "memory" -> mem 0
+0026: 0f 62 69 74 5f 72 65 76 65 72 73 65 5f 75 36 34 00 00 ; "bit_reverse_u64" -> func 0
+0038: 0a 39                                                 ; code section
+003a: 01                                                    ; 1 body
+003b: 37                                                    ; body size
+003c: 02 01 7f 02 7e                                        ; 1 i32 local (i) + 2 i64 locals (acc, cur)
+0041: 20 00 21 03                                           ; cur = x
+0045: 02 40                                                 ; block $done
+0047: 03 40                                                 ; loop $scan
+0049: 20 01 41 c0 00 4f 0d 01                               ; if i >=u 64 br $done
+0051: 20 02 42 01 86 20 03 42 01 83 84 21 02                ; acc = (acc << 1) | (cur & 1)
+005e: 20 03 42 01 88 21 03                                  ; cur >>=u 1
+0065: 20 01 41 01 6a 21 01 0c 00                            ; i += 1; br $scan
+006e: 0b 0b 20 02 0b                                        ; end loop, end block, local.get acc, end

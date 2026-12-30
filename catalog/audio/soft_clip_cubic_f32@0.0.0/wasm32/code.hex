@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 20                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 13 73 6f 66 74 5f 63 6c 69 70 5f 63 75 62 69 63 5f 66 33 32 00 00          ; export "soft_clip_cubic_f32" func 0
+003d: 0a 6e                                                                      ; code section (110 bytes)
+003f: 01                                                                         ; 1 body
+0040: 6c                                                                         ; body size (108 bytes)
+0041: 02 01 7f 01 7d                                                             ; locals: 2=i(i32), 3=x(f32)
+0046: 20 00 41 80 e0 03 4b 04 40 20 00 0f 0b                                     ; if buf >u 61440 -> buf
+0053: 20 01 41 80 08 4b 04 40 20 00 0f 0b                                        ; if count >u 1024 -> buf
+005f: 20 01 45 04 40 20 00 0f 0b                                                 ; if count == 0 -> buf
+0068: 03 40                                                                      ; loop
+006a: 20 00 20 02 41 02 74 6a                                                    ; buf + (i << 2)
+0072: 20 00 20 02 41 02 74 6a 2a 00 00 43 00 00 c0 3f 96 43 00 00 c0 bf 97 22 03 ; x = clamp(buf[i], -1.5, 1.5)
+008b: 20 03 20 03 94 20 03 94 43 26 b4 17 3e 94 93                               ; x - x^3 * (4/27)
+009a: 38 00 00                                                                   ; f32.store
+009d: 20 02 41 01 6a 22 02 20 01 49 0d 00                                        ; i++; br_if 0 (i <u count)
+00a9: 0b                                                                         ; end loop
+00aa: 20 00 0b                                                                   ; local.get buf; end

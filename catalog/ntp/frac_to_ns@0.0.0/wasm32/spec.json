@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "frac",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "ns",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "zext",
+        "target": "u64",
+        "x": {
+          "op": "result",
+          "name": "ns"
+        }
+      },
+      "b": {
+        "op": "lshr",
+        "a": {
+          "op": "mul",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "param",
+              "name": "frac"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1000000000
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 32
+        }
+      }
+    }
+  ]
+}

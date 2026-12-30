@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "tag_15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "enc0_16",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mac0_17",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sign1_18",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:18"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "tag_19",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:19"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "enc_96",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 08                                                                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                                 ; function section
+0014: 01 00                                                                                                 ; 1 func: type 0
+0016: 05 04                                                                                                 ; memory section
+0018: 01 01 01 01                                                                                           ; 1 mem: min=1 max=1
+001c: 07 1b                                                                                                 ; export section
+001e: 02                                                                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+0028: 0e 74 7a 69 66 5f 68 64 72 5f 70 61 72 73 65 00 00                                                    ; export "tzif_hdr_parse" func 0
+0039: 0a 8c 03                                                                                              ; code section
+003c: 01                                                                                                    ; 1 body
+003d: 89 03                                                                                                 ; body size
+003f: 01 08 7f                                                                                              ; 8 i32 locals: 3=ver, 4=vb, 5=isut, 6=isstd, 7=leap, 8=timec, 9=typec, 10=charc
+0042: 20 01 41 2c 49 04 40 41 7f 0f 0b                                                                      ; if len <u 44 return -1
+004d: 20 00 41 d4 ff 03 4b 04 40 41 7f 0f 0b                                                                ; if buf >u 65492 return -1
+005a: 20 02 41 e8 ff 03 4b 04 40 41 7f 0f 0b                                                                ; if out_hdr >u 65512 return -1
+0067: 20 00 28 00 00 41 d4 b4 a5 b3 06 47 04 40 41 7f 0f 0b                                                 ; if u32(buf[0..4]) != 0x66695a54 return -1
+0079: 20 00 2d 00 04 22 04 45 04 40 41 01 21 03 05                                                          ; if vb==0 ver=1 else
+0088: 20 04 41 32 46 04 40 41 02 21 03 05                                                                   ; if vb=='2' ver=2 else
+0094: 20 04 41 33 46 04 40 41 03 21 03 05 41 7f 0f 0b 0b 0b                                                 ; if vb=='3' ver=3 else return -1
+00a6: 20 00 2d 00 14 41 18 74 20 00 2d 00 15 41 10 74 72 20 00 2d 00 16 41 08 74 72 20 00 2d 00 17 72 21 05 ; isut
+00c8: 20 00 2d 00 18 41 18 74 20 00 2d 00 19 41 10 74 72 20 00 2d 00 1a 41 08 74 72 20 00 2d 00 1b 72 21 06 ; isstd
+00ea: 20 00 2d 00 1c 41 18 74 20 00 2d 00 1d 41 10 74 72 20 00 2d 00 1e 41 08 74 72 20 00 2d 00 1f 72 21 07 ; leap
+010c: 20 00 2d 00 20 41 18 74 20 00 2d 00 21 41 10 74 72 20 00 2d 00 22 41 08 74 72 20 00 2d 00 23 72 21 08 ; timec
+012e: 20 00 2d 00 24 41 18 74 20 00 2d 00 25 41 10 74 72 20 00 2d 00 26 41 08 74 72 20 00 2d 00 27 72 21 09 ; typec
+0150: 20 00 2d 00 28 41 18 74 20 00 2d 00 29 41 10 74 72 20 00 2d 00 2a 41 08 74 72 20 00 2d 00 2b 72 21 0a ; charc
+0172: 20 09 45 04 40 41 7f 0f 0b                                                                            ; if typec == 0 return -1
+017b: 20 05 04 40 20 05 20 09 47 04 40 41 7f 0f 0b 0b                                                       ; if isut != 0 && isut != typec return -1
+018b: 20 06 04 40 20 06 20 09 47 04 40 41 7f 0f 0b 0b                                                       ; if isstd != 0 && isstd != typec return -1
+019b: 20 02 20 05 36 02 00                                                                                  ; out[0] = isut
+01a2: 20 02 20 06 36 02 04                                                                                  ; out[4] = isstd
+01a9: 20 02 20 07 36 02 08                                                                                  ; out[8] = leap
+01b0: 20 02 20 08 36 02 0c                                                                                  ; out[12] = timec
+01b7: 20 02 20 09 36 02 10                                                                                  ; out[16] = typec
+01be: 20 02 20 0a 36 02 14                                                                                  ; out[20] = charc
+01c5: 20 03                                                                                                 ; result ver
+01c7: 0b                                                                                                    ; end

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "comma", "params": { "ch": 44 }, "returns": { "is_delim": 1 } },
+    { "name": "tab", "params": { "ch": 9 }, "returns": { "is_delim": 1 } },
+    { "name": "semi", "params": { "ch": 59 }, "returns": { "is_delim": 1 } },
+    { "name": "pipe", "params": { "ch": 124 }, "returns": { "is_delim": 1 } },
+    { "name": "space", "params": { "ch": 32 }, "returns": { "is_delim": 0 } }
+  ]
+}

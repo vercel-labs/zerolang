@@ -1,0 +1,18 @@
+; ntp/make_li_vn_mode (linux-x86_64, zerolang-leaf-v1)
+; rdi = li, rsi = vn, rdx = mode (0..255) -> rax = (li<<6)|(vn<<3)|mode if li<=3, vn<=7, mode<=7, else -1
+0000: 83 ff 03       ; cmp edi, 3
+0003: 77 1c          ; ja fail
+0005: 83 fe 07       ; cmp esi, 7
+0008: 77 17          ; ja fail
+000a: 83 fa 07       ; cmp edx, 7
+000d: 77 12          ; ja fail
+000f: 89 f8          ; mov eax, edi
+0011: c1 e0 06       ; shl eax, 6
+0014: c1 e6 03       ; shl esi, 3
+0017: 09 f0          ; or eax, esi
+0019: 09 d0          ; or eax, edx
+001b: 25 ff 00 00 00 ; and eax, 0xff
+0020: c3             ; ret
+0021: 31 c0          ; fail: xor eax, eax
+0023: 48 ff c8       ; dec rax
+0026: c3             ; ret

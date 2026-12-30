@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 6d 6f 6e 74 68 5f 64 61 79 5f 66 72 6f 6d 5f 64 6f 79 00 00 ; export "month_day_from_doy" func 0
+003c: 0a 75                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 73                                                             ; body size
+0040: 01 03 7f                                                       ; 3 i32 locals: 2=feb_end, 3=d0, 4=mp
+0043: 20 01 45 04 40 41 00 0f 0b                                     ; if doy == 0 return 0
+004c: 20 01 41 ed 02 20 00 6a 4b 04 40 41 00 0f 0b                   ; if doy >u (365 + is_leap) return 0
+005b: 20 01 41 1f 4d 04 40 41 80 02 20 01 72 0f 0b                   ; if doy <=u 31 return (1<<8) | doy
+006a: 41 3b 20 00 6a 21 02                                           ; feb_end = 59 + is_leap
+0071: 20 01 20 02 4d 04 40 41 80 04 20 01 41 1f 6b 72 0f 0b          ; if doy <=u feb_end return (2<<8) | (doy - 31)
+0083: 20 01 20 02 6b 41 01 6b 22 03                                  ; d0 = doy - feb_end - 1
+008d: 41 05 6c 41 02 6a 41 99 01 6e 22 04                            ; mp = (5 * d0 + 2) /u 153
+0099: 41 03 6a 41 08 74                                              ; (mp + 3) << 8
+009f: 20 03 20 04 41 99 01 6c 41 02 6a 41 05 6e 6b 41 01 6a 72       ; | (d0 - (153*mp + 2)/5 + 1)
+00b2: 0b                                                             ; end

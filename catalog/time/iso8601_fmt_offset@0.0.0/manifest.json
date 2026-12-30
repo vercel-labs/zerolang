@@ -216,6 +216,57 @@
       },
       "bundle_digest": "sha256:0eb5dd077e5c04a2c701c14e6b6af8be555ab2a4b489ca390820460ca98b0335",
       "tests_digest": "sha256:56bcf0a8d7f384a687166dcefb3bd4e259c05384f88c0a76aac59cd8252383d9"
+    },
+    "wasm32": {
+      "id": "time-wasm/iso8601_fmt_offset",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/iso8601_fmt_offset",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2fc7501e955c0c38cea799eadba976d131a37aaba0d18b9c00963dd0d2202b03",
+        "code_bytes": 199,
+        "export": "iso8601_fmt_offset",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "offset_sec",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "written",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ca5820aaa7807d07788b9b40ad6c4b70d3ade5f45b8eb04ee86004a7234518fb",
+        "wasm32/code.hex": "sha256:66eeacee572b942a394522b0f3c9930207e53023c2c054368227d3f8c14cc1bc",
+        "wasm32/tests/public.json": "sha256:65dfb341c860650abcc27bd28b1a013878ca41d51efdbe6e9d7889f5d1491c57"
+      },
+      "bundle_digest": "sha256:dba2800784890b31451880b4521d05c3dca990adac5911558d76cb310296f487",
+      "tests_digest": "sha256:018d3117abf50d0063df64d157d4ad417f37f188036e5f3be69b648c5b5e4907"
     }
   }
 }

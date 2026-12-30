@@ -1,0 +1,88 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "two_out_pixels",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000"
+        },
+        {
+          "offset": 32,
+          "hex": "0a141e0e1822ff0064ff0165"
+        },
+        {
+          "offset": 48,
+          "hex": "0c1620101a24ff0266ff0367"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:48",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0d1721ff0266"
+        }
+      ]
+    },
+    {
+      "name": "zero_pixels",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:48",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "rounding_half_up",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000"
+        },
+        {
+          "offset": 32,
+          "hex": "0001fe0101ff"
+        },
+        {
+          "offset": 48,
+          "hex": "0100ff0001ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:48",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0101ff"
+        }
+      ]
+    }
+  ]
+}

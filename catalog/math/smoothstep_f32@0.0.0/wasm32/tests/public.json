@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "midpoint",
+      "steps": [
+        {
+          "args": [
+            "f32:0",
+            "f32:1",
+            "f32:0.5"
+          ],
+          "expected": "f32:0.5"
+        }
+      ]
+    },
+    {
+      "name": "below",
+      "steps": [
+        {
+          "args": [
+            "f32:0",
+            "f32:1",
+            "f32:-0.5"
+          ],
+          "expected": "f32:0"
+        }
+      ]
+    },
+    {
+      "name": "above",
+      "steps": [
+        {
+          "args": [
+            "f32:0",
+            "f32:1",
+            "f32:1.5"
+          ],
+          "expected": "f32:1"
+        }
+      ]
+    },
+    {
+      "name": "quarter",
+      "steps": [
+        {
+          "args": [
+            "f32:0",
+            "f32:1",
+            "f32:0.25"
+          ],
+          "expected": "f32:0.15625"
+        }
+      ]
+    },
+    {
+      "name": "descending",
+      "steps": [
+        {
+          "args": [
+            "f32:1",
+            "f32:0",
+            "f32:0.25"
+          ],
+          "expected": "f32:0.84375"
+        }
+      ]
+    },
+    {
+      "name": "degenerate_ge",
+      "steps": [
+        {
+          "args": [
+            "f32:2",
+            "f32:2",
+            "f32:2"
+          ],
+          "expected": "f32:1"
+        }
+      ]
+    },
+    {
+      "name": "degenerate_lt",
+      "steps": [
+        {
+          "args": [
+            "f32:2",
+            "f32:2",
+            "f32:1.5"
+          ],
+          "expected": "f32:0"
+        }
+      ]
+    }
+  ]
+}

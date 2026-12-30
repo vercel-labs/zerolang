@@ -1,0 +1,180 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "ch"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "is_meta"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "ule",
+              "a": {
+                "op": "sub",
+                "a": {
+                  "op": "trunc",
+                  "target": "u8",
+                  "x": {
+                    "op": "param",
+                    "name": "ch"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 40
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 3
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "sub",
+                "a": {
+                  "op": "trunc",
+                  "target": "u8",
+                  "x": {
+                    "op": "param",
+                    "name": "ch"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 91
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 3
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "sub",
+                "a": {
+                  "op": "trunc",
+                  "target": "u8",
+                  "x": {
+                    "op": "param",
+                    "name": "ch"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 123
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 2
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "trunc",
+                "target": "u8",
+                "x": {
+                  "op": "param",
+                  "name": "ch"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 36
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "trunc",
+                "target": "u8",
+                "x": {
+                  "op": "param",
+                  "name": "ch"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 46
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "trunc",
+                "target": "u8",
+                "x": {
+                  "op": "param",
+                  "name": "ch"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 63
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "ch",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "is_meta",
+      "sort": "u32"
+    }
+  ]
+}

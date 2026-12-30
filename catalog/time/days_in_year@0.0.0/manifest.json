@@ -180,6 +180,52 @@
       },
       "bundle_digest": "sha256:7de76953bbca1f047c869671bc2c2713776b38b44fad7c8549e0325cc8187063",
       "tests_digest": "sha256:0e1649267f19ac3a4d8bd02b91bf2fa168a1ad4674008e1ad52e4b2e01e4cbfe"
+    },
+    "wasm32": {
+      "id": "time-wasm/days_in_year",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/days_in_year",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ece296bad113fea75dfe45c65dfd8a538510db6cbfd6d4c8adeaa3b70f649a25",
+        "code_bytes": 87,
+        "export": "days_in_year",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "year",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "days",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:a91536de29fb6a8557de83545c2dd14e53f7f4f4d4731481332821a1654c1bc4",
+        "wasm32/code.hex": "sha256:42d365e35b360333a8fcc31d9056745dc3c2ac0d9f25a7a73b836f2715ca76df",
+        "wasm32/tests/public.json": "sha256:c2cecb87a508d02c11fa126dcdc09232ad31ca0d8c7971e4c1c057cce3162287"
+      },
+      "bundle_digest": "sha256:35eb35de0c522304d9ec4248827afa3dd2cbf7713fc329b012800467cf493edc",
+      "tests_digest": "sha256:b19d46569281d074cbab66a13ad1fe39e9a517ae9ab2e241209e1fb8e542d9eb"
     }
   }
 }

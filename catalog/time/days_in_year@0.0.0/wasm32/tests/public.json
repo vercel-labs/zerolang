@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "year_0_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:366"
+        }
+      ]
+    },
+    {
+      "name": "year_1900_century_common",
+      "steps": [
+        {
+          "args": [
+            "i32:1900"
+          ],
+          "expected": "i32:365"
+        }
+      ]
+    },
+    {
+      "name": "year_2000_400_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:2000"
+          ],
+          "expected": "i32:366"
+        }
+      ]
+    },
+    {
+      "name": "year_2024_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:2024"
+          ],
+          "expected": "i32:366"
+        }
+      ]
+    },
+    {
+      "name": "year_2025_common",
+      "steps": [
+        {
+          "args": [
+            "i32:2025"
+          ],
+          "expected": "i32:365"
+        }
+      ]
+    },
+    {
+      "name": "year_2100_common",
+      "steps": [
+        {
+          "args": [
+            "i32:2100"
+          ],
+          "expected": "i32:365"
+        }
+      ]
+    },
+    {
+      "name": "year_2400_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:2400"
+          ],
+          "expected": "i32:366"
+        }
+      ]
+    },
+    {
+      "name": "year_u32_max_common",
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:365"
+        }
+      ]
+    }
+  ]
+}

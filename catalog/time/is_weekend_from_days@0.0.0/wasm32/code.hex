@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 06                                                                ; type section
+000a: 01 60 01 7e 01 7f                                                    ; (i64) -> i32
+0010: 03 02                                                                ; function section
+0012: 01 00                                                                ; 1 func: type 0
+0014: 05 04                                                                ; memory section
+0016: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001a: 07 21                                                                ; export section
+001c: 02                                                                   ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0026: 14 69 73 5f 77 65 65 6b 65 6e 64 5f 66 72 6f 6d 5f 64 61 79 73 00 00 ; export "is_weekend_from_days" func 0
+003d: 0a 27                                                                ; code section
+003f: 01                                                                   ; 1 body
+0040: 25                                                                   ; body size
+0041: 02 01 7e 01 7f                                                       ; 1 i64 local (1=r), 1 i32 local (2=wd)
+0046: 20 00 42 04 7c 42 07 81 22 01                                        ; r = (days + 4) %s 7
+0050: 42 07 7c 20 01 20 01 42 00 53 1b a7 22 02                            ; wd = i32(r <s 0 ? r + 7 : r)
+005e: 45 20 02 41 06 46 72                                                 ; (wd == 0) | (wd == 6)
+0065: 0b                                                                   ; end

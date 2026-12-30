@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ns"
+      },
+      "b": {
+        "op": "lshr",
+        "a": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "name": "frac"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1000000000
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 32
+        }
+      }
+    }
+  ]
+}

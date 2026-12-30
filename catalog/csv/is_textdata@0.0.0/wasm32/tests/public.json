@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "sp_0x20", "steps": [{ "args": ["i32:32"], "expected": "i32:1" }] },
+    { "name": "tilde_0x7e", "steps": [{ "args": ["i32:126"], "expected": "i32:1" }] },
+    { "name": "dquote_0x22", "steps": [{ "args": ["i32:34"], "expected": "i32:0" }] },
+    { "name": "comma_0x2c", "steps": [{ "args": ["i32:44"], "expected": "i32:0" }] },
+    { "name": "del_0x7f", "steps": [{ "args": ["i32:127"], "expected": "i32:0" }] }
+  ]
+}

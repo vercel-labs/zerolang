@@ -147,11 +147,11 @@
       },
       "proof_notes": "- Oracle verification: matches scalar min/max bounding box bit-for-bit across empty, single-vertex, 5-vertex (4-wide SSE2 + scalar tail), and 65,536-vertex meshes. - Measured speed (Linux x86-64 Xeon, 65,536 vertices, 40 randomized interleaved pairs, A/A calibration `1.0029×`, 95% CI `[0.9915, 1.0145]`): 3.46× faster than `clang -O3 -fno-math-errno` SSE2 C (95% CI `[3.37, 3.55]`) and 8.54× faster than `rustc -C opt-level=3` safe Rust (95% CI `[8.20, 8.89]`).",
       "files": {
-        "intent.md": "sha256:626832f6a5af20853cf15bd3a3105f82969bccdeb62fd3855428f044819589ad",
+        "intent.md": "sha256:806249c466d8cd4846bc43edcf178fe4d9f1f17c77c001a4a21e0379cc98e102",
         "x86_64/code.hex": "sha256:f2d42e1865c29957705db5a7422926d15a38864ec64a851aec92e3986e17658f",
         "x86_64/tests/public.json": "sha256:c100f10f90987c3085cbd3fd7c8fc988c8977727880c07bfb3997911d7b3c393"
       },
-      "bundle_digest": "sha256:aea6a79d146b6e1e737a56ebba6dbc3fa18f45dae36165dd49ee5197768404e0",
+      "bundle_digest": "sha256:17991cf3b2f3ec7d41b8a17d51ed0b11f7eba2ecf4dcd03fd188e9b954271d23",
       "tests_digest": "sha256:d5d36644a8b80e19fa443b52f50227c51b68275f0f9d7505c7936dd8e60e7155"
     },
     "arm64": {
@@ -323,10 +323,67 @@
       "files": {
         "arm64/code.hex": "sha256:7927d29e40e7d0010fe15e430ac481a9d64dcfa185cc194245f7a1a2f36df4ec",
         "arm64/tests/public.json": "sha256:7cb4caeee506ad9eb9f8eff6375987969b5ab83026664aeeb25784a059dffe97",
-        "intent.md": "sha256:626832f6a5af20853cf15bd3a3105f82969bccdeb62fd3855428f044819589ad"
+        "intent.md": "sha256:806249c466d8cd4846bc43edcf178fe4d9f1f17c77c001a4a21e0379cc98e102"
       },
-      "bundle_digest": "sha256:f7b54c8e319f0d03a03f2cfb848b58e025846eda927e92c8ac1e87aebdbc6ea3",
+      "bundle_digest": "sha256:ad26dafa91a3a14f71827a2027e24b2ea7db5f542b5a958e2040c7de642cf4f0",
       "tests_digest": "sha256:6261b10a9309ccaf8be0f766bd56d91825a590d5b599b15a53e1c8c6ae74435d"
+    },
+    "wasm32": {
+      "id": "geom-wasm/mesh_aabb",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/mesh_aabb",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e364478c6cd362b372087a4758876b66f622fe53edf5be0e0c3690cf944ef3b7",
+        "code_bytes": 285,
+        "export": "mesh_aabb",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "positions",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_verts",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "aabb_out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ok",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 340
+        }
+      },
+      "files": {
+        "intent.md": "sha256:806249c466d8cd4846bc43edcf178fe4d9f1f17c77c001a4a21e0379cc98e102",
+        "wasm32/code.hex": "sha256:b4de47ce0e62dbd1dc31b5e0a67de974d6cf24867188331982c542a3259447ea",
+        "wasm32/tests/public.json": "sha256:9f015aaa0fb6f2dc36a01ad94fceb4dfbcd020311067a131d7320275fb9d2912"
+      },
+      "bundle_digest": "sha256:4e629bf72723f86ce8b2b9968099c97301b1955520f4552d243b32c869ae4d3c",
+      "tests_digest": "sha256:d48d0ef2b4f7a8bb6b95d7d78a0b5f3436a454513e400b1cf8e041d1f14adb33"
     }
   }
 }

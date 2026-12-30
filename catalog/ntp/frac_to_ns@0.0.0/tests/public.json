@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "frac": 0
+      },
+      "returns": {
+        "ns": 0
+      }
+    },
+    {
+      "name": "half_sec",
+      "params": {
+        "frac": 2147483648
+      },
+      "returns": {
+        "ns": 500000000
+      }
+    },
+    {
+      "name": "quarter_sec",
+      "params": {
+        "frac": 1073741824
+      },
+      "returns": {
+        "ns": 250000000
+      }
+    },
+    {
+      "name": "max_frac",
+      "params": {
+        "frac": 4294967295
+      },
+      "returns": {
+        "ns": 999999999
+      }
+    }
+  ]
+}

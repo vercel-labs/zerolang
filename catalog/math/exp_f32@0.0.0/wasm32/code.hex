@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 06                                                                                              ; type section
+000a: 01 60 01 7d 01 7d                                                                                  ; (f32) -> f32
+0010: 03 02                                                                                              ; function section
+0012: 01 00                                                                                              ; func 0 -> type 0
+0014: 05 04                                                                                              ; memory section
+0016: 01 01 01 01                                                                                        ; 1 page min=1 max=1
+001a: 07 14                                                                                              ; export section
+001c: 02                                                                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0026: 07 65 78 70 5f 66 33 32 00 00                                                                      ; export "exp_f32" func 0
+0030: 0a b1 01                                                                                           ; code section
+0033: 01 ae 01                                                                                           ; 1 body
+0036: 02 02 7f 03 7d                                                                                     ; 2 i32 (1=k,2=k1), 3 f32 (3=kf,4=r,5=p)
+003b: 20 00 20 00 5c 04 40 20 00 0f 0b                                                                   ; NaN -> NaN
+0046: 20 00 43 4f ac ae c2 5d 04 40 43 00 00 00 00 0f 0b                                                 ; x < -87.33654 -> +0.0
+0057: 20 00 43 17 72 b1 42 96 21 00                                                                      ; x = min(x, 88.72283)
+0061: 20 00 43 3b aa b8 3f 94 90 a8 22 01 b2 21 03                                                       ; k = nearest(x*LOG2E); kf = float(k)
+0070: 20 00 20 03 43 00 72 31 3f 94 93 20 03 43 8e be bf 35 94 93 21 04                                  ; r = (x - kf*LN2_HI) - kf*LN2_LO
+0086: 43 61 0b b6 3a 20 04 94 43 89 88 08 3c 92 20 04 94 43 ab aa 2a 3d 92 20 04 94 43 ab aa 2a 3e 92 20 04 94 43 00 00 00 3f 92 20 04 94 43 00 00 80 3f 92 20 04 94 43 00 00 80 3f 92 21 05 ; degree-6 Horner exp(r)
+00c3: 20 01 41 01 75 22 02 41 ff 00 6a 41 17 74 be 20 05 94 20 01 20 02 6b 41 ff 00 6a 41 17 74 be 94 0b ; exp(r)*2^k1*2^k2; end

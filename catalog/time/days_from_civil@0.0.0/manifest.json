@@ -216,6 +216,62 @@
       },
       "bundle_digest": "sha256:657b62b871f939c75671f89c5e62a3ddf2dbfcff53460a4877190eded47c6113",
       "tests_digest": "sha256:8720f3d3ad0e4a204d7ce1b549d82a43edaf1a1d23d6d60eb6b52c9021c5f7da"
+    },
+    "wasm32": {
+      "id": "time-wasm/days_from_civil",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/days_from_civil",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:70c47fcb50ab5d09a3b32546dc705e9e08861f34efa769522c92a795d5f3a9ed",
+        "code_bytes": 182,
+        "export": "days_from_civil",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "year",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "month",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "day",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "days",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d34233a9a5e0af84cb8bc1ddffff78253d5acf62ab467b6db1f549ec2bb64870",
+        "wasm32/code.hex": "sha256:fee5a327b5c5504602c870168e3142ed9e033dbb3cd973cdf2c0419e0cbd7858",
+        "wasm32/tests/public.json": "sha256:63cc5c6236956ef60c858b27b5433852f6b590cfdbf8caf53c817f62e2506672"
+      },
+      "bundle_digest": "sha256:8f919df231f51b2ed6ceb23844c6824ce26619243967cf5daa0b2417f8b80e9b",
+      "tests_digest": "sha256:0e770ffe61f6f37cceb86ecc51f9a8db42231325813b3dede7b3968e6f9b0a7c"
     }
   }
 }

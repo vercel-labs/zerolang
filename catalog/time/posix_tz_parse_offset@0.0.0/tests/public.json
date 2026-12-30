@@ -1,0 +1,343 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "est_5",
+      "buffers": {
+        "buf": "35",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": 1
+      },
+      "post": {
+        "out_off": "b0b9ffff"
+      }
+    },
+    {
+      "name": "est_plus_5_with_tail",
+      "buffers": {
+        "buf": "2b35454454",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": 2
+      },
+      "post": {
+        "out_off": "b0b9ffff"
+      }
+    },
+    {
+      "name": "ist_neg_5_30",
+      "buffers": {
+        "buf": "2d353a3330",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": 5
+      },
+      "post": {
+        "out_off": "584d0000"
+      }
+    },
+    {
+      "name": "utc_zero",
+      "buffers": {
+        "buf": "30",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": 1
+      },
+      "post": {
+        "out_off": "00000000"
+      }
+    },
+    {
+      "name": "hms_east",
+      "buffers": {
+        "buf": "2d30323a31353a33302c",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": 9
+      },
+      "post": {
+        "out_off": "c21f0000"
+      }
+    },
+    {
+      "name": "tzif_v3_max_167",
+      "buffers": {
+        "buf": "3136373a35393a3539",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": 9
+      },
+      "post": {
+        "out_off": "81c5f6ff"
+      }
+    },
+    {
+      "name": "hour_168_rejected",
+      "buffers": {
+        "buf": "313638",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "four_hour_digits_rejected",
+      "buffers": {
+        "buf": "30303035",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "min_60_rejected",
+      "buffers": {
+        "buf": "353a3630",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "sec_60_rejected",
+      "buffers": {
+        "buf": "353a30303a3630",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "trailing_colon_rejected",
+      "buffers": {
+        "buf": "353a",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "empty_rejected",
+      "buffers": {
+        "buf": "",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "sign_only_rejected",
+      "buffers": {
+        "buf": "2d",
+        "out_off": "aaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "out_off": {
+          "buffer": "out_off",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "consumed": -1
+      },
+      "post": {
+        "out_off": "aaaaaaaa"
+      }
+    }
+  ]
+}
