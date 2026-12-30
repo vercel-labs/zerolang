@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 73 74 61 74 75 73 5f 63 6f 64 65 5f 70 61 72 73 65 00 00 ; export "status_code_parse" func 0
+003b: 0a 75                                                       ; code section
+003d: 01 73                                                       ; 1 body
+003f: 01 03 7f                                                    ; 3 i32 locals (2=d0, 3=d1, 4=d2)
+0042: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                         ; if len > 4096 ret -1
+004e: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                      ; if buf > 61440 ret -1
+005b: 20 01 41 03 49 04 40 41 7f 0f 0b                            ; if len < 3 ret -1
+0066: 20 00 2d 00 00 41 31 6b 22 02 41 05 4f 04 40 41 7f 0f 0b    ; d0=buf[0]-'1'; if d0>=5 ret -1
+0079: 20 00 2d 00 01 41 30 6b 22 03 41 0a 4f 04 40 41 7f 0f 0b    ; d1=buf[1]-'0'; if d1>=10 ret -1
+008c: 20 00 2d 00 02 41 30 6b 22 04 41 0a 4f 04 40 41 7f 0f 0b    ; d2=buf[2]-'0'; if d2>=10 ret -1
+009f: 20 02 41 01 6a 41 e4 00 6c 20 03 41 0a 6c 6a 20 04 6a 0b    ; (d0+1)*100 + d1*10 + d2

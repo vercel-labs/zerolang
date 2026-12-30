@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1a                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 0d 76 65 72 73 69 6f 6e 5f 70 61 72 73 65 00 00          ; export "version_parse" func 0
+0037: 0a 98 01                                                 ; code section
+003a: 01 95 01                                                 ; 1 body
+003d: 01 02 7f                                                 ; 2 i32 locals (2=maj, 3=min)
+0040: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                      ; if len > 4096 ret -1
+004c: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                   ; if buf > 61440 ret -1
+0059: 20 01 41 08 49 04 40 41 7f 0f 0b                         ; if len < 8 ret -1
+0064: 20 00 2d 00 00 41 c8 00 47 20 00 2d 00 01 41 d4 00 47 72 20 00 2d 00 02 41 d4 00 47 72 20 00 2d 00 03 41 d0 00 47 72 20 00 2d 00 04 41 2f 47 72 20 00 2d 00 06 41 2e 47 72 04 40 41 7f 0f 0b ; check "HTTP/" & '.'
+00a3: 20 00 2d 00 05 41 30 6b 22 02 41 0a 4f 04 40 41 7f 0f 0b ; maj=buf[5]-'0'
+00b6: 20 00 2d 00 07 41 30 6b 22 03 41 0a 4f 04 40 41 7f 0f 0b ; min=buf[7]-'0'
+00c9: 20 02 41 08 74 20 03 72 0b                               ; (maj<<8)|min

@@ -985,22 +985,14 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "url/percent_encode", code: "capacity-overflow" },
   { id: "url/query_encode", code: "capacity-overflow" },
   { id: "url/scheme_is_special", code: "capacity-overflow" },
-  // Stdlib Area 20 (`regex/`) routines (`zerolang-func-v2` / multi-buffer / scaled-span);
-  // all verified under their own profiles by `zero catalog verify --dir` and `qualifyCatalog`.
-  { id: "regex/cclass_compile", code: "capacity-overflow" },
-  { id: "regex-arm64/cclass_compile", code: "non-monotone-back-edge" },
-  { id: "regex/escape_meta", code: "illegal-memory-access" },
-  { id: "regex-arm64/escape_meta", code: "illegal-memory-access" },
-  { id: "regex/find_literal", code: "non-monotone-back-edge" },
-  { id: "regex-arm64/find_literal", code: "illegal-memory-access" },
-  { id: "regex/fuzzy_subseq_score", code: "capacity-overflow" },
-  { id: "regex-arm64/fuzzy_subseq_score", code: "illegal-memory-access" },
-  { id: "regex/myers_search_dist", code: "capacity-overflow" },
-  { id: "regex/nfa_epsilon_close", code: "capacity-overflow" },
-  { id: "regex-arm64/nfa_epsilon_close", code: "illegal-memory-access" },
-  { id: "regex/nfa_step", code: "capacity-overflow" },
-  { id: "regex-arm64/nfa_step", code: "illegal-memory-access" },
-  { id: "regex/quantifier_bounds", code: "capacity-overflow" },
+  // Stdlib Area 10 (`http`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "http/method_id", code: "capacity-overflow" },
+  { id: "http/req_line_end", code: "capacity-overflow" },
+  { id: "http/status_line_code", code: "capacity-overflow" },
+  { id: "http/header_line_end", code: "capacity-overflow" },
+  { id: "http/header_count", code: "capacity-overflow" },
+  { id: "http/chunk_frame_end", code: "capacity-overflow" },
+  { id: "http/find_header", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
