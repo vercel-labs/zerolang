@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 07                                                                         ; type section
+000a: 01 60 02 7f 7e 01 7e                                                          ; (buf: i32, len: i64) -> valid: i64
+0011: 03 02                                                                         ; function section
+0013: 01 00                                                                         ; 1 func: type 0
+0015: 05 04                                                                         ; memory section
+0017: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001b: 07 19                                                                         ; export section
+001d: 02                                                                            ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0027: 0c 69 73 5f 76 61 6c 69 64 5f 73 74 72 00 00                                  ; export "is_valid_str" func 0
+0036: 0a 9d 01                                                                      ; code section (157 bytes)
+0039: 01 9a 01                                                                      ; 1 body (154 bytes)
+003c: 01 02 7f                                                                      ; 2 i32 locals: 2=i, 3=b (3B)
+003f: 20 01 42 24 52 04 40 42 00 0f 0b                                              ; if len != 36 return 0 (11B)
+004a: 20 00 41 dc ff 03 4b 04 40 42 00 0f 0b                                        ; if buf >u 65500 return 0 (13B)
+0057: 20 00 2d 00 08 41 2d 47 20 00 2d 00 0d 41 2d 47 72 20 00 2d 00 12 41 2d 47 72 20 00 2d 00 17 41 2d 47 72 04 40 42 00 0f 0b ; check 4 hyphens (41B)
+0080: 02 40 03 40 20 02 41 24 4f 0d 01                                              ; block; loop; if i >=u 36 br 1 (11B)
+008b: 20 02 41 08 47 20 02 41 0d 47 71 20 02 41 12 47 71 20 02 41 17 47 71 04 40    ; if not hyphen pos (25B)
+00a4: 20 00 20 02 6a 2d 00 00 22 03                                                 ; b = [buf+i] (10B)
+00ae: 41 30 6b 41 09 4b 20 03 41 20 72 41 e1 00 6b 41 05 4b 71 04 40 42 00 0f 0b 0b ; if !is_hex return 0; end if (26B)
+00c8: 20 02 41 01 6a 21 02 0c 00 0b 0b 42 01 0b                                     ; i+=1; br 0; end; end; return 1 (14B)

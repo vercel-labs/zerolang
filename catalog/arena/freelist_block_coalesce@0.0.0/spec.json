@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "left": { "op": "load_u64", "mem": "pre", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+    "right": { "op": "load_u64", "mem": "pre", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+    "sum": { "op": "add", "a": { "op": "let", "name": "left" }, "b": { "op": "let", "name": "right" } },
+    "both_free": {
+      "op": "and",
+      "args": [
+        { "op": "ne", "a": { "op": "let", "name": "left" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        { "op": "ne", "a": { "op": "let", "name": "right" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        { "op": "eq", "a": { "op": "bitand", "a": { "op": "bitor", "a": { "op": "let", "name": "left" }, "b": { "op": "let", "name": "right" } }, "b": { "op": "lit", "sort": "u64", "v": 1 } }, "b": { "op": "lit", "sort": "u64", "v": 0 } }
+      ]
+    },
+    "ok": { "op": "and", "args": [{ "op": "let", "name": "both_free" }, { "op": "uge", "a": { "op": "let", "name": "sum" }, "b": { "op": "let", "name": "left" } }] }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "merged_or_err" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "ok" },
+        "then": { "op": "let", "name": "sum" },
+        "else": {
+          "op": "ite",
+          "cond": { "op": "let", "name": "both_free" },
+          "then": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" },
+          "else": { "op": "lit", "sort": "u64", "v": 0 }
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "load_u64", "mem": "post", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+      "b": { "op": "ite", "cond": { "op": "let", "name": "ok" }, "then": { "op": "let", "name": "sum" }, "else": { "op": "let", "name": "left" } }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "load_u64", "mem": "post", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+      "b": { "op": "ite", "cond": { "op": "let", "name": "ok" }, "then": { "op": "lit", "sort": "u64", "v": 0 }, "else": { "op": "let", "name": "right" } }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "hdr_pair",
+      "off": { "op": "lit", "sort": "u64", "v": 0 },
+      "len": { "op": "lit", "sort": "u64", "v": 16 }
+    }
+  ]
+}

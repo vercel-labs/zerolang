@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_lower", "params": { "d": 0, "upper": 0 }, "returns": { "ch": 48 } },
+    { "name": "nine_upper", "params": { "d": 9, "upper": 1 }, "returns": { "ch": 57 } },
+    { "name": "ten_lower", "params": { "d": 10, "upper": 0 }, "returns": { "ch": 97 } },
+    { "name": "ten_upper", "params": { "d": 10, "upper": 1 }, "returns": { "ch": 65 } },
+    { "name": "fifteen_upper", "params": { "d": 15, "upper": 1 }, "returns": { "ch": 70 } },
+    { "name": "thirtyfive_lower", "params": { "d": 35, "upper": 0 }, "returns": { "ch": 122 } },
+    { "name": "thirtyfive_upper", "params": { "d": 35, "upper": 1 }, "returns": { "ch": 90 } },
+    { "name": "invalid_36", "params": { "d": 36, "upper": 0 }, "returns": { "ch": -1 } },
+    { "name": "invalid_255", "params": { "d": 255, "upper": 1 }, "returns": { "ch": -1 } }
+  ]
+}

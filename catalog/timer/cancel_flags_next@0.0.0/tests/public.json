@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "none",
+      "params": {
+        "parent": 0,
+        "child": 0
+      },
+      "returns": {
+        "merged": 0
+      }
+    },
+    {
+      "name": "parent_cancel",
+      "params": {
+        "parent": 1,
+        "child": 0
+      },
+      "returns": {
+        "merged": 1
+      }
+    },
+    {
+      "name": "parent_ack_not_prop",
+      "params": {
+        "parent": 2,
+        "child": 0
+      },
+      "returns": {
+        "merged": 0
+      }
+    },
+    {
+      "name": "child_ack_kept",
+      "params": {
+        "parent": 1,
+        "child": 2
+      },
+      "returns": {
+        "merged": 3
+      }
+    },
+    {
+      "name": "deadline_and_closed",
+      "params": {
+        "parent": 12,
+        "child": 2
+      },
+      "returns": {
+        "merged": 14
+      }
+    },
+    {
+      "name": "all_bits",
+      "params": {
+        "parent": 15,
+        "child": 15
+      },
+      "returns": {
+        "merged": 15
+      }
+    }
+  ]
+}

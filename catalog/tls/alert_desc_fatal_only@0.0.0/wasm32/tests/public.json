@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "close_notify",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "unexpected_msg",
+      "steps": [
+        {
+          "args": [
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_record_mac",
+      "steps": [
+        {
+          "args": [
+            "i32:20"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "decode_err",
+      "steps": [
+        {
+          "args": [
+            "i32:50"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "protocol_ver",
+      "steps": [
+        {
+          "args": [
+            "i32:70"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "missing_ext",
+      "steps": [
+        {
+          "args": [
+            "i32:109"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "no_alpn",
+      "steps": [
+        {
+          "args": [
+            "i32:120"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "high_255",
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 63 61 6e 63 65 6c 5f 66 6c 61 67 73 5f 6e 65 78 74 00 00 ; export "cancel_flags_next" func 0
+003b: 0a 0f                                                       ; code section (15 bytes)
+003d: 01                                                          ; 1 body
+003e: 0d                                                          ; body size (13 bytes)
+003f: 00                                                          ; 0 locals
+0040: 20 00 41 0d 71 20 01 41 0f 71 72                            ; (parent & 0x0d) | (child & 0x0f)
+004b: 0b                                                          ; end

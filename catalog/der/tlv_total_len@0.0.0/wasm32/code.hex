@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 1a                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0d 74 6c 76 5f 74 6f 74 61 6c 5f 6c 65 6e 00 00    ; export "tlv_total_len" func 0
+0037: 0a c9 01                                           ; code section
+003a: 01                                                 ; 1 body
+003b: c6 01                                              ; body size (198)
+003d: 01 02 7f                                           ; 2 i32 locals: 2=b1, 3=tot
+0040: 20 01 41 02 49 04 40 41 7f 0f 0b                   ; if len <u 2: return -1
+004b: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b             ; if buf >u 65532: return -1
+0058: 20 00 2d 00 00 41 1f 71 41 1f 46 04 40 41 7f 0f 0b ; if (buf[0]&0x1f)==31: return -1
+0069: 20 00 2d 00 01 22 02 41 ff 00 4d 04 40             ; b1=buf[1]; if b1 <=u 0x7f:
+0076: 20 02 41 02 6a 22 03 20 01 4b 04 40 41 7f 0f 0b    ; tot=b1+2; if tot>len: return -1
+0086: 20 03 0f 0b                                        ; return tot; end if
+008a: 20 02 41 81 01 46 04 40                            ; if b1 == 0x81:
+0092: 20 01 41 03 49 04 40 41 7f 0f 0b                   ; if len <u 3: return -1
+009d: 20 00 2d 00 02 22 03 41 80 01 49 04 40 41 7f 0f 0b ; v=buf[2]; if v<0x80: return -1
+00ae: 20 03 41 03 6a 22 03 20 01 4b 04 40 41 7f 0f 0b    ; tot=v+3; if tot>len: return -1
+00be: 20 03 0f 0b                                        ; return tot; end if
+00c2: 20 02 41 82 01 46 04 40                            ; if b1 == 0x82:
+00ca: 20 01 41 04 49 04 40 41 7f 0f 0b                   ; if len <u 4: return -1
+00d5: 20 00 2d 00 02 22 03 45 04 40 41 7f 0f 0b          ; hi=buf[2]; if hi==0: return -1
+00e3: 20 03 41 08 74 20 00 2d 00 03 72 41 04 6a 22 03    ; tot=((hi<<8)|buf[3])+4
+00f3: 20 01 4b 04 40 41 7f 0f 0b                         ; if tot>len: return -1
+00fc: 20 03 0f 0b                                        ; return tot; end if
+0100: 41 7f 0b                                           ; return -1; end

@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "below",
+      "params": {
+        "suite": 4864
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "aes128gcm",
+      "params": {
+        "suite": 4865
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "aes256gcm",
+      "params": {
+        "suite": 4866
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "chacha20",
+      "params": {
+        "suite": 4867
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "ccm8",
+      "params": {
+        "suite": 4869
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "above",
+      "params": {
+        "suite": 4870
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

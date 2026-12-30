@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 06                                                                         ; type section
+000a: 01 60 01 7f 01 7e                                                             ; (hdr_pair: i32) -> merged_or_err: i64
+0010: 03 02                                                                         ; function section
+0012: 01 00                                                                         ; 1 func: type 0
+0014: 05 04                                                                         ; memory section
+0016: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001a: 07 24                                                                         ; export section
+001c: 02                                                                            ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0026: 17 66 72 65 65 6c 69 73 74 5f 62 6c 6f 63 6b 5f 63 6f 61 6c 65 73 63 65 00 00 ; export "freelist_block_coalesce" func 0
+0040: 0a 5c                                                                         ; code section (92 bytes)
+0042: 01 5a                                                                         ; 1 body (90 bytes)
+0044: 01 03 7e                                                                      ; 3 i64 locals: 1=left, 2=right, 3=sum
+0047: 20 00 41 f0 ff 03 4b 04 40 42 00 0f 0b                                        ; if hdr_pair >u 65520 return 0 (13B)
+0054: 20 00 29 00 00 21 01                                                          ; left = [hdr+0] (7B)
+005b: 20 00 29 00 08 21 02                                                          ; right = [hdr+8] (7B)
+0062: 20 01 50 20 02 50 72 20 01 20 02 84 42 01 83 42 00 52 72 04 40 42 00 0f 0b    ; if left==0|right==0|((left|right)&1)!=0 return 0 (25B)
+007b: 20 01 20 02 7c 21 03                                                          ; sum = left + right (7B)
+0082: 20 03 20 01 54 04 40 42 7f 0f 0b                                              ; if sum <u left return -1 (11B)
+008d: 20 00 20 03 37 00 00                                                          ; [hdr+0] = sum (7B)
+0094: 20 00 42 00 37 00 08                                                          ; [hdr+8] = 0 (7B)
+009b: 20 03 0b                                                                      ; return sum (3B)

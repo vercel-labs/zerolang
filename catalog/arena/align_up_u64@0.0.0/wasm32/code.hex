@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7e 7e 01 7e                         ; (val: i64, align: i64) -> aligned_or_err: i64
+0011: 03 02                                        ; function section
+0013: 01 00                                        ; 1 func: type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001b: 07 19                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0027: 0c 61 6c 69 67 6e 5f 75 70 5f 75 36 34 00 00 ; export "align_up_u64" func 0
+0036: 0a 3e                                        ; code section
+0038: 01 3c                                        ; 1 body, 60 bytes
+003a: 01 02 7e                                     ; 2 i64 locals: 2=mask, 3=sum
+003d: 20 01 50 04 40 42 7f 0f 0b                   ; if align == 0 return -1
+0046: 20 01 42 01 7d 21 02                         ; mask = align - 1
+004d: 20 01 20 02 83 42 00 52 04 40 42 7f 0f 0b    ; if (align & mask) != 0 return -1
+005b: 20 00 20 02 7c 21 03                         ; sum = val + mask
+0062: 20 03 20 00 54 04 40 42 7f 0f 0b             ; if sum <u val return -1
+006d: 20 03 20 02 42 7f 85 83 0b                   ; return sum & ~mask

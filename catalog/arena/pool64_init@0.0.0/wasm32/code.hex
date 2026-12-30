@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7f 7e 01 7e                         ; (hdr: i32, cap: i64) -> status: i64
+0011: 03 02                                        ; function section
+0013: 01 00                                        ; 1 func: type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001b: 07 18                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0027: 0b 70 6f 6f 6c 36 34 5f 69 6e 69 74 00 00    ; export "pool64_init" func 0
+0035: 0a 65                                        ; code section
+0037: 01 63                                        ; 1 body, 99 bytes
+0039: 01 01 7e                                     ; 1 i64 local: 2=mask
+003c: 20 00 41 e8 ff 03 4b 04 40 42 6a 0f 0b       ; if hdr >u 65512 return -22
+0049: 20 01 50                                     ; cap == 0
+004c: 20 01 42 c0 00 56 72                         ; | (cap >u 64)
+0053: 04 40                                        ; if invalid
+0055: 20 00 42 00 37 00 00                         ; [hdr+0] = 0
+005c: 20 00 42 00 37 00 08                         ; [hdr+8] = 0
+0063: 20 00 42 00 37 00 10                         ; [hdr+16] = 0
+006a: 42 6a 0f                                     ; return -22
+006d: 0b                                           ; end
+006e: 20 01 42 c0 00 51                            ; if cap == 64
+0074: 04 7e 42 7f                                  ; -1
+0078: 05 42 01 20 01 86 42 01 7d                   ; else (1 << cap) - 1
+0081: 0b 21 02                                     ; end; mask = result
+0084: 20 00 42 00 37 00 00                         ; [hdr+0] = 0
+008b: 20 00 20 01 37 00 08                         ; [hdr+8] = cap
+0092: 20 00 20 02 37 00 10                         ; [hdr+16] = mask
+0099: 42 00 0b                                     ; return 0

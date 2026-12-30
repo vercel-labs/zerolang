@@ -1,0 +1,10 @@
+; cbor/make_initial_byte (linux-x86_64, zerolang-leaf-v1)
+; rdi = mt (0..7), rsi = ai (0..31) -> rax = (mt << 5) | ai (0..255)
+0000: 89 f8          ; mov eax, edi
+0002: 83 e0 07       ; and eax, 7
+0005: c1 e0 05       ; shl eax, 5
+0008: 89 f1          ; mov ecx, esi
+000a: 83 e1 1f       ; and ecx, 0x1f
+000d: 09 c8          ; or eax, ecx
+000f: 25 ff 00 00 00 ; and eax, 0xff
+0014: c3             ; ret

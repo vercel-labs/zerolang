@@ -1,0 +1,15 @@
+; tls/ext_tlv_next (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 4 + u16be(buf[2..4]) if len >= 4 and 4 + data_len <= len, else -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 17       ; jb fail
+0006: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
+000a: c1 e0 08    ; shl eax, 8
+000d: 0f b6 4f 03 ; movzx ecx, byte ptr [rdi + 3]
+0011: 09 c8       ; or eax, ecx
+0013: 48 83 c0 04 ; add rax, 4
+0017: 48 39 f0    ; cmp rax, rsi
+001a: 77 01       ; ja fail
+001c: c3          ; ret
+001d: 31 c0       ; fail: xor eax, eax
+001f: 48 ff c8    ; dec rax
+0022: c3          ; ret

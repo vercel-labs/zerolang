@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7f                               ; (i32) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 1a                                           ; export section
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0026: 0d 69 73 5f 67 72 65 61 73 65 5f 75 31 36 00 00 ; export "is_grease_u16" func 0
+0036: 0a 1b                                           ; code section
+0038: 01                                              ; 1 body
+0039: 19                                              ; body size (25)
+003a: 00                                              ; 0 locals
+003b: 20 00 41 8f 1e 71 41 8a 14 46                   ; (v & 0x0f0f) == 0x0a0a
+0045: 20 00 41 08 76 20 00 41 ff 01 71 46 71 0b       ; & ((v >>u 8) == (v & 0xff)); end
