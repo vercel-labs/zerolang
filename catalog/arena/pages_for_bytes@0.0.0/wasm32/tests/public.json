@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "zero_bytes_wasm", "mem_writes": [], "steps": [{ "args": ["i64:0", "i64:16"], "expected": "i64:0" }] },
+    { "name": "one_byte_wasm", "mem_writes": [], "steps": [{ "args": ["i64:1", "i64:16"], "expected": "i64:1" }] },
+    { "name": "exact_64k_wasm", "mem_writes": [], "steps": [{ "args": ["i64:65536", "i64:16"], "expected": "i64:1" }] },
+    { "name": "64k_plus_1_wasm", "mem_writes": [], "steps": [{ "args": ["i64:65537", "i64:16"], "expected": "i64:2" }] },
+    { "name": "4k_os_pages", "mem_writes": [], "steps": [{ "args": ["i64:8193", "i64:12"], "expected": "i64:3" }] },
+    { "name": "reject_shift_0", "mem_writes": [], "steps": [{ "args": ["i64:256", "i64:0"], "expected": "i64:-1" }] },
+    { "name": "reject_shift_31", "mem_writes": [], "steps": [{ "args": ["i64:256", "i64:31"], "expected": "i64:-1" }] },
+    { "name": "reject_overflow", "mem_writes": [], "steps": [{ "args": ["i64:-4096", "i64:16"], "expected": "i64:-1" }] }
+  ]
+}

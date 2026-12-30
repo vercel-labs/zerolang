@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "printable_A", "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:4", "i32:65"], "expected": "i32:1" }], "mem_checks": [{ "offset": 16, "hex": "41aaaaaa" }] },
+    { "name": "newline", "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:4", "i32:10"], "expected": "i32:2" }], "mem_checks": [{ "offset": 16, "hex": "5c6eaaaa" }] },
+    { "name": "backslash", "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:4", "i32:92"], "expected": "i32:2" }], "mem_checks": [{ "offset": 16, "hex": "5c5caaaa" }] },
+    { "name": "quote", "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:4", "i32:34"], "expected": "i32:2" }], "mem_checks": [{ "offset": 16, "hex": "5c22aaaa" }] },
+    { "name": "nul_hex", "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:4", "i32:0"], "expected": "i32:4" }], "mem_checks": [{ "offset": 16, "hex": "5c783030" }] },
+    { "name": "high_0xfe", "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:4", "i32:254"], "expected": "i32:4" }], "mem_checks": [{ "offset": 16, "hex": "5c786665" }] },
+    { "name": "short_cap_esc2", "mem_writes": [{ "offset": 16, "hex": "aaaa" }], "steps": [{ "args": ["i32:16", "i32:1", "i32:10"], "expected": "i32:-1" }], "mem_checks": [{ "offset": 16, "hex": "aaaa" }] },
+    { "name": "short_cap_hex4", "mem_writes": [{ "offset": 16, "hex": "aaaaaa" }], "steps": [{ "args": ["i32:16", "i32:3", "i32:0"], "expected": "i32:-1" }], "mem_checks": [{ "offset": 16, "hex": "aaaaaa" }] }
+  ]
+}

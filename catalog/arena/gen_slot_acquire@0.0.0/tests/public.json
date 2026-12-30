@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "acquire_fresh_slot_0",
+      "buffers": { "slots": "00000000000000000000000000000000" },
+      "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "idx": { "u64": "0x0" } },
+      "returns": { "handle": { "u64": "0x100000000" } },
+      "post": { "slots": "03000000000000000000000000000000" }
+    },
+    {
+      "name": "reacquire_slot_2_increments_gen",
+      "buffers": { "slots": "03000000000000000200000000000000" },
+      "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "idx": { "u64": "0x2" } },
+      "returns": { "handle": { "u64": "0x200000002" } },
+      "post": { "slots": "03000000000000000500000000000000" }
+    },
+    {
+      "name": "wrap_max_gen_to_1",
+      "buffers": { "slots": "feffffff000000000000000000000000" },
+      "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "idx": { "u64": "0x0" } },
+      "returns": { "handle": { "u64": "0x100000000" } },
+      "post": { "slots": "03000000000000000000000000000000" }
+    },
+    {
+      "name": "reject_already_live",
+      "buffers": { "slots": "03000000000000000000000000000000" },
+      "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "idx": { "u64": "0x0" } },
+      "returns": { "handle": 0 },
+      "post": { "slots": "03000000000000000000000000000000" }
+    },
+    {
+      "name": "reject_idx_oob",
+      "buffers": { "slots": "00000000000000000000000000000000" },
+      "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" }, "idx": { "u64": "0x4" } },
+      "returns": { "handle": 0 }
+    },
+    {
+      "name": "reject_cap_zero",
+      "buffers": { "slots": "00000000000000000000000000000000" },
+      "params": { "slots": { "buffer": "slots", "offset": 0, "len": 16 }, "cap": { "u64": "0x0" }, "idx": { "u64": "0x0" } },
+      "returns": { "handle": 0 }
+    }
+  ]
+}

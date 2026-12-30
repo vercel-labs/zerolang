@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "app_data_tls12",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "ct": 23,
+        "ver": 771,
+        "plen": 16,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "out": "1703030010aaaaaa"
+      }
+    },
+    {
+      "name": "handshake_max",
+      "buffers": {
+        "out": "aaaaaaaaaa"
+      },
+      "params": {
+        "ct": 22,
+        "ver": 769,
+        "plen": 18432,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 5
+        },
+        "out_len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "out": "1603014800"
+      }
+    },
+    {
+      "name": "short_out",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "ct": 22,
+        "ver": 771,
+        "plen": 10,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "bad_ct",
+      "buffers": {
+        "out": "aaaaaaaaaa"
+      },
+      "params": {
+        "ct": 25,
+        "ver": 771,
+        "plen": 10,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 5
+        },
+        "out_len": 5
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaa"
+      }
+    },
+    {
+      "name": "over_plen",
+      "buffers": {
+        "out": "aaaaaaaaaa"
+      },
+      "params": {
+        "ct": 23,
+        "ver": 771,
+        "plen": 18433,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 5
+        },
+        "out_len": 5
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaa"
+      }
+    }
+  ]
+}

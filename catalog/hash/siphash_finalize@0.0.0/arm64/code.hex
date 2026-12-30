@@ -1,0 +1,10 @@
+; hash-arm64/siphash_finalize (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = state (32-byte sip_state_v1) -> x0 = v0 ^ v1 ^ v2 ^ v3
+0000: 01 00 40 f9 ; ldr x1, [x0]
+0004: 02 04 40 f9 ; ldr x2, [x0, #8]
+0008: 03 08 40 f9 ; ldr x3, [x0, #16]
+000c: 04 0c 40 f9 ; ldr x4, [x0, #24]
+0010: 21 00 02 ca ; eor x1, x1, x2
+0014: 63 00 04 ca ; eor x3, x3, x4
+0018: 20 00 03 ca ; eor x0, x1, x3
+001c: c0 03 5f d6 ; ret

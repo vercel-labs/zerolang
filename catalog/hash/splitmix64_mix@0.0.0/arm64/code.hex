@@ -1,0 +1,16 @@
+; hash-arm64/splitmix64_mix (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = value (u64) -> x0 = SplitMix64 Mix13 mixed hash (u64)
+0000: 00 78 40 ca ; eor x0, x0, x0, lsr #30
+0004: 21 b7 9c d2 ; movz x1, #0xe5b9
+0008: 81 9c a3 f2 ; movk x1, #0x1ce4, lsl #16
+000c: a1 ed c8 f2 ; movk x1, #0x476d, lsl #32
+0010: 01 eb f7 f2 ; movk x1, #0xbf58, lsl #48
+0014: 00 7c 01 9b ; mul x0, x0, x1
+0018: 00 6c 40 ca ; eor x0, x0, x0, lsr #27
+001c: 61 3d 82 d2 ; movz x1, #0x11eb
+0020: 21 66 a2 f2 ; movk x1, #0x1331, lsl #16
+0024: 61 37 c9 f2 ; movk x1, #0x49bb, lsl #32
+0028: 01 9a f2 f2 ; movk x1, #0x94d0, lsl #48
+002c: 00 7c 01 9b ; mul x0, x0, x1
+0030: 00 7c 40 ca ; eor x0, x0, x0, lsr #31
+0034: c0 03 5f d6 ; ret

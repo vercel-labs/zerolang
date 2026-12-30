@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "lower_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "upper_Z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:25"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "digit_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:26"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "digit_9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57"
+          ],
+          "expected": "i32:35"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dash",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:45"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "at_sign",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "brace",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:123"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "nul",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

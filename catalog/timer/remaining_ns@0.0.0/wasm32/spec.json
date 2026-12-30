@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "now",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "deadline",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "rem",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "rem"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "deadline"
+          },
+          "b": {
+            "op": "param",
+            "name": "now"
+          }
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "param",
+            "name": "deadline"
+          },
+          "b": {
+            "op": "param",
+            "name": "now"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

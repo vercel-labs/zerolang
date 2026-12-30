@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "l0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "l1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "l2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:20492",
+            "i32:2"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "l3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16515171",
+            "i32:3"
+          ],
+          "expected": "i32:63"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_l4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100",
+            "i32:255"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

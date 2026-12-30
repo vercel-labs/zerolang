@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "utf8",
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "printable",
+      "steps": [
+        {
+          "args": [
+            "i32:19"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ia5",
+      "steps": [
+        {
+          "args": [
+            "i32:22"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bmp",
+      "steps": [
+        {
+          "args": [
+            "i32:30"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "octet_str",
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "seq",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

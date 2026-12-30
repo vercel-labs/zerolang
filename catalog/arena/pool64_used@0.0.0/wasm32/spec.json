@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "hdr", "kind": "ptr", "elem": "u8", "access": "read", "fixed_span": 24, "nullable": false }
+  ],
+  "returns": [
+    { "name": "used", "sort": "u64" }
+  ],
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "hdr" }, "b": { "op": "lit", "sort": "u64", "v": 65512 } }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "used" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            { "op": "uge", "a": { "op": "load_u64", "mem": "pre", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 8 } }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+            { "op": "ule", "a": { "op": "load_u64", "mem": "pre", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 8 } }, "b": { "op": "lit", "sort": "u64", "v": 64 } },
+            { "op": "ule", "a": { "op": "load_u64", "mem": "pre", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "load_u64", "mem": "pre", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 8 } } }
+          ]
+        },
+        "then": { "op": "load_u64", "mem": "pre", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      }
+    }
+  ]
+}

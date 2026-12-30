@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "all_zeros",
+      "buffers": {
+        "buf": "00000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "buf": "00000000000050008000000000000000"
+      }
+    },
+    {
+      "name": "all_ff",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "buf": "ffffffffffff5fffbfffffffffffffff"
+      }
+    },
+    {
+      "name": "mixed_bits",
+      "buffers": {
+        "buf": "0123456789abcdef0123456789abcdef"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "buf": "0123456789ab5def8123456789abcdef"
+      }
+    },
+    {
+      "name": "canary_unaligned",
+      "buffers": {
+        "buf": "a5deadbeefcafef00d123456789abcdef05a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "buf": "a5deadbeefcafe500d923456789abcdef05a"
+      }
+    }
+  ]
+}

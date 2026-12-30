@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 08                                                    ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                  ; (i32, i32, i32) -> i32
+0012: 03 02                                                    ; function section
+0014: 01 00                                                    ; 1 func: type 0
+0016: 05 04                                                    ; memory section
+0018: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001c: 07 1d                                                    ; export section
+001e: 02                                                       ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0028: 10 65 6e 63 6f 64 65 5f 73 63 61 6c 61 72 5f 62 65 00 00 ; export "encode_scalar_be" func 0
+003b: 0a ba 01                                                 ; code section (186 bytes)
+003e: 01                                                       ; 1 body
+003f: b7 01                                                    ; body size (183 bytes)
+0041: 01 02 7f                                                 ; 2 i32 locals: 3=u, 4=w
+0044: 20 02 41 ff ff c3 00 4b 04 40 41 7f 0f 0b                ; if cp >u 0x10ffff return -1
+0052: 20 02 41 80 b0 03 6b 41 ff 0f 4d 04 40 41 7f 0f 0b       ; if (cp - 0xd800) <=u 0x7ff return -1
+0063: 20 02 41 ff ff 03 4d 04 40                               ; if cp <=u 0xffff
+006c: 20 01 41 02 49 04 40 41 7f 0f 0b                         ; if cap <u 2 return -1
+0077: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                   ; if dst >u 65534 return -1
+0084: 20 00 20 02 41 08 76 3a 00 00                            ; dst[0] = cp >> 8
+008e: 20 00 20 02 3a 00 01                                     ; dst[1] = cp
+0095: 41 02 0f                                                 ; return 2
+0098: 0b                                                       ; end if
+0099: 20 01 41 04 49 04 40 41 7f 0f 0b                         ; if cap <u 4 return -1
+00a4: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b                   ; if dst >u 65532 return -1
+00b1: 20 02 41 80 80 04 6b 21 03                               ; u = cp - 0x10000
+00ba: 20 03 41 0a 76 41 80 b0 03 6a 21 04                      ; w = (u >> 10) + 0xd800
+00c6: 20 00 20 04 41 08 76 3a 00 00                            ; dst[0] = w >> 8
+00d0: 20 00 20 04 3a 00 01                                     ; dst[1] = w
+00d7: 20 03 41 ff 07 71 41 80 b8 03 6a 21 04                   ; w = (u & 0x3ff) + 0xdc00
+00e4: 20 00 20 04 41 08 76 3a 00 02                            ; dst[2] = w >> 8
+00ee: 20 00 20 04 3a 00 03                                     ; dst[3] = w
+00f5: 41 04                                                    ; i32.const 4
+00f7: 0b                                                       ; end
