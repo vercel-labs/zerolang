@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1c                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0f 66 72 61 6d 65 5f 74 6f 74 61 6c 5f 6c 65 6e 00 00          ; export "frame_total_len" func 0
+0039: 0a 60                                                          ; code section
+003b: 01                                                             ; 1 body
+003c: 5e                                                             ; body size
+003d: 01 01 7f                                                       ; local: mlen(2) : i32
+0040: 20 01 41 05 49 04 40 41 7f 0f 0b                               ; if len <u 5 return -1
+004b: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b                         ; if buf >u 65531 return -1
+0058: 20 00 2d 00 00 41 01 4b 04 40 41 7f 0f 0b                      ; if buf[0] >u 1 return -1
+0066: 20 00 2d 00 01 41 18 74 20 00 2d 00 02 41 10 74 72             ; (b1<<24)|(b2<<16)
+0077: 20 00 2d 00 03 41 08 74 72 20 00 2d 00 04 72 22 02             ; |(b3<<8)|b4 -> mlen
+0088: 41 fa ff ff ff 07 4b 04 40 41 7f 0f 0b                         ; if mlen >u 0x7ffffffa return -1
+0095: 20 02 41 05 6a 0b                                              ; return mlen + 5; end

@@ -1,0 +1,31 @@
+; grpc-arm64/http_to_status (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = http (u32) -> x0 = gRPC status code (0..16) per gRPC over HTTP/2 spec
+0000: 1f 20 03 71 ; cmp w0, #200
+0004: 00 02 00 54 ; b.eq r0 (0044)
+0008: 1f 40 06 71 ; cmp w0, #400
+000c: 00 02 00 54 ; b.eq r13 (004c)
+0010: 1f 44 06 71 ; cmp w0, #401
+0014: 00 02 00 54 ; b.eq r16 (0054)
+0018: 1f 4c 06 71 ; cmp w0, #403
+001c: 00 02 00 54 ; b.eq r7 (005c)
+0020: 1f 50 06 71 ; cmp w0, #404
+0024: 00 02 00 54 ; b.eq r12 (0064)
+0028: 1f b4 06 71 ; cmp w0, #429
+002c: 00 02 00 54 ; b.eq r14 (006c)
+0030: 01 d8 07 51 ; sub w1, w0, #502
+0034: 3f 08 00 71 ; cmp w1, #2
+0038: a9 01 00 54 ; b.ls r14 (006c)
+003c: 40 00 80 d2 ; movz x0, #2
+0040: c0 03 5f d6 ; ret
+0044: 00 00 80 d2 ; r0: movz x0, #0
+0048: c0 03 5f d6 ; ret
+004c: a0 01 80 d2 ; r13: movz x0, #13
+0050: c0 03 5f d6 ; ret
+0054: 00 02 80 d2 ; r16: movz x0, #16
+0058: c0 03 5f d6 ; ret
+005c: e0 00 80 d2 ; r7: movz x0, #7
+0060: c0 03 5f d6 ; ret
+0064: 80 01 80 d2 ; r12: movz x0, #12
+0068: c0 03 5f d6 ; ret
+006c: c0 01 80 d2 ; r14: movz x0, #14
+0070: c0 03 5f d6 ; ret
