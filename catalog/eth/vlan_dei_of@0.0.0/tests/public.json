@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "tci": 0
+      },
+      "returns": {
+        "dei": 0
+      }
+    },
+    {
+      "name": "dei_set",
+      "params": {
+        "tci": 4096
+      },
+      "returns": {
+        "dei": 1
+      }
+    },
+    {
+      "name": "pcp_and_vid",
+      "params": {
+        "tci": 61439
+      },
+      "returns": {
+        "dei": 0
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "tci": 65535
+      },
+      "returns": {
+        "dei": 1
+      }
+    }
+  ]
+}

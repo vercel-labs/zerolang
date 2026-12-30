@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "noerror_0", "steps": [{ "args": ["i32:33152"], "expected": "i32:0" }] },
+    { "name": "nxdomain_3", "steps": [{ "args": ["i32:33155"], "expected": "i32:3" }] },
+    { "name": "refused_5", "steps": [{ "args": ["i32:33157"], "expected": "i32:5" }] }
+  ]
+}

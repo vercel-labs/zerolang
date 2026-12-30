@@ -1,0 +1,42 @@
+; md/setext_underline_level (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 ('='), 2 ('-'), or 0
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; sp_loop: cmp rcx, rsi
+0005: 73 49          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20          ; cmp al, 0x20
+000d: 75 0b          ; jne chk_ch
+000f: 48 ff c1       ; inc rcx
+0012: 48 83 f9 04    ; cmp rcx, 4
+0016: 73 38          ; jae ret_zero
+0018: eb e8          ; jmp sp_loop
+001a: ba 01 00 00 00 ; chk_ch: mov edx, 1
+001f: 3c 3d          ; cmp al, 0x3d
+0021: 74 09          ; je got_ch
+0023: ba 02 00 00 00 ; mov edx, 2
+0028: 3c 2d          ; cmp al, 0x2d
+002a: 75 24          ; jne ret_zero
+002c: 41 89 c0       ; got_ch: mov r8d, eax
+002f: 48 ff c1       ; run_loop: inc rcx
+0032: 48 39 f1       ; cmp rcx, rsi
+0035: 73 2a          ; jae ok
+0037: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+003b: 44 39 c0       ; cmp eax, r8d
+003e: 74 ef          ; je run_loop
+0040: 3c 20          ; ws_loop: cmp al, 0x20
+0042: 74 0f          ; je ws_next
+0044: 3c 09          ; cmp al, 0x09
+0046: 74 0b          ; je ws_next
+0048: 3c 0a          ; cmp al, 0x0a
+004a: 74 15          ; je ok
+004c: 3c 0d          ; cmp al, 0x0d
+004e: 74 11          ; je ok
+0050: 31 c0          ; ret_zero: xor eax, eax
+0052: c3             ; ret
+0053: 48 ff c1       ; ws_next: inc rcx
+0056: 48 39 f1       ; cmp rcx, rsi
+0059: 73 06          ; jae ok
+005b: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+005f: eb df          ; jmp ws_loop
+0061: 89 d0          ; ok: mov eax, edx
+0063: c3             ; ret

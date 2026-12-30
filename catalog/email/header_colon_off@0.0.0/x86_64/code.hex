@@ -1,0 +1,18 @@
+; email/header_colon_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = offset of ':' after valid RFC 5322 ftext field-name (1..len-1), or -1
+0000: 31 c0                ; xor eax, eax
+0002: 48 39 f0             ; loop: cmp rax, rsi
+0005: 73 1c                ; jae fail (0x23)
+0007: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000b: 83 f9 3a             ; cmp ecx, 0x3a
+000e: 75 06                ; jne chk_ftext (0x16)
+0010: 48 85 c0             ; test rax, rax
+0013: 74 0e                ; jz fail (0x23)
+0015: c3                   ; ret
+0016: 83 e9 21             ; chk_ftext: sub ecx, 0x21
+0019: 83 f9 5d             ; cmp ecx, 0x5d
+001c: 77 05                ; ja fail (0x23)
+001e: 48 ff c0             ; inc rax
+0021: eb df                ; jmp loop (0x02)
+0023: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+002a: c3                   ; ret

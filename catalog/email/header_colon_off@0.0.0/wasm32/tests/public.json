@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "from_hdr", "mem_writes": [{ "offset": 16, "hex": "46726f6d3a20614062" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:4" }] },
+    { "name": "empty_name", "mem_writes": [{ "offset": 16, "hex": "3a2076616c" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-1" }] },
+    { "name": "space_in_name", "mem_writes": [{ "offset": 16, "hex": "4672206f6d3a" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:-1" }] }
+  ]
+}

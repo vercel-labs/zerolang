@@ -1,0 +1,54 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bare_kv",
+      "mem_writes": [
+        { "offset": 16, "hex": "6c6576656c" },
+        { "offset": 32, "hex": "696e666f" },
+        { "offset": 64, "hex": "000000000000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:5", "i32:32", "i32:4", "i32:64", "i32:12"], "expected": "i32:10" }],
+      "mem_checks": [{ "offset": 64, "hex": "6c6576656c3d696e666f0000" }]
+    },
+    {
+      "name": "quoted_space",
+      "mem_writes": [
+        { "offset": 16, "hex": "6d7367" },
+        { "offset": 32, "hex": "6869207468657265" },
+        { "offset": 64, "hex": "00000000000000000000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:3", "i32:32", "i32:8", "i32:64", "i32:16"], "expected": "i32:14" }],
+      "mem_checks": [{ "offset": 64, "hex": "6d73673d226869207468657265220000" }]
+    },
+    {
+      "name": "escaped_quote_bs_nl",
+      "mem_writes": [
+        { "offset": 16, "hex": "6d" },
+        { "offset": 32, "hex": "61225c0a" },
+        { "offset": 64, "hex": "000000000000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:32", "i32:4", "i32:64", "i32:12"], "expected": "i32:11" }],
+      "mem_checks": [{ "offset": 64, "hex": "6d3d22615c225c5c5c6e2200" }]
+    },
+    {
+      "name": "empty_val_quoted",
+      "mem_writes": [
+        { "offset": 16, "hex": "6b" },
+        { "offset": 64, "hex": "00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:32", "i32:0", "i32:64", "i32:4"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 64, "hex": "6b3d2222" }]
+    },
+    {
+      "name": "short_out_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "6d7367" },
+        { "offset": 32, "hex": "6869207468657265" },
+        { "offset": 64, "hex": "aaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:3", "i32:32", "i32:8", "i32:64", "i32:6"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaa" }]
+    }
+  ]
+}

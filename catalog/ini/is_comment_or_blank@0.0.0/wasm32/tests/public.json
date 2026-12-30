@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ws_only",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20092020"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "crlf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20200d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "hash_comment",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20202320646f74656e7620636f6d6d656e74"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:18"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "semi_comment",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "093b20696e6920636f6d6d656e74"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "section_line",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "205b636f72655d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "kv_line",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2020464f4f3d626172"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

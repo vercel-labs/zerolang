@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "alice_example", "mem_writes": [{ "offset": 16, "hex": "616c696365406578616d706c652e636f6d" }], "steps": [{ "args": ["i32:16", "i32:17"], "expected": "i32:5" }] },
+    { "name": "double_at", "mem_writes": [{ "offset": 16, "hex": "6140624063" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-1" }] },
+    { "name": "trailing_at", "mem_writes": [{ "offset": 16, "hex": "616240" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:-1" }] }
+  ]
+}

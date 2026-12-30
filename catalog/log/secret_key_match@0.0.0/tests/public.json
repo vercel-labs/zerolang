@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "key": "" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "is_secret": 0 } },
+    { "name": "benign_user_id", "buffers": { "key": "757365725f6964" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_secret": 0 } },
+    { "name": "api_key", "buffers": { "key": "582d4150492d4b4559" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "is_secret": 1 } },
+    { "name": "db_password", "buffers": { "key": "64625f70617373776f7264" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "is_secret": 1 } },
+    { "name": "authorization_hdr", "buffers": { "key": "417574686f72697a6174696f6e" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "is_secret": 1 } },
+    { "name": "access_token", "buffers": { "key": "6163636573735f746f6b656e" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_secret": 1 } },
+    { "name": "client_secret", "buffers": { "key": "636c69656e745f736563726574" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "is_secret": 1 } },
+    { "name": "set_cookie", "buffers": { "key": "5365742d436f6f6b6965" }, "params": { "key": { "buffer": "key", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "is_secret": 1 } }
+  ]
+}

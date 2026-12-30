@@ -1,0 +1,54 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "tci"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 65535
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "vid"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "param",
+          "name": "tci"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 4095
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "tci",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "vid",
+      "sort": "u32"
+    }
+  ]
+}

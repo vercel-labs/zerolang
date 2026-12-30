@@ -1,0 +1,13 @@
+; dns/hdr_ancount_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = pkt, rsi = len -> rax = BE u16 DNS header ANCOUNT at pkt[6..8) if len >= 12, else -1
+0000: 48 83 fe 0c ; cmp rsi, 12
+0004: 72 11       ; jb fail (0017)
+0006: 0f b6 47 06 ; movzx eax, byte ptr [rdi + 6]
+000a: c1 e0 08    ; shl eax, 8
+000d: 0f b6 4f 07 ; movzx ecx, byte ptr [rdi + 7]
+0011: 09 c8       ; or eax, ecx
+0013: 0f b7 c0    ; movzx eax, ax
+0016: c3          ; ret
+0017: 31 c0       ; fail: xor eax, eax
+0019: 48 ff c8    ; dec rax
+001c: c3          ; ret

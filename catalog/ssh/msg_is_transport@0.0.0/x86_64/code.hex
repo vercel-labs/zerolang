@@ -1,0 +1,7 @@
+; ssh/msg_is_transport (linux-x86_64, zerolang-leaf-v1)
+; rdi = m (0..255) -> rax = 1 if 1 <= m <= 49, else 0
+0000: 8d 4f ff ; lea ecx, [rdi - 1]
+0003: 31 c0    ; xor eax, eax
+0005: 83 f9 30 ; cmp ecx, 48
+0008: 0f 96 c0 ; setbe al
+000b: c3       ; ret

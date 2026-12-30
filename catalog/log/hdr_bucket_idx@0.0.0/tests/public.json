@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_sig3", "params": { "value": 0, "sig_bits": 3 }, "returns": { "bucket": 0 } },
+    { "name": "linear_15_sig3", "params": { "value": 15, "sig_bits": 3 }, "returns": { "bucket": 15 } },
+    { "name": "octave1_16_sig3", "params": { "value": 16, "sig_bits": 3 }, "returns": { "bucket": 16 } },
+    { "name": "octave1_31_sig3", "params": { "value": 31, "sig_bits": 3 }, "returns": { "bucket": 23 } },
+    { "name": "octave2_32_sig3", "params": { "value": 32, "sig_bits": 3 }, "returns": { "bucket": 24 } },
+    { "name": "max_u64_sig8", "params": { "value": { "u64": "18446744073709551615" }, "sig_bits": 8 }, "returns": { "bucket": 14591 } },
+    { "name": "sig0_invalid", "params": { "value": 10, "sig_bits": 0 }, "returns": { "bucket": -1 } },
+    { "name": "sig9_invalid", "params": { "value": 10, "sig_bits": 9 }, "returns": { "bucket": -1 } }
+  ]
+}

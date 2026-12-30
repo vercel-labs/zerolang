@@ -1,0 +1,56 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_15",
+      "buffers": {
+        "buf": "000000000000000060000000dc0500"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "caplen": -1
+      }
+    },
+    {
+      "name": "caplen_96",
+      "buffers": {
+        "buf": "000000000000000060000000dc050000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "caplen": 96
+      }
+    },
+    {
+      "name": "caplen_max",
+      "buffers": {
+        "buf": "0000000000000000ffffffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "caplen": 4294967295
+      }
+    }
+  ]
+}

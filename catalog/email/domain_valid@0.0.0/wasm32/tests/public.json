@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "sub_hyphen", "mem_writes": [{ "offset": 16, "hex": "6d782d312e76657263656c2e636f6d" }], "steps": [{ "args": ["i32:16", "i32:15"], "expected": "i32:1" }] },
+    { "name": "trailing_dash_label", "mem_writes": [{ "offset": 16, "hex": "612d2e636f6d" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "double_dot", "mem_writes": [{ "offset": 16, "hex": "612e2e62" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] }
+  ]
+}

@@ -80,9 +80,10 @@
       "files": {
         "intent.md": "sha256:7c8a63ae66635d41b2b0f0612bd646d628b791a0e434e614b2427fc50911184a",
         "tests/public.json": "sha256:7cebebeb1a164d38a36aa4a006cc9f1749a5d2d86a2c9a8eefc5b7a896f88c35",
-        "x86_64/code.hex": "sha256:7765b8ca9a502886938567ca37615d90643f0a661d6da904aed813cfb82d43e2"
+        "x86_64/code.hex": "sha256:7765b8ca9a502886938567ca37615d90643f0a661d6da904aed813cfb82d43e2",
+        "x86_64/spec.json": "sha256:4b5fddb9b6b29a7515e12aceb3d3c97eefed0a4e8571d22904d11c839756f308"
       },
-      "bundle_digest": "sha256:c5ccd456467040f7267c95e3c93810ce537e83fdc08ab86b27531df6b4c340f7",
+      "bundle_digest": "sha256:c2ffe40260b50c9f0b7dce4b822e4250d776116acda0cf915422d0a762a5964a",
       "tests_digest": "sha256:e6a0923169d471cd354da88551284a69483a375310ee656f69a6557b470064c7"
     },
     "arm64": {
@@ -175,11 +176,60 @@
       },
       "files": {
         "arm64/code.hex": "sha256:750397e7d9d8fd43887114f9ea7e90a27584b2e8190e7624d42ee3c3368fa6fc",
+        "arm64/spec.json": "sha256:4b5fddb9b6b29a7515e12aceb3d3c97eefed0a4e8571d22904d11c839756f308",
         "intent.md": "sha256:7c8a63ae66635d41b2b0f0612bd646d628b791a0e434e614b2427fc50911184a",
         "tests/public.json": "sha256:7cebebeb1a164d38a36aa4a006cc9f1749a5d2d86a2c9a8eefc5b7a896f88c35"
       },
-      "bundle_digest": "sha256:8d87caf8d12d3d4007521ff63cb30f4b2d42560ca1ec7cb263bbfe1b6aa0da17",
+      "bundle_digest": "sha256:10eebf7c4d19445baf6a9020a475e90b27a7145477499f8c2e709524bef72f1e",
       "tests_digest": "sha256:e6a0923169d471cd354da88551284a69483a375310ee656f69a6557b470064c7"
+    },
+    "wasm32": {
+      "id": "eth-wasm/is_vlan_tpid",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "eth-wasm/is_vlan_tpid",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e2951e4e565972a5dd440942f3dedf594daada4138dc8342ec2943357f46b5c5",
+        "code_bytes": 59,
+        "export": "is_vlan_tpid",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "et",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 0,
+          "max_pages": 0,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:7c8a63ae66635d41b2b0f0612bd646d628b791a0e434e614b2427fc50911184a",
+        "wasm32/code.hex": "sha256:5e0acda723f8b8fbc2c8052b773cb1d6ae4ffb9b2dea7ba8ac4ad1287959f97a",
+        "wasm32/spec.json": "sha256:58e7ad81d26e7ef2d35b16dc107c86ab2119673b46c9c9618433f3a48339181c",
+        "wasm32/tests/public.json": "sha256:f46e9423e7a17d48586155ce0f0b34ee0ca84b9745f4d50f91ba462f088ca3ed"
+      },
+      "bundle_digest": "sha256:b30b44d9208ad5dabe689553b0362fe6ad750bb9c6636b5f7476d3c4a91defe7",
+      "tests_digest": "sha256:c2771714207a8374c9026bf76a0e06e8d8012bf21351e663ef9ad8539c8d9d27"
     }
   }
 }

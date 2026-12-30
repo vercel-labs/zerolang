@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "http_requests_total", "mem_writes": [{ "offset": 16, "hex": "687474705f72657175657374735f746f74616c" }], "steps": [{ "args": ["i32:16", "i32:19"], "expected": "i32:1" }] },
+    { "name": "colon_rule_name", "mem_writes": [{ "offset": 16, "hex": "3a6a6f623a72617465356d" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:1" }] },
+    { "name": "leading_digit_rejected", "mem_writes": [{ "offset": 16, "hex": "396d6574726963" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
+    { "name": "hyphen_rejected", "mem_writes": [{ "offset": 16, "hex": "687474702d726571" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] },
+    { "name": "dot_rejected", "mem_writes": [{ "offset": 16, "hex": "687474702e726571" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] }
+  ]
+}

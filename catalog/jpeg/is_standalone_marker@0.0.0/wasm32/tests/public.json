@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "stuffed_00",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "tem_01",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "rst0_d0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:208"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "soi_d8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:216"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "eoi_d9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:217"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sos_da_not_standalone",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:218"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "app0_e0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:224"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+; md/footnote_ref_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing ']' (3..len-1), or -1
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 2e          ; jb fail
+0006: 80 3f 5b       ; cmp byte ptr [rdi], 0x5b
+0009: 75 29          ; jne fail
+000b: 80 7f 01 5e    ; cmp byte ptr [rdi + 1], 0x5e
+000f: 75 23          ; jne fail
+0011: b9 02 00 00 00 ; mov ecx, 2
+0016: 48 39 f1       ; loop: cmp rcx, rsi
+0019: 73 19          ; jae fail
+001b: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+001f: 3c 5d          ; cmp al, 0x5d
+0021: 74 17          ; je done
+0023: 3c 20          ; cmp al, 0x20
+0025: 76 0d          ; jbe fail
+0027: 3c 5b          ; cmp al, 0x5b
+0029: 74 09          ; je fail
+002b: 3c 7f          ; cmp al, 0x7f
+002d: 74 05          ; je fail
+002f: 48 ff c1       ; inc rcx
+0032: eb e2          ; jmp loop
+0034: 31 c0          ; fail: xor eax, eax
+0036: 48 ff c8       ; dec rax
+0039: c3             ; ret
+003a: 48 83 f9 03    ; done: cmp rcx, 3
+003e: 72 f4          ; jb fail
+0040: 48 89 c8       ; mov rax, rcx
+0043: c3             ; ret

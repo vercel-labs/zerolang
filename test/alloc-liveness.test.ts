@@ -1970,3 +1970,112 @@ test("security regression (Finding 8): refuse returning freed/stack pointers and
     }
   }
 });
+
+test("mutation-ratchet controls kill mmap precondition, raw syscall, and unchecked-return survivors", () => {
+  const mkOkBody = (setupOpts: { addr?: number; len?: number; prot?: number; flags?: number; fd?: number; off?: number }): number[] => {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, setupOpts));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...emitMunmapCall(MAIN_VA + code.length, "rax", setupOpts.len ?? 4096));
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    return code;
+  };
+
+  // 1. Nonzero addr (L1689) -> alloc-addr-nonzero
+  {
+    const r = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: mkOkBody({ addr: 4096 }) }],
+      X64,
+    );
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "alloc-addr-nonzero");
+  }
+
+  // 2. Unaligned length (L1706) -> alloc-length-unproved
+  {
+    const r = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: mkOkBody({ len: 100 }) }],
+      X64,
+    );
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "alloc-length-unproved");
+  }
+
+  // 3. Unsupported flags (L1732) -> alloc-flags-unsupported
+  {
+    const r = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: mkOkBody({ flags: 0x21 }) }],
+      X64,
+    );
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "alloc-flags-unsupported");
+  }
+
+  // 4. Invalid fd / offset (L1750) -> alloc-fd-offset-invalid
+  {
+    const rFd = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: mkOkBody({ fd: 3 }) }],
+      X64,
+    );
+    assert.equal(rFd.ok, false);
+    if (!rFd.ok) assert.equal(rFd.code, "alloc-fd-offset-invalid");
+
+    const rOff = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: mkOkBody({ off: 4096 }) }],
+      X64,
+    );
+    assert.equal(rOff.ok, false);
+    if (!rOff.ok) assert.equal(rOff.code, "alloc-fd-offset-invalid");
+  }
+
+  // 5. Raw authored mmap syscallSite (L1501) -> alloc-unsafe-syscall
+  {
+    const rawSite: SyscallSite = {
+      span_id: "main",
+      span_kind: "authored",
+      file_offset: 0x1000,
+      bytes_hex: "0f05",
+      encoding: "syscall",
+      side_effect_class: null,
+      syscall_number: 9,
+      syscall_name: "mmap",
+      allowed: true,
+    };
+    const r = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: mkOkBody({}) }],
+      X64,
+      [rawSite],
+    );
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "alloc-unsafe-syscall");
+  }
+
+  // 6. Raw syscall instruction inside authored span (L1529) -> alloc-unsafe-syscall
+  {
+    const code = mkOkBody({});
+    code.splice(code.length - 1, 0, 0x0f, 0x05); // insert `syscall` before `ret`
+    const r = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "alloc-unsafe-syscall");
+  }
+
+  // 7. Unchecked mmap return passed directly to munmap without error branch (L1784) -> alloc-unchecked-return
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...emitMunmapCall(MAIN_VA + code.length, "rax", 4096));
+    code.push(0xc3);
+    const r = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(r.ok, false);
+    if (!r.ok) assert.equal(r.code, "alloc-unchecked-return");
+  }
+});

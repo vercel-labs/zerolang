@@ -6,6 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import {
+  evaluateAssurancePolicyWithMechanizedCert,
+  type AssuranceEvaluationInput,
+} from "../src/verify/assurance-policy.ts";
 import { X64_SCALAR_LEAF_V1_FRAGMENT } from "../src/verify/certified-fragments.ts";
 import { computeDimacsCnfSha256, serializeDimacsCnf } from "../src/verify/dimacs-lrat.ts";
 import {
@@ -441,6 +445,53 @@ test("verifyMechanizedFragmentBundle emits mechanized_certified for hol4_cakeml_
     });
     assert.equal(negDeep.ok, false);
     if (!negDeep.ok) assert.equal(negDeep.code, "cert-smt-cnf-binding-unproved");
+
+    // 12. Integration: evaluateAssurancePolicyWithMechanizedCert awards `mechanized_certified` +
+    //     `proof_replayed` on verified hol4_cakeml_compiled bundle, fails closed with contradiction
+    //     on rejected bundles, and refuses `mechanized_certified` on unproved_native bundles.
+    const basePolicyInput: AssuranceEvaluationInput = {
+      axes: {
+        cf: ["static_decoded", "dual_decoder_checked", "cfg_closed"],
+        spatial: ["spatial_checked"],
+        temporal: ["temporal_checked"],
+        syscalls: ["syscall_bounded"],
+        functional: ["formula_checked", "solver_crosschecked"],
+        ct_timing: [],
+        secret_erasure: [],
+      },
+      premises: [],
+      requireFunctional: true,
+    };
+    const mechPolicyOk = evaluateAssurancePolicyWithMechanizedCert("deployed-execution", basePolicyInput, {
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes,
+      expectedVcIds: ["vc_policy_1"],
+      vcs: [makeVc("vc_policy_1")],
+      checkerSpec: baseSpec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(mechPolicyOk.decision.ok, true, JSON.stringify(mechPolicyOk.decision.failures));
+    assert.ok(mechPolicyOk.decision.effectiveAxes.functional.includes("mechanized_certified"));
+    assert.ok(mechPolicyOk.decision.effectiveAxes.functional.includes("proof_replayed"));
+
+    // Rejected bundle invalidates every axis via contradiction_observed.
+    const mechPolicyBad = evaluateAssurancePolicyWithMechanizedCert("deployed-execution", basePolicyInput, {
+      isaArch: "x86_64",
+      usedExtensions: ["base"],
+      bytes,
+      expectedVcIds: ["vc_sat_bv"],
+      vcs: [
+        makeVc("vc_sat_bv", {
+          smt2Text: "(set-logic QF_BV)\n(declare-const rdi (_ BitVec 64))\n(assert (= rdi rdi))\n(check-sat)\n",
+        }),
+      ],
+      checkerSpec: baseSpec,
+      requireMechanizedCertified: true,
+    });
+    assert.equal(mechPolicyBad.decision.ok, false);
+    assert.equal(mechPolicyBad.decision.contradicted, true);
+    assert.deepEqual(mechPolicyBad.decision.effectiveAxes.functional, []);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

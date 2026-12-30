@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "exe_0x0022",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:34"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dll_only_0x2000",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8192"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dll_with_flags_0x2022",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8226"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "all_except_dll_0xdfff",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57343"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

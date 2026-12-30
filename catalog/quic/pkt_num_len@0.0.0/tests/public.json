@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "pn_1", "params": { "b0": 192 }, "returns": { "pn_len": 1 } },
+    { "name": "pn_2", "params": { "b0": 193 }, "returns": { "pn_len": 2 } },
+    { "name": "pn_3", "params": { "b0": 194 }, "returns": { "pn_len": 3 } },
+    { "name": "pn_4", "params": { "b0": 195 }, "returns": { "pn_len": 4 } }
+  ]
+}

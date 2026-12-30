@@ -1,0 +1,28 @@
+; eth-arm64/frame_header_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 14 (untagged), 18 (1 VLAN tag), or -1 if truncated/non-Eth2
+0000: 3f 38 00 f1 ; cmp x1, #14
+0004: e3 02 00 54 ; b.lo fail
+0008: 02 30 40 39 ; ldrb w2, [x0, #12]
+000c: 03 34 40 39 ; ldrb w3, [x0, #13]
+0010: 62 20 02 0b ; add w2, w3, w2, lsl #8
+0014: 04 20 90 52 ; movz w4, #0x8100
+0018: 5f 00 04 6b ; cmp w2, w4
+001c: 00 01 00 54 ; b.eq tag1
+0020: 05 15 91 52 ; movz w5, #0x88a8
+0024: 5f 00 05 6b ; cmp w2, w5
+0028: a0 00 00 54 ; b.eq tag1
+002c: 5f 00 18 71 ; cmp w2, #0x600
+0030: 83 01 00 54 ; b.lo fail
+0034: c0 01 80 d2 ; movz x0, #14
+0038: c0 03 5f d6 ; ret
+003c: 3f 48 00 f1 ; tag1: cmp x1, #18
+0040: 03 01 00 54 ; b.lo fail
+0044: 02 40 40 39 ; ldrb w2, [x0, #16]
+0048: 03 44 40 39 ; ldrb w3, [x0, #17]
+004c: 62 20 02 0b ; add w2, w3, w2, lsl #8
+0050: 5f 00 18 71 ; cmp w2, #0x600
+0054: 63 00 00 54 ; b.lo fail
+0058: 40 02 80 d2 ; movz x0, #18
+005c: c0 03 5f d6 ; ret
+0060: 00 00 80 92 ; fail: movn x0, #0
+0064: c0 03 5f d6 ; ret

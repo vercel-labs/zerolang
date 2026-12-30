@@ -1,0 +1,6 @@
+; tcp-arm64/seq_lt (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = a (u32), x1 = b (u32) -> x0 = 1 if (int32_t)(a - b) < 0, else 0
+0000: 00 00 01 4b ; sub w0, w0, w1
+0004: 00 7c 1f 53 ; lsr w0, w0, #31
+0008: 00 00 00 12 ; and w0, w0, #1
+000c: c0 03 5f d6 ; ret
