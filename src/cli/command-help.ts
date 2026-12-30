@@ -148,8 +148,8 @@ const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<stri
   [
     "inspect-elf",
     [
-      "  zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--compact | --no-compact] [--json]",
-      "                                          honest four-tier read-only inspection of a foreign ELF64 binary (hardening, symbols, syscalls/PLT, leaf audit)",
+      "  zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--require-hardening] [--compact | --no-compact] [--json]",
+      "                                          four-tier read-only inspection of a foreign ELF64 binary (hardening, symbols, syscalls/PLT, leaf audit), exiting 1 when --require-hardening fails",
     ],
   ],
   [

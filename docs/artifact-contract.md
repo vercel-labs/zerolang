@@ -1613,21 +1613,27 @@ refused as `cov-empty-target`.
     `xadd`/`cmpxchg`, `lock adc/sbb/bts/btr/btc`, AArch64 `dsb`/`isb`, and raw atomics/barriers
     in single-threaded `xplat` portable v1 cores (`core-atomic-forbidden`) stay fail-closed.
 - Tiered foreign ELF64 inspection (`zero inspect-elf`, schema `zerolang-inspect-elf-v1`):
-  - `zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--compact | --no-compact]`
+  - `zero inspect-elf --elf <path> [--target <id>] [--match <substring>] [--symbol <name> [--symbol-va <va>]] [--abi <id>] [--profile <id>] [--caller-stack-bytes <n>] [--max-leaf-bytes <n>] [--max-symbols <n>] [--no-leaf-audit] [--require-hardening] [--compact | --no-compact]`
     produces a bounded, read-only, four-tier inspection report for static or dynamically linked
     `linux-x86_64` and `linux-aarch64` ELF64 images up to 64 MiB.
   - Every report sets `whole_image_verified: false` and reports each tier independently:
-    1. `container` (`verifyElfHardening`: `hardening_ok`, W^X, NX stack, guard gaps, PIE, RELRO,
-       `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`, CET / BTI+PAC, `binary_class`, `recommended_elf_mode`,
-       and `recommended_allow_syscalls`).
+    1. `container` (`verifyElfHardening`: `hardening_ok`, `hardening_failed_checks`, W^X, NX stack,
+       guard gaps, PIE, RELRO, `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`, CET / BTI+PAC, `binary_class`,
+       `recommended_elf_mode`, and `recommended_allow_syscalls`).
     2. `symbols` (`parseForeignElf`: `.symtab` / `.dynsym` / `.gopclntab`, executable interval-union
        coverage in basis points, `PT_DYNAMIC` relocation count and audit digest).
     3. `syscalls` (`buildForeignSyscallInventory`: conditional raw syscall sites and PLT/GOT imports).
     4. `leaf_audit` (bounded per-symbol classification into `verified-leaf` with
        `verification_subject_digest`, `decoded-only` with verifier refusal code, `undecodable`
        with decoder offset/bytes, or `skipped`).
+  - By default, a hardening failure sets `tiers.container: "hardening-failed"` and lists each
+    failing check in `container.hardening_failed_checks` while still returning `ok: true`,
+    `code: "inspected"`, and exit code `0`. Passing `--require-hardening` fails closed on a
+    hardening failure with exit code `1`, `ok: false`, `code: "hardening-failed"`, a readable
+    `message` naming each failing check, and top-level `failed_checks` alongside the full four-tier
+    report.
   - Malformed, non-ELF64, unsupported-machine, oversized (> 64 MiB), `--target`-mismatched, or
-    missing/ambiguous `--symbol` inputs fail closed with exit code `1`; invalid flags or unreadable
+    missing/ambiguous `--symbol` inputs fail closed with exit code `1`. Invalid flags or unreadable
     paths exit `2`.
 - Opt-in unverified foreign ELF64 coverage collection (`zero coverage --elf <path> --unverified`):
   - Without `--unverified`, `zero coverage --elf` keeps its strict verified-symbol contract
