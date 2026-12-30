@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "flags_frag": 0
+      },
+      "returns": {
+        "off_bytes": 0
+      }
+    },
+    {
+      "name": "df_no_offset",
+      "params": {
+        "flags_frag": 16384
+      },
+      "returns": {
+        "off_bytes": 0
+      }
+    },
+    {
+      "name": "one_unit",
+      "params": {
+        "flags_frag": 1
+      },
+      "returns": {
+        "off_bytes": 8
+      }
+    },
+    {
+      "name": "mtu_1480",
+      "params": {
+        "flags_frag": 8377
+      },
+      "returns": {
+        "off_bytes": 1480
+      }
+    },
+    {
+      "name": "max_offset",
+      "params": {
+        "flags_frag": 8191
+      },
+      "returns": {
+        "off_bytes": 65528
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "flags_frag": 65535
+      },
+      "returns": {
+        "off_bytes": 65528
+      }
+    }
+  ]
+}
