@@ -22,9 +22,9 @@
       }
     },
     {
-      "name": "max_untag",
+      "name": "max_untag_1514",
       "params": {
-        "frame_len": 1518,
+        "frame_len": 1514,
         "tagged": 0
       },
       "returns": {
@@ -32,9 +32,9 @@
       }
     },
     {
-      "name": "over_untag",
+      "name": "over_untag_1515",
       "params": {
-        "frame_len": 1519,
+        "frame_len": 1515,
         "tagged": 0
       },
       "returns": {
@@ -42,9 +42,19 @@
       }
     },
     {
-      "name": "max_tag",
+      "name": "over_untag_1518",
       "params": {
-        "frame_len": 1522,
+        "frame_len": 1518,
+        "tagged": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "max_tag_1518",
+      "params": {
+        "frame_len": 1518,
         "tagged": 1
       },
       "returns": {
@@ -52,9 +62,9 @@
       }
     },
     {
-      "name": "over_tag",
+      "name": "over_tag_1519",
       "params": {
-        "frame_len": 1523,
+        "frame_len": 1519,
         "tagged": 1
       },
       "returns": {

@@ -26,11 +26,11 @@
       ]
     },
     {
-      "name": "max_untag",
+      "name": "max_untag_1514",
       "steps": [
         {
           "args": [
-            "i32:1518",
+            "i32:1514",
             "i32:0"
           ],
           "expected": "i32:1"
@@ -38,11 +38,11 @@
       ]
     },
     {
-      "name": "over_untag",
+      "name": "over_untag_1515",
       "steps": [
         {
           "args": [
-            "i32:1519",
+            "i32:1515",
             "i32:0"
           ],
           "expected": "i32:0"
@@ -50,11 +50,23 @@
       ]
     },
     {
-      "name": "max_tag",
+      "name": "over_untag_1518",
       "steps": [
         {
           "args": [
-            "i32:1522",
+            "i32:1518",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "max_tag_1518",
+      "steps": [
+        {
+          "args": [
+            "i32:1518",
             "i32:1"
           ],
           "expected": "i32:1"
@@ -62,11 +74,11 @@
       ]
     },
     {
-      "name": "over_tag",
+      "name": "over_tag_1519",
       "steps": [
         {
           "args": [
-            "i32:1523",
+            "i32:1519",
             "i32:1"
           ],
           "expected": "i32:0"
