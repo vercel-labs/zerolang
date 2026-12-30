@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "frames",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "fps",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "drop_frame",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "packed_tc",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    }
+  ]
+}
