@@ -568,4 +568,140 @@ test("verifyElf wires verifyNativeCloneCallSites automatically on images linking
   });
   assert.equal(movzxBypass.ok, false, "movzx from narrow register must not preserve full 64-bit worker VA");
   if (!movzxBypass.ok) assert.equal(movzxBypass.code, "clone-unproved-worker-entry");
+
+  // 14. Negative: ELF e_entry landing at interior offset `MAIN_VA + 14` (`call spawn_worker`) skips
+  //     the preceding `lea rdi`/`mov edx` setup -> MUST fail closed (`clone-unproved-worker-entry`).
+  const interiorEntryImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  const interiorEntryVa = MAIN_VA + 14;
+  interiorEntryImg.image[24] = interiorEntryVa & 0xff;
+  interiorEntryImg.image[25] = (interiorEntryVa >>> 8) & 0xff;
+  const interiorEntryRes = verifyElf(interiorEntryImg.image, {
+    ranges: interiorEntryImg.ranges,
+    layout: "standalone",
+    catalog: interiorEntryImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(interiorEntryRes.ok, false, "interior e_entry skipping spawn_worker setup must fail closed");
+  assert.ok(
+    interiorEntryRes.code === "elf-entry" || interiorEntryRes.code === "clone-unproved-worker-entry",
+    `expected elf-entry or clone-unproved-worker-entry, got ${interiorEntryRes.code}`,
+  );
+
+  // 15. Negative: hardcoded link-time constant `mov edi, WORKER_VA` (non-PC-relative!) on ET_DYN PIE
+  //     image MUST fail closed (`clone-non-pie-worker-entry`) because ASLR relocates ET_DYN at runtime.
+  const absImmMain: number[] = [];
+  // mov edi, WORKER_VA (bf 00 21 00 00)
+  absImmMain.push(0xbf, WORKER_VA & 0xff, (WORKER_VA >>> 8) & 0xff, 0, 0);
+  // xor esi, esi (31 f6)
+  absImmMain.push(0x31, 0xf6);
+  // mov edx, 16384 (ba 00 40 00 00)
+  absImmMain.push(0xba, 0x00, 0x40, 0x00, 0x00);
+  // call SPAWN_VA
+  absImmMain.push(0xe8, ...rel32Le(MAIN_VA + absImmMain.length, 5, SPAWN_VA));
+  // xor edi, edi; jmp EXIT_VA
+  absImmMain.push(0x31, 0xff);
+  absImmMain.push(0xe9, ...rel32Le(MAIN_VA + absImmMain.length, 5, EXIT_VA));
+  const absImmImg = buildSpawnWorkerPieImage(absImmMain);
+  const absImmRes = verifyElf(absImmImg.image, {
+    ranges: absImmImg.ranges,
+    layout: "standalone",
+    catalog: absImmImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(absImmRes.ok, false, "non-PC-relative constant worker VA on ET_DYN PIE must fail closed");
+  assert.equal(absImmRes.code, "clone-non-pie-worker-entry");
+
+  // 16. Negative: declared indirectTargets targeting SPAWN_VA MUST fail closed.
+  const indTargetImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  const indTargetRes = verifyElf(indTargetImg.image, {
+    ranges: indTargetImg.ranges,
+    layout: "standalone",
+    catalog: indTargetImg.catalog,
+    indirectTargets: [SPAWN_VA],
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(indTargetRes.ok, false, "indirectTargets targeting spawn_worker must fail closed");
+  assert.equal(indTargetRes.code, "clone-indirect-transfer-forbidden");
+
+  // 17. Negative: AArch64 `ret x0` (00 00 5f d6) is an indirect register jump -> MUST fail closed.
+  const armRetX0 = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: [0x00, 0x00, 0x5f, 0xd6],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [0x401048],
+    verifiedWorkerEntryVas: [0x401020],
+  });
+  assert.equal(armRetX0.ok, false, "AArch64 ret x0 indirect jump must fail closed");
+  if (!armRetX0.ok) assert.equal(armRetX0.code, "clone-indirect-transfer-forbidden");
+
+  // 18. Negative: raw authored `clone` syscall (nr 56) allowed via `allowedSyscalls: ["clone"]`
+  //     or custom `syscallPolicy` MUST still fail closed (`clone-unaudited-primitive`) even if
+  //     `checkNativeThreadEntry: false` is passed!
+  const rawCloneMain = [
+    0xb8, 0x38, 0x00, 0x00, 0x00, // mov eax, 56 (SYS_clone)
+    0x0f, 0x05,                   // syscall
+    0x31, 0xff,                   // xor edi, edi
+    0xe9, ...rel32Le(MAIN_VA + 9, 5, EXIT_VA),
+  ];
+  const rawCloneImg = buildSpawnWorkerPieImage(rawCloneMain);
+  // Replace unused spawn_worker region with int3 (0xcc) padding so ELF container checks pass
+  // and reach the raw authored `clone` syscall check cleanly.
+  for (let i = 0x1200; i < 0x1300; i++) rawCloneImg.image[i] = 0xcc;
+  const rawCloneRes = verifyElf(rawCloneImg.image, {
+    ranges: rawCloneImg.ranges,
+    layout: "standalone",
+    catalog: [rawCloneImg.catalog[1]!], // only exit catalog span; no spawn_worker span
+    allowedSyscalls: ["clone"],
+    checkNativeThreadEntry: false,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rawCloneRes.ok, false, "raw authored clone syscall via allowedSyscalls must never pass");
+  assert.equal(rawCloneRes.code, "elf-syscall");
+
+  // 18b. Even a custom `syscallPolicy` permitting a raw authored `clone` site with `checkNativeThreadEntry: false`
+  //      MUST fail closed (`clone-unaudited-primitive`) — no fail-open bypass!
+  const customCloneRes = verifyElf(rawCloneImg.image, {
+    ranges: rawCloneImg.ranges,
+    layout: "standalone",
+    catalog: [rawCloneImg.catalog[1]!],
+    checkNativeThreadEntry: false,
+    checkAllocLiveness: false,
+    syscallPolicy: () => ({
+      ok: true,
+      sites: [
+        {
+          span_id: "main",
+          span_kind: "authored",
+          file_offset: 0x1005,
+          vaddr: MAIN_VA + 5,
+          bytes_hex: "0f05",
+          encoding: "syscall",
+          audited: false,
+          side_effect_class: null,
+          syscall_number: 56,
+          syscall_name: "clone",
+          allowed: true,
+        },
+      ],
+    }),
+  });
+  assert.equal(customCloneRes.ok, false, "custom syscallPolicy permitting raw clone must fail closed");
+  assert.equal(customCloneRes.code, "clone-unaudited-primitive");
+
+  // 19. Negative: internal branch targeting mid-instruction offset fails closed (`clone-misaligned-external-entry`).
+  //   0x00: jmp +1 (eb 01) -> lands at offset 3, inside `mov edx, 0x4000` (0x02..0x06)!
+  //   0x02: mov edx, 0x4000 (ba 00 40 00 00)
+  //   0x07: ret (c3)
+  const misalignRes = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: [0xeb, 0x01, 0xba, 0x00, 0x40, 0x00, 0x00, 0xc3],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [0x401025],
+    verifiedWorkerEntryVas: [0x401027],
+  });
+  assert.equal(misalignRes.ok, false, "internal mid-instruction branch must fail closed");
+  if (!misalignRes.ok) assert.equal(misalignRes.code, "clone-misaligned-external-entry");
 });
