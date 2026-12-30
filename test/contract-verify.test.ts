@@ -1032,6 +1032,14 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "mime/qprint_encode", code: "capacity-overflow" },
   { id: "mime/rfc2047_q_decode", code: "capacity-overflow" },
   { id: "mime/rfc2047_q_encode", code: "capacity-overflow" },
+  // Stdlib Area 10 (`http`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "http/method_id", code: "capacity-overflow" },
+  { id: "http/req_line_end", code: "capacity-overflow" },
+  { id: "http/status_line_code", code: "capacity-overflow" },
+  { id: "http/header_line_end", code: "capacity-overflow" },
+  { id: "http/header_count", code: "capacity-overflow" },
+  { id: "http/chunk_frame_end", code: "capacity-overflow" },
+  { id: "http/find_header", code: "capacity-overflow" },
   // Stdlib Area 16 (`json`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "json/compact", code: "capacity-overflow" },
   { id: "json/write_i64", code: "capacity-overflow" },

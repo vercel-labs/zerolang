@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "dst",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "year",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "month",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "day",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "written",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "written"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "written"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 10
+          }
+        }
+      ]
+    }
+  ]
+}

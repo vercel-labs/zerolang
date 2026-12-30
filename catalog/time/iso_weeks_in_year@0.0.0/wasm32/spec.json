@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "year",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "weeks",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "weeks"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 52
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "weeks"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 53
+          }
+        }
+      ]
+    }
+  ]
+}

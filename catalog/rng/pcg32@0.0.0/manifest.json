@@ -256,10 +256,11 @@
       },
       "files": {
         "arm64/code.hex": "sha256:72721fe2a069b21463f84731a80e009945872955b3655e6c76ecd06789ad5f10",
+        "arm64/spec.json": "sha256:1c7f244291c7969af310e37d0ce7c90a0430c2cf9b8aa4a94c60372fe51cd381",
         "arm64/tests/public.json": "sha256:59c98f856e9ac9f2965916c57c1613552b3774ddcafe4a6e58c7a186b18a03bd",
         "intent.md": "sha256:98fded53c70f28fd72a1ddca5c8cf468f4e3ce767b77ae657c8b01fcd2756c80"
       },
-      "bundle_digest": "sha256:d5172de7737e1f73f8af11a7b61db045d8dc7b0a60f87a0acec0d037e9b43525",
+      "bundle_digest": "sha256:3516a35e355ffa506f076cf1279b9113a6dee4eb0e1de492ca459cd8fef7ba54",
       "tests_digest": "sha256:464f7bed0790647cc6b4a54ae5f79602d17f7e9a0f0ab7884c4202b041b7b9ff"
     },
     "wasm32": {

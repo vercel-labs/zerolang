@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "status_code",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "retryable",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "uge",
+      "a": {
+        "op": "param",
+        "name": "status_code"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 100
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "status_code"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 599
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "retryable"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 1
+      }
+    }
+  ]
+}
