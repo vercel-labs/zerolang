@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7e                                  ; (state: i32) -> value: i64
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 1c                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0f 78 6f 72 73 68 69 66 74 33 32 5f 6e 65 78 74 00 00 ; export "xorshift32_next" func 0
+0038: 0a 42                                              ; code section (66 bytes)
+003a: 01 40                                              ; 1 body (64 bytes)
+003c: 01 01 7f                                           ; 1 i32 local: 1=x
+003f: 20 00 41 fc ff 03 4b 04 40 42 00 0f 0b             ; if state >u 65532 return 0
+004c: 20 00 28 00 00 21 01                               ; x = [state]
+0053: 20 01 20 01 41 0d 74 73 21 01                      ; x ^= x << 13
+005d: 20 01 20 01 41 11 76 73 21 01                      ; x ^= x >> 17
+0067: 20 01 20 01 41 05 74 73 21 01                      ; x ^= x << 5
+0071: 20 00 20 01 36 00 00                               ; [state] = x
+0078: 20 01 ad 0b                                        ; return zext(x)

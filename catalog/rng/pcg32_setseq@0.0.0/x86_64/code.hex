@@ -1,0 +1,7 @@
+0000: 48 89 37             ; mov [rdi], rsi        ; state = initstate
+0003: 48 89 d0             ; mov rax, rdx
+0006: 48 d1 e0             ; shl rax, 1
+0009: 48 83 c8 01          ; or rax, 1             ; inc = (initseq << 1) | 1
+000d: 48 89 47 08          ; mov [rdi+8], rax
+0011: 31 c0                ; xor eax, eax
+0013: c3                   ; ret

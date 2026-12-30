@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "all_zero",
+      "buffers": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "post": {
+        "state": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "unit_s1",
+      "buffers": {
+        "state": "0000000000000000010000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x1680"
+        }
+      },
+      "post": {
+        "state": "0100000000000000010000000000000000000200000000000000000000200000"
+      }
+    },
+    {
+      "name": "seq_1234",
+      "buffers": {
+        "state": "0100000000000000020000000000000003000000000000000400000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x2d00"
+        }
+      },
+      "post": {
+        "state": "0700000000000000000000000000000002000400000000000000000000c00000"
+      }
+    },
+    {
+      "name": "splitmix_seeded",
+      "buffers": {
+        "state": "157c4a7fb979379eb9e5e41c6d4758bfeb113113bb49d0941ddd6c4f91f44525"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x4247170a1e30c5ce"
+        }
+      },
+      "post": {
+        "state": "b144c22c45ca2a0447889f706f77bfb5fe6d09a7cb093d84718a7fb643931407"
+      }
+    },
+    {
+      "name": "all_ones",
+      "buffers": {
+        "state": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xffffffffffffedf7"
+        }
+      },
+      "post": {
+        "state": "ffffffffffffffffffffffffffffffff0000feffffffffff0000000000000000"
+      }
+    },
+    {
+      "name": "high_bits",
+      "buffers": {
+        "state": "0000000000000080000000000000004000000000000000200000000000000010"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x120"
+        }
+      },
+      "post": {
+        "state": "00000000000000d000000000000000e000000000000000a000000000000a0000"
+      }
+    }
+  ]
+}
