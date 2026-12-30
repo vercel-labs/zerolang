@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zoom_5x5_center",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000",
+        "src": "000000000000000000000000ff000000000000000000000080",
+        "params": "0500000005000000020000000200000000040000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 25
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 25
+        },
+        "npixels": 25,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "333333333333666666663366ff996633669999663366666680"
+      }
+    },
+    {
+      "name": "zero_strength_identity",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000",
+        "src": "000000000000000000000000ff000000000000000000000080",
+        "params": "0500000005000000020000000200000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 25
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 25
+        },
+        "npixels": 25,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "000000000000000000000000ff000000000000000000000080"
+      }
+    },
+    {
+      "name": "invalid_dims",
+      "buffers": {
+        "dst": "0000",
+        "src": "0102",
+        "params": "0400000004000000020000000200000000020000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 2
+        },
+        "npixels": 2,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": -1
+      },
+      "post": {
+        "dst": "0000"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "params": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "s_curve_contrast",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "000f204080c0f0ff",
+        "knots": "000812203248627e98b0c6d8e6f0f7fcff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 8
+        },
+        "n": 8,
+        "knots": {
+          "buffer": "knots",
+          "offset": 0,
+          "len": 17
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "0007123298e6fcff"
+      }
+    },
+    {
+      "name": "linear_identity",
+      "buffers": {
+        "dst": "000000000000",
+        "src": "001055aaf0ff",
+        "knots": "00102030405060708090a0b0c0d0e0f0ff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "n": 6,
+        "knots": {
+          "buffer": "knots",
+          "offset": 0,
+          "len": 17
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "001055aaf0ff"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "knots": "000812203248627e98b0c6d8e6f0f7fcff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0,
+        "knots": {
+          "buffer": "knots",
+          "offset": 0,
+          "len": 17
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

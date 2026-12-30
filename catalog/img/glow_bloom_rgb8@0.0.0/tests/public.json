@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "highlight_glow_3px",
+      "buffers": {
+        "dst": "000000000000000000",
+        "src": "141e28c8b4a0faf0e6",
+        "blur": "0a141edcd2c8fffaf0",
+        "params": "9600000000020000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 9
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 9
+        },
+        "blur": {
+          "buffer": "blur",
+          "offset": 0,
+          "len": 9
+        },
+        "npixels": 3,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "141e28dfd1c3fefbf8"
+      }
+    },
+    {
+      "name": "below_threshold_noop",
+      "buffers": {
+        "dst": "000000000000",
+        "src": "28323c505a64",
+        "blur": "323c465a646e",
+        "params": "c800000000020000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 6
+        },
+        "blur": {
+          "buffer": "blur",
+          "offset": 0,
+          "len": 6
+        },
+        "npixels": 2,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "28323c505a64"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "blur": "",
+        "params": "9600000000010000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "blur": {
+          "buffer": "blur",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

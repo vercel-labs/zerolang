@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 08                                                                            ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                                          ; (i32, i32, i32) -> i32
+0012: 03 02                                                                            ; function section
+0014: 01 00                                                                            ; 1 func: type 0
+0016: 05 04                                                                            ; memory section
+0018: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001c: 07 19                                                                            ; export section (25 bytes)
+001e: 02                                                                               ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0028: 0c 68 6c 67 5f 6f 65 74 66 5f 66 33 32 00 00                                     ; export "hlg_oetf_f32" func 0
+0037: 0a f4 01                                                                         ; code section (244 bytes = 0xf4)
+003a: 01                                                                               ; 1 body
+003b: f1 01                                                                            ; body size (241 bytes = 0xf1)
+003d: 02 04 7f 02 7d                                                                   ; 4 i32 (3=i,4=ps,5=pd,6=bits) + 2 f32 (7=x,8=d)
+0042: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                              ; if (n >u 1024) return -1
+004e: 02 40                                                                            ; block $done
+0050: 03 40                                                                            ; loop $loop
+0052: 20 03 20 02 4f 0d 01                                                             ; if (i >=u n) br $done
+0059: 20 01 20 03 41 02 74 6a 22 04 41 fc ff 03 4b 04 40 41 7f 0f 0b                   ; ps = src + 4*i; guard
+006e: 20 00 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 04 40 41 7f 0f 0b                   ; pd = dst + 4*i; guard
+0083: 20 04 2a 02 00 43 00 00 80 3f 96 43 00 00 00 00 97 22 07 43 ab aa aa 3d 5e 04 40 ; x=clamp(src,0,1); if (x > 1/12)
+009e: 20 07 43 00 00 40 41 94 43 20 c0 91 3e 93 bc 22 06 41 17 75 41 ff 00 6b b2       ; f32((bits>>23)-127)
+00b7: 20 06 41 ff ff ff 03 71 41 80 80 80 fc 03 72 be 43 00 00 80 3f 93 22 08          ; d
+00cf: 43 30 26 a7 bd 94 43 24 18 a4 3e 92 20 08 94 43 d2 84 2d bf 92 20 08 94 43 c3 2e b8 3f 92 20 08 94 92 43 65 dd fd 3d 94 43 4f 56 0f 3f 92 43 00 00 80 3f 96 43 00 00 00 00 97 21 07 ; x = clamp(a*ln2*log2+c, 0, 1)
+010b: 05                                                                               ; else
+010c: 20 07 43 00 00 40 40 94 91 21 07                                                 ; x = sqrt(3*x)
+0117: 0b                                                                               ; end if
+0118: 20 05 20 07 38 02 00                                                             ; f32[pd] = x
+011f: 20 03 41 01 6a 21 03                                                             ; i += 1
+0126: 0c 00                                                                            ; br $loop
+0128: 0b                                                                               ; end loop
+0129: 0b                                                                               ; end block
+012a: 41 00 0f                                                                         ; return 0
+012d: 0b                                                                               ; end

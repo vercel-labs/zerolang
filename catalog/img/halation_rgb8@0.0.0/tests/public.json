@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "warm_red_orange_halation",
+      "buffers": {
+        "dst": "000000000000000000",
+        "src": "1e1e1eb4aaa0f0e6dc",
+        "blur": "645a50e6b496fffaf0",
+        "params": "b400000000020000a000000020000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 9
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 9
+        },
+        "blur": {
+          "buffer": "blur",
+          "offset": 0,
+          "len": 9
+        },
+        "npixels": 3,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": "1e1e1ed1b4a2f9ebdd"
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "",
+        "src": "",
+        "blur": "",
+        "params": "b400000000020000a000000020000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "blur": {
+          "buffer": "blur",
+          "offset": 0,
+          "len": 0
+        },
+        "npixels": 0,
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "rc": 0
+      },
+      "post": {
+        "dst": ""
+      }
+    }
+  ]
+}

@@ -1,0 +1,88 @@
+0000: 53                    ; push rbx
+0001: 55                    ; push rbp
+0002: 41 54                 ; push r12
+0004: 41 55                 ; push r13
+0006: 41 56                 ; push r14
+0008: 41 57                 ; push r15
+000a: 4d 63 20              ; movsxd r12, dword [r8]
+000d: 4d 63 68 04           ; movsxd r13, dword [r8+4]
+0011: 45 31 c0              ; xor r8d, r8d
+0014: 49 39 c8              ; loop: cmp r8, rcx
+0017: 0f 83 20 01 00 00     ; jae ok
+001d: 44 0f b6 0a           ; movzx r9d, byte [rdx]
+0021: 44 0f b6 52 01        ; movzx r10d, byte [rdx+1]
+0026: 44 0f b6 5a 02        ; movzx r11d, byte [rdx+2]
+002b: 49 6b c1 36           ; imul rax, r9, 54
+002f: 49 69 da b7 00 00 00  ; imul rbx, r10, 183
+0036: 48 01 d8              ; add rax, rbx
+0039: 49 6b db 13           ; imul rbx, r11, 19
+003d: 48 01 d8              ; add rax, rbx
+0040: 48 c1 f8 08           ; sar rax, 8
+0044: 4c 29 e0              ; sub rax, r12
+0047: 48 85 c0              ; test rax, rax
+004a: 7f 04                 ; jg w_pos
+004c: 31 c0                 ; xor eax, eax
+004e: eb 15                 ; jmp w_ok
+0050: 49 0f af c5           ; w_pos: imul rax, r13
+0054: 48 c1 f8 08           ; sar rax, 8
+0058: 48 3d ff 00 00 00     ; cmp rax, 255
+005e: 7e 05                 ; jle w_ok
+0060: b8 ff 00 00 00        ; mov eax, 255
+0065: 4c 89 cb              ; w_ok: mov rbx, r9
+0068: 48 0f af d8           ; imul rbx, rax
+006c: 48 81 c3 80 00 00 00  ; add rbx, 128
+0073: 48 c1 fb 08           ; sar rbx, 8
+0077: 0f b6 2e              ; movzx ebp, byte [rsi]
+007a: 41 bf ff 00 00 00     ; mov r15d, 255
+0080: 49 29 ef              ; sub r15, rbp
+0083: 49 0f af df           ; imul rbx, r15
+0087: 48 81 c3 80 00 00 00  ; add rbx, 128
+008e: 48 c1 fb 08           ; sar rbx, 8
+0092: 48 01 eb              ; add rbx, rbp
+0095: 48 81 fb ff 00 00 00  ; cmp rbx, 255
+009c: 7e 05                 ; jle r_ok
+009e: bb ff 00 00 00        ; mov ebx, 255
+00a3: 88 1f                 ; r_ok: mov byte [rdi], bl
+00a5: 4c 89 d3              ; mov rbx, r10
+00a8: 48 0f af d8           ; imul rbx, rax
+00ac: 48 81 c3 80 00 00 00  ; add rbx, 128
+00b3: 48 c1 fb 08           ; sar rbx, 8
+00b7: 0f b6 6e 01           ; movzx ebp, byte [rsi+1]
+00bb: 41 bf ff 00 00 00     ; mov r15d, 255
+00c1: 49 29 ef              ; sub r15, rbp
+00c4: 49 0f af df           ; imul rbx, r15
+00c8: 48 81 c3 80 00 00 00  ; add rbx, 128
+00cf: 48 c1 fb 08           ; sar rbx, 8
+00d3: 48 01 eb              ; add rbx, rbp
+00d6: 48 81 fb ff 00 00 00  ; cmp rbx, 255
+00dd: 7e 05                 ; jle g_ok
+00df: bb ff 00 00 00        ; mov ebx, 255
+00e4: 88 5f 01              ; g_ok: mov byte [rdi+1], bl
+00e7: 4c 89 db              ; mov rbx, r11
+00ea: 48 0f af d8           ; imul rbx, rax
+00ee: 48 81 c3 80 00 00 00  ; add rbx, 128
+00f5: 48 c1 fb 08           ; sar rbx, 8
+00f9: 0f b6 6e 02           ; movzx ebp, byte [rsi+2]
+00fd: 41 bf ff 00 00 00     ; mov r15d, 255
+0103: 49 29 ef              ; sub r15, rbp
+0106: 49 0f af df           ; imul rbx, r15
+010a: 48 81 c3 80 00 00 00  ; add rbx, 128
+0111: 48 c1 fb 08           ; sar rbx, 8
+0115: 48 01 eb              ; add rbx, rbp
+0118: 48 81 fb ff 00 00 00  ; cmp rbx, 255
+011f: 7e 05                 ; jle b_ok
+0121: bb ff 00 00 00        ; mov ebx, 255
+0126: 88 5f 02              ; b_ok: mov byte [rdi+2], bl
+0129: 48 83 c6 03           ; add rsi, 3
+012d: 48 83 c2 03           ; add rdx, 3
+0131: 48 83 c7 03           ; add rdi, 3
+0135: 49 ff c0              ; inc r8
+0138: e9 d7 fe ff ff        ; jmp loop
+013d: 31 c0                 ; ok: xor eax, eax
+013f: 41 5f                 ; pop r15
+0141: 41 5e                 ; pop r14
+0143: 41 5d                 ; pop r13
+0145: 41 5c                 ; pop r12
+0147: 5d                    ; pop rbp
+0148: 5b                    ; pop rbx
+0149: c3                    ; ret

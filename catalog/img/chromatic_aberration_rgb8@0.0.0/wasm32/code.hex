@@ -1,0 +1,45 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 09                                                                               ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                          ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                               ; function section
+0015: 01 00                                                                               ; 1 func: type 0
+0017: 05 04                                                                               ; memory section
+0019: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001d: 07 26                                                                               ; export section (38 bytes)
+001f: 02                                                                                  ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0029: 19 63 68 72 6f 6d 61 74 69 63 5f 61 62 65 72 72 61 74 69 6f 6e 5f 72 67 62 38 00 00 ; export "chromatic_aberration_rgb8" func 0
+0045: 0a 98 02                                                                            ; code section (280 bytes = 0x118)
+0048: 01                                                                                  ; 1 body
+0049: 95 02                                                                               ; body size (277 bytes = 0x115)
+004b: 01 09 7f                                                                            ; 9 i32 locals: 4=x,5=cx,6=sh,7=last,8=off,9=xr,10=xb,11=ps,12=pd
+004e: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                                 ; if (width >u 1024) return -1
+005a: 20 02 45 04 40 41 00 0f 0b                                                          ; if (width == 0) return 0
+0063: 20 03 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                              ; if (params >u 65528) return -1
+0070: 20 03 28 02 00 21 05                                                                ; cx
+0077: 20 03 28 02 04 21 06                                                                ; sh
+007e: 20 02 41 01 6b 21 07                                                                ; last = width - 1
+0085: 02 40                                                                               ; block $done
+0087: 03 40                                                                               ; loop $loop
+0089: 20 04 20 02 4f 0d 01                                                                ; if (x >=u width) br $done
+0090: 20 04 20 05 6b 20 06 6c 41 80 10 6a 41 0c 75 21 08                                  ; off = ((x-cx)*sh + 2048) >> 12
+00a1: 20 04 20 08 6a 21 09                                                                ; xr = x + off
+00a8: 41 00 20 09 20 09 41 00 48 1b 21 09                                                 ; xr = max(0, xr)
+00b4: 20 07 20 09 20 09 20 02 4e 1b 21 09                                                 ; xr = min(last, xr)
+00c0: 20 04 20 08 6b 21 0a                                                                ; xb = x - off
+00c7: 41 00 20 0a 20 0a 41 00 48 1b 21 0a                                                 ; xb = max(0, xb)
+00d3: 20 07 20 0a 20 0a 20 02 4e 1b 21 0a                                                 ; xb = min(last, xb)
+00df: 20 00 20 04 41 03 6c 6a 22 0c 41 fd ff 03 4b 04 40 41 7f 0f 0b                      ; pd = dst + 3*x; guard
+00f4: 20 01 20 09 41 03 6c 6a 22 0b 41 fd ff 03 4b 04 40 41 7f 0f 0b                      ; ps = src + 3*xr; guard
+0109: 20 0c 20 0b 2d 00 00 3a 00 00                                                       ; dst[0] = src[3*xr+0]
+0113: 20 01 20 04 41 03 6c 6a 22 0b 41 fd ff 03 4b 04 40 41 7f 0f 0b                      ; ps = src + 3*x; guard
+0128: 20 0c 20 0b 2d 00 01 3a 00 01                                                       ; dst[1] = src[3*x+1]
+0132: 20 01 20 0a 41 03 6c 6a 22 0b 41 fd ff 03 4b 04 40 41 7f 0f 0b                      ; ps = src + 3*xb; guard
+0147: 20 0c 20 0b 2d 00 02 3a 00 02                                                       ; dst[2] = src[3*xb+2]
+0151: 20 04 41 01 6a 21 04                                                                ; x += 1
+0158: 0c 00                                                                               ; br $loop
+015a: 0b                                                                                  ; end loop
+015b: 0b                                                                                  ; end block
+015c: 41 00 0f                                                                            ; return 0
+015f: 0b                                                                                  ; end

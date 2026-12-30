@@ -1,0 +1,49 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 09                                                                         ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                    ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                         ; function section
+0015: 01 00                                                                         ; 1 func: type 0
+0017: 05 04                                                                         ; memory section
+0019: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001d: 07 1a                                                                         ; export section (26 bytes)
+001f: 02                                                                            ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0029: 0d 63 75 72 76 65 5f 65 76 61 6c 5f 75 38 00 00                               ; export "curve_eval_u8" func 0
+0039: 0a ee 02                                                                      ; code section (366 bytes = 0x16e)
+003c: 01                                                                            ; 1 body
+003d: eb 02                                                                         ; body size (363 bytes = 0x16b)
+003f: 01 09 7f                                                                      ; 9 i32 locals: 4=i,5=s,6=seg,7=t,8=t2,9=t3,10=acc,11=idx,12=p
+0042: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                                           ; if (n >u 4096) return -1
+004e: 20 03 41 ef ff 03 4b 04 40 41 7f 0f 0b                                        ; if (knots >u 65519) return -1
+005b: 02 40                                                                         ; block $done
+005d: 03 40                                                                         ; loop $loop
+005f: 20 04 20 02 4f 0d 01                                                          ; if (i >=u n) br $done
+0066: 20 01 20 04 6a 22 0c 41 80 80 04 4f 04 40 41 7f 0f 0b                         ; p = src + i; guard
+0078: 20 0c 2d 00 00 22 05 41 ff 01 46 04 40                                        ; s = u8[p]; if (s == 255)
+0085: 20 03 2d 00 10 21 0a                                                          ; acc = knots[16]
+008c: 05                                                                            ; else
+008d: 20 05 41 04 76 21 06                                                          ; seg = s >>> 4 (0..15)
+0094: 20 05 41 0f 71 41 04 74 21 07                                                 ; t = (s & 15) << 4
+009e: 20 07 20 07 6c 41 08 76 21 08                                                 ; t2 = (t*t) >>> 8
+00a8: 20 08 20 07 6c 41 08 76 21 09                                                 ; t3 = (t2*t) >>> 8
+00b2: 20 06 41 01 6b 41 00 20 06 41 00 4a 1b 21 0b                                  ; idx = select(seg-1, 0, seg >s 0)
+00c1: 20 03 20 0b 6a 22 0c 41 80 80 04 4f 04 40 41 7f 0f 0b                         ; p = knots + idx; guard
+00d3: 20 0c 2d 00 00 20 08 20 08 6a 20 07 6b 20 09 6b 6c 21 0a                      ; acc = k0 * (2*t2 - t - t3)
+00e6: 20 03 20 06 6a 22 0c 41 fe ff 03 4b 04 40 41 7f 0f 0b                         ; p = knots + seg; guard <= 65534
+00f8: 20 0a 20 0c 2d 00 00 41 80 04 20 08 41 05 6c 6b 20 09 41 03 6c 6a 6c 6a 21 0a ; acc += k1*(512-5*t2+3*t3)
+0112: 20 0a 20 0c 2d 00 01 20 07 20 08 41 04 6c 6a 20 09 41 03 6c 6b 6c 6a 21 0a    ; acc += k2*(t+4*t2-3*t3)
+012b: 20 06 41 02 6a 21 0b 41 10 20 0b 20 0b 41 10 4a 1b 21 0b                      ; idx = min(16, seg+2)
+013e: 20 03 20 0b 6a 22 0c 41 80 80 04 4f 04 40 41 7f 0f 0b                         ; p = knots + idx; guard
+0150: 20 0a 20 0c 2d 00 00 20 09 20 08 6b 6c 6a 41 80 02 6a 41 09 75 21 0a          ; acc = (acc + k3*(t3-t2) + 256) >> 9
+0167: 41 00 20 0a 20 0a 41 00 48 1b 21 0a                                           ; acc = max(0, acc)
+0173: 41 ff 01 20 0a 20 0a 41 ff 01 4a 1b 21 0a                                     ; acc = min(255, acc)
+0181: 0b                                                                            ; end if
+0182: 20 00 20 04 6a 22 0c 41 80 80 04 4f 04 40 41 7f 0f 0b                         ; p = dst + i; guard
+0194: 20 0c 20 0a 3a 00 00                                                          ; u8[p] = acc
+019b: 20 04 41 01 6a 21 04                                                          ; i += 1
+01a2: 0c 00                                                                         ; br $loop
+01a4: 0b                                                                            ; end loop
+01a5: 0b                                                                            ; end block
+01a6: 41 00 0f                                                                      ; return 0
+01a9: 0b                                                                            ; end
