@@ -22,7 +22,7 @@
       "mem_checks": [
         {
           "offset": 16,
-          "hex": "0000000000003e3f00003c3f0000a0be"
+          "hex": "00000000000090be00001a3f000000bc"
         }
       ]
     },
@@ -47,7 +47,7 @@
       "mem_checks": [
         {
           "offset": 16,
-          "hex": "8b29b63d14ea253ecca724bf6816fd3d"
+          "hex": "f1162d3eb5a8cfbe8c671abe78feea3d"
         }
       ]
     }
