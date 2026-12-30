@@ -1280,7 +1280,7 @@ function hasEndbr64At(bytes: readonly number[], offset: number): boolean {
   );
 }
 
-type GnuPropertyResult =
+export type GnuPropertyResult =
   | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean; isa1Needed: number }
   | { ok: false; offset: number; message: string };
 
@@ -3749,7 +3749,7 @@ function u64LeSafe(buf: Uint8Array, off: number): number | null {
   return hi * 4294967296 + lo;
 }
 
-function parseGnuPropertyNoteBytes(
+export function parseGnuPropertyNoteBytes(
   image: Uint8Array,
   start: number,
   size: number,

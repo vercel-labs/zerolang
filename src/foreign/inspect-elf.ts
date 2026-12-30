@@ -17,6 +17,7 @@
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
 import {
+  parseGnuPropertyNoteBytes,
   verifyElfHardening,
   type ElfHardeningFacts,
   type ElfVerifyResult,
@@ -114,6 +115,7 @@ export type InspectElfHardeningSummary = {
 
 const PT_LOAD = 1;
 const PT_GNU_STACK = 0x6474e551;
+const PT_GNU_PROPERTY = 0x6474e553;
 const PF_X = 1;
 const PF_W = 2;
 const PF_R = 4;
@@ -249,12 +251,15 @@ function collectHardeningFailures(
   if (segments.length > 0) {
     const stackHeaders: SegmentFacts[] = [];
     const loads: SegmentFacts[] = [];
+    const propertyHeaders: SegmentFacts[] = [];
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i] as SegmentFacts;
       if (seg.type === PT_GNU_STACK) {
         stackHeaders.push(seg);
       } else if (seg.type === PT_LOAD) {
         loads.push(seg);
+      } else if (seg.type === PT_GNU_PROPERTY) {
+        propertyHeaders.push(seg);
       }
     }
 
@@ -418,6 +423,57 @@ function collectHardeningFailures(
           "entry point",
           "entry point 0x" + elf.entry.toString(16) + " does not fall inside an executable PT_LOAD segment",
         );
+      }
+    }
+
+    if (propertyHeaders.length > 1) {
+      addFailure(
+        "cet_property",
+        "elf-cet",
+        "CET properties",
+        "the image has more than one PT_GNU_PROPERTY header",
+      );
+    }
+    if (propertyHeaders.length > 0) {
+      const propertyHeader = propertyHeaders[0] as SegmentFacts;
+      let propInLoad = false;
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i] as SegmentFacts;
+        if ((load.flags & PF_R) === 0 || (load.flags & PF_W) !== 0) continue;
+        if (
+          propertyHeader.file_offset >= load.file_offset &&
+          propertyHeader.file_size <= (load.file_offset + load.file_size) - propertyHeader.file_offset &&
+          propertyHeader.vaddr >= load.vaddr &&
+          propertyHeader.memory_size <= (load.vaddr + load.memory_size) - propertyHeader.vaddr &&
+          propertyHeader.vaddr - load.vaddr === propertyHeader.file_offset - load.file_offset
+        ) {
+          propInLoad = true;
+          break;
+        }
+      }
+      if (
+        (propertyHeader.flags & PF_R) === 0 ||
+        (propertyHeader.flags & (PF_W | PF_X)) !== 0 ||
+        propertyHeader.file_size < 16 ||
+        propertyHeader.file_size !== propertyHeader.memory_size ||
+        propertyHeader.align !== 8 ||
+        (propertyHeader.file_offset % 8) !== 0 ||
+        (propertyHeader.vaddr % 8) !== 0 ||
+        propertyHeader.file_offset > bytes.length ||
+        propertyHeader.file_size > bytes.length - propertyHeader.file_offset ||
+        !propInLoad
+      ) {
+        addFailure(
+          "cet_property",
+          "elf-cet",
+          "CET properties",
+          "PT_GNU_PROPERTY must be read-only, 8-byte aligned, file-backed, and contained inside a read-only PT_LOAD segment",
+        );
+      } else {
+        const parsedProp = parseGnuPropertyNoteBytes(bytes, propertyHeader.file_offset, propertyHeader.file_size);
+        if (parsedProp.ok === false) {
+          addFailure("cet_property", "elf-cet", "CET properties", parsedProp.message);
+        }
       }
     }
   }

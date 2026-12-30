@@ -53,6 +53,7 @@ function buildSyntheticElf(opts: {
   execStack?: boolean;
   execMemszExtra?: number;
   badEntry?: boolean;
+  gnuProperty?: "valid" | "writable" | "malformed";
   stripped?: boolean;
   symbols: readonly { name: string; bytes: readonly number[] }[];
 }): Uint8Array {
@@ -85,7 +86,8 @@ function buildSyntheticElf(opts: {
   const includeSections = opts.stripped !== true;
   const shnum = includeSections ? 4 : 0;
   const hasStackHeader = opts.withNxStack === true || opts.execStack === true;
-  const phnum = hasStackHeader ? 2 : 1;
+  const hasGnuProperty = opts.gnuProperty !== undefined;
+  const phnum = 1 + (hasStackHeader ? 1 : 0) + (hasGnuProperty ? 2 : 0);
   const totalSize = includeSections ? shdrOff + shnum * 64 : codeOff + codeLen;
   const buf = new Uint8Array(totalSize);
 
@@ -121,11 +123,52 @@ function buildSyntheticElf(opts: {
   w64(buf, ph0 + 40, codeLen + (opts.execMemszExtra ?? 0));
   w64(buf, ph0 + 48, 0x1000);
 
+  let nextPh = 64 + 56;
   if (hasStackHeader) {
-    const ph1 = 64 + 56;
-    w32(buf, ph1 + 0, 0x6474e551); // PT_GNU_STACK
-    w32(buf, ph1 + 4, opts.execStack === true ? 7 : 6); // PF_R | PF_W (| PF_X if execStack)
-    w64(buf, ph1 + 48, 16);
+    w32(buf, nextPh + 0, 0x6474e551); // PT_GNU_STACK
+    w32(buf, nextPh + 4, opts.execStack === true ? 7 : 6); // PF_R | PF_W (| PF_X if execStack)
+    w64(buf, nextPh + 48, 16);
+    nextPh += 56;
+  }
+
+  if (hasGnuProperty) {
+    const roVa = 0x400000;
+    const propOff = 0x200;
+    const propSize = 32;
+    // Read-only PT_LOAD containing the note at offset 0x200
+    w32(buf, nextPh + 0, 1); // PT_LOAD
+    w32(buf, nextPh + 4, 4); // PF_R
+    w64(buf, nextPh + 8, 0);
+    w64(buf, nextPh + 16, roVa);
+    w64(buf, nextPh + 24, roVa);
+    w64(buf, nextPh + 32, 0x400);
+    w64(buf, nextPh + 40, 0x400);
+    w64(buf, nextPh + 48, 0x1000);
+    nextPh += 56;
+
+    // PT_GNU_PROPERTY header
+    w32(buf, nextPh + 0, 0x6474e553); // PT_GNU_PROPERTY
+    w32(buf, nextPh + 4, opts.gnuProperty === "writable" ? 6 : 4);
+    w64(buf, nextPh + 8, propOff);
+    w64(buf, nextPh + 16, roVa + propOff);
+    w64(buf, nextPh + 24, roVa + propOff);
+    w64(buf, nextPh + 32, propSize);
+    w64(buf, nextPh + 40, propSize);
+    w64(buf, nextPh + 48, 8);
+    nextPh += 56;
+
+    if (opts.gnuProperty === "valid" || opts.gnuProperty === "writable") {
+      w32(buf, propOff + 0, 4); // namesz = 4 ("GNU\0")
+      w32(buf, propOff + 4, 16); // descsz = 16
+      w32(buf, propOff + 8, 5); // NT_GNU_PROPERTY_TYPE_0
+      buf[propOff + 12] = 0x47;
+      buf[propOff + 13] = 0x4e;
+      buf[propOff + 14] = 0x55;
+      buf[propOff + 15] = 0x00;
+      w32(buf, propOff + 16, 0xc0000002); // GNU_PROPERTY_X86_FEATURE_1_AND
+      w32(buf, propOff + 20, 4);
+      w32(buf, propOff + 24, 3); // IBT | SHSTK
+    }
   }
 
   for (let i = 0; i < codeChunks.length; i++) {
@@ -493,6 +536,88 @@ test("inspectForeignElf: requireHardening enforces hardening and reports every f
   assert.ok(reqMultiReport.message.includes("nx_stack"));
   assert.ok(reqMultiReport.message.includes("wx"));
   assert.ok(reqMultiReport.message.includes("entry_point"));
+
+  // Stack failure + invalid PT_GNU_PROPERTY (writable header): both nx_stack and cet_property are reported
+  const missingStackWritableProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: false,
+    gnuProperty: "writable",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqStackWritableProp = inspectForeignElf(missingStackWritableProp, { requireHardening: true });
+  assert.equal(reqStackWritableProp.ok, false);
+  assert.equal(reqStackWritableProp.code, "hardening-failed");
+  const reqStackWritablePropReport = reqStackWritableProp as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqStackWritablePropReport.failed_checks.map((c) => c.check),
+    ["nx_stack", "cet_property"],
+  );
+  assert.equal(reqStackWritablePropReport.failed_checks[1]?.code, "elf-cet");
+  assert.ok(reqStackWritablePropReport.message.includes("nx_stack"));
+  assert.ok(reqStackWritablePropReport.message.includes("cet_property"));
+
+  // Stack failure + malformed PT_GNU_PROPERTY note: both nx_stack and cet_property are reported
+  const execStackMalformedProp = buildSyntheticElf({
+    machine: 62,
+    execStack: true,
+    gnuProperty: "malformed",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqStackMalformedProp = inspectForeignElf(execStackMalformedProp, { requireHardening: true });
+  assert.equal(reqStackMalformedProp.ok, false);
+  assert.equal(reqStackMalformedProp.code, "hardening-failed");
+  const reqStackMalformedPropReport = reqStackMalformedProp as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqStackMalformedPropReport.failed_checks.map((c) => c.check),
+    ["nx_stack", "cet_property"],
+  );
+  assert.ok(reqStackMalformedPropReport.message.includes("nx_stack"));
+  assert.ok(reqStackMalformedPropReport.message.includes("cet_property"));
+
+  // Stack failure + valid PT_GNU_PROPERTY note: only nx_stack is reported
+  const missingStackValidProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: false,
+    gnuProperty: "valid",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqStackValidProp = inspectForeignElf(missingStackValidProp, { requireHardening: true });
+  assert.equal(reqStackValidProp.ok, false);
+  assert.equal(reqStackValidProp.code, "hardening-failed");
+  const reqStackValidPropReport = reqStackValidProp as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqStackValidPropReport.failed_checks.map((c) => c.check),
+    ["nx_stack"],
+  );
+
+  // Valid NX stack + malformed PT_GNU_PROPERTY note: only cet_property is reported
+  const nxStackMalformedProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: true,
+    gnuProperty: "malformed",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const reqMalformedPropOnly = inspectForeignElf(nxStackMalformedProp, { requireHardening: true });
+  assert.equal(reqMalformedPropOnly.ok, false);
+  assert.equal(reqMalformedPropOnly.code, "hardening-failed");
+  const reqMalformedPropOnlyReport = reqMalformedPropOnly as InspectElfReportHardeningFailed;
+  assert.deepEqual(
+    reqMalformedPropOnlyReport.failed_checks.map((c) => c.check),
+    ["cet_property"],
+  );
+  assert.equal(reqMalformedPropOnlyReport.failed_checks[0]?.code, "elf-cet");
+
+  // Valid NX stack + valid PT_GNU_PROPERTY note: passes with requireHardening
+  const nxStackValidProp = buildSyntheticElf({
+    machine: 62,
+    withNxStack: true,
+    gnuProperty: "valid",
+    symbols: [{ name: "sum_bytes", bytes: X64_SUM_LEAF }],
+  });
+  const okValidProp = inspectForeignElf(nxStackValidProp, { requireHardening: true });
+  if (okValidProp.ok === false) assert.fail(okValidProp.message);
+  assert.equal(okValidProp.tiers.container, "hardening-verified");
+  assert.deepEqual(okValidProp.container.hardening_failed_checks, []);
 });
 
 test("CLI: zero inspect-elf --require-hardening gates hardened vs non-hardened fixtures without changing default behavior", () => {
