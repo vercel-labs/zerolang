@@ -1,0 +1,34 @@
+; Media Depth PR-00a Composition Pilot (linux-aarch64)
+; Caller paeth_reconstruct_byte(a=x0, b=x1, c=x2, raw=x3) at 0x00..0x1c (28 bytes)
+; Calls verbatim catalog/png/paeth_predictor@0.0.0/arm64/code.hex at 0x1c..0x78 (92 bytes)
+0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!
+0004: f3 03 03 aa ; mov x19, x3
+0008: 05 00 00 94 ; bl +0x14 -> 0x1c (png/paeth_predictor)
+000c: 00 00 13 8b ; add x0, x0, x19
+0010: 00 1c 40 92 ; and x0, x0, #0xff
+0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16
+0018: c0 03 5f d6 ; ret
+; --- Verbatim catalog/png/paeth_predictor@0.0.0/arm64/code.hex (92 bytes) ---
+001c: 23 00 02 cb ; sub x3, x1, x2
+0020: 04 00 02 cb ; sub x4, x0, x2
+0024: 65 00 04 8b ; add x5, x3, x4
+0028: 7f 00 00 f1 ; cmp x3, #0
+002c: 4a 00 00 54 ; b.ge +8
+0030: e3 03 03 cb ; neg x3, x3
+0034: 9f 00 00 f1 ; cmp x4, #0
+0038: 4a 00 00 54 ; b.ge +8
+003c: e4 03 04 cb ; neg x4, x4
+0040: bf 00 00 f1 ; cmp x5, #0
+0044: 4a 00 00 54 ; b.ge +8
+0048: e5 03 05 cb ; neg x5, x5
+004c: 7f 00 04 eb ; cmp x3, x4
+0050: 8c 00 00 54 ; b.gt check_b
+0054: 7f 00 05 eb ; cmp x3, x5
+0058: 4c 00 00 54 ; b.gt check_b
+005c: c0 03 5f d6 ; ret
+0060: 9f 00 05 eb ; check_b: cmp x4, x5
+0064: 6c 00 00 54 ; b.gt ret_c
+0068: e0 03 01 aa ; mov x0, x1
+006c: c0 03 5f d6 ; ret
+0070: e0 03 02 aa ; ret_c: mov x0, x2
+0074: c0 03 5f d6 ; ret
