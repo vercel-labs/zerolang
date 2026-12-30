@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "disconnect_1",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "kexinit_20",
+      "steps": [
+        {
+          "args": [
+            "i32:20"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "kexdh_30",
+      "steps": [
+        {
+          "args": [
+            "i32:30"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "userauth_req_50",
+      "steps": [
+        {
+          "args": [
+            "i32:50"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "pk_ok_60",
+      "steps": [
+        {
+          "args": [
+            "i32:60"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "channel_open_90",
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "reserved_128",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+; ssh/ident_is_v2_or_compat (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if starts with "SSH-2.0-" (len>=8) or "SSH-1.99-" (len>=9), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 2e          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 53 53 48 2d ; cmp eax, 0x2d485353
+000d: 75 25          ; jne ret0
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 32 2e 30 2d ; cmp eax, 0x2d302e32
+0017: 74 15          ; je ret1
+0019: 48 83 fe 09    ; cmp rsi, 9
+001d: 72 15          ; jb ret0
+001f: 3d 31 2e 39 39 ; cmp eax, 0x39392e31
+0024: 75 0e          ; jne ret0
+0026: 0f b6 47 08    ; movzx eax, byte ptr [rdi + 8]
+002a: 3c 2d          ; cmp al, 0x2d
+002c: 75 06          ; jne ret0
+002e: b8 01 00 00 00 ; ret1: mov eax, 1
+0033: c3             ; ret
+0034: 31 c0          ; ret0: xor eax, eax
+0036: c3             ; ret

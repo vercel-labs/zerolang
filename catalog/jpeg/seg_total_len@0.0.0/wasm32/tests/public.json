@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffe000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "app0_len_16",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffe00010"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:18"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "min_seglen_2",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "fffe0002"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_seglen_ffff",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffe1ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:65537"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "seglen_1_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "fffe0001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "standalone_soi_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffd80010"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "fill_ff_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffff0010"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

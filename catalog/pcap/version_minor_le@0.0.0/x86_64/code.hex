@@ -1,0 +1,14 @@
+; pcap/version_minor_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = u16le version_minor at buf[6..8) if len >= 24 and LE classic PCAP magic, else -1
+0000: 48 83 fe 18    ; cmp rsi, 24
+0004: 72 15          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d d4 c3 b2 a1 ; cmp eax, 0xa1b2c3d4
+000d: 74 07          ; je read_ver
+000f: 3d 4d 3c b2 a1 ; cmp eax, 0xa1b23c4d
+0014: 75 05          ; jne fail
+0016: 0f b7 47 06    ; read_ver: movzx eax, word ptr [rdi + 6]
+001a: c3             ; ret
+001b: 31 c0          ; fail: xor eax, eax
+001d: 48 ff c8       ; dec rax
+0020: c3             ; ret

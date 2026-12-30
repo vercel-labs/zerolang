@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_27",
+      "buffers": {
+        "buf": "000108000604000100000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "opcode": -1
+      }
+    },
+    {
+      "name": "req",
+      "buffers": {
+        "buf": "00010800060400010000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "opcode": 1
+      }
+    },
+    {
+      "name": "reply",
+      "buffers": {
+        "buf": "00010800060400020000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "opcode": 2
+      }
+    },
+    {
+      "name": "rarp_3",
+      "buffers": {
+        "buf": "00010800060400030000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "opcode": -1
+      }
+    },
+    {
+      "name": "bad_htype",
+      "buffers": {
+        "buf": "00020800060400010000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "opcode": -1
+      }
+    }
+  ]
+}

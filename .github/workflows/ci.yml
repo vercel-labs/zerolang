@@ -161,6 +161,9 @@ jobs:
       - name: Check strong-spec executable-byte coverage census
         run: pnpm run check:strong-spec-census
 
+      - name: Check soundness mutation ratchet (alloc-liveness)
+        run: pnpm run check:mutation-ratchet
+
       - name: Build zero with scriptc --strict
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: pnpm run build

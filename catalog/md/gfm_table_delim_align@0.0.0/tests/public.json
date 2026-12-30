@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "cell": ""
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "align": 0
+      }
+    },
+    {
+      "name": "default",
+      "buffers": {
+        "cell": "202d2d2d20"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "align": 1
+      }
+    },
+    {
+      "name": "single_dash",
+      "buffers": {
+        "cell": "2d"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "align": 1
+      }
+    },
+    {
+      "name": "left",
+      "buffers": {
+        "cell": "203a2d2d20"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "align": 2
+      }
+    },
+    {
+      "name": "right",
+      "buffers": {
+        "cell": "092d2d2d3a09"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "align": 3
+      }
+    },
+    {
+      "name": "center",
+      "buffers": {
+        "cell": "3a2d2d2d3a"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "align": 4
+      }
+    },
+    {
+      "name": "colon_only_rejected",
+      "buffers": {
+        "cell": "3a3a"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "align": 0
+      }
+    },
+    {
+      "name": "single_colon_rejected",
+      "buffers": {
+        "cell": "3a"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "align": 0
+      }
+    },
+    {
+      "name": "internal_sp_rejected",
+      "buffers": {
+        "cell": "2d202d"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "align": 0
+      }
+    },
+    {
+      "name": "extra_char_rejected",
+      "buffers": {
+        "cell": "2d2d2d78"
+      },
+      "params": {
+        "cell": {
+          "buffer": "cell",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "align": 0
+      }
+    }
+  ]
+}

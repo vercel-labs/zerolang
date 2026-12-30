@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "equal_info", "params": { "event_level": 20, "min_level": 20 }, "returns": { "allowed": 1 } },
+    { "name": "above_error_vs_info", "params": { "event_level": 40, "min_level": 20 }, "returns": { "allowed": 1 } },
+    { "name": "below_debug_vs_info", "params": { "event_level": 10, "min_level": 20 }, "returns": { "allowed": 0 } },
+    { "name": "zero_vs_zero", "params": { "event_level": 0, "min_level": 0 }, "returns": { "allowed": 1 } },
+    { "name": "high_unsigned", "params": { "event_level": 4294967295, "min_level": 50 }, "returns": { "allowed": 1 } }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "eob_256_len7",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:65543"
+        }
+      ]
+    },
+    {
+      "name": "len_279_len7",
+      "steps": [
+        {
+          "args": [
+            "i32:116"
+          ],
+          "expected": "i32:71431"
+        }
+      ]
+    },
+    {
+      "name": "lit_0_len8",
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "lit_A_65_len8",
+      "steps": [
+        {
+          "args": [
+            "i32:142"
+          ],
+          "expected": "i32:16648"
+        }
+      ]
+    },
+    {
+      "name": "lit_143_len8",
+      "steps": [
+        {
+          "args": [
+            "i32:253"
+          ],
+          "expected": "i32:36616"
+        }
+      ]
+    },
+    {
+      "name": "len_280_len8",
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:71688"
+        }
+      ]
+    },
+    {
+      "name": "len_285_len8",
+      "steps": [
+        {
+          "args": [
+            "i32:163"
+          ],
+          "expected": "i32:72968"
+        }
+      ]
+    },
+    {
+      "name": "invalid_286",
+      "steps": [
+        {
+          "args": [
+            "i32:99"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "invalid_287",
+      "steps": [
+        {
+          "args": [
+            "i32:227"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "lit_144_len9",
+      "steps": [
+        {
+          "args": [
+            "i32:19"
+          ],
+          "expected": "i32:36873"
+        }
+      ]
+    },
+    {
+      "name": "lit_255_len9",
+      "steps": [
+        {
+          "args": [
+            "i32:511"
+          ],
+          "expected": "i32:65289"
+        }
+      ]
+    },
+    {
+      "name": "oob_512_err",
+      "steps": [
+        {
+          "args": [
+            "i32:512"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

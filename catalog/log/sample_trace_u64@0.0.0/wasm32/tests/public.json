@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "rate_zero_never", "steps": [{ "args": ["i64:0", "i64:0"], "expected": "i64:0" }] },
+    { "name": "rate_full_always", "steps": [{ "args": ["i64:12345", "i64:-1"], "expected": "i64:1" }] },
+    { "name": "trace_zero_any_pos", "steps": [{ "args": ["i64:0", "i64:1"], "expected": "i64:1" }] },
+    { "name": "trace_1_below_exact", "steps": [{ "args": ["i64:1", "i64:6238072747940578790"], "expected": "i64:1" }] },
+    { "name": "trace_1_at_exact", "steps": [{ "args": ["i64:1", "i64:6238072747940578789"], "expected": "i64:0" }] }
+  ]
+}

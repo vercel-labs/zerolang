@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0e 69 73 5f 61 73 63 69 69 5f 70 75 6e 63 74 00 00 ; export "is_ascii_punct" func 0
+0037: 0a 29                                              ; code section
+0039: 01 27                                              ; 1 body
+003b: 00                                                 ; 0 locals
+003c: 20 00 41 21 6b 41 0e 4d                            ; (b - 0x21) <=u 14
+0044: 20 00 41 3a 6b 41 06 4d 72                         ; || (b - 0x3a) <=u 6
+004d: 20 00 41 db 00 6b 41 05 4d 72                      ; || (b - 0x5b) <=u 5
+0057: 20 00 41 fb 00 6b 41 03 4d 72                      ; || (b - 0x7b) <=u 3
+0061: 0b                                                 ; end

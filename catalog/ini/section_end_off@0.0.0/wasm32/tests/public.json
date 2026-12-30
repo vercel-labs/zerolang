@@ -1,0 +1,162 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "empty_brackets",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b5d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "simple",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b636f72655d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "gitconfig_subsection",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b72656d6f746520226f726967696e225d203b20636d74"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:23"
+          ],
+          "expected": "i32:16"
+        }
+      ]
+    },
+    {
+      "name": "nested_open_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b5b6172725d5d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unclosed_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b636f7265"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "newline_inside_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b610a625d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "nul_inside_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5b6100625d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "not_starting_with_lbracket",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "615b625d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

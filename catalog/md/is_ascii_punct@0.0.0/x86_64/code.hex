@@ -1,0 +1,18 @@
+; md/is_ascii_punct (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (u8) -> rax = 1 if CommonMark §2.1 ASCII punctuation, else 0
+0000: 8d 47 df       ; lea eax, [rdi - 0x21]
+0003: 83 f8 0e       ; cmp eax, 14
+0006: 76 1b          ; jbe yes
+0008: 8d 47 c6       ; lea eax, [rdi - 0x3a]
+000b: 83 f8 06       ; cmp eax, 6
+000e: 76 13          ; jbe yes
+0010: 8d 47 a5       ; lea eax, [rdi - 0x5b]
+0013: 83 f8 05       ; cmp eax, 5
+0016: 76 0b          ; jbe yes
+0018: 8d 47 85       ; lea eax, [rdi - 0x7b]
+001b: 83 f8 03       ; cmp eax, 3
+001e: 76 03          ; jbe yes
+0020: 31 c0          ; xor eax, eax
+0022: c3             ; ret
+0023: b8 01 00 00 00 ; yes: mov eax, 1
+0028: c3             ; ret

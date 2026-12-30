@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "auth79",
+      "steps": [
+        {
+          "args": [
+            "i32:79"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "greq_80",
+      "steps": [
+        {
+          "args": [
+            "i32:80"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "data_94",
+      "steps": [
+        {
+          "args": [
+            "i32:94"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "max_127",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rsv_128",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

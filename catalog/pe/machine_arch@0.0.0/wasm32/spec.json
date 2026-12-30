@@ -1,0 +1,134 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "m",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "arch",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "arch"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "m"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": "0x014c"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "m"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": "0x8664"
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 2
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "m"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": "0x01c4"
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 3
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "m"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": "0xaa64"
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 4
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "m"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": "0x5064"
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 5
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

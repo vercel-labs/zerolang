@@ -599,6 +599,30 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "AArch64 scaled `n_states * 8` NFA instruction table indexing",
   },
   {
+    id: "log/secret_mask_span",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length parameters (src_len and out_cap drivers) proven via catalog per-param ltParam",
+  },
+  {
+    id: "log-arm64/secret_mask_span",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 dual dynamic length parameters (src_len and out_cap drivers) proven via catalog per-param ltParam",
+  },
+  {
+    id: "log/kv_pair_write",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "multi-length logfmt writer contract (key_len, val_len, and out_cap drivers) proven via catalog per-param ltParam",
+  },
+  {
+    id: "log-arm64/kv_pair_write",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 multi-length logfmt writer contract (key_len, val_len, and out_cap drivers) proven via catalog per-param ltParam",
+  },
+  {
     id: "utf8/lossy_copy",
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "multi-region-dynamic-span",

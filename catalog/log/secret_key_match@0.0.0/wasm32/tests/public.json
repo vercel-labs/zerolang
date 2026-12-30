@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "benign_user_id", "mem_writes": [{ "offset": 16, "hex": "757365725f6964" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
+    { "name": "api_key", "mem_writes": [{ "offset": 16, "hex": "582d4150492d4b4559" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:1" }] },
+    { "name": "db_password", "mem_writes": [{ "offset": 16, "hex": "64625f70617373776f7264" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:1" }] },
+    { "name": "authorization_hdr", "mem_writes": [{ "offset": 16, "hex": "417574686f72697a6174696f6e" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i32:1" }] },
+    { "name": "access_token", "mem_writes": [{ "offset": 16, "hex": "6163636573735f746f6b656e" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:1" }] },
+    { "name": "client_secret", "mem_writes": [{ "offset": 16, "hex": "636c69656e745f736563726574" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i32:1" }] },
+    { "name": "set_cookie", "mem_writes": [{ "offset": 16, "hex": "5365742d436f6f6b6965" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:1" }] }
+  ]
+}

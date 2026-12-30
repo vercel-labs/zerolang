@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "content_off": -1
+      }
+    },
+    {
+      "name": "three_spaces",
+      "buffers": {
+        "line": "20202078"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "content_off": -1
+      }
+    },
+    {
+      "name": "four_spaces",
+      "buffers": {
+        "line": "20202020636f6465"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "content_off": 4
+      }
+    },
+    {
+      "name": "leading_tab",
+      "buffers": {
+        "line": "09636f6465"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "content_off": 1
+      }
+    },
+    {
+      "name": "two_sp_then_tab",
+      "buffers": {
+        "line": "202009636f6465"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "content_off": 3
+      }
+    },
+    {
+      "name": "three_sp_then_tab",
+      "buffers": {
+        "line": "20202009636f6465"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "content_off": 4
+      }
+    },
+    {
+      "name": "only_three_sp",
+      "buffers": {
+        "line": "202020"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "content_off": -1
+      }
+    },
+    {
+      "name": "only_four_sp",
+      "buffers": {
+        "line": "20202020"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "content_off": 4
+      }
+    }
+  ]
+}

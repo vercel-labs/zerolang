@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "alice_news", "mem_writes": [{ "offset": 16, "hex": "616c6963652b6e657773" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:5" }] },
+    { "name": "leading_plus", "mem_writes": [{ "offset": 16, "hex": "2b746167" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] },
+    { "name": "no_plus", "mem_writes": [{ "offset": 16, "hex": "616c696365" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-1" }] }
+  ]
+}

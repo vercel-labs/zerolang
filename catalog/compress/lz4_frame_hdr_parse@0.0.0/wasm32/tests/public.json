@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_4mb_independent",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d18607073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:28768"
+        }
+      ]
+    },
+    {
+      "name": "valid_64kb_content_size",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d1868400000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:16488"
+        }
+      ]
+    },
+    {
+      "name": "bad_magic",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d19607073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_version",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d18807073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_flg_reserved",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d18627073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_bd_blocksize_3",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d18603073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_bd_reserved",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d18607173"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "too_short",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "04224d186070"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

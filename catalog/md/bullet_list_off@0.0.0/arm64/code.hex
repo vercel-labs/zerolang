@@ -1,0 +1,36 @@
+; md-arm64/bullet_list_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = content offset after 0..3 SP + [-+*] + optional SP/HTAB, or -1
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; sp_loop: cmp x2, x1
+0008: c2 03 00 54 ; b.hs fail
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 7f 80 00 71 ; cmp w3, #0x20
+0014: a1 00 00 54 ; b.ne chk_b
+0018: 42 04 00 91 ; add x2, x2, #1
+001c: 5f 10 00 f1 ; cmp x2, #4
+0020: 02 03 00 54 ; b.hs fail
+0024: f8 ff ff 17 ; b sp_loop
+0028: 7f b4 00 71 ; chk_b: cmp w3, #0x2d
+002c: a0 00 00 54 ; b.eq b_ok
+0030: 7f ac 00 71 ; cmp w3, #0x2b
+0034: 60 00 00 54 ; b.eq b_ok
+0038: 7f a8 00 71 ; cmp w3, #0x2a
+003c: 21 02 00 54 ; b.ne fail
+0040: 42 04 00 91 ; b_ok: add x2, x2, #1
+0044: 5f 00 01 eb ; cmp x2, x1
+0048: 82 01 00 54 ; b.hs done
+004c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0050: 7f 80 00 71 ; cmp w3, #0x20
+0054: 00 01 00 54 ; b.eq adv
+0058: 7f 24 00 71 ; cmp w3, #0x09
+005c: c0 00 00 54 ; b.eq adv
+0060: 7f 28 00 71 ; cmp w3, #0x0a
+0064: a0 00 00 54 ; b.eq done
+0068: 7f 34 00 71 ; cmp w3, #0x0d
+006c: 60 00 00 54 ; b.eq done
+0070: 04 00 00 14 ; b fail
+0074: 42 04 00 91 ; adv: add x2, x2, #1
+0078: e0 03 02 aa ; done: mov x0, x2
+007c: c0 03 5f d6 ; ret
+0080: 00 00 80 92 ; fail: movn x0, #0
+0084: c0 03 5f d6 ; ret

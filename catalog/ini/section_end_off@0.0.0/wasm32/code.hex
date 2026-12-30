@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 07                                                                               ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                ; (i32, i32) -> i32
+0011: 03 02                                                                               ; function section
+0013: 01 00                                                                               ; func 0 -> type 0
+0015: 05 04                                                                               ; memory section
+0017: 01 01 01 01                                                                         ; 1 page min=1 max=1
+001b: 07 1c                                                                               ; export section
+001d: 02                                                                                  ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0027: 0f 73 65 63 74 69 6f 6e 5f 65 6e 64 5f 6f 66 66 00 00                               ; export "section_end_off" func 0
+0039: 0a 77                                                                               ; code section
+003b: 01 75                                                                               ; 1 body
+003d: 01 02 7f                                                                            ; 2 i32 locals: 2=i, 3=b
+0040: 20 01 41 03 49 04 40 41 7f 0f 0b                                                    ; if len <u 3 return -1
+004b: 20 00 2d 00 00 41 db 00 47 04 40 41 7f 0f 0b                                        ; if line[0] != '[' return -1
+005a: 41 01 21 02                                                                         ; i = 1
+005e: 02 40 03 40                                                                         ; block + loop
+0062: 20 02 20 01 4f 0d 01                                                                ; if i >=u len break
+0069: 20 00 20 02 6a 2d 00 00 22 03                                                       ; b = line[i]
+0073: 41 dd 00 46 04 40 20 02 41 01 4d 04 40 41 7f 0f 0b 20 02 0f 0b                      ; ']' -> i>1 ? i : -1
+0088: 20 03 41 db 00 46 20 03 45 72 20 03 41 0a 46 72 20 03 41 0d 46 72 04 40 41 7f 0f 0b ; '['|NUL|LF|CR -> -1
+00a4: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                    ; i++; continue; end; end
+00af: 41 7f 0b                                                                            ; return -1; end

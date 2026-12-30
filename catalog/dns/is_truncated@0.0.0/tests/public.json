@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "not_tc_0x8180", "params": { "flags": 33152 }, "returns": { "tc": 0 } },
+    { "name": "tc_set_0x8380", "params": { "flags": 33664 }, "returns": { "tc": 1 } },
+    { "name": "only_tc_0x0200", "params": { "flags": 512 }, "returns": { "tc": 1 } }
+  ]
+}

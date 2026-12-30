@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_23",
+      "buffers": {
+        "buf": "d4c3b2a1020004000000000000000000ffff0000010000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 23
+        },
+        "len": 23
+      },
+      "returns": {
+        "linktype": -1
+      }
+    },
+    {
+      "name": "le_us_eth1",
+      "buffers": {
+        "buf": "d4c3b2a1020004000000000000000000ffff000001000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "linktype": 1
+      }
+    },
+    {
+      "name": "le_ns_sll2_276",
+      "buffers": {
+        "buf": "4d3cb2a10200040000000000000000000000040014010000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "linktype": 276
+      }
+    },
+    {
+      "name": "be_rejected",
+      "buffers": {
+        "buf": "a1b2c3d40002000400000000000000000000ffff00000001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "linktype": -1
+      }
+    }
+  ]
+}

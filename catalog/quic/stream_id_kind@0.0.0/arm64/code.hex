@@ -1,0 +1,4 @@
+; quic-arm64/stream_id_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = sid (u32) -> x0 = RFC 9000 §2.1 stream kind (sid & 3: 0=CliBidi, 1=SrvBidi, 2=CliUni, 3=SrvUni)
+0000: 00 04 00 12 ; and w0, w0, #3
+0004: c0 03 5f d6 ; ret

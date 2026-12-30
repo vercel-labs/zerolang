@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "spin_0", "params": { "b0": 64 }, "returns": { "spin": 0 } },
+    { "name": "spin_1", "params": { "b0": 96 }, "returns": { "spin": 1 } },
+    { "name": "spin_1_all_ones", "params": { "b0": 127 }, "returns": { "spin": 1 } }
+  ]
+}

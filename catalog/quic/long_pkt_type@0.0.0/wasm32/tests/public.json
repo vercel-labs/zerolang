@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "initial_0", "steps": [{ "args": ["i32:192"], "expected": "i32:0" }] },
+    { "name": "zero_rtt_1", "steps": [{ "args": ["i32:208"], "expected": "i32:1" }] },
+    { "name": "handshake_2", "steps": [{ "args": ["i32:224"], "expected": "i32:2" }] },
+    { "name": "retry_3", "steps": [{ "args": ["i32:240"], "expected": "i32:3" }] }
+  ]
+}

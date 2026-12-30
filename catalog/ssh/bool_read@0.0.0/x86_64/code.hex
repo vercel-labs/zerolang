@@ -1,0 +1,11 @@
+; ssh/bool_read (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 0 if buf[0]==0, 1 if buf[0]!=0 (len>=1), else -1
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 0b                ; jz fail
+0005: 0f b6 0f             ; movzx ecx, byte ptr [rdi]
+0008: 31 c0                ; xor eax, eax
+000a: 85 c9                ; test ecx, ecx
+000c: 0f 95 c0             ; setne al
+000f: c3                   ; ret
+0010: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0017: c3                   ; ret

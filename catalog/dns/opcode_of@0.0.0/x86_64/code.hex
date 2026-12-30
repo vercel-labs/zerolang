@@ -1,0 +1,6 @@
+; dns/opcode_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = flags (0..65535) -> rax = 4-bit RFC 1035 §4.1.1 OPCODE ((flags >> 11) & 15)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 0b ; shr eax, 11
+0005: 83 e0 0f ; and eax, 15
+0008: c3       ; ret

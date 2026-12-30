@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "cont_250", "buffers": { "b": "3235302d50495045" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_cont": 1 } },
+    { "name": "final_250", "buffers": { "b": "323530204f4b" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "is_cont": 0 } },
+    { "name": "short_3", "buffers": { "b": "323530" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_cont": 0 } },
+    { "name": "bad_code", "buffers": { "b": "3139392d" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "is_cont": 0 } }
+  ]
+}

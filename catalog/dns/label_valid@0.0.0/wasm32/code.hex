@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; func 0 -> type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 18                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 0b 6c 61 62 65 6c 5f 76 61 6c 69 64 00 00                            ; export "label_valid" func 0
+0035: 0a b0 01                                                             ; code section
+0038: 01                                                                   ; 1 body
+0039: ad 01                                                                ; body size
+003b: 01 04 7f                                                             ; locals: p(2), stop(3), last(4), ch(5) : i32
+003e: 20 01 45 20 01 41 3f 4b 72 04 40 41 00 0f 0b                         ; if len == 0 || len >u 63 return 0
+004d: 20 00 41 ff ff 03 4b 04 40 41 00 0f 0b                               ; if label >u 65535 return 0
+005a: 20 01 41 80 80 04 20 00 6b 4b 04 40 41 00 0f 0b                      ; if len >u (65536 - label) return 0
+006a: 20 00 20 01 6a 22 03 41 80 80 04 4b 04 40 41 00 0f 0b                ; stop = label + len; guard <= 65536
+007c: 20 03 41 01 6b 22 04 41 ff ff 03 4b 04 40 41 00 0f 0b                ; last = stop - 1; guard <= 65535
+008e: 20 00 2d 00 00 41 2d 46 20 04 2d 00 00 41 2d 46 72 04 40 41 00 0f 0b ; no leading/trailing '-'
+00a5: 20 00 21 02                                                          ; p = label
+00a9: 02 40 03 40                                                          ; block; loop
+00ad: 20 02 20 03 4f 0d 01                                                 ; if p >=u stop break
+00b4: 20 02 2d 00 00 22 05 41 2d 47                                        ; ch != '-'
+00be: 20 05 41 30 6b 41 09 4b 71                                           ; && (ch-'0') >u 9
+00c7: 20 05 41 20 72 41 e1 00 6b 41 19 4b 71                               ; && ((ch|0x20)-'a') >u 25
+00d4: 04 40 41 00 0f 0b                                                    ; if invalid return 0
+00da: 20 02 41 01 6a 21 02 0c 00                                           ; p++; continue
+00e3: 0b 0b                                                                ; end loop; end block
+00e5: 41 01 0b                                                             ; return 1; end

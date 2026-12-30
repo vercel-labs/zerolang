@@ -1,0 +1,9 @@
+; eth-arm64/mac_is_multicast (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 6 and (buf[0] & 1) != 0, else 0
+0000: 3f 18 00 f1 ; cmp x1, #6
+0004: 83 00 00 54 ; b.lo ret0
+0008: 00 00 40 39 ; ldrb w0, [x0]
+000c: 00 00 00 12 ; and w0, w0, #1
+0010: c0 03 5f d6 ; ret
+0014: 00 00 80 d2 ; ret0: movz x0, #0
+0018: c0 03 5f d6 ; ret
