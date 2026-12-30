@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7e                                  ; (state: i32) -> value: i64
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0e 78 6f 72 73 68 69 66 74 36 34 73 74 61 72 00 00 ; export "xorshift64star" func 0
+0037: 0a 4c                                              ; code section (76 bytes)
+0039: 01 4a                                              ; 1 body (74 bytes)
+003b: 01 01 7e                                           ; 1 i64 local: 1=x
+003e: 20 00 41 f8 ff 03 4b 04 40 42 00 0f 0b             ; if state >u 65528 return 0
+004b: 20 00 29 00 00 21 01                               ; x = [state]
+0052: 20 01 20 01 42 0c 88 85 21 01                      ; x ^= x >> 12
+005c: 20 01 20 01 42 19 86 85 21 01                      ; x ^= x << 25
+0066: 20 01 20 01 42 1b 88 85 21 01                      ; x ^= x >> 27
+0070: 20 00 20 01 37 00 00                               ; [state] = x
+0077: 20 01 42 9d ba b3 fb 94 92 fd a2 25 7e 0b          ; return x * 0x2545f4914f6cdd1d

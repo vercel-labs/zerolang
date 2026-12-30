@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 06                                                             ; type section
+000a: 01 60 01 7f 01 7e                                                 ; (state: i32) -> value: i64
+0010: 03 02                                                             ; function section
+0012: 01 00                                                             ; 1 func: type 0
+0014: 05 04                                                             ; memory section
+0016: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001a: 07 17                                                             ; export section
+001c: 02                                                                ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0026: 0a 73 70 6c 69 74 6d 69 78 36 34 00 00                            ; export "splitmix64" func 0
+0033: 0a 61                                                             ; code section (97 bytes)
+0035: 01 5f                                                             ; 1 body (95 bytes)
+0037: 01 01 7e                                                          ; 1 i64 local: 1=z
+003a: 20 00 41 f8 ff 03 4b 04 40 42 00 0f 0b                            ; if state >u 65528 return 0
+0047: 20 00 29 00 00 42 95 f8 a9 fa 97 b7 de 9b 9e 7f 7c 21 01          ; z = [state] + 0x9e3779b97f4a7c15
+005a: 20 00 20 01 37 00 00                                              ; [state] = z
+0061: 20 01 20 01 42 1e 88 85 42 b9 cb 93 e7 d1 ed 91 ac bf 7f 7e 21 01 ; z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+0077: 20 01 20 01 42 1b 88 85 42 eb a3 c4 99 b1 b7 92 e8 94 7f 7e 21 01 ; z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+008d: 20 01 20 01 42 1f 88 85 0b                                        ; return z ^ (z >> 31)

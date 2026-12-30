@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_rand",
+      "params": {
+        "rand_u32": {
+          "u64": "0x0"
+        },
+        "bound": {
+          "u64": "0x64"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "zero_bound",
+      "params": {
+        "rand_u32": {
+          "u64": "0x3039"
+        },
+        "bound": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "half_of_100",
+      "params": {
+        "rand_u32": {
+          "u64": "0x80000000"
+        },
+        "bound": {
+          "u64": "0x64"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x32"
+        }
+      }
+    },
+    {
+      "name": "max_u32_of_100",
+      "params": {
+        "rand_u32": {
+          "u64": "0xffffffff"
+        },
+        "bound": {
+          "u64": "0x64"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x63"
+        }
+      }
+    },
+    {
+      "name": "max_x_max",
+      "params": {
+        "rand_u32": {
+          "u64": "0xffffffff"
+        },
+        "bound": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xfffffffe"
+        }
+      }
+    },
+    {
+      "name": "high_bits_ignored",
+      "params": {
+        "rand_u32": {
+          "u64": "0x1234567880000000"
+        },
+        "bound": {
+          "u64": "0x9999999900000064"
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x32"
+        }
+      }
+    }
+  ]
+}
