@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "sp",
+      "params": {
+        "c": 32
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "tab",
+      "params": {
+        "c": 9
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "lf",
+      "params": {
+        "c": 10
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "cr",
+      "params": {
+        "c": 13
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "nul",
+      "params": {
+        "c": 0
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "bang",
+      "params": {
+        "c": 33
+      },
+      "returns": {
+        "match": 0
+      }
+    }
+  ]
+}

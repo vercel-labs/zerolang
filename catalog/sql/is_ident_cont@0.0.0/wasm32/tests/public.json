@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "upper_A",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "digit_9",
+      "steps": [
+        {
+          "args": [
+            "i32:57"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "under",
+      "steps": [
+        {
+          "args": [
+            "i32:95"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dollar",
+      "steps": [
+        {
+          "args": [
+            "i32:36"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dash",
+      "steps": [
+        {
+          "args": [
+            "i32:45"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "semi",
+      "steps": [
+        {
+          "args": [
+            "i32:59"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
