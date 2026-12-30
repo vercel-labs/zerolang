@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "dst": "rdi",
+    "frame_a": "rsi",
+    "frame_b": "rdx",
+    "nbytes": "rcx",
+    "weight_q8": "r8"
+  },
+  "ret_bindings": {
+    "rc": "rax"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x15",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "nbytes"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r10",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "param",
+              "name": "nbytes"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "dst"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "frame_a"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "frame_b"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "nbytes"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r10",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "nbytes"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "lead",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "byte_len",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "lead"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "byte_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 4
+      }
+    }
+  ]
+}
