@@ -1,0 +1,108 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "fragment_only",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "23746f70"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "full_url_with_query",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "68747470733a2f2f612f623f713d3123736563"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:19"
+          ],
+          "expected": "i32:15"
+        }
+      ]
+    },
+    {
+      "name": "empty_fragment",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2f7061746823"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "multiple_hashes_first",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6123622363"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "no_fragment",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "68747470733a2f2f6578616d706c652e636f6d2f613f783d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:25"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}
