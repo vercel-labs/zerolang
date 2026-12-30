@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "midpoint_outside_along_x",
+      "buffers": {
+        "params_in": "000040400000803f000000000000000000000000000000000000000000000040000000000000003f",
+        "out": "00000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 40 },
+        "out": { "buffer": "out", "offset": 0, "len": 4 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00002040" },
+      "post_tolerance": 1e-6
+    },
+    {
+      "name": "endpoint_inside_origin",
+      "buffers": {
+        "params_in": "0000000000000000000000000000000000000000000000000000000000008040000000000000803f",
+        "out": "00000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 40 },
+        "out": { "buffer": "out", "offset": 0, "len": 4 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "000080bf" },
+      "post_tolerance": 1e-6
+    },
+    {
+      "name": "beyond_endpoint_b_345_triangle",
+      "buffers": {
+        "params_in": "000040400000c040000000000000000000000000000000000000000000000040000000000000803f",
+        "out": "00000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 40 },
+        "out": { "buffer": "out", "offset": 0, "len": 4 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00008040" },
+      "post_tolerance": 1e-6
+    },
+    {
+      "name": "degenerate_zero_length_sphere",
+      "buffers": {
+        "params_in": "00004040000080400000000000000000000000000000000000000000000000000000000000000040",
+        "out": "00000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 40 },
+        "out": { "buffer": "out", "offset": 0, "len": 4 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00004040" },
+      "post_tolerance": 1e-6
+    }
+  ]
+}

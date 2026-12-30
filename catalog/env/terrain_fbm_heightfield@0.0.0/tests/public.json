@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_amplitude_flat_2x2",
+      "buffers": {
+        "params_in": "00000000000000000000003f000000002a00000002000000",
+        "h_out": "0000803f0000803f0000803f0000803f"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 24 },
+        "h_out": { "buffer": "h_out", "offset": 0, "len": 16 },
+        "w": 2,
+        "h": 2,
+        "n_cells": 4
+      },
+      "returns": { "status": 0 },
+      "post": { "h_out": "00000000000000000000000000000000" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "deterministic_2x2_two_octave_fbm",
+      "buffers": {
+        "params_in": "00000000000000000000003f0000803f2a00000002000000",
+        "h_out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 24 },
+        "h_out": { "buffer": "h_out", "offset": 0, "len": 16 },
+        "w": 2,
+        "h": 2,
+        "n_cells": 4
+      },
+      "returns": { "status": 0 }
+    },
+    {
+      "name": "zero_octaves_refused",
+      "buffers": {
+        "params_in": "00000000000000000000003f0000803f2a00000000000000",
+        "h_out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 24 },
+        "h_out": { "buffer": "h_out", "offset": 0, "len": 16 },
+        "w": 2,
+        "h": 2,
+        "n_cells": 4
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ccw_unit_triangle",
+      "mem_writes": [{ "offset": 0, "hex": "00000000000000000000803f00000000000000000000803f" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:1" }]
+    },
+    {
+      "name": "cw_unit_triangle",
+      "mem_writes": [{ "offset": 0, "hex": "0000000000000000000000000000803f0000803f00000000" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:2" }]
+    },
+    {
+      "name": "collinear_diagonal",
+      "mem_writes": [{ "offset": 0, "hex": "00000000000000000000803f0000803f0000004000000040" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:0" }]
+    },
+    {
+      "name": "near_collinear_f32_cancellation_exact_in_f64",
+      "mem_writes": [{ "offset": 0, "hex": "00000000000000000100803f0000803f0000004000000040" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:1" }]
+    },
+    {
+      "name": "oob_rejected",
+      "steps": [{ "args": ["i32:65520"], "expected": "i32:3" }]
+    }
+  ]
+}

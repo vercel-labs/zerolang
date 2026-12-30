@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "invertible_corner_exact_vertex",
+      "buffers": {
+        "q1_in": "0000803f0000000000000000000080bf0000803f00000000000000c00000803f000040c000006041",
+        "q2_in": "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "ends_in": "000000000000000000000000000080400000804000008040",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "q1_in": { "buffer": "q1_in", "offset": 0, "len": 40 },
+        "q2_in": { "buffer": "q2_in", "offset": 0, "len": 40 },
+        "ends_in": { "buffer": "ends_in", "offset": 0, "len": 24 },
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "0000803f000000400000404000000000" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "singular_plane_selects_zero_error_endpoint",
+      "buffers": {
+        "q1_in": "000000000000000000000000000000000000000000000000000000000000803f000000c000008040",
+        "q2_in": "00000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "ends_in": "000000000000000000000040000000400000000000008040",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "q1_in": { "buffer": "q1_in", "offset": 0, "len": 40 },
+        "q2_in": { "buffer": "q2_in", "offset": 0, "len": 40 },
+        "ends_in": { "buffer": "ends_in", "offset": 0, "len": 24 },
+        "out": { "buffer": "out", "offset": 0, "len": 16 }
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00000000000000000000004000000000" },
+      "post_tolerance": 1e-5
+    }
+  ]
+}

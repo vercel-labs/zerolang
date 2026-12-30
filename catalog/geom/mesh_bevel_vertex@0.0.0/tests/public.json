@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bevel_cube_corner_valence3",
+      "buffers": {
+        "params_in": "0000000000000000000000000000803e",
+        "nbrs_in": "0000803f0000000000000000000000000000803f0000000000000000000000000000803f",
+        "verts_out": "000000000000000000000000000000000000000000000000000000000000000000000000",
+        "indices_out": "000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 16 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 36 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 36 },
+        "indices_out": { "buffer": "indices_out", "offset": 0, "len": 36 },
+        "k": 3
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "verts_out": "0000803e0000000000000000000000000000803e0000000000000000000000000000803e"
+      },
+      "post_tolerance": 1e-6
+    },
+    {
+      "name": "bevel_valence4_indices_exact",
+      "buffers": {
+        "params_in": "0000803f0000803f000000000000003f",
+        "nbrs_in": "000040400000803f000000000000803f0000404000000000000080bf0000803f000000000000803f000080bf00000000",
+        "verts_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "indices_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 16 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 48 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 48 },
+        "indices_out": { "buffer": "indices_out", "offset": 0, "len": 48 },
+        "k": 4
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "verts_out": "000000400000803f000000000000803f0000004000000000000000000000803f000000000000803f0000000000000000",
+        "indices_out": "000000000100000002000000000000000200000003000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "k_too_small_refused",
+      "buffers": {
+        "params_in": "0000000000000000000000000000803e",
+        "nbrs_in": "000000000000000000000000000000000000000000000000",
+        "verts_out": "000000000000000000000000000000000000000000000000",
+        "indices_out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 16 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 24 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 24 },
+        "indices_out": { "buffer": "indices_out", "offset": 0, "len": 24 },
+        "k": 2
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

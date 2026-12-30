@@ -1,0 +1,412 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "nurbs_curve_eval",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/nurbs_curve_eval",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/nurbs_curve_eval",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:de4cd22953d9694e893e4fa223b1978654e36dcf05b0ec9964645f4d1a6cf298",
+        "code_bytes": 515,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ctrl_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "knots_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 28
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ],
+            [
+              "rdx",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/nurbs_curve_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:75dd01eee7983738aa57bceb2fc8c69e2b09e22b25aade995f35330d52f1e803",
+        "tests/public.json": "sha256:256682b9604a7a1793ca3f877ceb5d3ac0c19941a176c084e01540224ba0ba46",
+        "x86_64/code.hex": "sha256:1a7c1d0839322b168ff1ed81474fa22c5cb56f90a832b5f9ddbe3099c04f8f62"
+      },
+      "bundle_digest": "sha256:53d0c16fbf1420d61249ded7704871bbfd96718850bddd6b0ae826f092245f31",
+      "tests_digest": "sha256:118d00d32ce521a0f78e6b01e5dba5c97dda07d60e7f328fb01b40f54d82b42e"
+    },
+    "arm64": {
+      "id": "geom-arm64/nurbs_curve_eval",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/nurbs_curve_eval",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0d929aa010dcd95f60f038a62e6aae463d4371b65e26ae41eebff05519e0716b",
+        "code_bytes": 436,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "ctrl_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "knots_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 28
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 3
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/nurbs_curve_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:cb15b640b067957485f87401146a56a479ae1ec5a6df6d48403acf848e3ac9b3",
+        "intent.md": "sha256:75dd01eee7983738aa57bceb2fc8c69e2b09e22b25aade995f35330d52f1e803",
+        "tests/public.json": "sha256:256682b9604a7a1793ca3f877ceb5d3ac0c19941a176c084e01540224ba0ba46"
+      },
+      "bundle_digest": "sha256:1529b71e02dbe721e296b509d7a5e3ce16e0f7a7ebd63d53d07248193fe64bcc",
+      "tests_digest": "sha256:118d00d32ce521a0f78e6b01e5dba5c97dda07d60e7f328fb01b40f54d82b42e"
+    },
+    "wasm32": {
+      "id": "geom-wasm/nurbs_curve_eval",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/nurbs_curve_eval",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:1af08ba6ad83ead64e903c7ea6adf089ce56aeed231d7bfa6b77487ae8dc75b0",
+        "code_bytes": 575,
+        "export": "nurbs_curve_eval",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "ctrl_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "knots_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 3
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/nurbs_curve_eval@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:75dd01eee7983738aa57bceb2fc8c69e2b09e22b25aade995f35330d52f1e803",
+        "wasm32/code.hex": "sha256:9529a0ef28b5f410b985f40d92ec69b5a6813480f4200acb9eefdef04287ba51",
+        "wasm32/tests/public.json": "sha256:b223baf42d231257b7107a38633dccdbf054914f944d5c28dc078ec94e44cfe1"
+      },
+      "bundle_digest": "sha256:cfdc0dab933590eaf575ff7d0b61e157f79cc380335ea1f4e24e25c21613f000",
+      "tests_digest": "sha256:af1241365447eee417eea2ab072adb6f75a8606504b905ef59f5e773282cee91"
+    }
+  }
+}

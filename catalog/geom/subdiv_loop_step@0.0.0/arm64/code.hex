@@ -1,0 +1,110 @@
+0000: 7f 00 01 f1 ; cmp  x3, #64
+0004: 68 0d 00 54 ; b.hi #428
+0008: 9f 0c 00 f1 ; cmp  x4, #3
+000c: 28 0d 00 54 ; b.hi #420
+0010: 00 00 40 bd ; ldr  s0, [x0, #0]
+0014: 01 04 40 bd ; ldr  s1, [x0, #4]
+0018: 02 08 40 bd ; ldr  s2, [x0, #8]
+001c: 24 05 00 b5 ; cbnz x4, #164
+0020: 7f 0c 00 f1 ; cmp  x3, #3
+0024: 63 0c 00 54 ; b.lo #396
+0028: e3 03 27 1e ; fmov s3, wzr
+002c: e4 03 27 1e ; fmov s4, wzr
+0030: e5 03 27 1e ; fmov s5, wzr
+0034: e8 03 01 aa ; mov  x8, x1
+0038: e7 03 03 aa ; mov  x7, x3
+003c: 47 01 00 b4 ; cbz  x7, #40
+0040: 06 01 40 bd ; ldr  s6, [x8, #0]
+0044: 63 28 26 1e ; fadd s3, s3, s6
+0048: 06 05 40 bd ; ldr  s6, [x8, #4]
+004c: 84 28 26 1e ; fadd s4, s4, s6
+0050: 06 09 40 bd ; ldr  s6, [x8, #8]
+0054: a5 28 26 1e ; fadd s5, s5, s6
+0058: 08 31 00 91 ; add  x8, x8, #12
+005c: e7 04 00 d1 ; sub  x7, x7, #1
+0060: f7 ff ff 17 ; b    #-36
+0064: 7f 0c 00 f1 ; cmp  x3, #3
+0068: c1 00 00 54 ; b.ne #24 (0xa0 .m0_gt3)
+006c: 08 dc a7 52 ; movz w8, #0x3ee0, lsl #16
+0070: 06 01 27 1e ; fmov s6, w8
+0074: 08 c8 a7 52 ; movz w8, #0x3e40, lsl #16
+0078: 07 01 27 1e ; fmov s7, w8
+007c: 07 00 00 14 ; b    #28 (0xb8 .blend)
+0080: 08 e4 a7 52 ; movz w8, #0x3f20, lsl #16
+0084: 06 01 27 1e ; fmov s6, w8
+0088: 08 d8 a7 52 ; movz w8, #0x3ec0, lsl #16
+008c: 07 01 27 1e ; fmov s7, w8
+0090: 70 00 23 1e ; ucvtf s16, w3
+0094: e7 18 30 1e ; fdiv s7, s7, s16
+0098: 00 08 26 1e ; fmul s0, s0, s6
+009c: 63 08 27 1e ; fmul s3, s3, s7
+00a0: 00 28 23 1e ; fadd s0, s0, s3
+00a4: 21 08 26 1e ; fmul s1, s1, s6
+00a8: 84 08 27 1e ; fmul s4, s4, s7
+00ac: 21 28 24 1e ; fadd s1, s1, s4
+00b0: 42 08 26 1e ; fmul s2, s2, s6
+00b4: a5 08 27 1e ; fmul s5, s5, s7
+00b8: 42 28 25 1e ; fadd s2, s2, s5
+00bc: 38 00 00 14 ; b    #224 (0x1bc .store)
+00c0: 9f 04 00 f1 ; cmp  x4, #1
+00c4: 21 02 00 54 ; b.ne #68 (0x128 .not_m1)
+00c8: 7f 08 00 f1 ; cmp  x3, #2
+00cc: 23 07 00 54 ; b.lo #228 (0x1d0 .err)
+00d0: 08 e8 a7 52 ; movz w8, #0x3f40, lsl #16
+00d4: 06 01 27 1e ; fmov s6, w8
+00d8: 08 c0 a7 52 ; movz w8, #0x3e00, lsl #16
+00dc: 07 01 27 1e ; fmov s7, w8
+00e0: 23 00 40 bd ; ldr  s3, [x1, #0]
+00e4: 30 0c 40 bd ; ldr  s16, [x1, #12]
+00e8: 63 28 30 1e ; fadd s3, s3, s16
+00ec: 24 04 40 bd ; ldr  s4, [x1, #4]
+00f0: 30 10 40 bd ; ldr  s16, [x1, #16]
+00f4: 84 28 30 1e ; fadd s4, s4, s16
+00f8: 25 08 40 bd ; ldr  s5, [x1, #8]
+00fc: 30 14 40 bd ; ldr  s16, [x1, #20]
+0100: a5 28 30 1e ; fadd s5, s5, s16
+0104: e5 ff ff 17 ; b    #-108 (0xb8 .blend)
+0108: 9f 08 00 f1 ; cmp  x4, #2
+010c: e1 02 00 54 ; b.ne #92 (0x188 .mode3)
+0110: 7f 0c 00 f1 ; cmp  x3, #3
+0114: e3 04 00 54 ; b.lo #156 (0x1d0 .err)
+0118: 08 d8 a7 52 ; movz w8, #0x3ec0, lsl #16
+011c: 06 01 27 1e ; fmov s6, w8
+0120: 08 c0 a7 52 ; movz w8, #0x3e00, lsl #16
+0124: 07 01 27 1e ; fmov s7, w8
+0128: 30 00 40 bd ; ldr  s16, [x1, #0]
+012c: 00 28 30 1e ; fadd s0, s0, s16
+0130: 30 04 40 bd ; ldr  s16, [x1, #4]
+0134: 21 28 30 1e ; fadd s1, s1, s16
+0138: 30 08 40 bd ; ldr  s16, [x1, #8]
+013c: 42 28 30 1e ; fadd s2, s2, s16
+0140: 23 0c 40 bd ; ldr  s3, [x1, #12]
+0144: 30 18 40 bd ; ldr  s16, [x1, #24]
+0148: 63 28 30 1e ; fadd s3, s3, s16
+014c: 24 10 40 bd ; ldr  s4, [x1, #16]
+0150: 30 1c 40 bd ; ldr  s16, [x1, #28]
+0154: 84 28 30 1e ; fadd s4, s4, s16
+0158: 25 14 40 bd ; ldr  s5, [x1, #20]
+015c: 30 20 40 bd ; ldr  s16, [x1, #32]
+0160: a5 28 30 1e ; fadd s5, s5, s16
+0164: cd ff ff 17 ; b    #-204 (0xb8 .blend)
+0168: 7f 04 00 f1 ; cmp  x3, #1
+016c: 23 02 00 54 ; b.lo #68 (0x1d0 .err)
+0170: 08 e0 a7 52 ; movz w8, #0x3f00, lsl #16
+0174: 06 01 27 1e ; fmov s6, w8
+0178: 30 00 40 bd ; ldr  s16, [x1, #0]
+017c: 00 28 30 1e ; fadd s0, s0, s16
+0180: 00 08 26 1e ; fmul s0, s0, s6
+0184: 30 04 40 bd ; ldr  s16, [x1, #4]
+0188: 21 28 30 1e ; fadd s1, s1, s16
+018c: 21 08 26 1e ; fmul s1, s1, s6
+0190: 30 08 40 bd ; ldr  s16, [x1, #8]
+0194: 42 28 30 1e ; fadd s2, s2, s16
+0198: 42 08 26 1e ; fmul s2, s2, s6
+019c: 40 00 00 bd ; str  s0, [x2, #0]
+01a0: 41 04 00 bd ; str  s1, [x2, #4]
+01a4: 42 08 00 bd ; str  s2, [x2, #8]
+01a8: 00 00 80 d2 ; movz x0, #0
+01ac: c0 03 5f d6 ; ret
+01b0: 20 00 80 d2 ; movz x0, #1
+01b4: c0 03 5f d6 ; ret

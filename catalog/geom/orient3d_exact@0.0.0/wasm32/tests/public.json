@@ -1,0 +1,24 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "positive_unit_tet",
+      "mem_writes": [{ "offset": 0, "hex": "0000803f0000000000000000000000000000803f0000000000000000000000000000803f000000000000000000000000" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:1" }]
+    },
+    {
+      "name": "negative_swapped_tet",
+      "mem_writes": [{ "offset": 0, "hex": "000000000000803f000000000000803f000000000000000000000000000000000000803f000000000000000000000000" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:2" }]
+    },
+    {
+      "name": "coplanar_xy_plane",
+      "mem_writes": [{ "offset": 0, "hex": "0000000000000000000000000000803f0000000000000000000000000000803f000000000000803f0000803f00000000" }],
+      "steps": [{ "args": ["i32:0"], "expected": "i32:0" }]
+    },
+    {
+      "name": "oob_rejected",
+      "steps": [{ "args": ["i32:65500"], "expected": "i32:3" }]
+    }
+  ]
+}

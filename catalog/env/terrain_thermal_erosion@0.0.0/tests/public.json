@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "center_spike_3x3_erodes_to_3",
+      "buffers": {
+        "h_in": "000000000000000000000000000000000000a04000000000000000000000000000000000",
+        "h_out": "000000000000000000000000000000000000000000000000000000000000000000000000",
+        "params_in": "0000803f0000003f"
+      },
+      "params": {
+        "h_in": { "buffer": "h_in", "offset": 0, "len": 36 },
+        "h_out": { "buffer": "h_out", "offset": 0, "len": 36 },
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 8 },
+        "w": 3,
+        "h": 3,
+        "n_cells": 9
+      },
+      "returns": { "status": 0 },
+      "post": { "h_out": "000000000000000000000000000000000000404000000000000000000000000000000000" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "flat_plane_unchanged",
+      "buffers": {
+        "h_in": "000000400000004000000040000000400000004000000040000000400000004000000040",
+        "h_out": "000000000000000000000000000000000000000000000000000000000000000000000000",
+        "params_in": "0000003f0000003f"
+      },
+      "params": {
+        "h_in": { "buffer": "h_in", "offset": 0, "len": 36 },
+        "h_out": { "buffer": "h_out", "offset": 0, "len": 36 },
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 8 },
+        "w": 3,
+        "h": 3,
+        "n_cells": 9
+      },
+      "returns": { "status": 0 },
+      "post": { "h_out": "000000400000004000000040000000400000004000000040000000400000004000000040" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "too_small_grid_refused",
+      "buffers": {
+        "h_in": "00000000000000000000000000000000",
+        "h_out": "00000000000000000000000000000000",
+        "params_in": "0000803f0000003f"
+      },
+      "params": {
+        "h_in": { "buffer": "h_in", "offset": 0, "len": 16 },
+        "h_out": { "buffer": "h_out", "offset": 0, "len": 16 },
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 8 },
+        "w": 2,
+        "h": 2,
+        "n_cells": 4
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

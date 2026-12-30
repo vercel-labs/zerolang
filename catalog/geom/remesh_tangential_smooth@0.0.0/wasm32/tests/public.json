@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "projects_normal_component_out_and_moves_tangentially",
+      "mem_writes": [
+        { "offset": 0, "hex": "00000000000000000000000000000000000000000000803f0000003f" },
+        { "offset": 64, "hex": "000000400000000000008040000000400000000000008040" }
+      ],
+      "steps": [{ "args": ["i32:0", "i32:64", "i32:256", "i32:2"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "0000803f0000000000000000" }]
+    },
+    {
+      "name": "zero_valence_refused",
+      "steps": [{ "args": ["i32:0", "i32:64", "i32:256", "i32:0"], "expected": "i32:1" }]
+    }
+  ]
+}

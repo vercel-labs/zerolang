@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "split_keep_collapse_three_edges",
+      "buffers": {
+        "edges_in": "0000000000000000000000000000004000000000000000000000000000000000000000000000803f00000000000000000000000000000000000000000000003f0000000000000000",
+        "target_in": "0000803f",
+        "flags_out": "000000000000000000000000"
+      },
+      "params": {
+        "edges_in": { "buffer": "edges_in", "offset": 0, "len": 72 },
+        "target_in": { "buffer": "target_in", "offset": 0, "len": 4 },
+        "flags_out": { "buffer": "flags_out", "offset": 0, "len": 12 },
+        "n_edges": 3
+      },
+      "returns": { "status": 0 },
+      "post": { "flags_out": "010000000000000002000000" }
+    },
+    {
+      "name": "non_positive_target_refused",
+      "buffers": {
+        "edges_in": "0000000000000000000000000000803f0000000000000000",
+        "target_in": "00000000",
+        "flags_out": "00000000"
+      },
+      "params": {
+        "edges_in": { "buffer": "edges_in", "offset": 0, "len": 24 },
+        "target_in": { "buffer": "target_in", "offset": 0, "len": 4 },
+        "flags_out": { "buffer": "flags_out", "offset": 0, "len": 4 },
+        "n_edges": 1
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}
