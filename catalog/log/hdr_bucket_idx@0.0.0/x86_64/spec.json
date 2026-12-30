@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "or",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "sig_bits"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "sig_bits"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "bucket"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      },
+      "else": {
+        "op": "ule",
+        "a": {
+          "op": "result",
+          "name": "bucket"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16383
+        }
+      }
+    }
+  ]
+}
