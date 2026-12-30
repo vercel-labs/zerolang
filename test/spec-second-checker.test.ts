@@ -1,0 +1,167 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { arbitrateKernelCheckedVerdicts, type SingleCheckerVerdict } from "../src/verify/checker-arbiter.ts";
+import { verifyLeaf } from "../src/verify/index.ts";
+import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import { parseHexWithMap } from "../src/verify/source-map.ts";
+import {
+  runSpecSecondChecker,
+  SPEC_SECOND_CHECKER_ID,
+} from "../src/verify/spec-second-checker.ts";
+
+const REPO_ROOT = join(import.meta.dirname, "..");
+const STMT_ID = "a".repeat(64);
+
+function sha(bytes: readonly number[]): string {
+  return createHash("sha256").update(Uint8Array.from(bytes)).digest("hex");
+}
+
+function loadHex(rel: string): readonly number[] {
+  const full = join(REPO_ROOT, rel);
+  const parsed = parseHexWithMap(readFileSync(full, "utf8"), full);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) throw new Error("unreachable");
+  return parsed.map.bytes;
+}
+
+test("spec-second-checker imports zero primary decoders or verifiers (strict independence)", () => {
+  const src = readFileSync(join(REPO_ROOT, "src/verify/spec-second-checker.ts"), "utf8");
+  assert.equal(/from\s+["'][^"']*decode-/.test(src), false, "spec-second-checker must never import decode-*.ts");
+  assert.equal(/from\s+["'][^"']*cross-check/.test(src), false, "spec-second-checker must never import cross-check*.ts");
+  assert.equal(/from\s+["'][^"']*\/index\.ts["']/.test(src), false, "spec-second-checker must never import verify/index.ts");
+});
+
+test("runSpecSecondChecker agrees with verifyLeaf on real x86-64 and AArch64 scalar catalog routines and passes arbitrateKernelCheckedVerdicts", () => {
+  // Real x86-64 pure scalar catalog routine (`codec/hex_nibble@0.0.0`)
+  const x64Bytes = loadHex("catalog/codec/hex_nibble@0.0.0/x86_64/code.hex");
+  const primaryX64 = verifyLeaf(x64Bytes, LEAF_PROFILE);
+  assert.equal(primaryX64.ok, true);
+
+  const secondX64 = runSpecSecondChecker({
+    arch: "linux-x86_64",
+    bytes: x64Bytes,
+    statement_id: STMT_ID,
+  });
+  assert.equal(secondX64.verdict.accepted, true, secondX64.reason ?? "");
+  assert.equal(secondX64.verdict.checker_id, SPEC_SECOND_CHECKER_ID);
+  assert.equal(secondX64.verdict.runtime, "independent_spec");
+
+  const imgShaX64 = sha(x64Bytes);
+  const arbX64 = arbitrateKernelCheckedVerdicts({
+    expected_statement_id: STMT_ID,
+    expected_image_sha256: imgShaX64,
+    checker1_node: {
+      checker_id: "zerolang-primary-verify-v1",
+      runtime: "node",
+      accepted: primaryX64.ok,
+      statement_id: STMT_ID,
+      image_sha256: imgShaX64,
+      code: "ok",
+    },
+    checker1_strict: {
+      checker_id: "zerolang-primary-verify-v1",
+      runtime: "scriptc_strict",
+      accepted: primaryX64.ok,
+      statement_id: STMT_ID,
+      image_sha256: imgShaX64,
+      code: "ok",
+    },
+    checker2_spec: secondX64.verdict,
+  });
+  assert.equal(arbX64.ok, true, JSON.stringify(arbX64.reasons));
+  assert.equal(arbX64.label, "kernel_checked_dual_runtime");
+
+  // Real AArch64 pure scalar routine (`add x0, x0, x1; ret`)
+  const armBytes = [0x00, 0x00, 0x01, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+  const primaryArm = verifyLeaf(armBytes, LEAF_ARM64_PROFILE);
+  assert.equal(primaryArm.ok, true);
+
+  const secondArm = runSpecSecondChecker({
+    arch: "linux-aarch64",
+    bytes: armBytes,
+    statement_id: STMT_ID,
+  });
+  assert.equal(secondArm.verdict.accepted, true, secondArm.reason ?? "");
+});
+
+test("runSpecSecondChecker catches mutants that a compromised primary checker wrongly accepts and forces arbitrateKernelCheckedVerdicts fail-closed", () => {
+  const cases: ReadonlyArray<{
+    readonly label: string;
+    readonly arch: "linux-x86_64" | "linux-aarch64";
+    readonly bytes: readonly number[];
+    readonly expectedCode: string;
+  }> = [
+    { label: "x64 syscall", arch: "linux-x86_64", bytes: [0x0f, 0x05, 0xc3], expectedCode: "spec2-disallowed-mnemonic" },
+    { label: "x64 memory load", arch: "linux-x86_64", bytes: [0x48, 0x8b, 0x07, 0xc3], expectedCode: "spec2-memory-operand-forbidden" },
+    { label: "x64 RIP-relative lea", arch: "linux-x86_64", bytes: [0x48, 0x8d, 0x05, 0x00, 0x00, 0x00, 0x00, 0xc3], expectedCode: "spec2-rip-relative-lea" },
+    { label: "x64 OOB jmp", arch: "linux-x86_64", bytes: [0xeb, 0x40, 0xc3], expectedCode: "spec2-bad-branch-target" },
+    { label: "x64 self-loop", arch: "linux-x86_64", bytes: [0xeb, 0xfe], expectedCode: "spec2-self-infinite-loop" },
+    { label: "x64 fallthrough", arch: "linux-x86_64", bytes: [0x31, 0xc0], expectedCode: "spec2-unclosed-cfg" },
+    { label: "arm64 svc", arch: "linux-aarch64", bytes: [0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-disallowed-mnemonic" },
+    { label: "arm64 ldr", arch: "linux-aarch64", bytes: [0x20, 0x00, 0x40, 0xf9, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-disallowed-mnemonic" },
+    { label: "arm64 write x30", arch: "linux-aarch64", bytes: [0xfe, 0x03, 0x00, 0xaa, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "arm64 ret x1", arch: "linux-aarch64", bytes: [0x20, 0x00, 0x5f, 0xd6], expectedCode: "spec2-disallowed-ret" },
+    { label: "arm64 OOB branch", arch: "linux-aarch64", bytes: [0x10, 0x00, 0x00, 0x14, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-bad-branch-target" },
+    { label: "arm64 fallthrough", arch: "linux-aarch64", bytes: [0x00, 0x00, 0x01, 0x8b], expectedCode: "spec2-unclosed-cfg" },
+    { label: "arm64 NEON add v8.16b (callee-saved SIMD clobber)", arch: "linux-aarch64", bytes: [0x28, 0x85, 0x2a, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
+    { label: "arm64 NEON orr v8.16b (callee-saved SIMD clobber)", arch: "linux-aarch64", bytes: [0x28, 0x1d, 0xaa, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
+    { label: "arm64 NEON mov v8.16b, v0.16b", arch: "linux-aarch64", bytes: [0x08, 0x1c, 0xa0, 0x4e, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-simd-operand-forbidden" },
+    // Termination regressions (x86-64 & AArch64): 2-instruction loop, conditional self-loop, and loop with conditional exit.
+    { label: "x64 2-insn loop (nop; jmp -3)", arch: "linux-x86_64", bytes: [0x90, 0xeb, 0xfd, 0xc3], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "x64 conditional self-loop (jne -2; ret)", arch: "linux-x86_64", bytes: [0x75, 0xfe, 0xc3], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "x64 loop with conditional exit (test edi, edi; je +4; dec edi; jmp -6; ret)", arch: "linux-x86_64", bytes: [0x85, 0xff, 0x74, 0x04, 0xff, 0xcf, 0xeb, 0xf8, 0xc3], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 2-insn loop (nop; b -4; ret)", arch: "linux-aarch64", bytes: [0x1f, 0x20, 0x03, 0xd5, 0xff, 0xff, 0xff, 0x17, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 conditional self-loop (cbnz x0, +0; ret)", arch: "linux-aarch64", bytes: [0x00, 0x00, 0x00, 0xb5, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 loop with conditional exit (cbz x0, +12; sub x0, x0, #1; b -8; ret)", arch: "linux-aarch64", bytes: [0x60, 0x00, 0x00, 0xb4, 0x00, 0x04, 0x00, 0xd1, 0xfe, 0xff, 0xff, 0x17, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-non-terminating-cfg" },
+    // Security hardening regressions
+    { label: "x64 clobber rsp", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xe4, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "x64 clobber rbx", arch: "linux-x86_64", bytes: [0x48, 0x31, 0xdb, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "x64 xchg rax r12", arch: "linux-x86_64", bytes: [0x49, 0x94, 0xc3], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "x64 trapping div", arch: "linux-x86_64", bytes: [0x48, 0xf7, 0xf6, 0xc3], expectedCode: "spec2-disallowed-mnemonic" },
+    { label: "x64 2-insn infinite loop", arch: "linux-x86_64", bytes: [0x90, 0xeb, 0xfd], expectedCode: "spec2-non-terminating-cfg" },
+    { label: "arm64 read x18", arch: "linux-aarch64", bytes: [0xe0, 0x03, 0x12, 0xaa, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "arm64 write x19", arch: "linux-aarch64", bytes: [0xf3, 0x03, 0x00, 0xaa, 0xc0, 0x03, 0x5f, 0xd6], expectedCode: "spec2-forbidden-reg-write" },
+    { label: "arm64 2-insn infinite loop", arch: "linux-aarch64", bytes: [0x1f, 0x20, 0x03, 0xd5, 0xff, 0xff, 0xff, 0x17], expectedCode: "spec2-non-terminating-cfg" },
+  ];
+
+  for (const tc of cases) {
+    const res = runSpecSecondChecker({ arch: tc.arch, bytes: tc.bytes, statement_id: STMT_ID });
+    assert.equal(res.verdict.accepted, false, `${tc.label} must be refused by checker2_spec`);
+    assert.equal(res.verdict.code, tc.expectedCode, `${tc.label}: got ${res.verdict.code}`);
+
+    // Simulate a buggy primary checker wrongly accepting the mutant: arbiter MUST reject!
+    const imgSha = sha(tc.bytes);
+    const buggyPrimary = (runtime: "node" | "scriptc_strict"): SingleCheckerVerdict => ({
+      checker_id: "buggy-primary-mutant",
+      runtime,
+      accepted: true,
+      statement_id: STMT_ID,
+      image_sha256: imgSha,
+      code: "ok",
+    });
+    const arb = arbitrateKernelCheckedVerdicts({
+      expected_statement_id: STMT_ID,
+      expected_image_sha256: imgSha,
+      checker1_node: buggyPrimary("node"),
+      checker1_strict: buggyPrimary("scriptc_strict"),
+      checker2_spec: res.verdict,
+    });
+    assert.equal(arb.ok, false, `${tc.label}: arbiter must reject when checker2_spec catches mutant`);
+    assert.equal(arb.label, "rejected");
+  }
+
+  // Input size ceiling and statement_id validation
+  const oversized = new Array<number>(65_537).fill(0x90);
+  const resOver = runSpecSecondChecker({ arch: "linux-x86_64", bytes: oversized, statement_id: STMT_ID });
+  assert.equal(resOver.verdict.accepted, false);
+  assert.equal(resOver.verdict.code, "spec2-input-too-large");
+
+  const resBadStmt = runSpecSecondChecker({ arch: "linux-x86_64", bytes: [0xc3], statement_id: "not-a-sha256" });
+  assert.equal(resBadStmt.verdict.accepted, false);
+  assert.equal(resBadStmt.verdict.code, "spec2-invalid-statement-id");
+});

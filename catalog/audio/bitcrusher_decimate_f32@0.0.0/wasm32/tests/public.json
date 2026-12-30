@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "crush4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "52b81e3fa470bdbec3f5683f9a9959bf"
+        },
+        {
+          "offset": 32,
+          "hex": "000000410000003e020000000000803f"
+        },
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32",
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "0000003f0000003f0000603f0000603f"
+        },
+        {
+          "offset": 64,
+          "hex": "0000603f00000000"
+        }
+      ]
+    }
+  ]
+}

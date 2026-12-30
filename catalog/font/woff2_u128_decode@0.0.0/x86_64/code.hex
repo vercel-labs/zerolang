@@ -1,0 +1,27 @@
+; font/woff2_u128_decode (linux-x86_64, zerolang-func-v2)
+; rdi=out (u32*), rsi=buf, rdx=len -> rax=bytes consumed (1..5) or -1
+0000: 48 85 d2                ; test rdx, rdx
+0003: 74 3e                   ; jz fail
+0005: 80 3e 80                ; cmp byte [rsi], 0x80
+0008: 74 39                   ; je fail
+000a: 45 31 c0                ; xor r8d, r8d
+000d: 31 c9                   ; xor ecx, ecx
+000f: 48 83 f9 05             ; loop: cmp rcx, 5
+0013: 73 2e                   ; jae fail
+0015: 48 39 d1                ; cmp rcx, rdx
+0018: 73 29                   ; jae fail
+001a: 41 f7 c0 00 00 00 fe    ; test r8d, 0xfe000000
+0021: 75 20                   ; jnz fail
+0023: 0f b6 04 0e             ; movzx eax, byte [rsi + rcx]
+0027: 41 89 c1                ; mov r9d, eax
+002a: 41 83 e1 7f             ; and r9d, 0x7f
+002e: 41 c1 e0 07             ; shl r8d, 7
+0032: 45 09 c8                ; or r8d, r9d
+0035: 48 ff c1                ; inc rcx
+0038: a8 80                   ; test al, 0x80
+003a: 75 d3                   ; jnz loop
+003c: 44 89 07                ; mov [rdi], r8d
+003f: 48 89 c8                ; mov rax, rcx
+0042: c3                      ; ret
+0043: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
+004a: c3                      ; ret

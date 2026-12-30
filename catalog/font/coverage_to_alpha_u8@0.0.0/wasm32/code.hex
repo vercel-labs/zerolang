@@ -1,0 +1,31 @@
+; font-wasm/coverage_to_alpha_u8 (wasm32-browser, zerolang-wasm32-browser-v1)
+; (out_alpha: i32, cov: i32, width: i32) -> i32 width or -1
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; func section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 21                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 14 63 6f 76 65 72 61 67 65 5f 74 6f 5f 61 6c 70 68 61 5f 75 38 00 00       ; export "coverage_to_alpha_u8" func 0
+003f: 0a aa 01                                                                   ; code section (fixed by zero fmt --fix-sizes)
+0042: 01                                                                         ; 1 body
+0043: a7 01                                                                      ; body size
+0045: 02 04 7f 02 7e                                                             ; locals: 3=x, 4=oa, 5=ca, 6=a (i32); 7=acc, 8=mag (i64)
+004a: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                        ; width > 1024 -> -1
+0056: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b                            ; out > 65536 - width -> -1
+0066: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                   ; cov > 65536 - width*4 -> -1
+0079: 02 40 03 40                                                                ; block $done; loop $L
+007d: 20 03 20 02 4f 0d 01                                                       ; x >=u width -> break
+0084: 20 00 20 03 6a 22 04 41 80 80 04 4f 0d 01                                  ; oa = out+x >= 65536 -> break
+0092: 20 01 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 0d 01                         ; ca = cov+x*4 > 65532 -> break
+00a3: 20 07 20 05 28 02 00 ac 7c 22 07 21 08                                     ; acc += i64(cov[x]); mag = acc
+00b0: 20 08 42 00 53 04 40 42 00 20 08 7d 21 08 0b                               ; if mag < 0 { mag = -mag }
+00bf: 20 08 42 80 01 7c 42 08 88 a7 22 06 41 ff 01 4b 04 40 41 ff 01 21 06 0b    ; a = i32((mag+128)>>8); if a > 255 { a = 255 }
+00d7: 20 04 20 06 3a 00 00                                                       ; out[x] = u8(a)
+00de: 20 03 41 01 6a 21 03 0c 00 0b 0b                                           ; x++, br $L, end, end
+00e9: 20 02 0b                                                                   ; return width

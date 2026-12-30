@@ -1,0 +1,52 @@
+; font/gvar_tuple_scalar (linux-x86_64, zerolang-func-v2)
+; rdi=coord, rsi=peak, rdx=start, rcx=end (F2DOT14 i32) -> rax=F2DOT14 scalar (0..16384) or -1
+0000: 4c 63 c7                ; movsxd r8, edi
+0003: 4c 63 ce                ; movsxd r9, esi
+0006: 4c 63 d2                ; movsxd r10, edx
+0009: 4c 63 d9                ; movsxd r11, ecx
+000c: 4d 39 ca                ; cmp r10, r9
+000f: 7f 7b                   ; jg bad
+0011: 4d 39 d9                ; cmp r9, r11
+0014: 7f 76                   ; jg bad
+0016: 49 81 fa 00 c0 ff ff    ; cmp r10, -16384
+001d: 7c 6d                   ; jl bad
+001f: 49 81 fb 00 40 00 00    ; cmp r11, 16384
+0026: 7f 64                   ; jg bad
+0028: 49 81 f8 00 c0 ff ff    ; cmp r8, -16384
+002f: 7c 5b                   ; jl bad
+0031: 49 81 f8 00 40 00 00    ; cmp r8, 16384
+0038: 7f 52                   ; jg bad
+003a: 4d 85 c9                ; test r9, r9
+003d: 74 47                   ; jz ret_one
+003f: 4d 39 c8                ; cmp r8, r9
+0042: 74 42                   ; je ret_one
+0044: 4d 39 d0                ; cmp r8, r10
+0047: 7e 3a                   ; jle ret_zero
+0049: 4d 39 d8                ; cmp r8, r11
+004c: 7d 35                   ; jge ret_zero
+004e: 4d 39 c8                ; cmp r8, r9
+0051: 7f 18                   ; jg hi_side
+0053: 4c 89 c0                ; mov rax, r8
+0056: 4c 29 d0                ; sub rax, r10
+0059: 48 c1 e0 0e             ; shl rax, 14
+005d: 4d 29 d1                ; sub r9, r10
+0060: 4d 85 c9                ; test r9, r9
+0063: 7e 27                   ; jle bad
+0065: 48 99                   ; cqo
+0067: 49 f7 f9                ; idiv r9
+006a: c3                      ; ret
+006b: 4c 89 d8                ; hi_side: mov rax, r11
+006e: 4c 29 c0                ; sub rax, r8
+0071: 48 c1 e0 0e             ; shl rax, 14
+0075: 4d 29 cb                ; sub r11, r9
+0078: 4d 85 db                ; test r11, r11
+007b: 7e 0f                   ; jle bad
+007d: 48 99                   ; cqo
+007f: 49 f7 fb                ; idiv r11
+0082: c3                      ; ret
+0083: 31 c0                   ; ret_zero: xor eax, eax
+0085: c3                      ; ret
+0086: b8 00 40 00 00          ; ret_one: mov eax, 16384
+008b: c3                      ; ret
+008c: 48 c7 c0 ff ff ff ff    ; bad: mov rax, -1
+0093: c3                      ; ret

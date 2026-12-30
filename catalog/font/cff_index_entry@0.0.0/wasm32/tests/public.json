@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "offsize1_entry0", "mem_writes": [{ "offset": 16, "hex": "0002010104064142434445" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:0"], "expected": "i64:25769803779" }] },
+    { "name": "offsize1_entry1", "mem_writes": [{ "offset": 16, "hex": "0002010104064142434445" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:1"], "expected": "i64:38654705666" }] },
+    { "name": "offsize2_entry0", "mem_writes": [{ "offset": 16, "hex": "0001020001000561626364" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:0"], "expected": "i64:30064771076" }] },
+    { "name": "offsize4_empty_entry", "mem_writes": [{ "offset": 16, "hex": "0001040000000100000001" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:0"], "expected": "i64:47244640256" }] },
+    { "name": "idx_oob_fail", "mem_writes": [{ "offset": 16, "hex": "0002010104064142434445" }], "steps": [{ "args": ["i32:16", "i32:11", "i32:2"], "expected": "i64:-1" }] },
+    { "name": "bad_offsize_5_fail", "mem_writes": [{ "offset": 16, "hex": "0001050000000001" }], "steps": [{ "args": ["i32:16", "i32:8", "i32:0"], "expected": "i64:-1" }] },
+    { "name": "truncated_data_fail", "mem_writes": [{ "offset": 16, "hex": "00010101064142" }], "steps": [{ "args": ["i32:16", "i32:7", "i32:0"], "expected": "i64:-1" }] }
+  ]
+}

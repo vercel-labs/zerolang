@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "fits_entire_line", "mem_writes": [{ "offset": 16, "hex": "0000010000" }, { "offset": 64, "hex": "0a0000000a000000050000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:5", "i32:50"], "expected": "i32:5" }] },
+    { "name": "break_after_space", "mem_writes": [{ "offset": 16, "hex": "0000010000" }, { "offset": 64, "hex": "0a0000000a000000050000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:5", "i32:35"], "expected": "i32:3" }] },
+    { "name": "mandatory_bk_stops_early", "mem_writes": [{ "offset": 16, "hex": "00020000" }, { "offset": 64, "hex": "0a000000000000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:100"], "expected": "i32:2" }] },
+    { "name": "nbsp_glue_prevents_break_uses_emergency", "mem_writes": [{ "offset": 16, "hex": "0000070000" }, { "offset": 64, "hex": "0a0000000a0000000a0000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:5", "i32:35"], "expected": "i32:3" }] },
+    { "name": "hyphen_ba_allows_break", "mem_writes": [{ "offset": 16, "hex": "00030000" }, { "offset": 64, "hex": "0a000000050000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:25"], "expected": "i32:2" }] },
+    { "name": "cjk_ideograph_breaks_between_chars", "mem_writes": [{ "offset": 16, "hex": "08080808" }, { "offset": 64, "hex": "0a0000000a0000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:25"], "expected": "i32:2" }] },
+    { "name": "no_break_before_period_ex", "mem_writes": [{ "offset": 16, "hex": "080806" }, { "offset": 64, "hex": "0a0000000a0000000a000000" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:3", "i32:20"], "expected": "i32:1" }] },
+    { "name": "empty_returns_0", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:64", "i32:0", "i32:20"], "expected": "i32:0" }] }
+  ]
+}

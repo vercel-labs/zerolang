@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ladder4",
+      "buffers": {
+        "samples": "0000803fcdcc4c3f9a9919bf9a9999bf",
+        "params": "3333b33e0000c03f",
+        "state": "00000000000000000000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "83e8233c31e1103d4c606e3dac45803d",
+        "state": "9c5f51beb470803c8124913dac45803d"
+      }
+    }
+  ]
+}
