@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "trace_lower", "mem_writes": [{ "offset": 16, "hex": "7472616365" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:0" }] },
+    { "name": "debug_upper", "mem_writes": [{ "offset": 16, "hex": "4445425547" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:10" }] },
+    { "name": "info_mixed", "mem_writes": [{ "offset": 16, "hex": "496e666f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:20" }] },
+    { "name": "warn_lower", "mem_writes": [{ "offset": 16, "hex": "7761726e" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:30" }] },
+    { "name": "warning_upper", "mem_writes": [{ "offset": 16, "hex": "5741524e494e47" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:30" }] },
+    { "name": "err_short", "mem_writes": [{ "offset": 16, "hex": "457272" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:40" }] },
+    { "name": "error_lower", "mem_writes": [{ "offset": 16, "hex": "6572726f72" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:40" }] },
+    { "name": "fatal_upper", "mem_writes": [{ "offset": 16, "hex": "464154414c" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:50" }] },
+    { "name": "crit_lower", "mem_writes": [{ "offset": 16, "hex": "63726974" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:50" }] },
+    { "name": "unknown_rejected", "mem_writes": [{ "offset": 16, "hex": "6e6f74696365" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:-1" }] },
+    { "name": "empty_rejected", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:-1" }] }
+  ]
+}

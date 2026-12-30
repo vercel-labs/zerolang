@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1c                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 0f 6d 70 69 6e 74 5f 63 61 6e 6f 6e 69 63 61 6c 00 00    ; export "mpint_canonical" func 0
+0039: 0a 5d                                                    ; code section
+003b: 01                                                       ; 1 body
+003c: 5b                                                       ; body size (91)
+003d: 01 02 7f                                                 ; 2 i32 locals: 2=b0, 3=b1
+0040: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b                   ; if buf >u 65534: return 0
+004d: 20 01 45 04 40 41 01 0f 0b                               ; if len == 0: return 1
+0056: 20 00 2d 00 00 21 02                                     ; b0 = buf[0]
+005d: 20 01 41 01 46 04 40 20 02 41 00 47 0f 0b                ; if len == 1: return b0 != 0
+006b: 20 00 2d 00 01 21 03                                     ; b1 = buf[1]
+0072: 20 02 45 20 03 41 80 01 49 71 04 40 41 00 0f 0b          ; if b0==0 && b1<0x80: return 0
+0082: 20 02 41 ff 01 46 20 03 41 80 01 4f 71 04 40 41 00 0f 0b ; if b0==0xff && b1>=0x80: return 0
+0095: 41 01 0b                                                 ; return 1; end

@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bang",
+      "buffers": {},
+      "params": {
+        "b": 33
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "slash",
+      "buffers": {},
+      "params": {
+        "b": 47
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "digit_0",
+      "buffers": {},
+      "params": {
+        "b": 48
+      },
+      "returns": {
+        "is_punct": 0
+      }
+    },
+    {
+      "name": "colon",
+      "buffers": {},
+      "params": {
+        "b": 58
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "at",
+      "buffers": {},
+      "params": {
+        "b": 64
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "upper_A",
+      "buffers": {},
+      "params": {
+        "b": 65
+      },
+      "returns": {
+        "is_punct": 0
+      }
+    },
+    {
+      "name": "lbrack",
+      "buffers": {},
+      "params": {
+        "b": 91
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "backtick",
+      "buffers": {},
+      "params": {
+        "b": 96
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "lower_a",
+      "buffers": {},
+      "params": {
+        "b": 97
+      },
+      "returns": {
+        "is_punct": 0
+      }
+    },
+    {
+      "name": "lbrace",
+      "buffers": {},
+      "params": {
+        "b": 123
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "tilde",
+      "buffers": {},
+      "params": {
+        "b": 126
+      },
+      "returns": {
+        "is_punct": 1
+      }
+    },
+    {
+      "name": "del",
+      "buffers": {},
+      "params": {
+        "b": 127
+      },
+      "returns": {
+        "is_punct": 0
+      }
+    },
+    {
+      "name": "space",
+      "buffers": {},
+      "params": {
+        "b": 32
+      },
+      "returns": {
+        "is_punct": 0
+      }
+    },
+    {
+      "name": "nul",
+      "buffers": {},
+      "params": {
+        "b": 0
+      },
+      "returns": {
+        "is_punct": 0
+      }
+    }
+  ]
+}

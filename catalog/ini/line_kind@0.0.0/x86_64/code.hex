@@ -1,0 +1,54 @@
+; ini/line_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 0 (blank), 1 (comment), 2 (section), 3 (kv), 4 (other)
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; ws: cmp rcx, rsi
+0005: 73 56          ; jae ret_blank
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20          ; cmp al, 0x20
+000d: 74 04          ; je ws_n
+000f: 3c 09          ; cmp al, 0x09
+0011: 75 05          ; jne classify
+0013: 48 ff c1       ; ws_n: inc rcx
+0016: eb ea          ; jmp ws
+0018: 3c 0a          ; classify: cmp al, 0x0a
+001a: 74 41          ; je ret_blank
+001c: 3c 0d          ; cmp al, 0x0d
+001e: 74 3d          ; je ret_blank
+0020: 3c 23          ; cmp al, 0x23
+0022: 74 3c          ; je ret_cmt
+0024: 3c 3b          ; cmp al, 0x3b
+0026: 74 38          ; je ret_cmt
+0028: 3c 5b          ; cmp al, 0x5b
+002a: 74 3a          ; je ret_sec
+002c: 3c 3d          ; cmp al, 0x3d
+002e: 74 42          ; je ret_oth
+0030: 3c 3a          ; cmp al, 0x3a
+0032: 74 3e          ; je ret_oth
+0034: 85 c0          ; test eax, eax
+0036: 74 3a          ; jz ret_oth
+0038: 48 ff c1       ; inc rcx
+003b: 48 39 f1       ; kv: cmp rcx, rsi
+003e: 73 32          ; jae ret_oth
+0040: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0044: 3c 3d          ; cmp al, 0x3d
+0046: 74 24          ; je ret_kv
+0048: 3c 3a          ; cmp al, 0x3a
+004a: 74 20          ; je ret_kv
+004c: 85 c0          ; test eax, eax
+004e: 74 22          ; jz ret_oth
+0050: 3c 0a          ; cmp al, 0x0a
+0052: 74 1e          ; je ret_oth
+0054: 3c 0d          ; cmp al, 0x0d
+0056: 74 1a          ; je ret_oth
+0058: 48 ff c1       ; inc rcx
+005b: eb de          ; jmp kv
+005d: 31 c0          ; ret_blank: xor eax, eax
+005f: c3             ; ret
+0060: b8 01 00 00 00 ; ret_cmt: mov eax, 1
+0065: c3             ; ret
+0066: b8 02 00 00 00 ; ret_sec: mov eax, 2
+006b: c3             ; ret
+006c: b8 03 00 00 00 ; ret_kv: mov eax, 3
+0071: c3             ; ret
+0072: b8 04 00 00 00 ; ret_oth: mov eax, 4
+0077: c3             ; ret

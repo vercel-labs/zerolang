@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000010"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "min_valid_12_pad4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c04"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:16"
+        }
+      ]
+    },
+    {
+      "name": "max_valid_35000_pad8",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000088b808"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:35004"
+        }
+      ]
+    },
+    {
+      "name": "pkt_len_11_too_small",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000b04"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "pkt_len_35001_too_large",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000088b908"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "pad_3_too_small",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000001003"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "pad_ge_pktlen_rejected",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c0c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

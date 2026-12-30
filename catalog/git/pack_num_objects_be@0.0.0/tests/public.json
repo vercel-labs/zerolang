@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_11",
+      "buffers": {
+        "buf": "5041434b00000002000001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "num_objects": 0
+      }
+    },
+    {
+      "name": "pack_v2_42",
+      "buffers": {
+        "buf": "5041434b000000020000002a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "num_objects": 42
+      }
+    },
+    {
+      "name": "pack_v3_max",
+      "buffers": {
+        "buf": "5041434b00000003ffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "num_objects": 4294967295
+      }
+    },
+    {
+      "name": "bad_magic",
+      "buffers": {
+        "buf": "444952430000000200000005"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "num_objects": 0
+      }
+    },
+    {
+      "name": "bad_ver_4",
+      "buffers": {
+        "buf": "5041434b0000000400000005"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "num_objects": 0
+      }
+    },
+    {
+      "name": "unaligned_v2",
+      "buffers": {
+        "buf": "aa5041434b0000000201020304bb"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "num_objects": 16909060
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "code": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "admin",
+      "params": {
+        "code": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "connect",
+      "params": {
+        "code": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "unknown",
+      "params": {
+        "code": 3
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "resource",
+      "params": {
+        "code": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "five",
+      "params": {
+        "code": 5
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

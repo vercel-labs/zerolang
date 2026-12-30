@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "std_query_0x0100", "steps": [{ "args": ["i32:256"], "expected": "i32:0" }] },
+    { "name": "std_resp_0x8180", "steps": [{ "args": ["i32:33152"], "expected": "i32:1" }] },
+    { "name": "max_0xffff", "steps": [{ "args": ["i32:65535"], "expected": "i32:1" }] }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "padding_0", "params": { "ftype": 0 }, "returns": { "kind": 1 } },
+    { "name": "ping_1", "params": { "ftype": 1 }, "returns": { "kind": 2 } },
+    { "name": "ack_3", "params": { "ftype": 3 }, "returns": { "kind": 3 } },
+    { "name": "crypto_6", "params": { "ftype": 6 }, "returns": { "kind": 5 } },
+    { "name": "stream_14", "params": { "ftype": 14 }, "returns": { "kind": 7 } },
+    { "name": "max_data_16", "params": { "ftype": 16 }, "returns": { "kind": 8 } },
+    { "name": "path_chal_26", "params": { "ftype": 26 }, "returns": { "kind": 9 } },
+    { "name": "handshake_done_30", "params": { "ftype": 30 }, "returns": { "kind": 10 } },
+    { "name": "datagram_48", "params": { "ftype": 48 }, "returns": { "kind": 0 } }
+  ]
+}

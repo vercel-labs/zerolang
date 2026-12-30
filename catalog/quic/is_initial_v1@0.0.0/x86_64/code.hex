@@ -1,0 +1,26 @@
+; quic/is_initial_v1 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid RFC 9000 QUIC v1 Initial packet header, else 0
+0000: 48 83 fe 07             ; cmp rsi, 7
+0004: 72 3d                   ; jb ret0 (0043)
+0006: 0f b6 07                ; movzx eax, byte ptr [rdi]
+0009: 24 f0                   ; and al, 0xf0
+000b: 3c c0                   ; cmp al, 0xc0
+000d: 75 34                   ; jne ret0 (0043)
+000f: 81 7f 01 00 00 00 01    ; cmp dword ptr [rdi + 1], 0x01000000
+0016: 75 2b                   ; jne ret0 (0043)
+0018: 0f b6 4f 05             ; movzx ecx, byte ptr [rdi + 5]
+001c: 83 f9 14                ; cmp ecx, 20
+001f: 77 22                   ; ja ret0 (0043)
+0021: 48 83 c1 06             ; add rcx, 6
+0025: 48 39 f1                ; cmp rcx, rsi
+0028: 73 19                   ; jae ret0 (0043)
+002a: 0f b6 04 0f             ; movzx eax, byte ptr [rdi + rcx]
+002e: 83 f8 14                ; cmp eax, 20
+0031: 77 10                   ; ja ret0 (0043)
+0033: 48 8d 44 01 01          ; lea rax, [rcx + rax + 1]
+0038: 48 39 c6                ; cmp rsi, rax
+003b: 72 06                   ; jb ret0 (0043)
+003d: b8 01 00 00 00          ; mov eax, 1
+0042: c3                      ; ret
+0043: 31 c0                   ; ret0: xor eax, eax
+0045: c3                      ; ret

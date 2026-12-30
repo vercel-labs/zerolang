@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 19                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0c 76 65 72 73 69 6f 6e 5f 6b 69 6e 64 00 00                   ; export "version_kind" func 0
+0036: 0a 5b                                                          ; code section
+0038: 01                                                             ; 1 body
+0039: 59                                                             ; body size
+003a: 01 01 7f                                                       ; local: v(2) : i32
+003d: 20 01 41 06 49 04 40 41 00 0f 0b                               ; if len <u 6 return 0
+0048: 20 00 41 fa ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65530 return 0
+0055: 20 00 2d 00 00 41 80 01 71 45 04 40 41 00 0f 0b                ; if (buf[0] & 0x80) == 0 return 0
+0065: 20 00 28 00 01 22 02 45 04 40 41 01 0f 0b                      ; if v == 0 return 1 (VN)
+0073: 20 02 41 80 80 80 08 46 04 40 41 02 0f 0b                      ; if v == 0x01000000 return 2 (v1)
+0081: 20 02 41 eb e6 8c fa 7c 46 04 40 41 03 0f 0b                   ; if v == 0xcf43336b return 3 (v2)
+0090: 41 00 0b                                                       ; else 0; end

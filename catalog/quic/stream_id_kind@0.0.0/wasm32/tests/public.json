@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "cli_bidi_0", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] },
+    { "name": "srv_bidi_1", "steps": [{ "args": ["i32:1"], "expected": "i32:1" }] },
+    { "name": "cli_uni_2", "steps": [{ "args": ["i32:2"], "expected": "i32:2" }] },
+    { "name": "srv_uni_7", "steps": [{ "args": ["i32:7"], "expected": "i32:3" }] }
+  ]
+}

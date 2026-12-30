@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7e                                           ; (i32, i32) -> i64
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1e                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 11 76 61 72 69 6e 74 5f 64 65 63 6f 64 65 5f 75 36 34 00 00    ; export "varint_decode_u64" func 0
+003b: 0a 90 01                                                       ; code section
+003e: 01                                                             ; 1 body
+003f: 8d 01                                                          ; body size
+0041: 02 04 7f 01 7e                                                 ; locals: b0(2), n(3), p(4), stop(5) : i32; acc(6) : i64
+0046: 20 01 45 04 40 42 00 0f 0b                                     ; if len == 0 return 0
+004f: 20 00 41 ff ff 03 4b 04 40 42 00 0f 0b                         ; if buf >u 65535 return 0
+005c: 20 00 2d 00 00 21 02                                           ; b0 = buf[0]
+0063: 41 01 20 02 41 06 76 74 22 03                                  ; n = 1 << (b0 >>> 6)
+006d: 20 01 4b 04 40 42 00 0f 0b                                     ; if n >u len return 0
+0076: 20 03 41 80 80 04 20 00 6b 4b 04 40 42 00 0f 0b                ; if n >u (65536 - buf) return 0
+0086: 20 00 20 03 6a 22 05 41 80 80 04 4b 04 40 42 00 0f 0b          ; stop = buf + n; guard <= 65536
+0098: 20 02 41 3f 71 ad 21 06                                        ; acc = u64(b0 & 0x3f)
+00a0: 20 00 41 01 6a 21 04                                           ; p = buf + 1
+00a7: 02 40 03 40                                                    ; block; loop
+00ab: 20 04 20 05 4f 0d 01                                           ; if p >=u stop break
+00b2: 20 06 42 08 86 20 04 2d 00 00 ad 84 21 06                      ; acc = (acc << 8) | u64(*p)
+00c0: 20 04 41 01 6a 21 04 0c 00                                     ; p++; continue
+00c9: 0b 0b                                                          ; end loop; end block
+00cb: 20 06 0b                                                       ; return acc; end

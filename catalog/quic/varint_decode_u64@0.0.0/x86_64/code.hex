@@ -1,0 +1,27 @@
+; quic/varint_decode_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 9000 §16 62-bit big-endian QUIC varint value, or -1 if truncated
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 40          ; jz fail (0045)
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 89 c1          ; mov ecx, eax
+000a: c1 e9 06       ; shr ecx, 6
+000d: ba 01 00 00 00 ; mov edx, 1
+0012: d3 e2          ; shl edx, cl
+0014: 48 39 d6       ; cmp rsi, rdx
+0017: 72 2c          ; jb fail (0045)
+0019: 83 e0 3f       ; and eax, 0x3f
+001c: b9 01 00 00 00 ; mov ecx, 1
+0021: 48 39 d1       ; loop: cmp rcx, rdx
+0024: 73 16          ; jae done (003c)
+0026: 48 39 f1       ; cmp rcx, rsi
+0029: 73 1a          ; jae fail (0045)
+002b: 48 c1 e0 08    ; shl rax, 8
+002f: 44 0f b6 04 0f ; movzx r8d, byte ptr [rdi + rcx]
+0034: 4c 09 c0       ; or rax, r8
+0037: 48 ff c1       ; inc rcx
+003a: eb e5          ; jmp loop (0021)
+003c: 48 c1 e0 02    ; done: shl rax, 2
+0040: 48 c1 e8 02    ; shr rax, 2
+0044: c3             ; ret
+0045: 31 c0          ; fail: xor eax, eax
+0047: c3             ; ret

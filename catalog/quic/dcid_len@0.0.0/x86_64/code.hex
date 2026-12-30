@@ -1,0 +1,17 @@
+; quic/dcid_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 9000 §17.2 Long Header DCID len (0..20) if valid & within len, else -1
+0000: 48 83 fe 06 ; cmp rsi, 6
+0004: 72 1a       ; jb fail (0020)
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: a8 80       ; test al, 0x80
+000b: 74 13       ; jz fail (0020)
+000d: 0f b6 47 05 ; movzx eax, byte ptr [rdi + 5]
+0011: 83 f8 14    ; cmp eax, 20
+0014: 77 0a       ; ja fail (0020)
+0016: 48 8d 48 06 ; lea rcx, [rax + 6]
+001a: 48 39 ce    ; cmp rsi, rcx
+001d: 72 01       ; jb fail (0020)
+001f: c3          ; ret
+0020: 31 c0       ; fail: xor eax, eax
+0022: 48 ff c8    ; dec rax
+0025: c3          ; ret

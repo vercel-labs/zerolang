@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7f 7f 01 7f                                              ; (i32, i32) -> i32
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; func 0 -> type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 20                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 13 63 6f 6d 70 72 65 73 73 69 6f 6e 5f 70 74 72 5f 6f 66 66 00 00 ; export "compression_ptr_off" func 0
+003d: 0a 3d                                                             ; code section
+003f: 01                                                                ; 1 body
+0040: 3b                                                                ; body size
+0041: 01 01 7f                                                          ; local: b0(2) : i32
+0044: 20 01 41 02 49 04 40 41 7f 0f 0b                                  ; if len <u 2 return -1
+004f: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                            ; if pkt >u 65534 return -1
+005c: 20 00 2d 00 00 22 02 41 c0 01 49 04 40 41 7f 0f 0b                ; b0 = pkt[0]; if b0 <u 0xc0 return -1
+006d: 20 02 41 3f 71 41 08 74 20 00 2d 00 01 72 0b                      ; return ((b0 & 0x3f) << 8) | pkt[1]; end

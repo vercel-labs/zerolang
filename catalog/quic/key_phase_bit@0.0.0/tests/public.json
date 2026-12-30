@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "phase_0", "params": { "b0": 64 }, "returns": { "phase": 0 } },
+    { "name": "phase_1", "params": { "b0": 68 }, "returns": { "phase": 1 } },
+    { "name": "phase_1_max", "params": { "b0": 127 }, "returns": { "phase": 1 } }
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "wbits_16_1bit",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:272"
+        }
+      ]
+    },
+    {
+      "name": "wbits_18_4bit",
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:1042"
+        }
+      ]
+    },
+    {
+      "name": "wbits_22_4bit",
+      "steps": [
+        {
+          "args": [
+            "i32:11"
+          ],
+          "expected": "i32:1046"
+        }
+      ]
+    },
+    {
+      "name": "wbits_24_4bit",
+      "steps": [
+        {
+          "args": [
+            "i32:15"
+          ],
+          "expected": "i32:1048"
+        }
+      ]
+    },
+    {
+      "name": "wbits_17_7bit",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1809"
+        }
+      ]
+    },
+    {
+      "name": "wbits_10_7bit",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1802"
+        }
+      ]
+    },
+    {
+      "name": "wbits_15_7bit",
+      "steps": [
+        {
+          "args": [
+            "i32:113"
+          ],
+          "expected": "i32:1807"
+        }
+      ]
+    },
+    {
+      "name": "reject_reserved_0x11",
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_reserved_0x91",
+      "steps": [
+        {
+          "args": [
+            "i32:145"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

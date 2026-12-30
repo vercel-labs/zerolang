@@ -1,0 +1,8 @@
+; ssh-arm64/msg_is_userauth (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..255) -> x0 = 1 if 50 <= m <= 79, else 0
+0000: 01 c8 00 51 ; sub w1, w0, #50
+0004: 3f 74 00 71 ; cmp w1, #29
+0008: 20 00 80 d2 ; movz x0, #1
+000c: 49 00 00 54 ; b.ls ok
+0010: 00 00 80 d2 ; movz x0, #0
+0014: c0 03 5f d6 ; ok: ret

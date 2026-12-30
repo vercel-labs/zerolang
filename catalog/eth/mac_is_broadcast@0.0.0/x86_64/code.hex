@@ -1,0 +1,12 @@
+; eth/mac_is_broadcast (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 6 and buf[0..6] == ff:ff:ff:ff:ff:ff, else 0
+0000: 31 c0             ; xor eax, eax
+0002: 48 83 fe 06       ; cmp rsi, 6
+0006: 72 14             ; jb done
+0008: 8b 0f             ; mov ecx, dword ptr [rdi]
+000a: 83 f9 ff          ; cmp ecx, -1
+000d: 75 0d             ; jne done
+000f: 0f b7 4f 04       ; movzx ecx, word ptr [rdi + 4]
+0013: 81 f9 ff ff 00 00 ; cmp ecx, 0xffff
+0019: 0f 94 c0          ; sete al
+001c: c3                ; done: ret

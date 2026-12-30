@@ -1,0 +1,15 @@
+; pcap/pcapng_block_len_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = validated u32le PCAPng block_total_length (>= 12, % 4 == 0, <= len) at buf[4..8), else -1
+0000: 48 83 fe 0c    ; cmp rsi, 12
+0004: 72 15          ; jb fail
+0006: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0009: 83 f8 0c       ; cmp eax, 12
+000c: 72 0d          ; jb fail
+000e: a9 03 00 00 00 ; test eax, 3
+0013: 75 06          ; jne fail
+0015: 48 39 f0       ; cmp rax, rsi
+0018: 77 01          ; ja fail
+001a: c3             ; ret
+001b: 31 c0          ; fail: xor eax, eax
+001d: 48 ff c8       ; dec rax
+0020: c3             ; ret

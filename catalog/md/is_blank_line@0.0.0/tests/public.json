@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_blank": 1
+      }
+    },
+    {
+      "name": "spaces_tabs_crlf",
+      "buffers": {
+        "line": "202009200d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "is_blank": 1
+      }
+    },
+    {
+      "name": "lf_only",
+      "buffers": {
+        "line": "0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "is_blank": 1
+      }
+    },
+    {
+      "name": "text",
+      "buffers": {
+        "line": "202068690a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "is_blank": 0
+      }
+    },
+    {
+      "name": "nul_not_blank",
+      "buffers": {
+        "line": "2000"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "is_blank": 0
+      }
+    }
+  ]
+}

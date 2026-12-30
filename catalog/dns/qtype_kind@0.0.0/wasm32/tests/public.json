@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "a_1", "steps": [{ "args": ["i32:1"], "expected": "i32:1" }] },
+    { "name": "cname_5", "steps": [{ "args": ["i32:5"], "expected": "i32:3" }] },
+    { "name": "aaaa_28", "steps": [{ "args": ["i32:28"], "expected": "i32:8" }] },
+    { "name": "any_255", "steps": [{ "args": ["i32:255"], "expected": "i32:10" }] },
+    { "name": "other_99", "steps": [{ "args": ["i32:99"], "expected": "i32:0" }] }
+  ]
+}

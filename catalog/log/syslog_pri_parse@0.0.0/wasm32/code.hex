@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1d                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 10 73 79 73 6c 6f 67 5f 70 72 69 5f 70 61 72 73 65 00 00       ; export "syslog_pri_parse" func 0
+003a: 0a c2 01                                                       ; code section (194 bytes)
+003d: 01                                                             ; 1 body
+003e: bf 01                                                          ; body size (191 bytes)
+0040: 01 02 7f                                                       ; locals: acc (2), ch (3)
+0043: 20 01 41 03 49 04 40 41 7f 0f 0b                               ; if len <u 3 return -1
+004e: 20 00 2d 00 00 41 3c 47 04 40 41 7f 0f 0b                      ; if buf[0] != '<' return -1
+005c: 20 00 2d 00 01 41 30 6b 22 02 41 09 4b 04 40 41 7f 0f 0b       ; acc = buf[1]-'0'; if acc >u 9 return -1
+006f: 20 00 2d 00 02 22 03 41 3e 46 04 40 20 02 0f 0b                ; ch = buf[2]; if ch == '>' return acc
+007f: 20 02 45 04 40 41 7f 0f 0b                                     ; if acc == 0 return -1 (leading zero)
+0088: 20 03 41 30 6b 22 03 41 09 4b 04 40 41 7f 0f 0b                ; ch -= '0'; if ch >u 9 return -1
+0098: 20 02 41 0a 6c 20 03 6a 21 02                                  ; acc = acc * 10 + ch
+00a2: 20 01 41 04 49 04 40 41 7f 0f 0b                               ; if len <u 4 return -1
+00ad: 20 00 2d 00 03 22 03 41 3e 46 04 40 20 02 0f 0b                ; ch = buf[3]; if ch == '>' return acc
+00bd: 20 03 41 30 6b 22 03 41 09 4b 04 40 41 7f 0f 0b                ; ch -= '0'; if ch >u 9 return -1
+00cd: 20 02 41 0a 6c 20 03 6a 21 02                                  ; acc = acc * 10 + ch
+00d7: 20 01 41 05 49 04 40 41 7f 0f 0b                               ; if len <u 5 return -1
+00e2: 20 00 2d 00 04 41 3e 47 04 40 41 7f 0f 0b                      ; if buf[4] != '>' return -1
+00f0: 20 02 41 bf 01 4b 04 40 41 7f 0f 0b                            ; if acc >u 191 return -1
+00fc: 20 02 0b                                                       ; return acc; end

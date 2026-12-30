@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_27",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0a0d0d0a000000004d3c2b1a000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:27"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "le_shb",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0a0d0d0a000000004d3c2b1a00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:28"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "be_shb",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0a0d0d0a000000001a2b3c4d00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:28"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_bom",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0a0d0d0a000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:28"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "classic_pcap_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "d4c3b2a1000000004d3c2b1a00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:28"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

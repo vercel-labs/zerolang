@@ -1,0 +1,9 @@
+; eth/mac_is_local_admin (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 6 and (buf[0] & 2) != 0, else 0
+0000: 31 c0       ; xor eax, eax
+0002: 48 83 fe 06 ; cmp rsi, 6
+0006: 72 09       ; jb done
+0008: 0f b6 07    ; movzx eax, byte ptr [rdi]
+000b: c1 e8 01    ; shr eax, 1
+000e: 83 e0 01    ; and eax, 1
+0011: c3          ; done: ret

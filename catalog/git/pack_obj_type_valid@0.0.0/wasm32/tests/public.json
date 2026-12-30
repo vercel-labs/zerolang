@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "invalid_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "commit_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tree_2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "blob_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tag_4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "reserved_5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:5"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "ofs_delta_6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:6"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "ref_delta_7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:7"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "invalid_8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:8"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "invalid_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}
