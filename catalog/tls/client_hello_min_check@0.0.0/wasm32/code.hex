@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 23                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 16 63 6c 69 65 6e 74 5f 68 65 6c 6c 6f 5f 6d 69 6e 5f 63 68 65 63 6b 00 00 ; export "client_hello_min_check" func 0
+0040: 0a e8 01                                                                   ; code section
+0043: 01                                                                         ; 1 body
+0044: e5 01                                                                      ; body size (229)
+0046: 01 03 7f                                                                   ; 3 i32 locals: 2=pos, 3=cs_len, 4=cm_len
+0049: 20 00 41 fc df 03 4b 04 40 41 7f 0f 0b                                     ; if buf >u 61436: return -1
+0056: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                        ; if len >u 4096: return -1
+0062: 20 01 41 29 49 04 40 41 7f 0f 0b                                           ; if len <u 41: return -1
+006d: 20 00 2d 00 00 41 03 47 04 40 41 7f 0f 0b                                  ; if buf[0] != 3: return -1
+007b: 20 00 2d 00 01 41 03 47 04 40 41 7f 0f 0b                                  ; if buf[1] != 3: return -1
+0089: 20 00 2d 00 22 22 02 41 20 4b 04 40 41 7f 0f 0b                            ; sid = buf[34]; if sid >u 32: return -1
+0099: 20 02 41 23 6a 22 02 20 01 41 04 6b 4b 04 40 41 7f 0f 0b                   ; pos = sid + 35; if pos >u len - 4: return -1
+00ac: 20 00 20 02 6a 2d 00 00 41 08 74 20 00 20 02 6a 2d 00 01 72 22 03          ; cs_len = (buf[pos]<<8)|buf[pos+1]
+00c2: 41 02 49 04 40 41 7f 0f 0b                                                 ; if cs_len <u 2: return -1
+00cb: 20 03 41 01 71 04 40 41 7f 0f 0b                                           ; if cs_len & 1: return -1
+00d6: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                        ; if cs_len >u 4096: return -1
+00e2: 20 02 41 02 6a 20 03 6a 22 02 20 01 41 02 6b 4b 04 40 41 7f 0f 0b          ; pos += 2 + cs_len; if pos >u len - 2: return -1
+00f8: 20 02 41 fe 1f 4b 04 40 41 7f 0f 0b                                        ; if pos >u 4094: return -1
+0104: 20 00 20 02 6a 2d 00 00 22 04 45 04 40 41 7f 0f 0b                         ; cm_len = buf[pos]; if cm_len == 0: return -1
+0115: 20 02 41 01 6a 20 04 6a 22 02 20 01 4b 04 40 41 7f 0f 0b                   ; pos += 1 + cm_len; if pos >u len: return -1
+0128: 20 02 0b                                                                   ; return pos; end

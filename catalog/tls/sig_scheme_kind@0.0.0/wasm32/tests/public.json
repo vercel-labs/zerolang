@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ecdsa_p256",
+      "steps": [
+        {
+          "args": [
+            "i32:1027"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pss_rsae_256",
+      "steps": [
+        {
+          "args": [
+            "i32:2052"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "pss_pss_512",
+      "steps": [
+        {
+          "args": [
+            "i32:2059"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "ed25519",
+      "steps": [
+        {
+          "args": [
+            "i32:2055"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "pkcs1_256",
+      "steps": [
+        {
+          "args": [
+            "i32:1025"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "unknown",
+      "steps": [
+        {
+          "args": [
+            "i32:513"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
