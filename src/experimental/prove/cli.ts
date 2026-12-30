@@ -106,6 +106,7 @@ import {
 } from "./relaxed-divergence.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import { buildProofScaffold } from "./scaffold.ts";
+import { evaluateSpecStrength } from "./spec-strength.ts";
 import {
   verifySideChannelArm64,
   verifySideChannelWasm32,
@@ -5259,9 +5260,60 @@ function finishPromotedResult(result: ExperimentalResult): { status: number; std
   return { status: result.status, stdout, stderr };
 }
 
+function runSpecStrength(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const loaded = loadSpecFromFlags(flags);
+  if (!loaded.ok) return loaded.result;
+
+  const hintsPath = flagValue(flags, "hints");
+  let hints: ProofHints | null = null;
+  if (hintsPath !== null && hintsPath.length > 0) {
+    const hFile = readBoundedUtf8(hintsPath, "hints");
+    if (!hFile.ok) return hFile.result;
+    const parsedHints = parseProofHints(hFile.text, loaded.spec.spec);
+    if (!parsedHints.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedHints.code, message: parsedHints.message }));
+    }
+    hints = parsedHints.hints;
+  }
+
+  const solverRaw = flagValue(flags, "solver") ?? "none";
+  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
+    return usageError(`spec-strength --solver must be none, z3, bitwuzla, or auto; got '${solverRaw}'`);
+  }
+  const timeoutRaw = flagValue(flags, "timeout-ms");
+  let timeoutMs = 15_000;
+  if (timeoutRaw !== null && timeoutRaw.length > 0) {
+    const parsed = Number(timeoutRaw);
+    if (!Number.isInteger(parsed) || parsed < 100 || parsed > 60_000) {
+      return usageError("spec-strength --timeout-ms must be an integer in [100, 60000]");
+    }
+    timeoutMs = parsed;
+  }
+  const rlimitRaw = flagValue(flags, "rlimit");
+  let rlimit: number | null = 100_000_000;
+  if (rlimitRaw !== null && rlimitRaw.length > 0) {
+    const parsed = Number(rlimitRaw);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_SOLVER_RLIMIT) {
+      return usageError(`spec-strength --rlimit must be an integer in [1, ${String(MAX_SOLVER_RLIMIT)}]`);
+    }
+    rlimit = parsed;
+  }
+  const allowRelational = flags.some((f) => f.name === "allow-relational");
+  const report = evaluateSpecStrength({
+    spec: loaded.spec.spec,
+    hints,
+    solver: solverRaw,
+    timeoutMs,
+    rlimit,
+    allowRelational,
+  });
+  return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
+}
+
 /**
  * Main-CLI dispatcher for the graduated proof commands (`prove`, `prove-all`, `spec-check`,
- * `spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`). Emits plain JSON
+ * `spec-strength`, `spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`). Emits plain JSON
  * reports without stamping `"experimental": "prove"`.
  */
 export async function runPromotedProveCommand(
@@ -5275,15 +5327,17 @@ export async function runPromotedProveCommand(
         ? await runProveAllAsync(rest)
         : command === "spec-check"
           ? runSpecCheck(rest)
-          : command === "spec-fmt"
-            ? runSpecFmt(rest)
-            : command === "spec-parse"
-              ? runSpecParse(rest)
-              : command === "spec-eval"
-                ? runSpecEval(rest)
-                : command === "scaffold"
-                  ? runScaffold(rest)
-                  : runVerifyReceipt(rest);
+          : command === "spec-strength"
+            ? runSpecStrength(rest)
+            : command === "spec-fmt"
+              ? runSpecFmt(rest)
+              : command === "spec-parse"
+                ? runSpecParse(rest)
+                : command === "spec-eval"
+                  ? runSpecEval(rest)
+                  : command === "scaffold"
+                    ? runScaffold(rest)
+                    : runVerifyReceipt(rest);
   return finishPromotedResult(res);
 }
 
@@ -5295,6 +5349,11 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       name: "spec-check",
       summary: "parse and typecheck a zerolang-spec-v1 spec.json",
       run: runSpecCheck,
+    },
+    {
+      name: "spec-strength",
+      summary: "check a zerolang-spec-v1 spec (+ optional hints) for tautologies, determinacy, and per-pointer memory coupling",
+      run: runSpecStrength,
     },
     {
       name: "spec-fmt",

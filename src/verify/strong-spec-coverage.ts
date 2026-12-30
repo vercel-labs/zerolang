@@ -34,6 +34,10 @@ export type StrongSpecArchSummary = {
   readonly strong_spec_bundles: number;
   readonly strong_spec_with_proof_bundles: number;
   readonly vacuous_spec_bundles: number;
+  readonly memory_coupled_bundles: number;
+  readonly safety_only_bundles: number;
+  readonly safety_only_read_blind_bundles: number;
+  readonly safety_only_write_blind_bundles: number;
   readonly total_exec_bytes: number;
   readonly strong_spec_bytes: number;
   readonly strong_spec_with_proof_bytes: number;
@@ -182,6 +186,147 @@ export function isNonVacuousStrongSpec(specJsonText: string): boolean {
   return false;
 }
 
+export type JsonSpecCouplingSummary = {
+  readonly readBlind: boolean;
+  readonly writeBlind: boolean;
+  readonly safetyOnly: boolean;
+};
+
+/**
+ * Frozen per-pointer syntactic memory-coupling classifier over raw `spec.json` + optional
+ * contract JSON object (no `src/experimental/` imports so `src/verify/` stays TCB-isolated).
+ * Follows referenced `lets` and `folds` from `ensures`.
+ */
+export function classifyRawSpecMemoryCoupling(
+  specJsonText: string,
+  contractObj: ReturnType<typeof asObj> = null,
+): JsonSpecCouplingSummary {
+  const jp = parseJson(specJsonText);
+  if (!jp.ok) return { readBlind: false, writeBlind: false, safetyOnly: true };
+  const root = asObj(jp.value);
+  if (root === null) return { readBlind: false, writeBlind: false, safetyOnly: true };
+
+  const readPtrs: string[] = [];
+  const writePtrs: string[] = [];
+  const specParams = asArr(objGet(root, "params"));
+  let paramItems = specParams;
+  if (paramItems === null && contractObj !== null) {
+    const abi = asObj(objGet(contractObj, "abi"));
+    paramItems = abi !== null ? asArr(objGet(abi, "params")) : null;
+  }
+  if (paramItems !== null) {
+    for (let i = 0; i < paramItems.length; i++) {
+      const p = asObj(paramItems[i] ?? null);
+      if (p === null) continue;
+      const kind = asString(objGet(p, "kind"));
+      const hasSpan =
+        objGet(p, "span_bytes") !== null ||
+        objGet(p, "span_param") !== null ||
+        objGet(p, "fixed_span") !== null;
+      if (kind !== "ptr" && !hasSpan) continue;
+      const name = asString(objGet(p, "name"));
+      if (name === null) continue;
+      const access = asString(objGet(p, "access")) ?? "";
+      if (access === "write" || access === "readwrite") writePtrs.push(name);
+      if (access === "read" || access === "readwrite" || access === "") readPtrs.push(name);
+    }
+  }
+
+  const prePtrs = new Set<string>();
+  const postPtrs = new Set<string>();
+  const letsUsed = new Set<string>();
+  const foldsUsed = new Set<string>();
+
+  const walk = (node: JsonValue | null): void => {
+    if (node === null) return;
+    if (node.kind === "arr") {
+      for (let i = 0; i < node.items.length; i++) walk(node.items[i] ?? null);
+      return;
+    }
+    if (node.kind !== "obj") return;
+    const op = asString(objGet(node, "op"));
+    if (op !== null) {
+      if (op.startsWith("load_")) {
+        const mem = asString(objGet(node, "mem"));
+        const ptr = asString(objGet(node, "ptr"));
+        if (ptr !== null) {
+          if (mem === "post") postPtrs.add(ptr);
+          else prePtrs.add(ptr);
+        }
+      } else if (op === "let") {
+        const name = asString(objGet(node, "name"));
+        if (name !== null) letsUsed.add(name);
+      } else if (op === "fold" || op.startsWith("fold_")) {
+        const name = asString(objGet(node, "name"));
+        if (name !== null) foldsUsed.add(name);
+        const ptr = asString(objGet(node, "ptr"));
+        if (ptr !== null) prePtrs.add(ptr);
+        const ptr2 = asString(objGet(node, "ptr2"));
+        if (ptr2 !== null) prePtrs.add(ptr2);
+      }
+    }
+    for (let i = 0; i < node.values.length; i++) walk(node.values[i] ?? null);
+  };
+
+  const ensures = asArr(objGet(root, "ensures"));
+  if (ensures !== null) {
+    for (let i = 0; i < ensures.length; i++) walk(ensures[i] ?? null);
+  }
+
+  const letMap = new Map<string, JsonValue>();
+  const letsArr = asArr(objGet(root, "lets"));
+  if (letsArr !== null) {
+    for (let i = 0; i < letsArr.length; i++) {
+      const l = asObj(letsArr[i] ?? null);
+      const n = l !== null ? asString(objGet(l, "name")) : null;
+      if (l !== null && n !== null) letMap.set(n, l);
+    }
+  }
+  const foldMap = new Map<string, JsonValue>();
+  const foldsArr = asArr(objGet(root, "folds"));
+  if (foldsArr !== null) {
+    for (let i = 0; i < foldsArr.length; i++) {
+      const f = asObj(foldsArr[i] ?? null);
+      const n = f !== null ? asString(objGet(f, "name")) : null;
+      if (f !== null && n !== null) foldMap.set(n, f);
+    }
+  }
+
+  const seenLets = new Set<string>();
+  const seenFolds = new Set<string>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const ln of Array.from(letsUsed)) {
+      if (seenLets.has(ln)) continue;
+      seenLets.add(ln);
+      changed = true;
+      const lv = letMap.get(ln);
+      if (lv !== undefined) walk(lv);
+    }
+    for (const fn of Array.from(foldsUsed)) {
+      if (seenFolds.has(fn)) continue;
+      seenFolds.add(fn);
+      changed = true;
+      const fv = foldMap.get(fn);
+      if (fv !== undefined) {
+        const fObj = asObj(fv);
+        if (fObj !== null) {
+          const p1 = asString(objGet(fObj, "ptr"));
+          if (p1 !== null) prePtrs.add(p1);
+          const p2 = asString(objGet(fObj, "ptr2"));
+          if (p2 !== null) prePtrs.add(p2);
+        }
+        walk(fv);
+      }
+    }
+  }
+
+  const readBlind = readPtrs.some((p) => !prePtrs.has(p) && !postPtrs.has(p));
+  const writeBlind = writePtrs.some((p) => !postPtrs.has(p));
+  return { readBlind, writeBlind, safetyOnly: readBlind || writeBlind };
+}
+
 function proofTargetMatchesArch(target: string, arch: CoverageArch): boolean {
   if (arch === "x86_64") return target === "linux-x86_64";
   if (arch === "aarch64") return target === "linux-aarch64";
@@ -224,6 +369,10 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
     strong_spec_bundles: number;
     strong_spec_with_proof_bundles: number;
     vacuous_spec_bundles: number;
+    memory_coupled_bundles: number;
+    safety_only_bundles: number;
+    safety_only_read_blind_bundles: number;
+    safety_only_write_blind_bundles: number;
     total_exec_bytes: number;
     strong_spec_bytes: number;
     strong_spec_with_proof_bytes: number;
@@ -235,6 +384,10 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
       strong_spec_bundles: 0,
       strong_spec_with_proof_bundles: 0,
       vacuous_spec_bundles: 0,
+      memory_coupled_bundles: 0,
+      safety_only_bundles: 0,
+      safety_only_read_blind_bundles: 0,
+      safety_only_write_blind_bundles: 0,
       total_exec_bytes: 0,
       strong_spec_bytes: 0,
       strong_spec_with_proof_bytes: 0,
@@ -271,15 +424,25 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
 
               const resolvedSpec = resolveBundleFileOnDisk(archDir, "spec.json");
               const hasSpecFile = resolvedSpec !== null;
-              const strongSpecValid = hasSpecFile
-                ? isNonVacuousStrongSpec(readFileSync(resolvedSpec.path, "utf8"))
-                : false;
+              const specText = hasSpecFile ? readFileSync(resolvedSpec.path, "utf8") : "";
+              const strongSpecValid = hasSpecFile ? isNonVacuousStrongSpec(specText) : false;
               if (hasSpecFile && !strongSpecValid) {
                 a.vacuous_spec_bundles += 1;
               }
               if (strongSpecValid) {
                 a.strong_spec_bundles += 1;
                 a.strong_spec_bytes += byteLen;
+
+                const archObj = asObj(objGet(archesObj, archKey));
+                const contractObj = archObj !== null ? asObj(objGet(archObj, "contract")) : null;
+                const coupling = classifyRawSpecMemoryCoupling(specText, contractObj);
+                if (coupling.safetyOnly) {
+                  a.safety_only_bundles += 1;
+                  if (coupling.readBlind) a.safety_only_read_blind_bundles += 1;
+                  if (coupling.writeBlind) a.safety_only_write_blind_bundles += 1;
+                } else {
+                  a.memory_coupled_bundles += 1;
+                }
 
                 const resolvedProof = resolveBundleFileOnDisk(archDir, "proof.json");
                 if (resolvedProof !== null && isValidProofHints(readFileSync(resolvedProof.path, "utf8"), arch)) {
@@ -296,7 +459,11 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
       if (existsSync(contractPath)) {
         const specPath = join(full, "spec.json");
         const hasSpecFile = existsSync(specPath);
-        const strongSpecValid = hasSpecFile ? isNonVacuousStrongSpec(readFileSync(specPath, "utf8")) : false;
+        const specText = hasSpecFile ? readFileSync(specPath, "utf8") : "";
+        const strongSpecValid = hasSpecFile ? isNonVacuousStrongSpec(specText) : false;
+        const cParsed = parseJson(readFileSync(contractPath, "utf8"));
+        const contractObj = cParsed.ok ? asObj(cParsed.value) : null;
+        const coupling = strongSpecValid ? classifyRawSpecMemoryCoupling(specText, contractObj) : null;
 
         for (let ai = 0; ai < COVERAGE_ARCHES.length; ai++) {
           const arch = COVERAGE_ARCHES[ai]!;
@@ -317,6 +484,13 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
           if (strongSpecValid) {
             a.strong_spec_bundles += 1;
             a.strong_spec_bytes += byteLen;
+            if (coupling !== null && coupling.safetyOnly) {
+              a.safety_only_bundles += 1;
+              if (coupling.readBlind) a.safety_only_read_blind_bundles += 1;
+              if (coupling.writeBlind) a.safety_only_write_blind_bundles += 1;
+            } else {
+              a.memory_coupled_bundles += 1;
+            }
 
             const proofPath = join(full, "proof", arch, "proof.json");
             if (existsSync(proofPath) && isValidProofHints(readFileSync(proofPath, "utf8"), arch)) {
@@ -355,6 +529,10 @@ export function measureStrongSpecCatalogCoverage(catalogRoot: string): StrongSpe
       strong_spec_bundles: a.strong_spec_bundles,
       strong_spec_with_proof_bundles: a.strong_spec_with_proof_bundles,
       vacuous_spec_bundles: a.vacuous_spec_bundles,
+      memory_coupled_bundles: a.memory_coupled_bundles,
+      safety_only_bundles: a.safety_only_bundles,
+      safety_only_read_blind_bundles: a.safety_only_read_blind_bundles,
+      safety_only_write_blind_bundles: a.safety_only_write_blind_bundles,
       total_exec_bytes: a.total_exec_bytes,
       strong_spec_bytes: a.strong_spec_bytes,
       strong_spec_with_proof_bytes: a.strong_spec_with_proof_bytes,

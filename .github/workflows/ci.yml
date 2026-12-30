@@ -161,6 +161,21 @@ jobs:
       - name: Check strong-spec executable-byte coverage census
         run: pnpm run check:strong-spec-census
 
+      - name: Check catalog spec-strength and no-new-safety-only ratchet
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ]; then
+            if ! git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            node scripts/check-spec-strength.ts --base-ref "$BASE_SHA"
+          else
+            pnpm run check:spec-strength
+          fi
+
       - name: Check soundness mutation ratchet (alloc-liveness)
         run: pnpm run check:mutation-ratchet
 
