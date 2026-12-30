@@ -1247,3 +1247,153 @@ test("Security hardening: refuses symlinked --manifest and symlinked --out witho
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Review fixes: zero-sized STT_FUNC isolation and resilient sibling branch scan past unsupported instructions", () => {
+  const dir = fresh();
+  try {
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    const noOut = join(dir, "review-no-out.elf");
+
+    // 1a. Zero-sized STT_FUNC alias at targetVa (0x1000) refused in both check & apply
+    const zeroAliasElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "fn_main", bytes: X64_ORIG },
+        { name: "fn_zero_alias", bytes: [], vaddrOverride: 0x1000, sizeOverride: 0 },
+      ],
+    });
+    const zeroAliasPath = join(dir, "zero-alias.elf");
+    const zeroAliasManPath = join(dir, "zero-alias.json");
+    writeFileSync(zeroAliasPath, zeroAliasElf);
+    const rChkAlias = runCli(["native-patch-check", "--elf", zeroAliasPath, "--symbol", "fn_main", "--hex", X64_NEW_HEX]);
+    assert.equal(rChkAlias.status, 1);
+    assert.equal((JSON.parse(rChkAlias.stdout) as { code: string }).code, "target-icf-aliased");
+
+    writeFileSync(
+      zeroAliasManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: zeroAliasElf,
+          target: "linux-x86_64",
+          symbol: "fn_main",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rAppAlias = runCli(["native-patch-apply", "--elf", zeroAliasPath, "--manifest", zeroAliasManPath, "--out", noOut]);
+    assert.equal(rAppAlias.status, 1);
+    assert.equal((JSON.parse(rAppAlias.stdout) as { code: string }).code, "target-icf-aliased");
+    assert.equal(existsSync(noOut), false);
+
+    // 1b. Zero-sized STT_FUNC interior entry at targetVa + 6 (0x1006) refused in both check & apply
+    const zeroInnerElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "fn_main", bytes: X64_ORIG },
+        { name: "fn_zero_inner", bytes: [], vaddrOverride: 0x1006, sizeOverride: 0 },
+      ],
+    });
+    const zeroInnerPath = join(dir, "zero-inner.elf");
+    const zeroInnerManPath = join(dir, "zero-inner.json");
+    writeFileSync(zeroInnerPath, zeroInnerElf);
+    const rChkInner = runCli(["native-patch-check", "--elf", zeroInnerPath, "--symbol", "fn_main", "--hex", X64_NEW_HEX]);
+    assert.equal(rChkInner.status, 1);
+    assert.equal((JSON.parse(rChkInner.stdout) as { code: string }).code, "target-tail-shared");
+
+    writeFileSync(
+      zeroInnerManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: zeroInnerElf,
+          target: "linux-x86_64",
+          symbol: "fn_main",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rAppInner = runCli(["native-patch-apply", "--elf", zeroInnerPath, "--manifest", zeroInnerManPath, "--out", noOut]);
+    assert.equal(rAppInner.status, 1);
+    assert.equal((JSON.parse(rAppInner.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+
+    // 2a. x86-64 sibling with unsupported `ud2` (0f 0b) BEFORE `jmp rel8` into 0x1006:
+    //     fn_main is [0x1000, 0x100b); sib starts at 0x1010: `0f 0b` (2 B), `eb f2` (at 0x1012, next=0x1014, 0x1014-14=0x1006)
+    const x64UnsupElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "fn_main", bytes: X64_ORIG },
+        { name: "sib_with_ud2", bytes: [0x0f, 0x0b, 0xeb, 0xf2, 0xc3] },
+      ],
+    });
+    const x64UnsupPath = join(dir, "x64-unsup-sib.elf");
+    const x64UnsupManPath = join(dir, "x64-unsup-sib.json");
+    writeFileSync(x64UnsupPath, x64UnsupElf);
+    const rChkX64Unsup = runCli(["native-patch-check", "--elf", x64UnsupPath, "--symbol", "fn_main", "--hex", X64_NEW_HEX]);
+    assert.equal(rChkX64Unsup.status, 1);
+    assert.equal((JSON.parse(rChkX64Unsup.stdout) as { code: string }).code, "target-tail-shared");
+
+    writeFileSync(
+      x64UnsupManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: x64UnsupElf,
+          target: "linux-x86_64",
+          symbol: "fn_main",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rAppX64Unsup = runCli(["native-patch-apply", "--elf", x64UnsupPath, "--manifest", x64UnsupManPath, "--out", noOut]);
+    assert.equal(rAppX64Unsup.status, 1);
+    assert.equal((JSON.parse(rAppX64Unsup.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+
+    // 2b. AArch64 sibling with unsupported `udf #0` (00 00 00 00) BEFORE `b -16` into 0x1004:
+    //     fn_arm is [0x1000, 0x100c); sib_arm starts at 0x1010: `00 00 00 00` (udf #0),
+    //     at 0x1014: `b 0x1004` -> delta = -16 = -4 words -> imm26 = 0x3fffffc -> 0x17fffffc (fc ff ff 17)
+    const armUnsupElf = buildSyntheticElf({
+      machine: 183,
+      symbols: [
+        { name: "fn_arm", bytes: ARM64_ORIG },
+        { name: "sib_arm_udf", bytes: [0x00, 0x00, 0x00, 0x00, 0xfc, 0xff, 0xff, 0x17] },
+      ],
+    });
+    const armUnsupPath = join(dir, "arm-unsup-sib.elf");
+    const armUnsupManPath = join(dir, "arm-unsup-sib.json");
+    writeFileSync(armUnsupPath, armUnsupElf);
+    const rChkArmUnsup = runCli(["native-patch-check", "--elf", armUnsupPath, "--symbol", "fn_arm", "--hex", ARM64_NEW_HEX]);
+    assert.equal(rChkArmUnsup.status, 1);
+    assert.equal((JSON.parse(rChkArmUnsup.stdout) as { code: string }).code, "target-tail-shared");
+
+    const armNewPadded = [0x40, 0x05, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x20, 0xd4];
+    writeFileSync(
+      armUnsupManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: armUnsupElf,
+          target: "linux-aarch64",
+          symbol: "fn_arm",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: ARM64_ORIG,
+          newBytesPadded: armNewPadded,
+        }),
+      ),
+    );
+    const rAppArmUnsup = runCli(["native-patch-apply", "--elf", armUnsupPath, "--manifest", armUnsupManPath, "--out", noOut]);
+    assert.equal(rAppArmUnsup.status, 1);
+    assert.equal((JSON.parse(rAppArmUnsup.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

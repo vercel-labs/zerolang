@@ -13,6 +13,7 @@
 import { archById, archNormalizeReg, trapByteAt, type ArchDescriptor } from "../arch/descriptor.ts";
 import { crossCheckForArch, decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
+import { decodeOne as decodeOneX64 } from "../verify/decode-x64.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { resolveForeignAbiContext } from "./abi.ts";
@@ -21,6 +22,7 @@ import {
   parseForeignElf,
   resolveElfSymbol,
   type ElfSymbolEntry,
+  type LoadSegment,
   type ParsedForeignElf,
 } from "./elf-symbols.ts";
 import { inspectForeignElf, type InspectElfHardeningFailure } from "./inspect-elf.ts";
@@ -39,8 +41,7 @@ import {
 } from "./native-patch-manifest.ts";
 import type { ForeignTargetId } from "./subject.ts";
 
-const MAX_SIBLING_SCAN_SYMBOLS = 4096;
-const MAX_SIBLING_DECODE_BYTES = 16_384;
+const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
 
 export type NativePatchCheckOptions = {
   symbol: string;
@@ -429,9 +430,163 @@ export function verifyFramelessLeafReplacement(
   };
 }
 
+function readI32LE(bytes: readonly number[] | Uint8Array, off: number): number {
+  return (
+    (bytes[off] as number) |
+    ((bytes[off + 1] as number) << 8) |
+    ((bytes[off + 2] as number) << 16) |
+    ((bytes[off + 3] as number) << 24)
+  );
+}
+
+function signExtendBits(val: number, bits: number): number {
+  const signBit = 1 << (bits - 1);
+  return (val & signBit) !== 0 ? val - (1 << bits) : val;
+}
+
 /**
- * Checks whether any other symbol aliases `targetVa` (ICF) or overlaps `(targetVa, targetEnd)`
- * (tail-sharing / interior entry).
+ * Checks a single AArch64 4-byte instruction word at `pc` for any PC-relative branch/call
+ * (`b`, `bl`, `b.cond`, `cbz`, `cbnz`, `tbz`, `tbnz`) targeting `(targetVa, targetEnd)`.
+ * Never fails or aborts on unsupported instructions.
+ */
+function arm64InteriorBranchTarget(
+  word: number,
+  pc: number,
+  targetVa: number,
+  targetEnd: number,
+): number | null {
+  let dest: number | null = null;
+  if ((word & 0x7c000000) === 0x14000000) {
+    // B / BL (imm26 * 4)
+    dest = pc + signExtendBits(word & 0x03ffffff, 26) * 4;
+  } else if ((word & 0xff000010) === 0x54000000) {
+    // B.cond (imm19 * 4)
+    dest = pc + signExtendBits((word >>> 5) & 0x7ffff, 19) * 4;
+  } else if ((word & 0x7e000000) === 0x34000000) {
+    // CBZ / CBNZ (imm19 * 4)
+    dest = pc + signExtendBits((word >>> 5) & 0x7ffff, 19) * 4;
+  } else if ((word & 0x7e000000) === 0x36000000) {
+    // TBZ / TBNZ (imm14 * 4)
+    dest = pc + signExtendBits((word >>> 5) & 0x3fff, 14) * 4;
+  }
+  if (dest !== null && dest > targetVa && dest < targetEnd) {
+    return dest;
+  }
+  return null;
+}
+
+/**
+ * Checks a raw x86-64 byte position `off` (used only when `decodeOneX64` cannot decode an
+ * unsupported instruction) for any direct relative branch/call opcode (`jmp`/`jcc`/`call`/
+ * `loop*`) targeting `(targetVa, targetEnd)`.
+ */
+function x64RawBranchInteriorTarget(
+  slice: readonly number[],
+  off: number,
+  baseVa: number,
+  targetVa: number,
+  targetEnd: number,
+): number | null {
+  const b0 = slice[off] as number;
+  if (b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f) || (b0 >= 0xe0 && b0 <= 0xe3)) {
+    if (off + 2 <= slice.length) {
+      const raw = slice[off + 1] as number;
+      const rel8 = raw >= 128 ? raw - 256 : raw;
+      const dest = baseVa + off + 2 + rel8;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    return null;
+  }
+  if (b0 === 0xe8 || b0 === 0xe9) {
+    if (off + 5 <= slice.length) {
+      const dest = baseVa + off + 5 + readI32LE(slice, off + 1);
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    return null;
+  }
+  if (b0 === 0x0f && off + 6 <= slice.length) {
+    const b1 = slice[off + 1] as number;
+    if (b1 >= 0x80 && b1 <= 0x8f) {
+      const dest = baseVa + off + 6 + readI32LE(slice, off + 2);
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+  }
+  return null;
+}
+
+/**
+ * Scans a sibling byte range `[fileOffset, fileOffset + size)` at `baseVa` for any direct
+ * branch or call landing inside `(targetVa, targetEnd)`.
+ *
+ * Never aborts or skips a sibling when an unsupported instruction is encountered:
+ * - On AArch64, walks every 4-byte word checking all architectural PC-relative branch encodings.
+ * - On x86-64, decodes instruction-by-instruction via `decodeOneX64`; if an unsupported
+ *   instruction fails to decode at `off`, checks raw relative branch/call opcodes at `off`
+ *   and steps forward by 1 byte to re-synchronize rather than skipping the rest of the sibling.
+ */
+function scanSiblingForInteriorBranch(
+  arch: ArchDescriptor,
+  elfBytes: Uint8Array,
+  fileOffset: number,
+  baseVa: number,
+  size: number,
+  targetVa: number,
+  targetEnd: number,
+): number | null {
+  if (size <= 0 || fileOffset < 0 || fileOffset + size > elfBytes.length) {
+    return null;
+  }
+  if (arch.id === "linux-aarch64") {
+    for (let off = 0; off + 4 <= size; off += 4) {
+      const word = readU32LE(elfBytes, fileOffset + off);
+      const hit = arm64InteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
+      if (hit !== null) return hit;
+    }
+    return null;
+  }
+
+  const slice: number[] = [];
+  for (let k = 0; k < size; k++) slice.push(elfBytes[fileOffset + k] as number);
+  let off = 0;
+  while (off < slice.length) {
+    const dec = decodeOneX64(slice, off);
+    if ("ok" in dec || dec.length <= 0 || off + dec.length > slice.length) {
+      // Instruction-boundary sync is lost after an unsupported instruction; scan every
+      // remaining byte offset so trailing bytes of the unsupported instruction (e.g. `0b`
+      // in `ud2` `0f 0b`) can never falsely swallow a subsequent branch opcode.
+      for (let k = off; k < slice.length; k++) {
+        const rawHit = x64RawBranchInteriorTarget(slice, k, baseVa, targetVa, targetEnd);
+        if (rawHit !== null) return rawHit;
+      }
+      return null;
+    }
+    if (dec.branchTarget !== null) {
+      const dest = baseVa + dec.branchTarget;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    off += dec.length;
+  }
+  return null;
+}
+
+function findContainingExecSegment(
+  segments: readonly LoadSegment[],
+  vaddr: number,
+): LoadSegment | null {
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i] as LoadSegment;
+    if ((seg.flags & 1) === 0) continue;
+    if (vaddr >= seg.vaddr && vaddr < seg.vaddr + seg.fileSize) {
+      return seg;
+    }
+  }
+  return null;
+}
+
+/**
+ * Checks whether any other defined executable symbol (including zero-sized `STT_FUNC` symbols)
+ * aliases `targetVa` (ICF), lies inside or overlaps `(targetVa, targetEnd)` (tail-sharing /
+ * interior entry), or branches into `(targetVa, targetEnd)` from outside.
  *
  * Exported so both `checkNativePatch` and `applyNativePatch` run identical isolation checks.
  */
@@ -445,15 +600,39 @@ export function checkTargetSymbolIsolation(
 ): { ok: true } | { ok: false; code: string; message: string } {
   const targetEnd = targetVa + targetSize;
 
+  // 1. Check all defined executable symbols — including zero-sized `STT_FUNC` symbols (whose
+  //    `elf-symbols.ts` entry carries `shndx !== 0`, `size === 0`, `executable === false`) — for
+  //    ICF aliasing at `targetVa` or interior/overlapping entry points inside `[targetVa, targetEnd)`.
+  const execSyms: { sym: ElfSymbolEntry; fileOffset: number }[] = [];
   for (let i = 0; i < parsed.symbols.length; i++) {
     const s = parsed.symbols[i] as ElfSymbolEntry;
-    if (!s.executable || s.size <= 0) continue;
+    if (s.shndx === 0) continue; // SHN_UNDEF
+    let resolvedFileOff: number | null = s.fileOffset;
+    if (!s.executable) {
+      if (s.size !== 0) continue;
+      const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
+      if (seg === null) continue;
+      resolvedFileOff = seg.fileOffset + (s.vaddr - seg.vaddr);
+    }
+    if (resolvedFileOff === null) continue;
+    execSyms.push({ sym: s, fileOffset: resolvedFileOff });
+
     if (s.vaddr === targetVa) {
       if (s.name !== targetName) {
         return {
           ok: false,
           code: "target-icf-aliased",
           message: `symbol "${targetName}" shares vaddr ${formatHexVa(targetVa)} with distinct symbol "${s.name}" (ICF alias)`,
+        };
+      }
+      continue;
+    }
+    if (s.size === 0) {
+      if (s.vaddr > targetVa && s.vaddr < targetEnd) {
+        return {
+          ok: false,
+          code: "target-tail-shared",
+          message: `zero-sized symbol "${s.name}" at ${formatHexVa(s.vaddr)} lies inside target "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
         };
       }
       continue;
@@ -468,30 +647,63 @@ export function checkTargetSymbolIsolation(
     }
   }
 
-  // Bounded sibling scan: refuse if any external executable symbol jumps or calls into the
-  // interior `(targetVa, targetEnd)` of the target slot.
-  let scanned = 0;
-  for (let i = 0; i < parsed.symbols.length && scanned < MAX_SIBLING_SCAN_SYMBOLS; i++) {
-    const s = parsed.symbols[i] as ElfSymbolEntry;
-    if (!s.executable || s.size <= 0 || s.fileOffset === null) continue;
+  // 2. Scan every sibling executable symbol (including zero-sized siblings bounded by the next
+  //    higher symbol or segment end) without ever skipping siblings that contain unsupported
+  //    instructions. Fail closed if total scanned bytes exceed `MAX_SIBLING_SCAN_BYTES`.
+  execSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
+  let scannedBytes = 0;
+  for (let i = 0; i < execSyms.length; i++) {
+    const entry = execSyms[i]!;
+    const s = entry.sym;
     if (s.vaddr === targetVa) continue;
-    if (s.size > MAX_SIBLING_DECODE_BYTES || s.fileOffset + s.size > elfBytes.length) continue;
-    scanned += 1;
-    const slice: number[] = [];
-    for (let k = 0; k < s.size; k++) slice.push(elfBytes[s.fileOffset + k] as number);
-    const dec = decodeForArch(arch, slice, MAX_SIBLING_DECODE_BYTES);
-    if (dec.ok === false) continue;
-    for (let j = 0; j < dec.insns.length; j++) {
-      const insn = dec.insns[j] as DecodedInsn;
-      if (insn.branchTarget === null) continue;
-      const destVa = s.vaddr + insn.branchTarget;
-      if (destVa > targetVa && destVa < targetEnd) {
-        return {
-          ok: false,
-          code: "target-tail-shared",
-          message: `sibling "${s.name}" branches to interior address ${formatHexVa(destVa)} inside "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
-        };
+    let spanSize = s.size;
+    if (spanSize <= 0) {
+      const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
+      if (seg === null) continue;
+      let endVa = seg.vaddr + seg.fileSize;
+      for (let j = i + 1; j < execSyms.length; j++) {
+        const nxt = execSyms[j]!.sym;
+        if (nxt.vaddr > s.vaddr) {
+          if (nxt.vaddr < endVa) endVa = nxt.vaddr;
+          break;
+        }
       }
+      if (s.vaddr < targetVa && targetVa < endVa) {
+        endVa = targetVa;
+      }
+      spanSize = endVa - s.vaddr;
+      if (spanSize <= 0) continue;
+    }
+    if (entry.fileOffset + spanSize > elfBytes.length) {
+      return {
+        ok: false,
+        code: "sibling-scan-truncated",
+        message: `sibling "${s.name}" at offset ${String(entry.fileOffset)} (${String(spanSize)} B) exceeds file size`,
+      };
+    }
+    scannedBytes += spanSize;
+    if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+      return {
+        ok: false,
+        code: "sibling-scan-limit",
+        message: `executable sibling code exceeds ${String(MAX_SIBLING_SCAN_BYTES)}-byte isolation scan cap`,
+      };
+    }
+    const hit = scanSiblingForInteriorBranch(
+      arch,
+      elfBytes,
+      entry.fileOffset,
+      s.vaddr,
+      spanSize,
+      targetVa,
+      targetEnd,
+    );
+    if (hit !== null) {
+      return {
+        ok: false,
+        code: "target-tail-shared",
+        message: `sibling "${s.name}" branches to interior address ${formatHexVa(hit)} inside "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
+      };
     }
   }
 
