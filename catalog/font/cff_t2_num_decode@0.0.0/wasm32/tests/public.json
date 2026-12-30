@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "one_byte_zero", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "8b" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:1"], "expected": "i32:1" }], "mem_checks": [{ "offset": 16, "hex": "00000000" }] },
+    { "name": "one_byte_neg107", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "20" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:1"], "expected": "i32:1" }], "mem_checks": [{ "offset": 16, "hex": "95ffffff" }] },
+    { "name": "one_byte_pos107", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "f6" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:1"], "expected": "i32:1" }], "mem_checks": [{ "offset": 16, "hex": "6b000000" }] },
+    { "name": "two_byte_pos_1131", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "faff" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:2"], "expected": "i32:2" }], "mem_checks": [{ "offset": 16, "hex": "6b040000" }] },
+    { "name": "two_byte_neg_108", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "fb00" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:2"], "expected": "i32:2" }], "mem_checks": [{ "offset": 16, "hex": "94ffffff" }] },
+    { "name": "three_byte_i16_neg10000", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "1cd8f0" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:3"], "expected": "i32:3" }], "mem_checks": [{ "offset": 16, "hex": "f0d8ffff" }] },
+    { "name": "five_byte_fixed_1_5", "mem_writes": [{ "offset": 16, "hex": "00000000" }, { "offset": 32, "hex": "ff00018000" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:5"], "expected": "i32:5" }], "mem_checks": [{ "offset": 16, "hex": "00800100" }] },
+    { "name": "operator_byte_fail", "mem_writes": [{ "offset": 16, "hex": "deadbeef" }, { "offset": 32, "hex": "0e" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:1"], "expected": "i32:-1" }], "mem_checks": [{ "offset": 16, "hex": "deadbeef" }] },
+    { "name": "truncated_5b_fail", "mem_writes": [{ "offset": 16, "hex": "deadbeef" }, { "offset": 32, "hex": "ff000180" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:4"], "expected": "i32:-1" }], "mem_checks": [{ "offset": 16, "hex": "deadbeef" }] },
+    { "name": "empty_fail", "mem_writes": [{ "offset": 16, "hex": "deadbeef" }], "steps": [{ "args": ["i32:16", "i32:32", "i32:0"], "expected": "i32:-1" }], "mem_checks": [{ "offset": 16, "hex": "deadbeef" }] }
+  ]
+}

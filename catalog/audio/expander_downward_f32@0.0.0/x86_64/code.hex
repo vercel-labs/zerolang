@@ -1,0 +1,43 @@
+0000: 48 89 c8             ; mov rax,rcx
+0003: 48 85 c9             ; test rcx,rcx
+0006: 0f 84 a7 00 00 00    ; je 0xb3
+000c: f3 0f 10 06          ; movss xmm0,DWORD PTR [rsi]
+0010: f3 0f 10 4e 04       ; movss xmm1,DWORD PTR [rsi+0x4]
+0015: f3 0f 10 56 08       ; movss xmm2,DWORD PTR [rsi+0x8]
+001a: f3 0f 10 5e 0c       ; movss xmm3,DWORD PTR [rsi+0xc]
+001f: f3 0f 10 66 10       ; movss xmm4,DWORD PTR [rsi+0x10]
+0024: f3 0f 10 2a          ; movss xmm5,DWORD PTR [rdx]
+0028: 41 b9 ff ff ff 7f    ; mov r9d,0x7fffffff
+002e: 66 41 0f 6e f1       ; movd xmm6,r9d
+0033: 41 b9 00 00 80 3f    ; mov r9d,0x3f800000
+0039: 66 41 0f 6e f9       ; movd xmm7,r9d
+003e: 45 0f 57 c0          ; xorps xmm8,xmm8
+0042: 45 31 c0             ; xor r8d,r8d
+0045: f3 46 0f 10 0c 87    ; movss xmm9,DWORD PTR [rdi+r8*4]
+004b: 45 0f 28 d1          ; movaps xmm10,xmm9
+004f: 44 0f 54 d6          ; andps xmm10,xmm6
+0053: 44 0f 2e d5          ; ucomiss xmm10,xmm5
+0057: 44 0f 28 da          ; movaps xmm11,xmm2
+005b: 77 04                ; ja 0x61
+005d: 44 0f 28 db          ; movaps xmm11,xmm3
+0061: f3 44 0f 5c d5       ; subss xmm10,xmm5
+0066: f3 45 0f 59 d3       ; mulss xmm10,xmm11
+006b: f3 41 0f 58 ea       ; addss xmm5,xmm10
+0070: 44 0f 28 df          ; movaps xmm11,xmm7
+0074: 0f 2e e8             ; ucomiss xmm5,xmm0
+0077: 73 23                ; jae 0x9c
+0079: 41 0f 2e c0          ; ucomiss xmm0,xmm8
+007d: 76 1d                ; jbe 0x9c
+007f: 44 0f 28 d0          ; movaps xmm10,xmm0
+0083: f3 44 0f 5c d5       ; subss xmm10,xmm5
+0088: f3 44 0f 5e d0       ; divss xmm10,xmm0
+008d: f3 44 0f 59 d1       ; mulss xmm10,xmm1
+0092: f3 45 0f 5c da       ; subss xmm11,xmm10
+0097: f3 44 0f 5f dc       ; maxss xmm11,xmm4
+009c: f3 45 0f 59 cb       ; mulss xmm9,xmm11
+00a1: f3 46 0f 11 0c 87    ; movss DWORD PTR [rdi+r8*4],xmm9
+00a7: 49 ff c0             ; inc r8
+00aa: 49 39 c8             ; cmp r8,rcx
+00ad: 72 96                ; jb 0x45
+00af: f3 0f 11 2a          ; movss DWORD PTR [rdx],xmm5
+00b3: c3                   ; ret

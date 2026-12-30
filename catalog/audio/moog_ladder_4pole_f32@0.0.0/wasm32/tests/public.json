@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ladder4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803fcdcc4c3f9a9919bf9a9999bf"
+        },
+        {
+          "offset": 64,
+          "hex": "3333b33e0000c03f"
+        },
+        {
+          "offset": 80,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:80",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "83e8233c31e1103d4c606e3dac45803d"
+        },
+        {
+          "offset": 80,
+          "hex": "9c5f51beb470803c8124913dac45803d"
+        }
+      ]
+    }
+  ]
+}

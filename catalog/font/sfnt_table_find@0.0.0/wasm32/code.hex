@@ -1,0 +1,36 @@
+; font-wasm/sfnt_table_find (wasm32-browser, zerolang-wasm32-browser-v1)
+; (buf: i32, len: i32, tag_be: i32) -> i64 ((offset<<32)|length) or -1
+0000: 00 61 73 6d                                                                                                    ; magic \0asm
+0004: 01 00 00 00                                                                                                    ; version 1
+0008: 01 08                                                                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7e                                                                                        ; (i32, i32, i32) -> i64
+0012: 03 02                                                                                                          ; func section
+0014: 01 00                                                                                                          ; 1 func: type 0
+0016: 05 04                                                                                                          ; memory section
+0018: 01 01 01 01                                                                                                    ; 1 mem: min=1 max=1
+001c: 07 1c                                                                                                          ; export section
+001e: 02                                                                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; export "memory" mem 0
+0028: 0f 73 66 6e 74 5f 74 61 62 6c 65 5f 66 69 6e 64 00 00                                                          ; export "sfnt_table_find" func 0
+003a: 0a 98 02                                                                                                       ; code section (fixed by zero fmt --fix-sizes)
+003d: 01                                                                                                             ; 1 body
+003e: 95 02                                                                                                          ; body size
+0040: 02 05 7f 02 7e                                                                                                 ; locals: 3=ntab, 4=i, 5=ptr, 6=tag, 7=tmp (i32); 8=off, 9=tlen (i64)
+0045: 20 01 41 0c 49 20 01 41 80 80 04 4b 72 04 40 42 7f 0f 0b                                                       ; len < 12 || len > 65536 -> -1
+0058: 20 00 41 f4 ff 03 4b 04 40 42 7f 0f 0b                                                                         ; buf > 65524 -> -1
+0065: 20 00 41 80 80 04 20 01 6b 4b 04 40 42 7f 0f 0b                                                                ; buf > 65536 - len -> -1
+0075: 20 00 2d 00 04 41 08 74 20 00 2d 00 05 72 22 03 45 20 03 41 80 02 4b 72 04 40 42 7f 0f 0b                      ; ntab==0 || ntab>256 -> -1
+0093: 20 03 41 04 74 41 0c 6a 20 01 4b 04 40 42 7f 0f 0b                                                             ; 12 + ntab*16 > len -> -1
+00a4: 02 40                                                                                                          ; block $done
+00a6: 03 40                                                                                                          ; loop $L
+00a8: 20 04 20 03 4f 0d 01                                                                                           ; i >=u ntab -> break $done
+00af: 20 00 41 0c 6a 20 04 41 04 74 6a 22 05 41 f0 ff 03 4b 0d 01                                                    ; ptr = buf+12+i*16 > 65520 -> break
+00c3: 20 05 2d 00 00 41 18 74 20 05 2d 00 01 41 10 74 72 20 05 2d 00 02 41 08 74 72 20 05 2d 00 03 72 20 02 46 04 40 ; if tag == tag_be
+00e8: 20 05 2d 00 08 41 18 74 20 05 2d 00 09 41 10 74 72 20 05 2d 00 0a 41 08 74 72 20 05 2d 00 0b 72 ad 21 08       ; off = be32(ptr+8)
+010b: 20 08 42 ff ff ff ff 07 56 04 40 42 7f 0f 0b                                                                   ; off > 0x7fffffff -> -1
+011a: 20 05 2d 00 0c 41 18 74 20 05 2d 00 0d 41 10 74 72 20 05 2d 00 0e 41 08 74 72 20 05 2d 00 0f 72 ad 21 09       ; tlen = be32(ptr+12)
+013d: 20 08 42 20 86 20 09 84 0f 0b                                                                                  ; return (off<<32)|tlen
+0147: 20 04 41 01 6a 21 04                                                                                           ; i += 1
+014e: 0c 00                                                                                                          ; br $L
+0150: 0b 0b                                                                                                          ; end loop, end block
+0152: 42 7f 0b                                                                                                       ; return -1

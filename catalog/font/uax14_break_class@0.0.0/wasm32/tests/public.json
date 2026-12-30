@@ -1,0 +1,26 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ascii_A", "mem_writes": [], "steps": [{ "args": ["i32:65"], "expected": "i32:0" }] },
+    { "name": "space", "mem_writes": [], "steps": [{ "args": ["i32:32"], "expected": "i32:1" }] },
+    { "name": "tab", "mem_writes": [], "steps": [{ "args": ["i32:9"], "expected": "i32:1" }] },
+    { "name": "lf", "mem_writes": [], "steps": [{ "args": ["i32:10"], "expected": "i32:2" }] },
+    { "name": "cr", "mem_writes": [], "steps": [{ "args": ["i32:13"], "expected": "i32:2" }] },
+    { "name": "ps_2029", "mem_writes": [], "steps": [{ "args": ["i32:8233"], "expected": "i32:2" }] },
+    { "name": "hyphen", "mem_writes": [], "steps": [{ "args": ["i32:45"], "expected": "i32:3" }] },
+    { "name": "em_dash", "mem_writes": [], "steps": [{ "args": ["i32:8212"], "expected": "i32:3" }] },
+    { "name": "open_paren", "mem_writes": [], "steps": [{ "args": ["i32:40"], "expected": "i32:4" }] },
+    { "name": "open_dquote", "mem_writes": [], "steps": [{ "args": ["i32:8220"], "expected": "i32:4" }] },
+    { "name": "close_bracket", "mem_writes": [], "steps": [{ "args": ["i32:93"], "expected": "i32:5" }] },
+    { "name": "close_dquote", "mem_writes": [], "steps": [{ "args": ["i32:8221"], "expected": "i32:5" }] },
+    { "name": "period", "mem_writes": [], "steps": [{ "args": ["i32:46"], "expected": "i32:6" }] },
+    { "name": "question", "mem_writes": [], "steps": [{ "args": ["i32:63"], "expected": "i32:6" }] },
+    { "name": "nbsp", "mem_writes": [], "steps": [{ "args": ["i32:160"], "expected": "i32:7" }] },
+    { "name": "word_joiner", "mem_writes": [], "steps": [{ "args": ["i32:8288"], "expected": "i32:7" }] },
+    { "name": "bom_feff", "mem_writes": [], "steps": [{ "args": ["i32:65279"], "expected": "i32:7" }] },
+    { "name": "hiragana_a", "mem_writes": [], "steps": [{ "args": ["i32:12354"], "expected": "i32:8" }] },
+    { "name": "cjk_4e00", "mem_writes": [], "steps": [{ "args": ["i32:19968"], "expected": "i32:8" }] },
+    { "name": "cjk_9fff", "mem_writes": [], "steps": [{ "args": ["i32:40959"], "expected": "i32:8" }] },
+    { "name": "after_cjk_a000", "mem_writes": [], "steps": [{ "args": ["i32:40960"], "expected": "i32:0" }] }
+  ]
+}

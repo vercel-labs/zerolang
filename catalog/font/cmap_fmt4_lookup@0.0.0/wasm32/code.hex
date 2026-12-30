@@ -1,0 +1,49 @@
+; font-wasm/cmap_fmt4_lookup (wasm32-browser, zerolang-wasm32-browser-v1)
+; (buf: i32, len: i32, cp: i32) -> i32 glyph_id (0..65535) or -1
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 08                                                                                        ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                      ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                        ; func section
+0014: 01 00                                                                                        ; 1 func: type 0
+0016: 05 04                                                                                        ; memory section
+0018: 01 01 01 01                                                                                  ; 1 mem: min=1 max=1
+001c: 07 1d                                                                                        ; export section
+001e: 02                                                                                           ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0028: 10 63 6d 61 70 5f 66 6d 74 34 5f 6c 6f 6f 6b 75 70 00 00                                     ; export "cmap_fmt4_lookup" func 0
+003b: 0a e6 03                                                                                     ; code section (fixed by zero fmt --fix-sizes)
+003e: 01                                                                                           ; 1 body
+003f: e3 03                                                                                        ; body size
+0041: 01 09 7f                                                                                     ; 9 i32 locals: 3=segX2, 4=off2, 5=ptr, 6=st, 7=delta, 8=ro_pos, 9=ro, 10=gid, 11=sublen
+0044: 20 01 41 10 49 20 01 41 80 80 04 4b 72 04 40 41 7f 0f 0b                                     ; len < 16 || len > 65536 -> -1
+0057: 20 00 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                                       ; buf > 65520 -> -1
+0064: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                                              ; buf > 65536 - len -> -1
+0074: 20 00 2d 00 00 20 00 2d 00 01 41 04 47 72 04 40 41 7f 0f 0b                                  ; format != 4 -> -1
+0088: 20 00 2d 00 02 41 08 74 20 00 2d 00 03 72 22 0b 41 10 49 20 0b 20 01 4b 72 04 40 41 7f 0f 0b ; sublen < 16 || sublen > len -> -1
+00a7: 20 00 2d 00 06 41 08 74 20 00 2d 00 07 72 22 03 41 01 71 04 40 41 7f 0f 0b                   ; odd segX2 -> -1
+00c0: 20 03 41 02 49 04 40 41 7f 0f 0b                                                             ; segX2 < 2 -> -1
+00cb: 20 03 41 80 04 4b 04 40 41 7f 0f 0b                                                          ; segX2 > 512 -> -1
+00d7: 20 03 41 02 74 41 10 6a 20 01 4b 04 40 41 7f 0f 0b                                           ; 16 + 4*segX2 > len -> -1
+00e8: 20 02 41 ff ff 03 4b 04 40 41 00 0f 0b                                                       ; cp > 0xffff -> 0
+00f5: 02 40                                                                                        ; block $done
+00f7: 03 40                                                                                        ; loop $L
+00f9: 20 04 20 03 4f 0d 01                                                                         ; off2 >= segX2 -> break $done
+0100: 20 00 20 04 6a 41 0e 6a 22 05 41 fe ff 03 4b 0d 01                                           ; ptr = buf+14+off2 > 65534 -> break
+0111: 20 02 20 05 2d 00 00 41 08 74 20 05 2d 00 01 72 4d 0d 01                                     ; cp <=u endCode -> break $done
+0124: 20 04 41 02 6a 21 04                                                                         ; off2 += 2
+012b: 0c 00                                                                                        ; br $L
+012d: 0b 0b                                                                                        ; end loop, end block
+012f: 20 04 20 03 4f 04 40 41 00 0f 0b                                                             ; if off2 >= segX2 -> return 0
+013a: 20 00 41 10 6a 20 03 6a 20 04 6a 22 05 41 fe ff 03 4b 04 40 41 7f 0f 0b                      ; ptr = buf+16+segX2+off2
+0152: 20 05 2d 00 00 41 08 74 20 05 2d 00 01 72 22 06 20 02 4b 04 40 41 00 0f 0b                   ; st >u cp -> return 0
+016b: 20 00 41 10 6a 20 03 41 01 74 6a 20 04 6a 22 05 41 fe ff 03 4b 04 40 41 7f 0f 0b             ; ptr = buf+16+2*segX2+off2
+0186: 20 05 2d 00 00 41 08 74 20 05 2d 00 01 72 21 07                                              ; delta = be16(ptr)
+0196: 41 10 20 03 41 03 6c 6a 20 04 6a 21 08                                                       ; ro_pos = 16 + 3*segX2 + off2
+01a3: 20 00 20 08 6a 22 05 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; ptr = buf + ro_pos
+01b5: 20 05 2d 00 00 41 08 74 20 05 2d 00 01 72 22 09 45 04 40                                     ; ro = be16(ptr); if ro == 0
+01c8: 20 02 20 07 6a 41 ff ff 03 71 0f 0b                                                          ; return (cp + delta) & 0xffff
+01d4: 20 08 20 09 6a 20 02 20 06 6b 41 01 74 6a 22 05 41 02 6a 20 01 4b 04 40 41 7f 0f 0b          ; g_off = ro_pos + ro + ((cp-st)<<1); g_off+2 > len -> -1
+01f0: 20 00 20 05 6a 22 05 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; ptr = buf + g_off > 65534 -> -1
+0202: 20 05 2d 00 00 41 08 74 20 05 2d 00 01 72 22 0a 45 04 40 41 00 0f 0b                         ; gid == 0 -> return 0
+0219: 20 0a 20 07 6a 41 ff ff 03 71 0b                                                             ; return (gid + delta) & 0xffff

@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "crush4",
+      "buffers": {
+        "samples": "52b81e3fa470bdbec3f5683f9a9959bf",
+        "params": "000000410000003e020000000000803f",
+        "state": "0000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "0000003f0000003f0000603f0000603f",
+        "state": "0000603f00000000"
+      }
+    }
+  ]
+}
