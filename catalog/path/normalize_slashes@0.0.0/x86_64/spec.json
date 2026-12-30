@@ -1,0 +1,30 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "dst",
+      "len": {
+        "op": "param",
+        "name": "len"
+      },
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "out_len"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    }
+  ]
+}

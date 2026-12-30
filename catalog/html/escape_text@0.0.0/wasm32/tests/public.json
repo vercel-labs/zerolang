@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "all_five", "mem_writes": [{ "offset": 64, "hex": "263c3e2227" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:24", "i32:5"], "expected": "i32:24" }], "mem_checks": [{ "offset": 16, "hex": "26616d703b266c743b2667743b2671756f743b262333393b" }] },
+    { "name": "overflow_err", "mem_writes": [{ "offset": 64, "hex": "22" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:1"], "expected": "i32:-1" }] }
+  ]
+}

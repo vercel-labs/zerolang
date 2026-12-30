@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_preserves_init", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0, "init_s01": 42 }, "returns": { "out_s01": 42 } },
+    { "name": "one_block_1_2", "buffers": { "buf": "0100000002000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8, "init_s01": 0 }, "returns": { "out_s01": { "u64": "12884901889" } } },
+    { "name": "two_blocks_chained", "buffers": { "buf": "01000000020000000a00000014000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16, "init_s01": 0 }, "returns": { "out_s01": { "u64": "158913789966" } } },
+    { "name": "incremental_continue", "buffers": { "buf": "0a00000014000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8, "init_s01": { "u64": "12884901889" } }, "returns": { "out_s01": { "u64": "158913789966" } } },
+    { "name": "trailing_partial_ignored", "buffers": { "buf": "0100000002000000ffffff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11, "init_s01": 0 }, "returns": { "out_s01": { "u64": "12884901889" } } }
+  ]
+}

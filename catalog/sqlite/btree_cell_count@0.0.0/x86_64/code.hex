@@ -1,0 +1,30 @@
+; sqlite/btree_cell_count (linux-x86_64, zerolang-leaf-v1)
+; rdi = page, rsi = len -> rax = validated B-tree cell count (0..32767) or -1
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 44          ; jb fail (004a)
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: b9 08 00 00 00 ; mov ecx, 8
+000e: 83 f8 0a       ; cmp eax, 10
+0011: 74 14          ; je have_hdr (0027)
+0013: 83 f8 0d       ; cmp eax, 13
+0016: 74 0f          ; je have_hdr (0027)
+0018: 83 f8 02       ; cmp eax, 2
+001b: 74 05          ; je is_int (0022)
+001d: 83 f8 05       ; cmp eax, 5
+0020: 75 28          ; jne fail (004a)
+0022: b9 0c 00 00 00 ; is_int: mov ecx, 12
+0027: 48 39 f1       ; have_hdr: cmp rcx, rsi
+002a: 77 1e          ; ja fail (004a)
+002c: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+0030: c1 e0 08       ; shl eax, 8
+0033: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+0037: 09 d0          ; or eax, edx
+0039: 48 8d 14 41    ; lea rdx, [rcx + rax*2]
+003d: 48 39 f2       ; cmp rdx, rsi
+0040: 77 08          ; ja fail (004a)
+0042: 3d ff 7f 00 00 ; cmp eax, 32767
+0047: 77 01          ; ja fail (004a)
+0049: c3             ; ret
+004a: 31 c0          ; fail: xor eax, eax
+004c: 48 ff c8       ; dec rax
+004f: c3             ; ret

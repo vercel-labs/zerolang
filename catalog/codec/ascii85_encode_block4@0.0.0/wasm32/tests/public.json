@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rfc_Man_space",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "4d616e20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "396a716f5e"
+        }
+      ]
+    },
+    {
+      "name": "all_zero",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2121212121"
+        }
+      ]
+    },
+    {
+      "name": "all_ff",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "ffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "7338572d21"
+        }
+      ]
+    },
+    {
+      "name": "value_85",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000055"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "2121212221"
+        }
+      ]
+    },
+    {
+      "name": "deadbeef",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "68513d4e5c"
+        }
+      ]
+    }
+  ]
+}

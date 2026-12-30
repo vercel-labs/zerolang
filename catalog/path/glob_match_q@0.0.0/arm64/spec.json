@@ -1,0 +1,116 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "matched"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "forall_u64",
+          "var": "k",
+          "lo": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          },
+          "hi": {
+            "op": "param",
+            "name": "len"
+          },
+          "body": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "pat",
+                  "off": {
+                    "op": "var",
+                    "name": "k"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 63
+              }
+            },
+            "then": {
+              "op": "ne",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "text",
+                  "off": {
+                    "op": "var",
+                    "name": "k"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 47
+              }
+            },
+            "else": {
+              "op": "eq",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "pat",
+                  "off": {
+                    "op": "var",
+                    "name": "k"
+                  }
+                }
+              },
+              "b": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "text",
+                  "off": {
+                    "op": "var",
+                    "name": "k"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rfc_TWFu",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "54574675"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4d616e"
+        }
+      ]
+    },
+    {
+      "name": "all_underscores",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "5f5f5f5f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "ffffff"
+        }
+      ]
+    },
+    {
+      "name": "dash_and_digits",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "2d30395f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "fb4f7f"
+        }
+      ]
+    },
+    {
+      "name": "reject_std_plus",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-22"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "2b30395f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    },
+    {
+      "name": "reject_std_slash",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-22"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "2d30392f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    },
+    {
+      "name": "reject_padding",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-22"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "5457463d"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    }
+  ]
+}

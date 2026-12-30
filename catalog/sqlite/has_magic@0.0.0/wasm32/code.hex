@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; func 0 -> type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 16                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 09 68 61 73 5f 6d 61 67 69 63 00 00                      ; export "has_magic" func 0
+0033: 0a 59                                                    ; code section (89 bytes)
+0035: 01                                                       ; 1 body
+0036: 57                                                       ; body size (87 bytes)
+0037: 00                                                       ; 0 locals
+0038: 20 01 41 e4 00 49 04 40 41 00 0f 0b                      ; if len <u 100 return 0
+0044: 20 00 28 00 00 41 d3 a2 b1 ca 06 47 04 40 41 00 0f 0b    ; buf[0..4] != "SQLi"
+0056: 20 00 28 00 04 41 f4 ca 81 b1 06 47 04 40 41 00 0f 0b    ; buf[4..8] != "te f"
+0068: 20 00 28 00 08 41 ef e4 b5 8b 06 47 04 40 41 00 0f 0b    ; buf[8..12] != "orma"
+007a: 20 00 28 00 0c 41 f4 c0 cc 01 47 04 40 41 00 0f 0b       ; buf[12..16] != "t 3\0"
+008b: 41 01 0b                                                 ; return 1; end

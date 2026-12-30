@@ -1,0 +1,222 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "single_bslash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "5c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "2f"
+        }
+      ]
+    },
+    {
+      "name": "double_bslash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "5c5c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "2f2f"
+        }
+      ]
+    },
+    {
+      "name": "rel_win",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "615c625c632e747874"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:9"
+          ],
+          "expected": "i32:9"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "612f622f632e747874"
+        }
+      ]
+    },
+    {
+      "name": "drive_path",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "433a5c55736572735c6d65"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:11"
+          ],
+          "expected": "i32:11"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "433a2f55736572732f6d65"
+        }
+      ]
+    },
+    {
+      "name": "mixed_seps",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "7372635c612f625c63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:9"
+          ],
+          "expected": "i32:9"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "7372632f612f622f63"
+        }
+      ]
+    },
+    {
+      "name": "already_posix",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "2f7573722f6c6f63616c2f62696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:14"
+          ],
+          "expected": "i32:14"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "2f7573722f6c6f63616c2f62696e"
+        }
+      ]
+    },
+    {
+      "name": "no_seps",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 4096,
+          "hex": "706c61696e2e747874"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:9"
+          ],
+          "expected": "i32:9"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "706c61696e2e747874"
+        }
+      ]
+    }
+  ]
+}

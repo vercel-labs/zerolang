@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "simple_div", "buffers": { "b": "3c6469763e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "end_off": 4 } },
+    { "name": "gt_inside_dquote", "buffers": { "b": "3c6120743d22613e62223e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "end_off": 10 } },
+    { "name": "gt_inside_squote", "buffers": { "b": "3c6120743d27613e62273e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "end_off": 10 } },
+    { "name": "unterminated", "buffers": { "b": "3c64697620613d223e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "end_off": -1 } },
+    { "name": "no_leading_lt", "buffers": { "b": "613e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "end_off": -1 } }
+  ]
+}

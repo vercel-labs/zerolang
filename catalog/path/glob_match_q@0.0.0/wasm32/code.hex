@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 08                                                                                  ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                  ; function section
+0014: 01 00                                                                                  ; 1 func: type 0
+0016: 05 04                                                                                  ; memory section
+0018: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001c: 07 19                                                                                  ; export section
+001e: 02                                                                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0028: 0c 67 6c 6f 62 5f 6d 61 74 63 68 5f 71 00 00                                           ; export "glob_match_q" func 0
+0037: 0a 77                                                                                  ; code section
+0039: 01                                                                                     ; 1 body
+003a: 75                                                                                     ; body size (117)
+003b: 01 03 7f                                                                               ; 3 i32 locals: 3=i, 4=p, 5=t
+003e: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                                 ; if pat >u 61440: return 0
+004b: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                                                 ; if text >u 61440: return 0
+0058: 20 02 41 80 20 4b 04 40 41 00 0f 0b                                                    ; if len >u 4096: return 0
+0064: 20 02 45 04 40 41 01 0f 0b                                                             ; if len == 0: return 1
+006d: 03 40                                                                                  ; loop (insn 29 = 0x1d)
+006f: 20 00 20 03 6a 2d 00 00 21 04                                                          ; p = pat[i]
+0079: 20 01 20 03 6a 2d 00 00 21 05                                                          ; t = text[i]
+0083: 20 04 41 3f 46 20 05 41 2f 46 71 20 04 41 3f 47 20 04 20 05 47 71 72 04 40 41 00 0f 0b ; if (p=='?' && t=='/') || (p!='?' && p!=t): return 0
+00a0: 20 03 41 01 6a 22 03 20 02 49 0d 00                                                    ; i++; br_if 0 (i <u len)
+00ac: 0b                                                                                     ; end loop
+00ad: 41 01 0b                                                                               ; return 1; end

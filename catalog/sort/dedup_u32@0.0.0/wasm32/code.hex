@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; func 0 -> type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001b: 07 16                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 09 64 65 64 75 70 5f 75 33 32 00 00                                     ; export "dedup_u32" func 0
+0033: 0a ae 01                                                                ; code section
+0036: 01                                                                      ; 1 body
+0037: ab 01                                                                   ; body size
+0039: 01 05 7f                                                                ; locals: stop(2), src(3), dst(4), prev(5), cur(6) : i32
+003c: 20 01 41 02 49 04 40 20 01 0f 0b                                        ; if count <u 2 return count
+0047: 20 01 41 80 80 01 4b 04 40 41 00 0f 0b                                  ; if count >u 16384 return 0
+0054: 20 00 41 fc ff 03 4b 04 40 41 00 0f 0b                                  ; if ptr >u 65532 return 0
+0061: 20 01 41 02 74 41 80 80 04 20 00 6b 4b 04 40 41 00 0f 0b                ; if (count<<2) >u (65536-ptr) return 0
+0074: 20 00 20 01 41 02 74 6a 41 04 6b 22 02 41 fc ff 03 4b 04 40 41 00 0f 0b ; stop = ptr+(count<<2)-4; guard <= 65532
+008c: 20 00 28 00 00 21 05 20 00 41 04 6a 22 03 21 04                         ; prev = *(u32*)ptr; src = dst = ptr + 4
+009c: 02 40 03 40                                                             ; block $done; loop $scan
+00a0: 20 03 20 02 4b 0d 01                                                    ; if src >u stop br $done
+00a7: 20 03 28 00 00 22 06 20 05 47 04 40                                     ; cur = *(u32*)src; if cur != prev
+00b3: 20 04 41 fc ff 03 4d 04 40 20 04 20 06 36 00 00 0b                      ; if dst <=u 65532 *(u32*)dst = cur
+00c4: 20 04 41 04 6a 21 04 20 06 21 05 0b                                     ; dst += 4; prev = cur; end if
+00d0: 20 03 41 04 6a 21 03 0c 00 0b 0b                                        ; src += 4; br $scan; end; end
+00db: 20 04 20 00 6b 41 02 76 0b                                              ; return (dst - ptr) >>> 2; end

@@ -1,0 +1,21 @@
+; sqlite-arm64/wal_checksum_step_le (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len, x2 = init_s01 (s0 | s1<<32) -> x0 = out_s01 (s0' | s1'<<32)
+0000: e3 03 02 2a  ; mov w3, w2
+0004: 44 fc 60 d3  ; lsr x4, x2, #32
+0008: 25 f0 7d 92  ; and x5, x1, #-8
+000c: 06 00 80 d2  ; movz x6, #0
+0010: df 00 05 eb  ; loop: cmp x6, x5
+0014: 82 01 00 54  ; b.hs done (0044)
+0018: 07 68 66 b8  ; ldr w7, [x0, x6]
+001c: 63 00 07 0b  ; add w3, w3, w7
+0020: 63 00 04 0b  ; add w3, w3, w4
+0024: c8 10 00 91  ; add x8, x6, #4
+0028: 1f 01 05 eb  ; cmp x8, x5
+002c: c2 00 00 54  ; b.hs done (0044)
+0030: 07 68 68 b8  ; ldr w7, [x0, x8]
+0034: 84 00 07 0b  ; add w4, w4, w7
+0038: 84 00 03 0b  ; add w4, w4, w3
+003c: c6 20 00 91  ; add x6, x6, #8
+0040: f4 ff ff 17  ; b loop (0010)
+0044: 60 80 04 aa  ; done: orr x0, x3, x4, lsl #32
+0048: c0 03 5f d6  ; ret

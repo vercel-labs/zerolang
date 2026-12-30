@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "mask",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "norm",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "norm"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "bitor",
+          "a": {
+            "op": "param",
+            "name": "mask"
+          },
+          "b": {
+            "op": "bitand",
+            "a": {
+              "op": "lshr",
+              "a": {
+                "op": "param",
+                "name": "mask"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 7
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 127
+        }
+      }
+    }
+  ]
+}

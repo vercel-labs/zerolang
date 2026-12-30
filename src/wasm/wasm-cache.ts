@@ -342,5 +342,7 @@ export function reconstructWasmCacheResult(
     race_freedom: base.race_freedom,
     ownership_partition: undefined,
     race_freedom_assumptions: undefined,
+    lifecycle_gate: undefined,
+    rodata_memory1: undefined,
   };
 }

@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "one_to_neg_one",
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "two_to_pos_one",
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "three_to_neg_two",
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i64:-2"
+        }
+      ]
+    },
+    {
+      "name": "max_even_to_i64_max",
+      "steps": [
+        {
+          "args": [
+            "i64:-2"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ]
+    },
+    {
+      "name": "max_odd_to_i64_min",
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ]
+    }
+  ]
+}

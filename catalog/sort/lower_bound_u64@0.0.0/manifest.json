@@ -258,6 +258,63 @@
       },
       "bundle_digest": "sha256:c35f91e4aabe0f29bc44e8057948a5ed3f8407c6c3a067ff32b19c2d830db430",
       "tests_digest": "sha256:016c10c84b4de938ab835299d41e1add684145d4fc9dafac476d78c421f6adb1"
+    },
+    "wasm32": {
+      "id": "sort-wasm/lower_bound_u64",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sort-wasm/lower_bound_u64",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ec79856e6984ad62ad16ee911896120d4c9c03771cdcda70002f23607394669c",
+        "code_bytes": 198,
+        "export": "lower_bound_u64",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "arr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "target",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "index",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 17
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d539beee052caf91016cf9c78d6144313783b25f835ea4d6fe115ef15f3c3095",
+        "wasm32/code.hex": "sha256:1ac2e5557c04e69c175818444573d7b1e61aa8e2db1f6d866a4bc0086af009e9",
+        "wasm32/tests/public.json": "sha256:e9a0b8784f1dc8cf2432cef35c826328737d1b8aae2f3ed50e5b8b5520217217"
+      },
+      "bundle_digest": "sha256:23acb3a24ce56cf381569246540d10644228e8cdf6b6a3eee4336854fe9a6d5f",
+      "tests_digest": "sha256:c18f7cbe1394a413bba75012008bb6958d23cbe487b867fcf344d08ad1acc7d5"
     }
   }
 }

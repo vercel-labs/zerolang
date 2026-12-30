@@ -1,0 +1,57 @@
+; html/escape_text (linux-x86_64, zerolang-func-v2)
+; rdi = dst (span buf_len), rsi = src (span buf_len), rdx = buf_len, rcx = src_len -> rax = written or -1
+0000: 48 39 d1                      ; cmp rcx, rdx
+0003: 0f 87 cf 00 00 00             ; ja err (0xd8)
+0009: 31 c0                         ; xor eax, eax
+000b: 45 31 c0                      ; xor r8d, r8d
+000e: 45 31 c9                      ; xor r9d, r9d
+0011: 45 31 d2                      ; xor r10d, r10d
+0014: 4d 85 d2                      ; loop: test r10, r10
+0017: 74 0f                         ; je fetch_src (0x28)
+0019: 45 89 cb                      ; mov r11d, r9d
+001c: 49 c1 e9 08                   ; shr r9, 8
+0020: 49 ff ca                      ; dec r10
+0023: e9 9e 00 00 00                ; jmp emit_b (0xc6)
+0028: 49 39 c8                      ; fetch_src: cmp r8, rcx
+002b: 0f 83 a6 00 00 00             ; jae done (0xd7)
+0031: 49 39 d0                      ; cmp r8, rdx
+0034: 0f 83 9e 00 00 00             ; jae err (0xd8)
+003a: 46 0f b6 1c 06                ; movzx r11d, byte ptr [rsi + r8]
+003f: 49 ff c0                      ; inc r8
+0042: 41 83 fb 22                   ; cmp r11d, 34
+0046: 75 18                         ; jne chk_amp (0x60)
+0048: 41 bb 26 00 00 00             ; mov r11d, 38
+004e: 49 b9 71 75 6f 74 3b 00 00 00 ; mov r9, 0x3b746f7571
+0058: 41 ba 05 00 00 00             ; mov r10d, 5
+005e: eb 66                         ; jmp emit_b (0xc6)
+0060: 41 83 fb 26                   ; chk_amp: cmp r11d, 38
+0064: 75 14                         ; jne chk_apos (0x7a)
+0066: 41 bb 26 00 00 00             ; mov r11d, 38
+006c: 41 b9 61 6d 70 3b             ; mov r9d, 0x3b706d61
+0072: 41 ba 04 00 00 00             ; mov r10d, 4
+0078: eb 4c                         ; jmp emit_b (0xc6)
+007a: 41 83 fb 27                   ; chk_apos: cmp r11d, 39
+007e: 75 14                         ; jne chk_lt (0x94)
+0080: 41 bb 26 00 00 00             ; mov r11d, 38
+0086: 41 b9 23 33 39 3b             ; mov r9d, 0x3b393323
+008c: 41 ba 04 00 00 00             ; mov r10d, 4
+0092: eb 32                         ; jmp emit_b (0xc6)
+0094: 41 83 fb 3c                   ; chk_lt: cmp r11d, 60
+0098: 75 14                         ; jne chk_gt (0xae)
+009a: 41 bb 26 00 00 00             ; mov r11d, 38
+00a0: 41 b9 6c 74 3b 00             ; mov r9d, 0x003b746c
+00a6: 41 ba 03 00 00 00             ; mov r10d, 3
+00ac: eb 18                         ; jmp emit_b (0xc6)
+00ae: 41 83 fb 3e                   ; chk_gt: cmp r11d, 62
+00b2: 75 12                         ; jne emit_b (0xc6)
+00b4: 41 bb 26 00 00 00             ; mov r11d, 38
+00ba: 41 b9 67 74 3b 00             ; mov r9d, 0x003b7467
+00c0: 41 ba 03 00 00 00             ; mov r10d, 3
+00c6: 48 39 d0                      ; emit_b: cmp rax, rdx
+00c9: 73 0d                         ; jae err (0xd8)
+00cb: 44 88 1c 07                   ; mov byte ptr [rdi + rax], r11b
+00cf: 48 ff c0                      ; inc rax
+00d2: e9 3d ff ff ff                ; jmp loop (0x14)
+00d7: c3                            ; done: ret
+00d8: 48 c7 c0 ff ff ff ff          ; err: mov rax, -1
+00df: c3                            ; ret

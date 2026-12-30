@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "start_tag", "buffers": { "b": "3c6469763e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "kind": 1 } },
+    { "name": "end_tag", "buffers": { "b": "3c2f503e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "kind": 2 } },
+    { "name": "comment", "buffers": { "b": "3c212d2d206869202d2d3e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "kind": 3 } },
+    { "name": "doctype_mixed", "buffers": { "b": "3c21446f43745970652068746d6c3e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 15 }, "len": 15 }, "returns": { "kind": 4 } },
+    { "name": "cdata", "buffers": { "b": "3c215b43444154415b785d5d3e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "kind": 5 } },
+    { "name": "plain_text", "buffers": { "b": "68656c6c6f" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "kind": 0 } },
+    { "name": "lt_digit", "buffers": { "b": "3c33" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "kind": 0 } }
+  ]
+}
