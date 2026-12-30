@@ -171,9 +171,8 @@ rax = int64_t      result   // on return; printed in decimal by the envelope
 
 ## 3. `intent.md`
 
-Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes
-(`intent_digest`), never parses it into solver constraints, and never links it directly
-to test cases.
+Plain freeform Markdown prose with no schema. Tooling hashes `intent.md` as raw bytes into
+`intent_digest`.
 
 For a routine or catalog item, `intent.md` records:
 
@@ -195,12 +194,15 @@ are two separate steps, and the intent is the one that decides whether the edit 
 correct. An edit to `intent.md` lands in its own commit touching no `.hex`,
 `contract.json`, `spec.json`, or test files, with approval from the project owner.
 
-Author agents read `intent.md` first, derive `contract.json`, `spec.json`, and tests from
-it, and stop to ask when a request conflicts with `intent.md` or leaves a corner case
-ambiguous. Audit agents check in both directions: downward (`intent.md` against
-`spec.json`, `contract.json`, and concrete cases, catching specs that prove the wrong
-behavior) and upward (conflicts and uncovered edge cases escalated to the project owner as
-questions).
+Developers work with agents by chatting, and every artifact comes out of those
+conversations. An agent writes `intent.md`, and developers read and review it rather than
+reviewing `spec.json` manually. Author agents read `intent.md`, derive the machine code,
+`contract.json`, `spec.json`, proofs, and tests from it, and stop to ask when a request
+conflicts with `intent.md` or leaves a corner case ambiguous. Other agents review every
+pull request adversarially and audit all artifacts on a regular cadence. They verify that
+the machine code, `spec.json`, `contract.json`, proofs, and tests match `intent.md` and
+raise any mismatches, conflicts, or uncovered edge cases as flags to the developers.
+`zero` checks the bytes against `spec.json` and runs the tests.
 
 ## 4. `tests/*.json`
 
