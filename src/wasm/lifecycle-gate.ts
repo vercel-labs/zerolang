@@ -12,7 +12,7 @@
  *      `non_reentrant_imports` (`"module.name"`), failing closed on undeclared imports.
  */
 import { decodeWasmModule } from "./decode.ts";
-import type { WasmFeatureSet } from "./types.ts";
+import type { WasmFeatureSet, WasmProfile } from "./types.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
 
 export type WasmLifecycleDecodeOptions = {
@@ -20,6 +20,7 @@ export type WasmLifecycleDecodeOptions = {
   readonly memory64?: boolean;
   readonly threads?: boolean;
   readonly features?: WasmFeatureSet;
+  readonly profile?: WasmProfile;
 };
 
 export type WasmImportId = {
@@ -62,12 +63,16 @@ export function evaluateWasmLifecycleGate(
   decodeOptions: WasmLifecycleDecodeOptions = {},
 ): WasmLifecycleGateReport {
   const violations: WasmLifecycleViolation[] = [];
-  const arr = Array.isArray(moduleBytes) ? moduleBytes : Array.from(moduleBytes);
+  const arr: number[] = [];
+  for (let i = 0; i < moduleBytes.length; i++) {
+    arr.push(moduleBytes[i] as number);
+  }
   const opts = {
     simd: decodeOptions.simd ?? true,
     memory64: decodeOptions.memory64 ?? false,
     threads: decodeOptions.threads ?? false,
     features: decodeOptions.features,
+    profile: decodeOptions.profile,
   };
   const val = validateWasmModuleBytes(arr, opts);
   const dec = decodeWasmModule(arr, opts);

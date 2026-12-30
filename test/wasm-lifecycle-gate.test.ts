@@ -172,4 +172,32 @@ test("verifyWasmModuleLeaf wires lifecyclePolicy and requireReadOnlyMemory1 fail
   });
   assert.equal(noMem1.ok, false, "requireReadOnlyMemory1 must fail closed when memory #1 is absent");
   assert.match(noMem1.code, /^wasm-rodata-mem1-/);
+
+  // 5. Enabling BOTH lifecyclePolicy and requireReadOnlyMemory1 on a valid 2-memory module
+  //    (mem #0 mutable, mem #1 store-free read-only with max <= 4 pages) MUST succeed together!
+  const TWO_MEM_RODATA_MODULE: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    // Type section: (i32) -> (i32)
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    // Function section: func 0 -> type 0
+    0x03, 0x02, 0x01, 0x00,
+    // Memory section: 2 memories — mem #0 [1..1], mem #1 [1..1] (read-only table memory, not exported)
+    0x05, 0x07, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    // Export section: export "id" -> func 0, export "memory" -> mem 0
+    0x07, 0x0f, 0x02, 0x02, 0x69, 0x64, 0x00, 0x00, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00,
+    // Code section: local.get 0; end
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const twoMemProfile = {
+    ...WASM32_LEAF_PROFILE,
+    memory: { ...WASM32_LEAF_PROFILE.memory, maxMemories: 2 },
+  };
+  const bothOk = verifyWasmModuleLeaf(TWO_MEM_RODATA_MODULE, {
+    profile: twoMemProfile,
+    lifecyclePolicy: { multi_call_required: true, store_invariant_witnessed: true },
+    requireReadOnlyMemory1: true,
+  });
+  assert.equal(bothOk.ok, true, `expected both lifecyclePolicy + requireReadOnlyMemory1 to succeed: ${bothOk.message}`);
+  assert.equal(bothOk.lifecycle_gate?.memory_count, 2);
+  assert.equal(bothOk.rodata_memory1?.mem1MaxPages, 1);
 });

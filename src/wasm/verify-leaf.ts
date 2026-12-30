@@ -55,7 +55,7 @@ import {
 } from "./lifecycle-gate.ts";
 import {
   verifyWasmReadOnlyMemory1,
-  type WasmRoMem1ProofResult,
+  type WasmRoMem1ProofOk,
 } from "./rodata-memory.ts";
 import { decodeU32Leb } from "./slot.ts";
 import {
@@ -352,7 +352,7 @@ export type WasmLeafVerifyResult = {
   ownership_partition?: WasmOwnershipSpec;
   race_freedom_assumptions?: readonly string[];
   lifecycle_gate?: WasmLifecycleGateReport;
-  rodata_memory1?: Extract<WasmRoMem1ProofResult, { readonly ok: true }>;
+  rodata_memory1?: WasmRoMem1ProofOk;
 };
 
 type Failure = {
@@ -9565,6 +9565,7 @@ export function verifyWasmModuleLeaf(
       memory64: isMemory64,
       threads: isThreads,
       features,
+      profile,
     });
     if (!lcReport.ok) {
       const first = lcReport.violations[0];
@@ -9595,7 +9596,7 @@ export function verifyWasmModuleLeaf(
     lifecycleGateField = lcReport;
   }
 
-  let roMem1Field: Extract<WasmRoMem1ProofResult, { readonly ok: true }> | undefined = undefined;
+  let roMem1Field: WasmRoMem1ProofOk | undefined = undefined;
   if (options.requireReadOnlyMemory1 === true) {
     const roRes = verifyWasmReadOnlyMemory1(moduleBytes);
     if (!roRes.ok) {

@@ -14,15 +14,17 @@
 
 export const WASM_RODATA_MEM1_MAX_PAGES = 4; // 4 * 65536 = 262,144 B (256 KiB)
 
+export type WasmRoMem1ProofOk = {
+  readonly ok: true;
+  readonly mem1MinPages: number;
+  readonly mem1MaxPages: number;
+  readonly functionsScanned: number;
+  readonly mem1Loads: number;
+  readonly mem1CopySources: number;
+};
+
 export type WasmRoMem1ProofResult =
-  | {
-      readonly ok: true;
-      readonly mem1MinPages: number;
-      readonly mem1MaxPages: number;
-      readonly functionsScanned: number;
-      readonly mem1Loads: number;
-      readonly mem1CopySources: number;
-    }
+  | WasmRoMem1ProofOk
   | {
       readonly ok: false;
       readonly code: string;
