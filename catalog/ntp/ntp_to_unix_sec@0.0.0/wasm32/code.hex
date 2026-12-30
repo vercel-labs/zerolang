@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7e 01 7e                                     ; (i64) -> i64
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0f 6e 74 70 5f 74 6f 5f 75 6e 69 78 5f 73 65 63 00 00 ; export "ntp_to_unix_sec" func 0
+0038: 0a 19                                                 ; code section (25 bytes)
+003a: 01                                                    ; 1 body
+003b: 17                                                    ; body size (23 bytes)
+003c: 00                                                    ; 0 locals
+003d: 20 00 42 80 fd a9 9d 08 7d 42 00                      ; ntp - 2208988800, 0
+0048: 20 00 42 80 fd a9 9d 08 5a 1b                         ; select(..., ntp >=u 2208988800)
+0052: 0b                                                    ; end

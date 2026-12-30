@@ -1,0 +1,50 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "res_0",
+      "params": {
+        "mode": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "sym_act_1",
+      "params": {
+        "mode": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "client_3",
+      "params": {
+        "mode": 3
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "priv_7",
+      "params": {
+        "mode": 7
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_8",
+      "params": {
+        "mode": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

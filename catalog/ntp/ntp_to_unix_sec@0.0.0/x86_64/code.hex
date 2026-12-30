@@ -1,0 +1,10 @@
+; ntp/ntp_to_unix_sec (linux-x86_64, zerolang-leaf-v1)
+; rdi = ntp_sec (u64) -> rax = ntp_sec - 2208988800 if ntp_sec >= 2208988800, else 0
+0000: b9 80 7e aa 83 ; mov ecx, 0x83aa7e80
+0005: 48 39 cf       ; cmp rdi, rcx
+0008: 72 07          ; jb ret0
+000a: 48 89 f8       ; mov rax, rdi
+000d: 48 29 c8       ; sub rax, rcx
+0010: c3             ; ret
+0011: 31 c0          ; ret0: xor eax, eax
+0013: c3             ; ret
