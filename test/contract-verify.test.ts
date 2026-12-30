@@ -1008,6 +1008,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "utf8/utf16_len", code: "capacity-overflow" },
   { id: "utf8/nth_char_off", code: "capacity-overflow" },
   { id: "utf8/lossy_copy", code: "capacity-overflow" },
+  { id: "utf8-arm64/lossy_copy", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

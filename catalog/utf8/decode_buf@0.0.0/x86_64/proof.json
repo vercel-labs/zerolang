@@ -4,7 +4,7 @@
   "invariants": [
     {
       "label": "loop",
-      "offset": "0x0a",
+      "offset": "0xa",
       "ranking": {
         "op": "add",
         "a": {
@@ -122,7 +122,7 @@
     },
     {
       "label": "cont_st",
-      "offset": "0xd8",
+      "offset": "0xde",
       "ranking": {
         "op": "add",
         "a": {
@@ -240,7 +240,7 @@
     },
     {
       "label": "next",
-      "offset": "0x1a7",
+      "offset": "0x1ad",
       "ranking": {
         "op": "add",
         "a": {

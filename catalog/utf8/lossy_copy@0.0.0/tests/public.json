@@ -5,7 +5,7 @@
       "name": "empty",
       "buffers": {
         "dst": "00000000",
-        "src": "00000000"
+        "src": ""
       },
       "params": {
         "dst": {
@@ -17,7 +17,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 4
+          "len": 0
         },
         "src_len": 0
       },
@@ -29,7 +29,7 @@
       "name": "valid_ascii",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "48656c6c6f000000"
+        "src": "48656c6c6f"
       },
       "params": {
         "dst": {
@@ -41,7 +41,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 5
         },
         "src_len": 5
       },
@@ -56,7 +56,7 @@
       "name": "valid_mix_1234",
       "buffers": {
         "dst": "00000000000000000000000000000000",
-        "src": "41c3a9e282acf09f9880000000000000"
+        "src": "41c3a9e282acf09f9880"
       },
       "params": {
         "dst": {
@@ -68,7 +68,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 16
+          "len": 10
         },
         "src_len": 10
       },
@@ -83,7 +83,7 @@
       "name": "lone_ff",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "ff00000000000000"
+        "src": "ff"
       },
       "params": {
         "dst": {
@@ -95,7 +95,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 1
         },
         "src_len": 1
       },
@@ -110,7 +110,7 @@
       "name": "lone_cont",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "8000000000000000"
+        "src": "80"
       },
       "params": {
         "dst": {
@@ -122,7 +122,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 1
         },
         "src_len": 1
       },
@@ -137,7 +137,7 @@
       "name": "ascii_bad_ascii",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "4180420000000000"
+        "src": "418042"
       },
       "params": {
         "dst": {
@@ -149,7 +149,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 3
         },
         "src_len": 3
       },
@@ -164,7 +164,7 @@
       "name": "trunc_2b_eof",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "41c3000000000000"
+        "src": "41c3"
       },
       "params": {
         "dst": {
@@ -176,7 +176,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 2
         },
         "src_len": 2
       },
@@ -191,7 +191,7 @@
       "name": "trunc_3b_eof",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "41e2820000000000"
+        "src": "41e282"
       },
       "params": {
         "dst": {
@@ -203,7 +203,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 3
         },
         "src_len": 3
       },
@@ -218,7 +218,7 @@
       "name": "trunc_4b_eof",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "41f09f9800000000"
+        "src": "41f09f98"
       },
       "params": {
         "dst": {
@@ -230,7 +230,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 4
         },
         "src_len": 4
       },
@@ -245,7 +245,7 @@
       "name": "trunc_then_ascii",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "e282410000000000"
+        "src": "e28241"
       },
       "params": {
         "dst": {
@@ -257,7 +257,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 3
         },
         "src_len": 3
       },
@@ -272,7 +272,7 @@
       "name": "trunc_then_valid_2b",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "e282c3a900000000"
+        "src": "e282c3a9"
       },
       "params": {
         "dst": {
@@ -284,7 +284,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 4
         },
         "src_len": 4
       },
@@ -299,7 +299,7 @@
       "name": "overlong_c0_80",
       "buffers": {
         "dst": "0000000000000000",
-        "src": "c080000000000000"
+        "src": "c080"
       },
       "params": {
         "dst": {
@@ -311,7 +311,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 8
+          "len": 2
         },
         "src_len": 2
       },
@@ -326,7 +326,7 @@
       "name": "surrogate_ed_a0_80",
       "buffers": {
         "dst": "000000000000000000000000",
-        "src": "eda080000000000000000000"
+        "src": "eda080"
       },
       "params": {
         "dst": {
@@ -338,7 +338,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 12
+          "len": 3
         },
         "src_len": 3
       },
@@ -353,7 +353,7 @@
       "name": "cap_too_small_fail",
       "buffers": {
         "dst": "000000",
-        "src": "41ff00"
+        "src": "41ff"
       },
       "params": {
         "dst": {
@@ -365,7 +365,7 @@
         "src": {
           "buffer": "src",
           "offset": 0,
-          "len": 3
+          "len": 2
         },
         "src_len": 2
       },
