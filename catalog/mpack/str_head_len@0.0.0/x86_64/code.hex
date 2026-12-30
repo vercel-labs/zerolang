@@ -1,0 +1,13 @@
+; mpack/str_head_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = len (u32) -> rax = minimal MessagePack string header length (1, 2, 3, or 5)
+0000: b8 01 00 00 00    ; mov eax, 1
+0005: 83 ff 1f          ; cmp edi, 31
+0008: 76 1f             ; jbe done
+000a: b8 02 00 00 00    ; mov eax, 2
+000f: 81 ff ff 00 00 00 ; cmp edi, 255
+0015: 76 12             ; jbe done
+0017: b8 03 00 00 00    ; mov eax, 3
+001c: 81 ff ff ff 00 00 ; cmp edi, 65535
+0022: 76 05             ; jbe done
+0024: b8 05 00 00 00    ; mov eax, 5
+0029: c3                ; done: ret

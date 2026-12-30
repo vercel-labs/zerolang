@@ -1,0 +1,8 @@
+; mpack-arm64/is_nil (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = 1 if MessagePack nil (0xc0), else 0
+0000: 1f 00 03 f1 ; cmp x0, #0xc0
+0004: 60 00 00 54 ; b.eq ret1
+0008: 00 00 80 d2 ; mov x0, #0
+000c: c0 03 5f d6 ; ret
+0010: 20 00 80 d2 ; ret1: mov x0, #1
+0014: c0 03 5f d6 ; ret
