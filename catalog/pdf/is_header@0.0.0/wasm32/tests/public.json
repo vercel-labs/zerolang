@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "255044462d312e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pdf_1_0",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "255044462d312e300a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pdf_1_7",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "255044462d312e370d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pdf_2_0",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "255044462d322e300a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pdf_1_8_rejected",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "255044462d312e380a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pdf_2_1_rejected",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "255044462d322e310a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "postscript_rejected",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "252150532d41646f6265"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
