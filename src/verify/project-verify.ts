@@ -27,6 +27,7 @@ import {
 } from "../audit/audit.ts";
 import {
   parseExceptionsJson,
+  verifyExceptionReviewerWaivers,
   type ExceptionsLedger,
 } from "../audit/exceptions.ts";
 import {
@@ -155,6 +156,12 @@ export type ProjectVerifyOptions = {
   jobs?: JobsSpec;
   /** Optional authenticated read-only verify cache capability (allowlisted `verify` command only). */
   verifyCache?: VerifyCacheCapability | null;
+  /** Optional externally supplied Ed25519 reviewer public keyring (`key_id -> PEM`) for signed waivers. */
+  reviewerKeyring?: Readonly<Record<string, string>> | null;
+  /** Optional caller-supplied UTC ISO-8601 clock for checking reviewer waiver expiry. */
+  reviewerClockUtc?: string | null;
+  /** When true, every entry in `exceptions.json` MUST carry a valid Ed25519 `reviewer_waiver`. */
+  requireSignedWaivers?: boolean;
 };
 
 export type RangeVerifySummary = {
@@ -655,6 +662,47 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
     ledger = parsed.ledger;
     exceptionsSnapshot = { kind: "present", text: exFile.text, sha256: exFile.sha256, ledger };
+
+    const hasSignedEntry = ledger.exceptions.some((e) => e.reviewer_waiver !== undefined && e.reviewer_waiver !== null);
+    const hasKeyring = options.reviewerKeyring !== undefined && options.reviewerKeyring !== null;
+    const requireSigned = options.requireSignedWaivers === true || hasKeyring || hasSignedEntry;
+    if (requireSigned && ledger.exceptions.length > 0) {
+      const appDigestRaw = digestBytes(project.app);
+      const imageShaHex = appDigestRaw.startsWith("sha256:")
+        ? appDigestRaw.slice("sha256:".length)
+        : appDigestRaw;
+      const rangeFileOffsets = new Map<string, number>();
+      for (let ri = 0; ri < project.file.ranges.length; ri++) {
+        const r = project.file.ranges[ri]!;
+        rangeFileOffsets.set(r.range_id, r.file_offset);
+      }
+      const waiverCheck = verifyExceptionReviewerWaivers(ledger, {
+        target: project.file.target,
+        abi: project.file.abi,
+        expected_image_sha256: imageShaHex,
+        range_file_offsets: rangeFileOffsets,
+        trusted_keys: options.reviewerKeyring ?? {},
+        now_utc: options.reviewerClockUtc ?? new Date().toISOString(),
+        require_signed_waivers: true,
+      });
+      if (!waiverCheck.ok) {
+        return {
+          ok: false,
+          code: waiverCheck.code,
+          message: waiverCheck.message,
+          project: project.dir,
+          target: project.file.target,
+          abi: project.file.abi,
+          elf: null,
+          derived_syscalls: [],
+          ranges: [],
+          cached_ranges: 0,
+          verified_ranges: 0,
+          audit: null,
+          lint: { checked: false, ok: true, problems: [] },
+        };
+      }
+    }
   }
 
   const decodeMemo = options.decodeMemo ?? createSpanDecodeMemo();

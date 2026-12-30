@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "vec_0",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "vec_1",
+      "steps": [
+        {
+          "args": [
+            "i32:57"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "vec_2",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "vec_3",
+      "steps": [
+        {
+          "args": [
+            "i32:70"
+          ],
+          "expected": "i32:15"
+        }
+      ]
+    },
+    {
+      "name": "vec_4",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "vec_5",
+      "steps": [
+        {
+          "args": [
+            "i32:102"
+          ],
+          "expected": "i32:15"
+        }
+      ]
+    },
+    {
+      "name": "vec_6",
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "vec_7",
+      "steps": [
+        {
+          "args": [
+            "i32:71"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "vec_8",
+      "steps": [
+        {
+          "args": [
+            "i32:103"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "vec_9",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

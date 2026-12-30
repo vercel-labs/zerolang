@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "posix_path",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2f7573722f6c6f63616c2f62696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "single_bslash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "win_path",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "433a5c55736572735c616c696365"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "trailing_bslash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "6469725c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "leading_bslash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5c7372765c7368"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "plain_name",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "726561646d652e6d64"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

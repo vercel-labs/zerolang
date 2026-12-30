@@ -1,0 +1,29 @@
+; codec-arm64/b32_encode_block5 (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = dst (write, 8 B), x1 = src (read, 5 B) -> x0 = 8
+; preserve x1; clobber x0, x2..x7, flags
+0000: 22 00 40 39 ; ldrb w2, [x1]
+0004: 23 04 40 39 ; ldrb w3, [x1, #1]
+0008: 62 20 02 aa ; orr x2, x3, x2, lsl #8
+000c: 23 08 40 39 ; ldrb w3, [x1, #2]
+0010: 62 20 02 aa ; orr x2, x3, x2, lsl #8
+0014: 23 0c 40 39 ; ldrb w3, [x1, #3]
+0018: 62 20 02 aa ; orr x2, x3, x2, lsl #8
+001c: 23 10 40 39 ; ldrb w3, [x1, #4]
+0020: 62 20 02 aa ; orr x2, x3, x2, lsl #8
+0024: 04 00 80 d2 ; mov x4, #0
+0028: 65 04 80 d2 ; mov x5, #35
+002c: 9f 20 00 f1 ; loop_b32: cmp x4, #8
+0030: 82 01 00 54 ; b.hs done
+0034: 46 24 c5 9a ; lsr x6, x2, x5
+0038: c6 10 00 12 ; and w6, w6, #31
+003c: df 68 00 71 ; cmp w6, #26
+0040: 62 00 00 54 ; b.hs dig
+0044: c6 04 01 11 ; add w6, w6, #65
+0048: 02 00 00 14 ; b store
+004c: c6 60 00 11 ; dig: add w6, w6, #24
+0050: 06 68 24 38 ; store: strb w6, [x0, x4]
+0054: a5 14 00 d1 ; sub x5, x5, #5
+0058: 84 04 00 91 ; add x4, x4, #1
+005c: f4 ff ff 17 ; b loop_b32
+0060: 00 01 80 d2 ; done: mov x0, #8
+0064: c0 03 5f d6 ; ret

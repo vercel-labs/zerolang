@@ -1,0 +1,130 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc4648_fooba",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "666f6f6261"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        }
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "4d5a585736595442"
+      }
+    },
+    {
+      "name": "hello",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "48656c6c6f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        }
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "4a42535759334450"
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "0000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        }
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "4141414141414141"
+      }
+    },
+    {
+      "name": "all_ff",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "ffffffffff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        }
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "3737373737373737"
+      }
+    },
+    {
+      "name": "seq_01234",
+      "buffers": {
+        "dst": "0000000000000000",
+        "src": "0123456789"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        }
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "414552554b5a344a"
+      }
+    }
+  ]
+}

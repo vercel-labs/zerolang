@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                         ; magic \0asm
+0004: 01 00 00 00                         ; version 1
+0008: 01 06                               ; type section
+000a: 01 60 01 7e 01 7f                   ; (i64) -> i32
+0010: 03 02                               ; function section
+0012: 01 00                               ; func 0 -> type 0
+0014: 05 04                               ; memory section
+0016: 01 01 01 01                         ; 1 memory, min=1, max=1 page
+001a: 07 16                               ; export section
+001c: 02                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00          ; "memory" -> mem 0
+0026: 09 66 69 72 73 74 5f 73 65 74 00 00 ; "first_set" -> func 0
+0032: 0a 08                               ; code section
+0034: 01                                  ; 1 body
+0035: 06                                  ; body size
+0036: 00                                  ; 0 locals
+0037: 20 00 7a a7 0b                      ; i32.wrap_i64(i64.ctz(mask))

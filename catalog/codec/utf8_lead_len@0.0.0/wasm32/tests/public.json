@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ascii_nul",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_max",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "continuation_80",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "overlong_c1",
+      "steps": [
+        {
+          "args": [
+            "i32:193"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "two_byte_c2",
+      "steps": [
+        {
+          "args": [
+            "i32:194"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "three_byte_e2",
+      "steps": [
+        {
+          "args": [
+            "i32:226"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "four_byte_f4",
+      "steps": [
+        {
+          "args": [
+            "i32:244"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "invalid_f5",
+      "steps": [
+        {
+          "args": [
+            "i32:245"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

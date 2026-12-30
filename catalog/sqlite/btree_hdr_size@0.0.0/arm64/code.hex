@@ -1,0 +1,16 @@
+; sqlite-arm64/btree_hdr_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pt (0..255) -> x0 = 12 (interior 0x02/0x05), 8 (leaf 0x0a/0x0d), else 0
+0000: 1f 08 00 71  ; cmp w0, #2
+0004: 20 01 00 54  ; b.eq ret12 (0028)
+0008: 1f 14 00 71  ; cmp w0, #5
+000c: e0 00 00 54  ; b.eq ret12 (0028)
+0010: 1f 28 00 71  ; cmp w0, #10
+0014: e0 00 00 54  ; b.eq ret8 (0030)
+0018: 1f 34 00 71  ; cmp w0, #13
+001c: a0 00 00 54  ; b.eq ret8 (0030)
+0020: 00 00 80 d2  ; movz x0, #0
+0024: c0 03 5f d6  ; ret
+0028: 80 01 80 d2  ; ret12: movz x0, #12
+002c: c0 03 5f d6  ; ret
+0030: 00 01 80 d2  ; ret8: movz x0, #8
+0034: c0 03 5f d6  ; ret

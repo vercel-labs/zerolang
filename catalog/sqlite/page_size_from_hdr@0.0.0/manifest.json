@@ -220,6 +220,64 @@
       },
       "bundle_digest": "sha256:f47224fd3f92cef7d188899e642fdbde28e3a59635c4e6b354e6735bd82e20c6",
       "tests_digest": "sha256:9f33a0638fffaff8a3b257ea54123def34671775e251839ef3afa016c1b20d56"
+    },
+    "wasm32": {
+      "id": "sqlite-wasm/page_size_from_hdr",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sqlite-wasm/page_size_from_hdr",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:59570c0cd9379c846c77cf6f563944704b28b113c4a2cc0ca908412f58d8eab6",
+        "code_bytes": 221,
+        "export": "page_size_from_hdr",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ps",
+              "type": "i32"
+            }
+          ],
+          "entry_preconditions": {
+            "ptr_param": 0,
+            "len_param": 1,
+            "max_len": 4096,
+            "ptr_align": 1
+          }
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:10ad01fdeed6d38e58a4c15525c99efc37e3513c6f2decb2ab25ad145d8a29e2",
+        "wasm32/code.hex": "sha256:3d38045589c8aeeba6fbbcf4be2a2ff17dcaccf80386f024268f390bdc11f8da",
+        "wasm32/tests/public.json": "sha256:fd34f8a04260d532e98ec77b08375b87e2fe253f1c19be22aaac7f3db7a1d943"
+      },
+      "bundle_digest": "sha256:80c62a713b8098314b6136cf3eab3e354ad5851d10726988fae16b082da36410",
+      "tests_digest": "sha256:f44f6b4545107fd945c0769d60c348a9b70af55b1a4a2e9a0eb698f2f05b63b3"
     }
   }
 }
