@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nul",
+      "params": {
+        "cp": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bmp_before_surr",
+      "params": {
+        "cp": 55295
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "surr_start",
+      "params": {
+        "cp": 55296
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "surr_end",
+      "params": {
+        "cp": 57343
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bmp_after_surr",
+      "params": {
+        "cp": 57344
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bmp_max",
+      "params": {
+        "cp": 65535
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "supp_min",
+      "params": {
+        "cp": 65536
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "max_scalar",
+      "params": {
+        "cp": 1114111
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

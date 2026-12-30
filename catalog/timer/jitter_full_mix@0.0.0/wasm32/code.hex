@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 6a 69 74 74 65 72 5f 66 75 6c 6c 5f 6d 69 78 00 00 ; export "jitter_full_mix" func 0
+0039: 0a 14                                                 ; code section (20 bytes)
+003b: 01                                                    ; 1 body
+003c: 12                                                    ; body size (18 bytes)
+003d: 00                                                    ; 0 locals
+003e: 20 00 ad                                              ; (u64)delay
+0041: 20 01 41 ff ff 03 71 ad                               ; (u64)(mix & 0xffff)
+0049: 7e 42 10 88 a7                                        ; (delay * frac) >> 16 -> i32
+004e: 0b                                                    ; end

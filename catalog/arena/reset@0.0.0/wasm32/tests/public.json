@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "reset_reclaims_full_capacity",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "001000000000000080100000000000000020000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": ["i32:16"],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "001000000000000000100000000000000020000000000000"
+        }
+      ]
+    },
+    {
+      "name": "reset_idempotent_on_fresh_arena",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "004000000000000000400000000000000080000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": ["i32:16"],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "004000000000000000400000000000000080000000000000"
+        }
+      ]
+    },
+    {
+      "name": "reset_at_offset_0",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0100000000000000ff000000000000000002000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": ["i32:0"],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "010000000000000001000000000000000002000000000000"
+        }
+      ]
+    },
+    {
+      "name": "reset_at_max_valid_offset",
+      "mem_writes": [
+        {
+          "offset": 65512,
+          "hex": "100000000000000090000000000000000001000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": ["i32:65512"],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 65512,
+          "hex": "100000000000000010000000000000000001000000000000"
+        }
+      ]
+    },
+    {
+      "name": "reset_oob_ptr_noop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": ["i32:65513"],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "reset_zeroed_arena",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": ["i32:64"],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000000000000000000000000000000000000000000000"
+        }
+      ]
+    }
+  ]
+}

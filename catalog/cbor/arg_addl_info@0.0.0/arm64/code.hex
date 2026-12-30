@@ -1,0 +1,20 @@
+; cbor-arm64/arg_addl_info (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = val (u64) -> x0 = deterministic RFC 8949 §4.2.1 additional info (0..27)
+0000: 1f 5c 00 f1 ; cmp x0, #23
+0004: a8 00 00 54 ; b.hi ge24
+0008: 00 10 40 92 ; and x0, x0, #0x1f
+000c: 1f 5c 00 f1 ; cmp x0, #23
+0010: 48 00 00 54 ; b.hi ge24
+0014: c0 03 5f d6 ; ret
+0018: 01 03 80 d2 ; ge24: mov x1, #24
+001c: 1f 00 04 f1 ; cmp x0, #256
+0020: 03 01 00 54 ; b.lo done
+0024: 21 03 80 d2 ; mov x1, #25
+0028: 1f 40 40 f1 ; cmp x0, #65536
+002c: a3 00 00 54 ; b.lo done
+0030: 41 03 80 d2 ; mov x1, #26
+0034: 02 fc 60 d3 ; lsr x2, x0, #32
+0038: 42 00 00 b4 ; cbz x2, done
+003c: 61 03 80 d2 ; mov x1, #27
+0040: e0 03 01 aa ; done: mov x0, x1
+0044: c0 03 5f d6 ; ret

@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "hdr", "kind": "ptr", "elem": "u8", "access": "readwrite", "fixed_span": 16, "nullable": false },
+    { "name": "next_tbl", "kind": "ptr", "elem": "u8", "access": "readwrite", "fixed_span": 16384, "nullable": false },
+    { "name": "cap", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "slot_or_err", "sort": "u64" }
+  ],
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "hdr" }, "b": { "op": "lit", "sort": "u64", "v": 65520 } },
+    { "op": "ule", "a": { "op": "param", "name": "next_tbl" }, "b": { "op": "lit", "sort": "u64", "v": 49152 } },
+    { "op": "ule", "a": { "op": "param", "name": "cap" }, "b": { "op": "lit", "sort": "u64", "v": 4096 } },
+    {
+      "op": "or",
+      "args": [
+        { "op": "ule", "a": { "op": "add", "a": { "op": "param", "name": "hdr" }, "b": { "op": "lit", "sort": "u64", "v": 16 } }, "b": { "op": "param", "name": "next_tbl" } },
+        { "op": "ule", "a": { "op": "add", "a": { "op": "param", "name": "next_tbl" }, "b": { "op": "lit", "sort": "u64", "v": 16384 } }, "b": { "op": "param", "name": "hdr" } }
+      ]
+    }
+  ],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        { "op": "eq", "a": { "op": "result", "name": "slot_or_err" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffea" } },
+        { "op": "eq", "a": { "op": "result", "name": "slot_or_err" }, "b": { "op": "lit", "sort": "u64", "v": "0xfffffffffffffff5" } },
+        {
+          "op": "and",
+          "args": [
+            { "op": "ult", "a": { "op": "result", "name": "slot_or_err" }, "b": { "op": "param", "name": "cap" } },
+            {
+              "op": "eq",
+              "a": { "op": "lshr", "a": { "op": "load_u64", "mem": "post", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "lit", "sort": "u64", "v": 32 } },
+              "b": { "op": "add", "a": { "op": "lshr", "a": { "op": "load_u64", "mem": "pre", "ptr": "hdr", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "lit", "sort": "u64", "v": 32 } }, "b": { "op": "lit", "sort": "u64", "v": 1 } }
+            },
+            {
+              "op": "eq",
+              "a": { "op": "load_u8", "mem": "post", "ptr": "next_tbl", "off": { "op": "shl", "a": { "op": "result", "name": "slot_or_err" }, "b": { "op": "lit", "sort": "u64", "v": 2 } } },
+              "b": { "op": "lit", "sort": "u8", "v": 254 }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

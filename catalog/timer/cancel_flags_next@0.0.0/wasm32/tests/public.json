@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "none",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "parent_cancel",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "parent_ack_not_prop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "child_ack_kept",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:2"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "deadline_and_closed",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:12",
+            "i32:2"
+          ],
+          "expected": "i32:14"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "all_bits",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:15",
+            "i32:15"
+          ],
+          "expected": "i32:15"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

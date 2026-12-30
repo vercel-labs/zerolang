@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "datetime_0",
+      "params": {
+        "tag": 0
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "bigfloat_5",
+      "params": {
+        "tag": 5
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "unassigned_6",
+      "params": {
+        "tag": 6
+      },
+      "returns": {
+        "is_std": 0
+      }
+    },
+    {
+      "name": "b64url_21",
+      "params": {
+        "tag": 21
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "cbor_24",
+      "params": {
+        "tag": 24
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "unassigned_25",
+      "params": {
+        "tag": 25
+      },
+      "returns": {
+        "is_std": 0
+      }
+    },
+    {
+      "name": "uri_32",
+      "params": {
+        "tag": 32
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "mime_36",
+      "params": {
+        "tag": 36
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "self_desc_55799",
+      "params": {
+        "tag": 55799
+      },
+      "returns": {
+        "is_std": 1
+      }
+    },
+    {
+      "name": "other_99999",
+      "params": {
+        "tag": 99999
+      },
+      "returns": {
+        "is_std": 0
+      }
+    }
+  ]
+}

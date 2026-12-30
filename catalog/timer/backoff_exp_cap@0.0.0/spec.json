@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "delay"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "base"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "or",
+            "args": [
+              {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "base"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "cap"
+                }
+              },
+              {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "attempt"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 32
+                }
+              }
+            ]
+          },
+          "then": {
+            "op": "param",
+            "name": "cap"
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ugt",
+              "a": {
+                "op": "shl",
+                "a": {
+                  "op": "param",
+                  "name": "base"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "attempt"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "cap"
+              }
+            },
+            "then": {
+              "op": "param",
+              "name": "cap"
+            },
+            "else": {
+              "op": "shl",
+              "a": {
+                "op": "param",
+                "name": "base"
+              },
+              "b": {
+                "op": "param",
+                "name": "attempt"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

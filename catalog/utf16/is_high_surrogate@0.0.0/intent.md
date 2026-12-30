@@ -13,3 +13,9 @@ Return `1` if `u` (`0..65535`) is an RFC 2781 UTF-16 high (leading) surrogate co
 
 - ABI: `x0 = u` (`0..65535`) -> `x0 = valid` (`0 | 1`).
 - Edge cases: `0xd7ff`->`0`; `0xd800`, `0xdbff` -> `1`; `0xdc00` (low surrogate) -> `0`.
+
+## wasm32
+
+Return `1` if `u` (`0..65535`) is in `0xd800..0xdbff`, else `0`.
+
+- ABI: `(u: i32) -> valid: i32` (`0 | 1`).

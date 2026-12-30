@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 72 65 63 6f 72 64 5f 70 61 79 6c 6f 61 64 5f 6c 65 6e 00 00 ; export "record_payload_len" func 0
+003c: 0a 68                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 66                                                             ; body size (102)
+0040: 01 01 7f                                                       ; local 2: i32 plen
+0043: 20 01 41 05 49 04 40 41 7f 0f 0b                               ; if len <u 5: return -1
+004e: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b                         ; if buf >u 65531: return -1
+005b: 20 00 2d 00 00 41 14 6b 41 04 4b 04 40 41 7f 0f 0b             ; if buf[0]-20 >u 4: return -1
+006c: 20 00 2d 00 01 41 03 47 04 40 41 7f 0f 0b                      ; if buf[1] != 3: return -1
+007a: 20 00 2d 00 02 41 04 4b 04 40 41 7f 0f 0b                      ; if buf[2] >u 4: return -1
+0088: 20 00 2d 00 03 41 08 74 20 00 2d 00 04 72 22 02                ; plen = (buf[3]<<8)|buf[4]
+0098: 41 80 90 01 4b 04 40 41 7f 0f 0b                               ; if plen >u 18432: return -1
+00a3: 20 02 0b                                                       ; return plen; end

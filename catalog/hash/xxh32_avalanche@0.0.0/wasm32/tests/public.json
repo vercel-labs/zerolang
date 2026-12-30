@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1617762472"
+        }
+      ]
+    },
+    {
+      "name": "deadbeef",
+      "steps": [
+        {
+          "args": [
+            "i32:-559038737"
+          ],
+          "expected": "i32:-1534548174"
+        }
+      ]
+    },
+    {
+      "name": "max",
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:24378147"
+        }
+      ]
+    }
+  ]
+}

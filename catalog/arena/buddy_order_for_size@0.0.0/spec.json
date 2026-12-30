@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "max_sz": { "op": "shl", "a": { "op": "lit", "sort": "u64", "v": 1 }, "b": { "op": "lit", "sort": "u64", "v": 30 } },
+    "ok": {
+      "op": "and",
+      "args": [
+        { "op": "ule", "a": { "op": "param", "name": "min_order" }, "b": { "op": "lit", "sort": "u64", "v": 30 } },
+        { "op": "ule", "a": { "op": "param", "name": "size" }, "b": { "op": "let", "name": "max_sz" } }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "ite",
+      "cond": { "op": "let", "name": "ok" },
+      "then": {
+        "op": "and",
+        "args": [
+          { "op": "uge", "a": { "op": "result", "name": "order_or_err" }, "b": { "op": "param", "name": "min_order" } },
+          { "op": "ule", "a": { "op": "result", "name": "order_or_err" }, "b": { "op": "lit", "sort": "u64", "v": 30 } },
+          { "op": "ule", "a": { "op": "param", "name": "size" }, "b": { "op": "shl", "a": { "op": "lit", "sort": "u64", "v": 1 }, "b": { "op": "result", "name": "order_or_err" } } },
+          {
+            "op": "or",
+            "args": [
+              { "op": "eq", "a": { "op": "result", "name": "order_or_err" }, "b": { "op": "param", "name": "min_order" } },
+              { "op": "ugt", "a": { "op": "param", "name": "size" }, "b": { "op": "shl", "a": { "op": "lit", "sort": "u64", "v": 1 }, "b": { "op": "sub", "a": { "op": "result", "name": "order_or_err" }, "b": { "op": "lit", "sort": "u64", "v": 1 } } } }
+            ]
+          }
+        ]
+      },
+      "else": { "op": "eq", "a": { "op": "result", "name": "order_or_err" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffea" } }
+    }
+  ]
+}

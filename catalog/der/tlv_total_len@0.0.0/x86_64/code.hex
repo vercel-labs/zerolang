@@ -1,0 +1,43 @@
+; der/tlv_total_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len (<= 4096) -> rax = total TLV byte length (2..len) if canonical & complete, else -1
+0000: 48 83 fe 02 ; cmp rsi, 2
+0004: 72 5d       ; jb fail
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 83 e0 1f    ; and eax, 0x1f
+000c: 3c 1f       ; cmp al, 31
+000e: 74 53       ; je fail
+0010: 0f b6 47 01 ; movzx eax, byte ptr [rdi + 1]
+0014: 3c 7f       ; cmp al, 0x7f
+0016: 77 0a       ; ja long
+0018: 48 83 c0 02 ; add rax, 2
+001c: 48 39 f0    ; cmp rax, rsi
+001f: 77 42       ; ja fail
+0021: c3          ; ret
+0022: 3c 81       ; long: cmp al, 0x81
+0024: 75 18       ; jne c2
+0026: 48 83 fe 03 ; cmp rsi, 3
+002a: 72 37       ; jb fail
+002c: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
+0030: 3c 80       ; cmp al, 0x80
+0032: 72 2f       ; jb fail
+0034: 48 83 c0 03 ; add rax, 3
+0038: 48 39 f0    ; cmp rax, rsi
+003b: 77 26       ; ja fail
+003d: c3          ; ret
+003e: 3c 82       ; c2: cmp al, 0x82
+0040: 75 21       ; jne fail
+0042: 48 83 fe 04 ; cmp rsi, 4
+0046: 72 1b       ; jb fail
+0048: 0f b6 47 02 ; movzx eax, byte ptr [rdi + 2]
+004c: 85 c0       ; test eax, eax
+004e: 74 13       ; jz fail
+0050: c1 e0 08    ; shl eax, 8
+0053: 0f b6 4f 03 ; movzx ecx, byte ptr [rdi + 3]
+0057: 09 c8       ; or eax, ecx
+0059: 48 83 c0 04 ; add rax, 4
+005d: 48 39 f0    ; cmp rax, rsi
+0060: 77 01       ; ja fail
+0062: c3          ; ret
+0063: 31 c0       ; fail: xor eax, eax
+0065: 48 ff c8    ; dec rax
+0068: c3          ; ret
