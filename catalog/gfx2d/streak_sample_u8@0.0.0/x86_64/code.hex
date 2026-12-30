@@ -1,0 +1,13 @@
+; x86_64 SysV leaf: gfx2d/streak_sample_u8(rdi=dst_c, rsi=head_c, rdx=tail_c, rcx=t_q8) -> rax
+0000: b8 00 01 00 00    ; mov eax, 256
+0005: 29 c8             ; sub eax, ecx (inv_t)
+0007: 0f af c6          ; imul eax, esi (head_c * inv_t)
+000a: 0f af d1          ; imul edx, ecx (tail_c * t_q8)
+000d: 01 d0             ; add eax, edx
+000f: c1 e8 08          ; shr eax, 8
+0012: 01 f8             ; add eax, edi (+ dst_c)
+0014: 41 b8 ff 00 00 00 ; mov r8d, 255
+001a: 3d ff 00 00 00    ; cmp eax, 255
+001f: 41 0f 47 c0       ; cmova eax, r8d
+0023: 25 ff 00 00 00    ; and eax, 255
+0028: c3                ; ret
