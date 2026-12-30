@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "weeks"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 52
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "weeks"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 53
+          }
+        }
+      ]
+    }
+  ]
+}
