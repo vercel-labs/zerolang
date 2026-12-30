@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_7f",
+      "buffers": {
+        "buf": "7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "vlen": 127
+      }
+    },
+    {
+      "name": "long1_80",
+      "buffers": {
+        "buf": "8180"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "vlen": 128
+      }
+    },
+    {
+      "name": "long2_0100",
+      "buffers": {
+        "buf": "820100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "vlen": 256
+      }
+    },
+    {
+      "name": "long3_010203",
+      "buffers": {
+        "buf": "83010203"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "vlen": 66051
+      }
+    },
+    {
+      "name": "long4_7fffffff",
+      "buffers": {
+        "buf": "847fffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "vlen": 2147483647
+      }
+    },
+    {
+      "name": "long4_overflow",
+      "buffers": {
+        "buf": "8480000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "vlen": -1
+      }
+    },
+    {
+      "name": "nonmin_817f",
+      "buffers": {
+        "buf": "817f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "vlen": -1
+      }
+    },
+    {
+      "name": "indef_80",
+      "buffers": {
+        "buf": "80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "vlen": -1
+      }
+    }
+  ]
+}

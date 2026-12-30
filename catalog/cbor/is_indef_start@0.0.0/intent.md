@@ -13,3 +13,9 @@ Return `1` if initial byte `ib` (`0..255`) starts an RFC 8949 §3.2 indefinite-l
 
 - ABI: `x0 = ib` (`0..255`) -> `x0 = is_indef` (`0 | 1`).
 - Edge cases: `0x5f`, `0x7f`, `0x9f`, `0xbf` -> `1`; `0x1f`, `0x3f`, `0xdf`, `0xff` (break) -> `0`.
+
+## wasm32
+
+Return `1` if `ib` is an indefinite-length opener (`0x5f`, `0x7f`, `0x9f`, `0xbf`), else `0`.
+
+- ABI: `(ib: i32) -> is_indef: i32`.

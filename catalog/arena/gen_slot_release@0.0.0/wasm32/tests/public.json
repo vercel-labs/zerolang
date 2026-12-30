@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "release_live_slot_0",
+      "mem_writes": [{ "offset": 64, "hex": "03000000000000000500000000000000" }],
+      "steps": [{ "args": ["i32:64", "i64:4", "i64:4294967296"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "02000000000000000500000000000000" }]
+    },
+    {
+      "name": "release_live_slot_2_gen_2",
+      "mem_writes": [{ "offset": 64, "hex": "03000000000000000500000000000000" }],
+      "steps": [{ "args": ["i32:64", "i64:4", "i64:8589934594"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 64, "hex": "03000000000000000400000000000000" }]
+    },
+    {
+      "name": "reject_stale_gen",
+      "mem_writes": [{ "offset": 64, "hex": "03000000000000000500000000000000" }],
+      "steps": [{ "args": ["i32:64", "i64:4", "i64:4294967298"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "reject_double_free",
+      "mem_writes": [{ "offset": 64, "hex": "02000000000000000500000000000000" }],
+      "steps": [{ "args": ["i32:64", "i64:4", "i64:4294967296"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "reject_null_handle",
+      "mem_writes": [{ "offset": 64, "hex": "03000000000000000500000000000000" }],
+      "steps": [{ "args": ["i32:64", "i64:4", "i64:0"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "reject_oob_ptr",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:49153", "i64:4", "i64:4294967296"], "expected": "i64:-22" }]
+    }
+  ]
+}

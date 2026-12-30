@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "max_short",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "min_2",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "max_2",
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "min_3",
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "max_3",
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "min_4",
+      "steps": [
+        {
+          "args": [
+            "i32:65536"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "max_4",
+      "steps": [
+        {
+          "args": [
+            "i32:16777215"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "min_5",
+      "steps": [
+        {
+          "args": [
+            "i32:16777216"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    }
+  ]
+}

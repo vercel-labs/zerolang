@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7f                               ; (i32) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 1a                                           ; export section
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0026: 0d 6f 69 64 5f 66 69 72 73 74 5f 61 72 63 00 00 ; export "oid_first_arc" func 0
+0036: 0a 25                                           ; code section
+0038: 01                                              ; 1 body
+0039: 23                                              ; body size (35)
+003a: 00                                              ; 0 locals
+003b: 20 00 41 28 49 04 40 20 00 0f 0b                ; if b <u 40: return b
+0046: 20 00 41 d0 00 49 04 40 20 00 41 d8 01 6a 0f 0b ; if b <u 80: return b + 216
+0056: 20 00 41 b0 03 6a 0b                            ; return b + 432; end

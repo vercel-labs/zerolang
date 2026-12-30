@@ -113,6 +113,64 @@
       },
       "bundle_digest": "sha256:dd171755c816322a77aeaa027320013d6a6394c9cf70c9dbf55e7f6a4c0354aa",
       "tests_digest": "sha256:a67d1e62fffff5b79304b6e2c39351514293d88002abdff57704cc517d097299"
+    },
+    "wasm32": {
+      "id": "arena-wasm/alloc",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arena-wasm/alloc",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:7237cde1568ae5c9afbbb64e726ed0d745858ec7476eee237abc33d3d967051a",
+        "code_bytes": 185,
+        "export": "alloc",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "arena",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "size",
+              "type": "i64"
+            },
+            {
+              "index": 2,
+              "name": "align",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ptr",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "stateful_arena"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:909814f1209bbb2eb4f5dbf802e52751d732ce210a47c07095472692926d7cd7",
+        "wasm32/code.hex": "sha256:5ddafae1ab1953e53f7a0be388c44ccc93e2724f20a4d3cea170267b5f972a9e",
+        "wasm32/spec.json": "sha256:5a37c181fb0ee0b70d269958f9df3c9a0816e999e58598e95b826986309cccef",
+        "wasm32/tests/public.json": "sha256:fd03e02367601cbade487fcfe798c5a50edd16624e76d1133c39f1478673f15b"
+      },
+      "bundle_digest": "sha256:a6760abdddfedee8a56a8dc2e4ceba926963786635c702ca77abcededcd8f606",
+      "tests_digest": "sha256:4328b91e2e5da271ebeac58e8b4f9a1bfc90b71231ecdb8d28aedb5e7bc9d901"
     }
   }
 }

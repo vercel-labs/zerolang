@@ -1,0 +1,7 @@
+; timer-arm64/jitter_full_mix (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = delay (u32), x1 = mix (u32) -> x0 = ((u64)delay * (u64)(mix & 0xffff)) >> 16
+0000: 21 3c 40 92 ; and x1, x1, #0xffff
+0004: 00 7c 01 9b ; mul x0, x0, x1
+0008: 00 fc 50 d3 ; lsr x0, x0, #16
+000c: 00 7c 40 92 ; and x0, x0, #0xffffffff
+0010: c0 03 5f d6 ; ret

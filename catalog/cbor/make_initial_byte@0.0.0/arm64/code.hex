@@ -1,0 +1,7 @@
+; cbor-arm64/make_initial_byte (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = mt (0..7), x1 = ai (0..31) -> x0 = (mt << 5) | ai (0..255)
+0000: 00 08 40 92 ; and x0, x0, #7
+0004: 21 10 40 92 ; and x1, x1, #0x1f
+0008: 20 14 00 aa ; orr x0, x1, x0, lsl #5
+000c: 00 1c 40 92 ; and x0, x0, #0xff
+0010: c0 03 5f d6 ; ret

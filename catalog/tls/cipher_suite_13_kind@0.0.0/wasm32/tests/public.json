@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below",
+      "steps": [
+        {
+          "args": [
+            "i32:4864"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "aes128gcm",
+      "steps": [
+        {
+          "args": [
+            "i32:4865"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "aes256gcm",
+      "steps": [
+        {
+          "args": [
+            "i32:4866"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "chacha20",
+      "steps": [
+        {
+          "args": [
+            "i32:4867"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "ccm8",
+      "steps": [
+        {
+          "args": [
+            "i32:4869"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "above",
+      "steps": [
+        {
+          "args": [
+            "i32:4870"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

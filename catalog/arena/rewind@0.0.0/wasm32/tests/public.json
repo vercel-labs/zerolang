@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rewind_to_64",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:64"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "001000000000000040100000000000000020000000000000" }]
+    },
+    {
+      "name": "rewind_to_zero",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:0"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "001000000000000000100000000000000020000000000000" }]
+    },
+    {
+      "name": "rewind_noop_at_current",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:128"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }]
+    },
+    {
+      "name": "rewind_past_current_einval",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:129"], "expected": "i64:-22" }],
+      "mem_checks": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }]
+    },
+    {
+      "name": "rewind_corrupt_cur_lt_base_einval",
+      "mem_writes": [{ "offset": 16, "hex": "002000000000000000100000000000000030000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:0"], "expected": "i64:-22" }],
+      "mem_checks": [{ "offset": 16, "hex": "002000000000000000100000000000000030000000000000" }]
+    },
+    {
+      "name": "rewind_oob_ptr_einval",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65513", "i64:0"], "expected": "i64:-22" }]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 64 65 74 65 63 74 5f 69 6e 74 5f 72 61 64 69 78 00 00 ; export "detect_int_radix" func 0
+003a: 0a 7a                                                    ; code section (122 bytes)
+003c: 01                                                       ; 1 body
+003d: 78                                                       ; body size (120 bytes)
+003e: 01 02 7f                                                 ; 2 i32 locals: 2=b1, 3=lo
+0041: 20 01 45 04 40 41 00 0f 0b                               ; if len == 0 return 0
+004a: 20 01 41 02 49 04 40 41 80 14 0f 0b                      ; if len <u 2 return 0x0a00
+0056: 20 00 41 fe ff 03 4b 04 40 41 80 14 0f 0b                ; if buf >u 65534 return 0x0a00
+0064: 20 00 2d 00 00 41 30 47 04 40 41 80 14 0f 0b             ; if buf[0] != '0' return 0x0a00
+0073: 20 00 2d 00 01 22 02 41 20 72 21 03                      ; b1 = buf[1]; lo = b1 | 0x20
+007f: 20 03 41 f8 00 46 04 40 41 82 20 0f 0b                   ; if lo == 'x' return 0x1002
+008c: 20 03 41 e2 00 46 04 40 41 82 04 0f 0b                   ; if lo == 'b' return 0x0202
+0099: 20 03 41 ef 00 46 04 40 41 82 10 0f 0b                   ; if lo == 'o' return 0x0802
+00a6: 41 81 10 41 80 14 20 02 41 30 6b 41 07 4d 1b             ; select(0x0801, 0x0a00, (b1-'0') <=u 7)
+00b5: 0b                                                       ; end

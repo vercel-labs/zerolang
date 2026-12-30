@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "find_first_sni",
+      "buffers": {
+        "buf": "000000026162002b0002030400330000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "target_type": 0
+      },
+      "returns": {
+        "offset": 0
+      }
+    },
+    {
+      "name": "find_second_sv",
+      "buffers": {
+        "buf": "000000026162002b0002030400330000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "target_type": 43
+      },
+      "returns": {
+        "offset": 6
+      }
+    },
+    {
+      "name": "find_third_ks",
+      "buffers": {
+        "buf": "000000026162002b0002030400330000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "target_type": 51
+      },
+      "returns": {
+        "offset": 12
+      }
+    },
+    {
+      "name": "missing_alpn",
+      "buffers": {
+        "buf": "000000026162002b0002030400330000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "target_type": 16
+      },
+      "returns": {
+        "offset": -1
+      }
+    },
+    {
+      "name": "truncated",
+      "buffers": {
+        "buf": "000000056162"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6,
+        "target_type": 0
+      },
+      "returns": {
+        "offset": -1
+      }
+    }
+  ]
+}

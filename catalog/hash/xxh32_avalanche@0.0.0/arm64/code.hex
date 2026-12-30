@@ -1,0 +1,12 @@
+; hash-arm64/xxh32_avalanche (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = h (u32) -> x0 = xxHash32 avalanche mix (u32 zero-extended)
+0000: 00 3c 40 4a ; eor w0, w0, w0, lsr #15
+0004: e1 4e 99 52 ; movz w1, #0xca77
+0008: 61 bd b0 72 ; movk w1, #0x85eb, lsl #16
+000c: 00 7c 01 1b ; mul w0, w0, w1
+0010: 00 34 40 4a ; eor w0, w0, w0, lsr #13
+0014: a1 c7 95 52 ; movz w1, #0xae3d
+0018: 41 56 b8 72 ; movk w1, #0xc2b2, lsl #16
+001c: 00 7c 01 1b ; mul w0, w0, w1
+0020: 00 40 40 4a ; eor w0, w0, w0, lsr #16
+0024: c0 03 5f d6 ; ret
