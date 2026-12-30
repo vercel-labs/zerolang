@@ -1,0 +1,40 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 08                                                                               ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                             ; (i32,i32,i32)->i32
+0012: 03 02                                                                               ; function section
+0014: 01 00                                                                               ; func 0 -> type 0
+0016: 05 04                                                                               ; memory section
+0018: 01 01 01 01                                                                         ; 1 page min/max
+001c: 07 1b                                                                               ; export section
+001e: 02                                                                                  ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0028: 0e 70 63 6d 5f 66 33 32 5f 74 6f 5f 73 32 34 00 00                                  ; export "pcm_f32_to_s24" func 0
+0039: 0a df 01                                                                            ; code section
+003c: 01 dc 01                                                                            ; 1 body
+003f: 01 04 7f                                                                            ; 4 i32 locals (3=i, 4=ps, 5=pd, 6=v)
+0042: 02 40                                                                               ; block $fail
+0044: 20 01 41 80 08 4b 0d 00                                                             ; frames >u 1024 -> $fail
+004c: 20 00 41 80 80 04 20 01 41 02 74 6b 4b 0d 00                                        ; src OOB
+005b: 20 02 41 80 80 04 20 01 41 03 6c 6b 4b 0d 00                                        ; dst OOB
+006a: 02 40                                                                               ; block $done
+006c: 20 01 45 0d 00                                                                      ; frames == 0 -> $done
+0071: 03 40                                                                               ; loop $lp
+0073: 20 00 20 03 41 02 74 6a 22 04 41 fc ff 03 4b 0d 02                                  ; ps = src + i*4 <= 65532
+0084: 20 02 20 03 41 03 6c 6a 22 05 41 fd ff 03 4b 0d 02                                  ; pd = dst + i*3 <= 65533
+0095: 20 04 28 02 00 22 06 41 ff ff ff ff 07 71 41 80 80 80 fc 07 4b 04 40 41 00 21 06 0b ; NaN -> 0
+00b1: 20 06 be 43 00 00 80 bf 97 43 00 00 80 3f 96                                        ; clamp(f, -1, 1)
+00c0: 43 00 00 00 4b 94 a8 22 06                                                          ; v = trunc(f * 2^23)
+00c9: 41 ff ff ff 03 4a 04 40 41 ff ff ff 03 21 06 0b                                     ; clamp high 0x7fffff
+00d9: 20 06 41 80 80 80 7c 48 04 40 41 80 80 80 7c 21 06 0b                               ; clamp low -0x800000
+00eb: 20 05 20 06 3a 00 00                                                                ; dst[0] = v
+00f2: 20 05 20 06 41 08 76 3a 00 01                                                       ; dst[1] = v >> 8
+00fc: 20 05 20 06 41 10 76 3a 00 02                                                       ; dst[2] = v >> 16
+0106: 20 03 41 01 6a 22 03                                                                ; i += 1
+010d: 20 01 49 0d 00                                                                      ; i <u frames -> $lp
+0112: 0b                                                                                  ; end $lp
+0113: 0b                                                                                  ; end $done
+0114: 20 01 0f                                                                            ; frames
+0117: 0b                                                                                  ; end $fail
+0118: 41 7f                                                                               ; i32.const -1
+011a: 0b                                                                                  ; end func

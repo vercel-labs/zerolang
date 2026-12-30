@@ -1,6 +1,6 @@
 ---
 title: Verifier, catalog and offset commands
-description: Flags, JSON report fields, and examples for verify, audit, verify-leaf, infer-contract, verify-elf, catalog validate, catalog verify, catalog place, lint-offsets, fmt, lint, and offset propose
+description: Flags, JSON report fields, and examples for verify, audit, verify-leaf, infer-contract, symbols, inspect-elf, verify-elf, catalog validate, catalog verify, catalog place, lint-offsets, fmt, lint, and offset propose
 summary: Whole-project verification, exception auditing, contract inference, leaf and ELF64 verification, catalog bundle validation and placement, ruler and lint checks, and read-only displacement proposals across x86-64 and AArch64.
 related:
   - /docs/cli
@@ -90,6 +90,46 @@ executable byte union counts alongside each symbol's virtual address, file offse
 | `--elf <path>` | yes | ELF64 binary to inspect |
 | `--match <substring>` | no | Filter returned symbols to names containing `<substring>` |
 | `--json` | no | Accepted. The command always prints JSON. |
+
+## `zero inspect-elf`
+
+Runs a read-only, four-tier inspection of a static or dynamically linked Linux ELF64 binary
+(`linux-x86_64` or `linux-aarch64`, up to 64 MiB) and emits a `zerolang-inspect-elf-v1` report with
+`whole_image_verified: false`.
+
+The four tiers are reported independently:
+
+1. `container`: ELF64 hardening checks (`W^X`, non-executable `PT_GNU_STACK`, segment layout, entry
+   point, guard gaps, PIE, RELRO, `PT_INTERP`, `PT_DYNAMIC`, `PT_TLS`, and CET or BTI/PAC notes),
+   binary class, and recommended run flags.
+2. `symbols`: function symbols from `.symtab`, `.dynsym`, or `.gopclntab`, executable byte
+   coverage, and dynamic relocation audit digest.
+3. `syscalls`: conditional raw syscall sites and PLT/GOT imports.
+4. `leaf_audit`: bounded per-symbol decode and leaf verification, classifying each audited function
+   as `verified-leaf`, `decoded-only`, `undecodable`, or `skipped`.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | yes | ELF64 binary to inspect |
+| `--target <id>` | no | Expected target (`linux-x86_64` or `linux-aarch64`). Fails with exit 1 if the binary target differs |
+| `--match <substring>` | no | Restrict the leaf audit to executable symbols containing `<substring>`. Cannot be combined with `--symbol` |
+| `--symbol <name>` | no | Audit one named function symbol. Cannot be combined with `--match` or `--no-leaf-audit` |
+| `--symbol-va <int\|0xhex>` | no | Disambiguate a duplicate symbol name when using `--symbol` |
+| `--abi <id>` | no | Foreign ABI descriptor (`sysv`, `aapcs64`, `go-internal`, `go-abi0`, `zerolang-leaf-v1`). Auto-detected from the binary when omitted |
+| `--profile <id>` | no | Verifier profile id for the leaf audit |
+| `--caller-stack-bytes <n>` | no | Caller-owned stack window in bytes above the return-address prefix |
+| `--max-leaf-bytes <n>` | no | Maximum symbol byte length for the leaf audit (1 to 65536, default 4096) |
+| `--max-symbols <n>` | no | Maximum symbols to audit (0 to 512, default 64). Cannot be combined with `--no-leaf-audit` |
+| `--no-leaf-audit` | no | Skip Tier 4 leaf verification |
+| `--require-hardening` | no | Exit 1 with `ok: false`, `code: "hardening-failed"`, a readable `message`, and `failed_checks` when container hardening fails |
+| `--compact`, `--no-compact` | no | Emit single-line or pretty-printed JSON |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+By default, an image whose container hardening fails still exits 0 with `ok: true`,
+`code: "inspected"`, `tiers.container: "hardening-failed"`, and each failing check recorded in
+`container.hardening_failed_checks`. Pass `--require-hardening` to make a hardening failure exit 1
+with `ok: false`, `code: "hardening-failed"`, a readable `message` naming every failing check, and
+top-level `failed_checks` alongside the full four-tier report.
 
 ## `zero verify-leaf`
 

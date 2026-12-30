@@ -1,0 +1,26 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "id3v23_syncsafe_257_bytes",
+      "mem_writes": [{ "offset": 16, "hex": "49443303008000000201" }],
+      "steps": [{ "args": ["i32:16", "i32:10", "i32:64"], "expected": "i32:267" }],
+      "mem_checks": [{ "offset": 64, "hex": "030000000000000080000000010100000b010000" }]
+    },
+    {
+      "name": "id3v24_with_footer_flag",
+      "mem_writes": [{ "offset": 16, "hex": "49443304011000010000" }],
+      "steps": [{ "args": ["i32:16", "i32:10", "i32:64"], "expected": "i32:16404" }],
+      "mem_checks": [{ "offset": 64, "hex": "0400000001000000100000000040000014400000" }]
+    },
+    {
+      "name": "non_syncsafe_size_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "49443303000000008000" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:10", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    }
+  ]
+}

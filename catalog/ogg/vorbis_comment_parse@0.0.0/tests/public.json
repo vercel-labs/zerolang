@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "vendor_and_two_comments",
+      "buffers": {
+        "buf": "040000007a65726f02000000070000004152543d414243050000004b3d56414c",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 32 },
+        "len": 32,
+        "out": { "buffer": "out", "offset": 0, "len": 20 }
+      },
+      "returns": { "total_bytes": 32 },
+      "post": {
+        "out": "0400000004000000020000000c00000020000000"
+      }
+    },
+    {
+      "name": "empty_vendor_zero_comments",
+      "buffers": {
+        "buf": "0000000000000000",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 8 },
+        "len": 8,
+        "out": { "buffer": "out", "offset": 0, "len": 20 }
+      },
+      "returns": { "total_bytes": 8 },
+      "post": {
+        "out": "0400000000000000000000000800000008000000"
+      }
+    },
+    {
+      "name": "truncated_comment_fails_closed",
+      "buffers": {
+        "buf": "02000000616201000000090000007879",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 16 },
+        "len": 16,
+        "out": { "buffer": "out", "offset": 0, "len": 20 }
+      },
+      "returns": { "total_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "huge_vendor_len_overflow_fails_closed",
+      "buffers": {
+        "buf": "fcffffff00000000",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 8 },
+        "len": 8,
+        "out": { "buffer": "out", "offset": 0, "len": 20 }
+      },
+      "returns": { "total_bytes": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

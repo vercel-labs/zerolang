@@ -65,6 +65,7 @@ on the built-in interpreter.
 | `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32`, `wasm64`, or module-only WebAssembly Threads module under a profile |
 | `zero coverage` | | [Coverage (experimental)](/docs/cli/coverage) | Reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters, with optional `--with-proofs` proof coverage |
 | `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
+| `zero inspect-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Runs four-tier read-only inspection on a foreign ELF64 binary, with optional `--require-hardening` gating |
 | `zero prove` | | [Proving routines](/docs/prove) | Emits SMT-LIB2 VCs and discharges functional-correctness or side-channel proofs over machine code |
 | `zero prove-all` | | [Proving routines](/docs/prove) | Proves a call-graph DAG of routines bottom-up in one process (`--manifest` or `--dir`) |
 | `zero spec-check` | | [Proving routines](/docs/prove) | Parses and typechecks a `zerolang-spec-v1` file |
@@ -226,7 +227,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
 | `--detect-races` | `trace` |
 | `--dir` | `catalog validate`, `catalog verify`, `test --scripts` |
-| `--elf` | `verify-elf`, `verify-leaf`, `infer-contract`, `symbols`, `run-elf`, `fuzz` |
+| `--elf` | `verify-elf`, `verify-leaf`, `infer-contract`, `symbols`, `inspect-elf`, `run-elf`, `fuzz` |
 | `--executable` | `pack` |
 | `--expected` | `edit`, `offset propose` |
 | `--experimental` | top-level opt-in (`--experimental=<name>`) |
@@ -281,6 +282,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--project` | `verify`, `audit`, `verify-elf`, `run-elf`, `fuzz`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset propose`, `catalog place`, `project-abi` |
 | `--range` | `verify`, `audit`, `create`, `observe`, `edit`, `write`, `test`, `offset propose`, `catalog place` |
 | `--require-guard-gaps` | `verify`, `verify-elf` |
+| `--require-hardening` | `inspect-elf` |
 | `--require-padded` | `validate-wasm` |
 | `--results` | `verify-wasm-leaf` |
 | `--rodata-hex` | `verify-leaf` |
@@ -351,8 +353,8 @@ printing nothing. `zero skills get <name>` for a name the directory does not hol
 - [MCP server](/docs/cli/mcp): `mcp`, client configuration, the seven read-only tools, output
   limits, and safety boundaries.
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify`, `audit`, `verify-leaf`,
-  `infer-contract`, `verify-elf`, `symbols`, `catalog validate`, `catalog verify`, `catalog place`,
-  `lint-offsets`, `fmt`, `lint`, `offset propose`.
+  `infer-contract`, `verify-elf`, `symbols`, `inspect-elf`, `catalog validate`, `catalog verify`,
+  `catalog place`, `lint-offsets`, `fmt`, `lint`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz` (`--elf`, `--project`, `--wasm`).
 - [Coverage (experimental)](/docs/cli/coverage): `coverage` (`report`, `show`, `export`, `merge`, `--project`).

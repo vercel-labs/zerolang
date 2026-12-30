@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_half_min_max_s24",
+      "buffers": {
+        "src": "0000000000400000c0000080ffff7f",
+        "dst": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 15 },
+        "frames": 5,
+        "dst": { "buffer": "dst", "offset": 0, "len": 20 }
+      },
+      "returns": { "frames": 5 },
+      "post": {
+        "dst": "000000000000003f000000bf000080bffeff7f3f"
+      }
+    },
+    {
+      "name": "zero_frames_noop",
+      "buffers": {
+        "src": "000000",
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 0 },
+        "frames": 0,
+        "dst": { "buffer": "dst", "offset": 0, "len": 0 }
+      },
+      "returns": { "frames": 0 },
+      "post": { "dst": "aaaaaaaa" }
+    },
+    {
+      "name": "oversized_frames_fails_closed",
+      "buffers": {
+        "src": "000000",
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 3 },
+        "frames": 1025,
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 }
+      },
+      "returns": { "frames": -1 },
+      "post": { "dst": "aaaaaaaa" }
+    }
+  ]
+}

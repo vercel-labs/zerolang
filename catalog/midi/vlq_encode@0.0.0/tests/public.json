@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "one_byte_0x7f",
+      "buffers": { "out": "00000000" },
+      "params": { "val": 127, "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_len": 4 },
+      "returns": { "written": 1 },
+      "post": { "out": "7f000000" }
+    },
+    {
+      "name": "two_bytes_0x3fff",
+      "buffers": { "out": "00000000" },
+      "params": { "val": 16383, "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_len": 4 },
+      "returns": { "written": 2 },
+      "post": { "out": "ff7f0000" }
+    },
+    {
+      "name": "three_bytes_0x100000",
+      "buffers": { "out": "00000000" },
+      "params": { "val": 1048576, "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_len": 4 },
+      "returns": { "written": 3 },
+      "post": { "out": "c0800000" }
+    },
+    {
+      "name": "four_bytes_max_0x0fffffff",
+      "buffers": { "out": "00000000" },
+      "params": { "val": 268435455, "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_len": 4 },
+      "returns": { "written": 4 },
+      "post": { "out": "ffffff7f" }
+    },
+    {
+      "name": "overflow_val_fails_closed",
+      "buffers": { "out": "aaaaaaaa" },
+      "params": { "val": 268435456, "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_len": 4 },
+      "returns": { "written": -1 },
+      "post": { "out": "aaaaaaaa" }
+    },
+    {
+      "name": "short_out_buf_fails_closed",
+      "buffers": { "out": "aa" },
+      "params": { "val": 128, "out": { "buffer": "out", "offset": 0, "len": 1 }, "out_len": 1 },
+      "returns": { "written": -1 },
+      "post": { "out": "aa" }
+    }
+  ]
+}
