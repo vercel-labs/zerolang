@@ -1,0 +1,25 @@
+0000: 01 04 01 d1          ; sub x1, x0, #0x41
+0004: 3f 64 00 f1          ; cmp x1, #25
+0008: 68 00 00 54          ; b.hi chk_low (-> 0014)
+000c: e0 03 01 aa          ; mov x0, x1
+0010: c0 03 5f d6          ; ret
+0014: 01 84 01 d1          ; chk_low: sub x1, x0, #0x61
+0018: 3f 64 00 f1          ; cmp x1, #25
+001c: 68 00 00 54          ; b.hi chk_dig (-> 0028)
+0020: 20 68 00 91          ; add x0, x1, #26
+0024: c0 03 5f d6          ; ret
+0028: 01 c0 00 d1          ; chk_dig: sub x1, x0, #0x30
+002c: 3f 24 00 f1          ; cmp x1, #9
+0030: 68 00 00 54          ; b.hi chk_dash (-> 003c)
+0034: 20 d0 00 91          ; add x0, x1, #52
+0038: c0 03 5f d6          ; ret
+003c: 1f b4 00 f1          ; chk_dash: cmp x0, #0x2d
+0040: 61 00 00 54          ; b.ne chk_us (-> 004c)
+0044: c0 07 80 d2          ; movz x0, #62
+0048: c0 03 5f d6          ; ret
+004c: 1f 7c 01 f1          ; chk_us: cmp x0, #0x5f
+0050: 61 00 00 54          ; b.ne ret_neg (-> 005c)
+0054: e0 07 80 d2          ; movz x0, #63
+0058: c0 03 5f d6          ; ret
+005c: 00 00 80 92          ; ret_neg: movn x0, #0
+0060: c0 03 5f d6          ; ret

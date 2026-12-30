@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7e 01 7e                                              ; (ch: i64) -> idx: i64
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 05 04                                                          ; memory section
+0016: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001a: 07 1e                                                          ; export section
+001c: 02                                                             ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0026: 11 75 72 6c 5f 69 64 78 5f 66 72 6f 6d 5f 63 68 61 72 00 00    ; export "url_idx_from_char" func 0
+003a: 0a 57                                                          ; code section (87 bytes)
+003c: 01 55                                                          ; 1 body (85 bytes)
+003e: 01 01 7e                                                       ; 1=d (3B)
+0041: 20 00 42 c1 00 7d 22 01 42 19 58 04 40 20 01 0f 0b             ; if (d=ch-'A')<=u25 return d (17B)
+0052: 20 00 42 e1 00 7d 22 01 42 19 58 04 40 20 01 42 1a 7c 0f 0b    ; if (d=ch-'a')<=u25 return d+26 (20B)
+0066: 20 00 42 30 7d 22 01 42 09 58 04 40 20 01 42 34 7c 0f 0b       ; if (d=ch-'0')<=u9 return d+52 (19B)
+0079: 20 00 42 2d 51 04 40 42 3e 0f 0b                               ; if ch=='-' return 62 (11B)
+0084: 20 00 42 df 00 51 04 40 42 3f 0f 0b                            ; if ch=='_' return 63 (12B)
+0090: 42 7f 0b                                                       ; return -1 (3B)

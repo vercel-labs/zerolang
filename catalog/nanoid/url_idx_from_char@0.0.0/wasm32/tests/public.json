@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "Z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:90"
+          ],
+          "expected": "i64:25"
+        }
+      ]
+    },
+    {
+      "name": "a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:97"
+          ],
+          "expected": "i64:26"
+        }
+      ]
+    },
+    {
+      "name": "z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:122"
+          ],
+          "expected": "i64:51"
+        }
+      ]
+    },
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:52"
+        }
+      ]
+    },
+    {
+      "name": "nine",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:57"
+          ],
+          "expected": "i64:61"
+        }
+      ]
+    },
+    {
+      "name": "dash",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:45"
+          ],
+          "expected": "i64:62"
+        }
+      ]
+    },
+    {
+      "name": "underscore",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:95"
+          ],
+          "expected": "i64:63"
+        }
+      ]
+    },
+    {
+      "name": "plus_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:43"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "slash_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "nul_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "high_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}
