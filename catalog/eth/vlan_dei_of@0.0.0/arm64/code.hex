@@ -1,0 +1,5 @@
+; eth-arm64/vlan_dei_of (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tci (0..65535) -> x0 = 1-bit IEEE 802.1Q DEI ((tci >> 12) & 1)
+0000: 00 7c 0c 53 ; lsr w0, w0, #12
+0004: 00 00 00 12 ; and w0, w0, #1
+0008: c0 03 5f d6 ; ret

@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7f 01 7f                            ; (i32) -> i32
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; 1 func: type 0
+0014: 07 10                                        ; export section
+0016: 01                                           ; 1 export
+0017: 0c 69 73 5f 76 6c 61 6e 5f 74 70 69 64 00 00 ; export "is_vlan_tpid" func 0
+0026: 0a 13                                        ; code section
+0028: 01                                           ; 1 body
+0029: 11                                           ; body size (17)
+002a: 00                                           ; 0 locals
+002b: 20 00 41 80 82 02 46                         ; et == 0x8100
+0032: 20 00 41 a8 91 02 46 72 0b                   ; | (et == 0x88a8); end

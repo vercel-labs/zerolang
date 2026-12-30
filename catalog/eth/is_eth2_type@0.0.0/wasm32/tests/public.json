@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "len_1500",
+      "steps": [
+        {
+          "args": [
+            "i32:1500"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "border_1535",
+      "steps": [
+        {
+          "args": [
+            "i32:1535"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "border_1536",
+      "steps": [
+        {
+          "args": [
+            "i32:1536"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ipv4",
+      "steps": [
+        {
+          "args": [
+            "i32:2048"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "max",
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

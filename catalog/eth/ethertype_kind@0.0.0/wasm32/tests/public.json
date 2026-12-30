@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ipv4",
+      "steps": [
+        {
+          "args": [
+            "i32:2048"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "arp",
+      "steps": [
+        {
+          "args": [
+            "i32:2054"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "vlan_8021q",
+      "steps": [
+        {
+          "args": [
+            "i32:33024"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "ipv6",
+      "steps": [
+        {
+          "args": [
+            "i32:34525"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "qinq_8021ad",
+      "steps": [
+        {
+          "args": [
+            "i32:34984"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "mpls_ucast",
+      "steps": [
+        {
+          "args": [
+            "i32:34887"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "len_1500_other",
+      "steps": [
+        {
+          "args": [
+            "i32:1500"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
