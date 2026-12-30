@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "one",
+      "steps": [
+        {
+          "args": [
+            "f32:1"
+          ],
+          "expected": "f32:0"
+        }
+      ]
+    },
+    {
+      "name": "e",
+      "steps": [
+        {
+          "args": [
+            "f32:2.718281828459045"
+          ],
+          "expected": "f32:1"
+        }
+      ]
+    },
+    {
+      "name": "two",
+      "steps": [
+        {
+          "args": [
+            "f32:2"
+          ],
+          "expected": "f32:0.6931471824645996"
+        }
+      ]
+    },
+    {
+      "name": "half",
+      "steps": [
+        {
+          "args": [
+            "f32:0.5"
+          ],
+          "expected": "f32:-0.6931471824645996"
+        }
+      ]
+    },
+    {
+      "name": "ten",
+      "steps": [
+        {
+          "args": [
+            "f32:10"
+          ],
+          "expected": "f32:2.3025851249694824"
+        }
+      ]
+    },
+    {
+      "name": "clamp_zero",
+      "steps": [
+        {
+          "args": [
+            "f32:0"
+          ],
+          "expected": "f32:-87.3365478515625"
+        }
+      ]
+    }
+  ]
+}
