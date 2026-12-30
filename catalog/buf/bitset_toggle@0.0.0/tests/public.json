@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "toggle_0_to_1",
+      "buffers": {
+        "bits": "0000"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "0100"
+      }
+    },
+    {
+      "name": "toggle_1_to_0",
+      "buffers": {
+        "bits": "0100"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "0000"
+      }
+    },
+    {
+      "name": "toggle_bit_15",
+      "buffers": {
+        "bits": "0000"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": 15
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "0080"
+      }
+    },
+    {
+      "name": "toggle_bit_15_off",
+      "buffers": {
+        "bits": "ff80"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": 15
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "bits": "ff00"
+      }
+    },
+    {
+      "name": "oob_bit_16",
+      "buffers": {
+        "bits": "0000"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bit_idx": 16
+      },
+      "returns": {
+        "status": {
+          "u64": "0xffffffffffffffea"
+        }
+      },
+      "post": {
+        "bits": "0000"
+      }
+    },
+    {
+      "name": "empty_len",
+      "buffers": {
+        "bits": "00"
+      },
+      "params": {
+        "bits": {
+          "buffer": "bits",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "bit_idx": 0
+      },
+      "returns": {
+        "status": {
+          "u64": "0xffffffffffffffea"
+        }
+      },
+      "post": {
+        "bits": "00"
+      }
+    }
+  ]
+}
