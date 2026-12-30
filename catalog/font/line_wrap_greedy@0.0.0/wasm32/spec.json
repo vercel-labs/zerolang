@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "classes",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "advances",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "max_width",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "break_idx",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "break_idx"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "break_idx"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        }
+      ]
+    }
+  ]
+}

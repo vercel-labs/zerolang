@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "result",
+          "name": "kern"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 32769
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65536
+      }
+    }
+  ]
+}
