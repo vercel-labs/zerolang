@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_plus_zero",
+      "steps": [
+        {
+          "args": [
+            "i32:1073741824",
+            "i32:1073741824"
+          ],
+          "expected": "i32:1073741824"
+        }
+      ]
+    },
+    {
+      "name": "pos_plus_neg",
+      "steps": [
+        {
+          "args": [
+            "i32:1073741924",
+            "i32:1073741784"
+          ],
+          "expected": "i32:1073741884"
+        }
+      ]
+    },
+    {
+      "name": "min_valid",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1073741824"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "max_valid",
+      "steps": [
+        {
+          "args": [
+            "i32:1073741824",
+            "i32:2147483647"
+          ],
+          "expected": "i32:2147483647"
+        }
+      ]
+    },
+    {
+      "name": "underflow",
+      "steps": [
+        {
+          "args": [
+            "i32:100",
+            "i32:100"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "overflow",
+      "steps": [
+        {
+          "args": [
+            "i32:2147483647",
+            "i32:1073741825"
+          ],
+          "expected": "i32:-2"
+        }
+      ]
+    }
+  ]
+}

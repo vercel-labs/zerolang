@@ -1,0 +1,21 @@
+; rat/dec_rescale_ok (linux-x86_64, zerolang-leaf-v1)
+; rdi=val (u64), rsi=delta_scale (u32) -> rax = 1 if val * 10^delta_scale <= UINT64_MAX, else 0
+0000: 48 85 ff                      ; test rdi, rdi
+0003: 74 2b                         ; jz ret1
+0005: 48 83 fe 13                   ; cmp rsi, 19
+0009: 77 2b                         ; ja ret0
+000b: 48 ba 99 99 99 99 99 99 99 19 ; movabs rdx, 0x1999999999999999
+0015: 48 89 f8                      ; mov rax, rdi
+0018: 31 c9                         ; xor ecx, ecx
+001a: 48 39 f1                      ; loop: cmp rcx, rsi
+001d: 73 11                         ; jae ret1
+001f: 48 39 d0                      ; cmp rax, rdx
+0022: 77 12                         ; ja ret0
+0024: 48 8d 04 80                   ; lea rax, [rax + rax*4]
+0028: 48 01 c0                      ; add rax, rax
+002b: 48 ff c1                      ; inc rcx
+002e: eb ea                         ; jmp loop
+0030: b8 01 00 00 00                ; ret1: mov eax, 1
+0035: c3                            ; ret
+0036: 31 c0                         ; ret0: xor eax, eax
+0038: c3                            ; ret

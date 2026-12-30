@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "a": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "is_zero": 1
+      }
+    },
+    {
+      "name": "u128_zero",
+      "buffers": {
+        "a": "00000000000000000000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_zero": 1
+      }
+    },
+    {
+      "name": "u128_lsb_one",
+      "buffers": {
+        "a": "01000000000000000000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_zero": 0
+      }
+    },
+    {
+      "name": "u128_msb_one",
+      "buffers": {
+        "a": "00000000000000000000000000000080"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "is_zero": 0
+      }
+    }
+  ]
+}

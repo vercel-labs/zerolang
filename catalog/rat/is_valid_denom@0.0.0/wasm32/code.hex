@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7e 01 7f                                  ; (i64) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0e 69 73 5f 76 61 6c 69 64 5f 64 65 6e 6f 6d 00 00 ; export "is_valid_denom" func 0
+0037: 0a 09                                              ; code section
+0039: 01                                                 ; 1 body
+003a: 07                                                 ; body size (7)
+003b: 00                                                 ; 0 locals
+003c: 20 00 42 00 52 0b                                  ; d != 0; end

@@ -1,0 +1,18 @@
+; rat-arm64/bigint_shr1 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0=a, x1=dst, x2=len, x3=cin -> x0 = shifted-out LSB (0|1) or -1
+0000: 7f 04 00 f1 ; cmp x3, #1
+0004: a8 01 00 54 ; b.hi fail
+0008: e5 03 03 aa ; mov x5, x3
+000c: 22 01 00 b4 ; cbz x2, done
+0010: e4 03 02 aa ; mov x4, x2
+0014: 84 04 00 d1 ; loop: sub x4, x4, #1
+0018: 06 68 64 38 ; ldrb w6, [x0, x4]
+001c: e7 07 46 2a ; orr w7, wzr, w6, lsr #1
+0020: e7 1c 05 2a ; orr w7, w7, w5, lsl #7
+0024: 27 68 24 38 ; strb w7, [x1, x4]
+0028: c5 00 00 12 ; and w5, w6, #1
+002c: 44 ff ff b5 ; cbnz x4, loop
+0030: e0 03 05 aa ; done: mov x0, x5
+0034: c0 03 5f d6 ; ret
+0038: 00 00 80 92 ; fail: movn x0, #0
+003c: c0 03 5f d6 ; ret

@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "shl_carry_out",
+      "buffers": {
+        "a": "8080",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "cin": 1
+      },
+      "returns": {
+        "cout": 1
+      },
+      "post": {
+        "dst": "0101"
+      }
+    },
+    {
+      "name": "shl_byte_boundary",
+      "buffers": {
+        "a": "8000",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "cin": 0
+      },
+      "returns": {
+        "cout": 0
+      },
+      "post": {
+        "dst": "0001"
+      }
+    },
+    {
+      "name": "empty_returns_cin",
+      "buffers": {
+        "a": "",
+        "dst": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "cin": 1
+      },
+      "returns": {
+        "cout": 1
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "bad_cin_2",
+      "buffers": {
+        "a": "0100",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "cin": 2
+      },
+      "returns": {
+        "cout": -1
+      },
+      "post": {
+        "dst": "aaaa"
+      }
+    }
+  ]
+}

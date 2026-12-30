@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_d1",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0",
+            "i32:1",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "eq_half",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:2",
+            "i32:2",
+            "i32:4"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "lt_third_half",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:3",
+            "i32:1",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "gt_2_3_vs_3_5",
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:3",
+            "i32:3",
+            "i32:5"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "max_u32_no_overflow",
+      "steps": [
+        {
+          "args": [
+            "i32:4294967294",
+            "i32:4294967295",
+            "i32:4294967293",
+            "i32:4294967294"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    }
+  ]
+}

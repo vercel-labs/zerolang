@@ -1,0 +1,20 @@
+; rat-arm64/bigint_sub (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0=a, x1=b, x2=dst, x3=len, x4=bin -> x0 = bout (0|1) or -1
+0000: 9f 04 00 f1 ; cmp x4, #1
+0004: e8 01 00 54 ; b.hi fail
+0008: 05 00 80 d2 ; movz x5, #0
+000c: e6 03 04 aa ; mov x6, x4
+0010: bf 00 03 eb ; loop: cmp x5, x3
+0014: 22 01 00 54 ; b.hs done
+0018: 07 68 65 38 ; ldrb w7, [x0, x5]
+001c: 28 68 65 38 ; ldrb w8, [x1, x5]
+0020: e7 00 08 4b ; sub w7, w7, w8
+0024: e7 00 06 4b ; sub w7, w7, w6
+0028: 47 68 25 38 ; strb w7, [x2, x5]
+002c: e6 7c 1f 53 ; lsr w6, w7, #31
+0030: a5 04 00 91 ; add x5, x5, #1
+0034: f7 ff ff 17 ; b loop
+0038: e0 03 06 aa ; done: mov x0, x6
+003c: c0 03 5f d6 ; ret
+0040: 00 00 80 92 ; fail: movn x0, #0
+0044: c0 03 5f d6 ; ret
