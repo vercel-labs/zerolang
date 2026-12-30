@@ -1,0 +1,9 @@
+; cose/curve_is_okp (linux-x86_64, zerolang-leaf-v1)
+; rdi = crv (0..255) -> rax = 1 if RFC 9053 OKP curve (4=X25519, 5=X448, 6=Ed25519, 7=Ed448), else 0
+0000: 8d 47 fc       ; lea eax, [rdi - 4]
+0003: 83 f8 03       ; cmp eax, 3
+0006: 76 03          ; jbe ret1
+0008: 31 c0          ; xor eax, eax
+000a: c3             ; ret
+000b: b8 01 00 00 00 ; ret1: mov eax, 1
+0010: c3             ; ret
