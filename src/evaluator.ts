@@ -28,6 +28,7 @@ import { sourceForOffset } from "./host/source-json.ts";
 import { packHexFast, parseHexInput, type HexLine, type WordOrder } from "./verify/parse-hex.ts";
 import { parseHexWithMap } from "./verify/source-map.ts";
 import { LEAF_PROFILE, profileById, verifyLeaf, type LeafProfile, type VerifyResult } from "./verify/index.ts";
+import { runSpecSecondChecker, type SpecSecondCheckResult } from "./verify/spec-second-checker.ts";
 import { inferContract, parseContractOverrides, type ContractOverrides } from "./verify/infer-contract.ts";
 import type { JumpTableContext } from "./verify/jump-tables.ts";
 import {
@@ -1582,11 +1583,12 @@ function verifyCommand(args: readonly string[]): number {
 
   const leafCacheDirArg = flagValue(args, "--cache-dir");
   const leafFull = args.indexOf("--full") >= 0;
-  // Bypass the disk verify cache whenever --max-leaf-bytes overrides the frozen profile cap
-  // or --elf-calls constructs a dynamic pinned call table, so cached entries keyed by profile.id
-  // can never leak across overridden limits or call tables.
+  const useSecondChecker = args.indexOf("--second-checker") >= 0;
+  // Bypass the disk verify cache whenever --max-leaf-bytes overrides the frozen profile cap,
+  // --elf-calls constructs a dynamic pinned call table, or --second-checker requests fresh
+  // independent raw-byte replay.
   const leafVerifyCache =
-    maxLeafBytesArg !== null || elfCallsArg !== null
+    maxLeafBytesArg !== null || elfCallsArg !== null || useSecondChecker
       ? null
       : createVerifyCacheCapability({
           command: "verify-leaf",
@@ -1613,6 +1615,50 @@ function verifyCommand(args: readonly string[]): number {
   } finally {
     leafVerifyCache?.flush();
   }
+
+  let secondCheckerSummary: {
+    readonly checker_id: string;
+    readonly accepted: boolean;
+    readonly code: string;
+    readonly insnCount: number;
+    readonly reason: string | null;
+    readonly statement_id: string;
+  } | null = null;
+  if (useSecondChecker) {
+    if (arch.id !== "linux-x86_64" && arch.id !== "linux-aarch64") {
+      result = {
+        ...result,
+        ok: false,
+        code: "second-checker-unsupported-arch",
+        message: `independent second spec checker supports linux-x86_64 and linux-aarch64, got '${arch.id}'`,
+      };
+    } else {
+      const stmtId = createHash("sha256")
+        .update(`zerolang-verify-leaf-v1\n${arch.id}\n${profile.id}\n${result.leaf.sha256}\n`, "utf8")
+        .digest("hex");
+      const sc: SpecSecondCheckResult = runSpecSecondChecker({
+        arch: arch.id,
+        bytes: bytesToVerify,
+        statement_id: stmtId,
+      });
+      secondCheckerSummary = {
+        checker_id: sc.verdict.checker_id,
+        accepted: sc.verdict.accepted,
+        code: sc.verdict.code,
+        insnCount: sc.insnCount,
+        reason: sc.reason,
+        statement_id: sc.verdict.statement_id,
+      };
+      if (result.ok && !sc.verdict.accepted) {
+        result = {
+          ...result,
+          ok: false,
+          code: "second-checker-rejected",
+          message: `independent second spec checker rejected leaf (${sc.verdict.code}): ${sc.reason ?? "refused"}`,
+        };
+      }
+    }
+  }
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -1637,6 +1683,7 @@ function verifyCommand(args: readonly string[]): number {
             instructions: result.instructions.length,
             elf_symbol: provenance,
             ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
+            ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
           }) + "\n",
         );
       } else {
@@ -1650,6 +1697,7 @@ function verifyCommand(args: readonly string[]): number {
             violatedInvariant: result.violatedInvariant,
             elf_symbol: provenance,
             ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
+            ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
           }) + "\n",
         );
       }
@@ -1661,6 +1709,7 @@ function verifyCommand(args: readonly string[]): number {
           ...result,
           elf_symbol: provenance,
           ...(pinnedCallTargets !== null ? { pinned_call_targets: pinnedCallTargets } : {}),
+          ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
         },
         null,
         2,
@@ -1684,6 +1733,7 @@ function verifyCommand(args: readonly string[]): number {
             bytes: result.leaf.bytes,
             profile: result.leaf.profile,
             instructions: result.instructions.length,
+            ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
           }) + "\n",
         );
       } else {
@@ -1696,12 +1746,23 @@ function verifyCommand(args: readonly string[]): number {
             bytesHex: result.bytesHex,
             violatedInvariant: result.violatedInvariant,
             source,
+            ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
           }) + "\n",
         );
       }
       return result.ok ? EXIT_OK : EXIT_REJECTED;
     }
-    process.stdout.write(JSON.stringify({ ...result, source }, null, 2) + "\n");
+    process.stdout.write(
+      JSON.stringify(
+        {
+          ...result,
+          source,
+          ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
+        },
+        null,
+        2,
+      ) + "\n",
+    );
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
   if (compact) {
@@ -1713,6 +1774,7 @@ function verifyCommand(args: readonly string[]): number {
           bytes: result.leaf.bytes,
           profile: result.leaf.profile,
           instructions: result.instructions.length,
+          ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
         }) + "\n",
       );
     } else {
@@ -1724,12 +1786,19 @@ function verifyCommand(args: readonly string[]): number {
           offset: result.offset,
           bytesHex: result.bytesHex,
           violatedInvariant: result.violatedInvariant,
+          ...(secondCheckerSummary !== null ? { second_checker: secondCheckerSummary } : {}),
         }) + "\n",
       );
     }
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
-  process.stdout.write(JSON.stringify(result, null, 2) + "\n");
+  process.stdout.write(
+    JSON.stringify(
+      secondCheckerSummary !== null ? { ...result, second_checker: secondCheckerSummary } : result,
+      null,
+      2,
+    ) + "\n",
+  );
   return result.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
