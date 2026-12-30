@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid",
+      "buffers": {
+        "buf": "32303236313233303233353935395a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "valid_jan1",
+      "buffers": {
+        "buf": "32303236303130313030303030305a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_month_13",
+      "buffers": {
+        "buf": "32303236313331353132303030305a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_day_00",
+      "buffers": {
+        "buf": "32303236303130303132303030305a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_hour_24",
+      "buffers": {
+        "buf": "32303236303131353234303030305a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_sec_60",
+      "buffers": {
+        "buf": "32303236303131353132303036305a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_digit",
+      "buffers": {
+        "buf": "32303261303131353132303030305a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "no_z",
+      "buffers": {
+        "buf": "323032363031313531323030303058"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

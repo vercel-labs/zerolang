@@ -1086,7 +1086,7 @@ folder names (use `arm64` uniformly) are forbidden. Existing bundle IDs (`<area>
   the sealed `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
   `kind` field (`"routine"`, `"set"`, `"data"`, or `"program"`), prepends `kind <value>\n` before
   the sorted sealed lines in `bundle_digest`, and accepts the unified anatomy layout:
-  `intent.md`, `spec.json` / `specs/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
+  `intent.md`, `spec.json` / `specs/<name>.spec.json` / `specs/(x86_64|aarch64|arm64|wasm32|wasm64)/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
   `src/(x86_64|aarch64|wasm32)/<name>.hex`, `proof/(x86_64|aarch64|wasm32)/<name>.proof.json`,
   and `tests/public.json` (with optional author scripts `tests/*.test.ts`, `tests/test_*.py` run via
   `zero test --scripts` using fixed `node --test` and `pytest`/`python3 -m unittest` dispatch).

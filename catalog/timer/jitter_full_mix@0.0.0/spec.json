@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "jittered"
+      },
+      "b": {
+        "op": "lshr",
+        "a": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "name": "delay"
+          },
+          "b": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "mix"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 65535
+            }
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7f                               ; (i32) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 1a                                           ; export section
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0026: 0d 69 73 5f 66 6c 6f 61 74 5f 68 65 61 64 00 00 ; export "is_float_head" func 0
+0036: 0a 27                                           ; code section (39 bytes)
+0038: 01                                              ; 1 body
+0039: 25                                              ; body size (37 bytes)
+003a: 00                                              ; 0 locals
+003b: 20 00 41 f9 01 46 04 40 41 02 0f 0b             ; if ib == 0xf9 return 2
+0047: 20 00 41 fa 01 46 04 40 41 04 0f 0b             ; if ib == 0xfa return 4
+0053: 41 08 41 00 20 00 41 fb 01 46 1b                ; select(8, 0, ib == 0xfb)
+005e: 0b                                              ; end

@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 06                                                       ; type section
+000a: 01 60 01 7f 01 7f                                           ; (i32) -> i32
+0010: 03 02                                                       ; function section
+0012: 01 00                                                       ; 1 func: type 0
+0014: 05 04                                                       ; memory section
+0016: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001a: 07 1e                                                       ; export section
+001c: 02                                                          ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0026: 11 73 69 6d 70 6c 65 5f 76 61 6c 75 65 5f 6b 69 6e 64 00 00 ; export "simple_value_kind" func 0
+003a: 0a 47                                                       ; code section (71 bytes)
+003c: 01                                                          ; 1 body
+003d: 45                                                          ; body size (69 bytes)
+003e: 00                                                          ; 0 locals
+003f: 20 00 41 e0 01 49 04 40 41 00 0f 0b                         ; if ib <u 0xe0 return 0
+004b: 20 00 41 f3 01 4d 04 40 41 05 0f 0b                         ; if ib <=u 0xf3 return 5
+0057: 20 00 41 f7 01 4d 04 40 20 00 41 f3 01 6b 0f 0b             ; if ib <=u 0xf7 return ib - 0xf3
+0067: 20 00 41 fb 01 4d 04 40 20 00 41 f2 01 6b 0f 0b             ; if ib <=u 0xfb return ib - 0xf2
+0077: 41 0a 41 00 20 00 41 ff 01 46 1b                            ; select(10, 0, ib == 0xff)
+0082: 0b                                                          ; end

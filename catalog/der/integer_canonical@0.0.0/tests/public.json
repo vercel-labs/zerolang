@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "val": ""
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "canonical": 0
+      }
+    },
+    {
+      "name": "zero_1b",
+      "buffers": {
+        "val": "00"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "canonical": 1
+      }
+    },
+    {
+      "name": "neg1_1b",
+      "buffers": {
+        "val": "ff"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "canonical": 1
+      }
+    },
+    {
+      "name": "pos128_2b",
+      "buffers": {
+        "val": "0080"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "canonical": 1
+      }
+    },
+    {
+      "name": "nonmin_pos",
+      "buffers": {
+        "val": "007f"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "canonical": 0
+      }
+    },
+    {
+      "name": "neg129_2b",
+      "buffers": {
+        "val": "ff7f"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "canonical": 1
+      }
+    },
+    {
+      "name": "nonmin_neg",
+      "buffers": {
+        "val": "ff80"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "canonical": 0
+      }
+    }
+  ]
+}

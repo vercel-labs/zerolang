@@ -1,0 +1,22 @@
+; der-arm64/len_encode_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = n (0..4294967295) -> x0 = canonical DER length encoding size (1..5)
+0000: 1f fc 01 f1 ; cmp x0, #0x7f
+0004: 68 00 00 54 ; b.hi chk2
+0008: 20 00 80 52 ; movz w0, #1
+000c: c0 03 5f d6 ; ret
+0010: 1f fc 03 f1 ; chk2: cmp x0, #0xff
+0014: 68 00 00 54 ; b.hi chk3
+0018: 40 00 80 52 ; movz w0, #2
+001c: c0 03 5f d6 ; ret
+0020: e1 ff 9f 52 ; chk3: movz w1, #0xffff
+0024: 1f 00 01 eb ; cmp x0, x1
+0028: 68 00 00 54 ; b.hi chk4
+002c: 60 00 80 52 ; movz w0, #3
+0030: c0 03 5f d6 ; ret
+0034: e1 1f a0 72 ; chk4: movk w1, #0x00ff, lsl #16
+0038: 1f 00 01 eb ; cmp x0, x1
+003c: 68 00 00 54 ; b.hi ret5
+0040: 80 00 80 52 ; movz w0, #4
+0044: c0 03 5f d6 ; ret
+0048: a0 00 80 52 ; ret5: movz w0, #5
+004c: c0 03 5f d6 ; ret
