@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "dst",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "src_len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 11
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "out_len"
+      },
+      "b": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "src_len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 11
+        }
+      }
+    }
+  ]
+}

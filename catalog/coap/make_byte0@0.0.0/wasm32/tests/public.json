@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "con_tkl0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "non_tkl4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:4"
+          ],
+          "expected": "i32:84"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ack_tkl8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:8"
+          ],
+          "expected": "i32:104"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "rst_tkl0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3",
+            "i32:0"
+          ],
+          "expected": "i32:112"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_mtype",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_tkl9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
