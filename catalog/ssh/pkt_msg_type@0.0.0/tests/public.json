@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_5",
+      "buffers": {
+        "buf": "0000000c04"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "msg_type": -1
+      }
+    },
+    {
+      "name": "kexinit_20",
+      "buffers": {
+        "buf": "0000000c0414"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "msg_type": 20
+      }
+    },
+    {
+      "name": "newkeys_21",
+      "buffers": {
+        "buf": "0000000c0a15"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "msg_type": 21
+      }
+    },
+    {
+      "name": "empty_pay",
+      "buffers": {
+        "buf": "0000000c0b14"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "msg_type": -1
+      }
+    },
+    {
+      "name": "pad3",
+      "buffers": {
+        "buf": "0000000c0314"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "msg_type": -1
+      }
+    },
+    {
+      "name": "over_35001",
+      "buffers": {
+        "buf": "000088b90414"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "msg_type": -1
+      }
+    }
+  ]
+}

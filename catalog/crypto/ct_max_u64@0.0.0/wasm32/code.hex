@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 07                                     ; type section
+000a: 01 60 02 7e 7e 01 7e                      ; (i64, i64) -> i64
+0011: 03 02                                     ; function section
+0013: 01 00                                     ; 1 func: type 0
+0015: 07 0e                                     ; export section
+0017: 01                                        ; 1 export
+0018: 0a 63 74 5f 6d 61 78 5f 75 36 34 00 00    ; export "ct_max_u64" func 0
+0025: 0a 0e                                     ; code section
+0027: 01                                        ; 1 body
+0028: 0c                                        ; body size (12)
+0029: 00                                        ; 0 locals
+002a: 20 00 20 01 20 00 20 01 56 1b 0b          ; select(a, b, a >u b); end

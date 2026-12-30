@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_zero_1",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "01"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "neg1",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pos_msb",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_pad_00",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "007f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "neg_ok",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ff7f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_pad_ff",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ff80"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

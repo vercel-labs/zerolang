@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "dot_atom_plus", "mem_writes": [{ "offset": 16, "hex": "66697273742e6c6173742b746167" }], "steps": [{ "args": ["i32:16", "i32:14"], "expected": "i32:1" }] },
+    { "name": "double_dot", "mem_writes": [{ "offset": 16, "hex": "612e2e62" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] },
+    { "name": "trailing_dot", "mem_writes": [{ "offset": 16, "hex": "612e" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] }
+  ]
+}

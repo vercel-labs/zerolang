@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_13",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ffffffffffff00112233445508"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:13"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "ipv4_0800",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ffffffffffff0011223344550800"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:2048"
+        }
+      ]
+    },
+    {
+      "name": "ipv6_86dd",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "33330000000100112233445586dd"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:34525"
+        }
+      ]
+    },
+    {
+      "name": "min_0600",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000000000000000000000600"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:1536"
+        }
+      ]
+    },
+    {
+      "name": "below_05ff",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000005ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "len_1500",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000005dc"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

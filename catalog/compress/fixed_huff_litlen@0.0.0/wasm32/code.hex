@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 06                                                                      ; type section
+000a: 01 60 01 7f 01 7f                                                          ; (i32) -> i32
+0010: 03 02                                                                      ; function section
+0012: 01 00                                                                      ; 1 func: type 0
+0014: 07 15                                                                      ; export section
+0016: 01                                                                         ; 1 export
+0017: 11 66 69 78 65 64 5f 68 75 66 66 5f 6c 69 74 6c 65 6e 00 00                ; export "fixed_huff_litlen" func 0
+002b: 0a 9b 01                                                                   ; code section
+002e: 01                                                                         ; 1 body
+002f: 98 01                                                                      ; body size
+0031: 01 02 7f                                                                   ; 2 i32 locals (1=i, 2=r)
+0034: 20 00 41 ff 03 4b 04 40 41 7f 0f 0b                                        ; if bits9 >u 511 return -1
+0040: 02 40 03 40                                                                ; block $done; loop $L
+0044: 20 01 41 09 4f 0d 01                                                       ; br_if $done (i >=u 9)
+004b: 20 02 41 01 74 20 00 20 01 76 41 01 71 72 21 02                            ; r = (r << 1) | ((bits9 >>u i) & 1)
+005b: 20 01 41 01 6a 21 01 0c 00                                                 ; i++; br $L
+0064: 0b 0b                                                                      ; end loop; end block
+0066: 20 02 41 df 00 4d 04 40 20 02 41 02 76 41 80 02 6a 41 08 74 41 07 72 0f 0b ; if r<=95 return (((r>>2)+256)<<8)|7
+007f: 20 02 41 ff 02 4d 04 40 20 02 41 01 76 41 30 6b 41 08 74 41 08 72 0f 0b    ; if r<=383 return (((r>>1)-48)<<8)|8
+0097: 20 02 41 8b 03 4d 04 40 20 02 41 01 76 41 d8 00 6a 41 08 74 41 08 72 0f 0b ; if r<=395 return (((r>>1)+88)<<8)|8
+00b0: 20 02 41 8f 03 4d 04 40 41 7f 0f 0b                                        ; if r<=399 return -1
+00bc: 20 02 41 80 02 6b 41 08 74 41 09 72                                        ; result ((r-256)<<8)|9
+00c8: 0b                                                                         ; end

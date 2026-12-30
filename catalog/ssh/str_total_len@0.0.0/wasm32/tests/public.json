@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i64:18446744073709551615"
+        }
+      ]
+    },
+    {
+      "name": "empty_str",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "ssh_rsa_7",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000077373682d727361"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:11"
+          ],
+          "expected": "i64:11"
+        }
+      ]
+    },
+    {
+      "name": "max_signed_u31",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7fffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i64:2147483651"
+        }
+      ]
+    },
+    {
+      "name": "bit31_set_rejected",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "80000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i64:18446744073709551615"
+        }
+      ]
+    }
+  ]
+}

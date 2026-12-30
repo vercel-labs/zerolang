@@ -1,0 +1,31 @@
+; md/code_span_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset immediately after matching closing backtick run, or -1
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; open_loop: cmp rcx, rsi
+0005: 73 0b          ; jae open_done
+0007: 80 3c 0f 60    ; cmp byte ptr [rdi + rcx], 0x60
+000b: 75 05          ; jne open_done
+000d: 48 ff c1       ; inc rcx
+0010: eb f0          ; jmp open_loop
+0012: 48 85 c9       ; open_done: test rcx, rcx
+0015: 74 28          ; je fail
+0017: 48 89 ca       ; mov rdx, rcx
+001a: 45 31 c0       ; xor r8d, r8d
+001d: 48 39 f1       ; scan_loop: cmp rcx, rsi
+0020: 73 18          ; jae end_chk
+0022: 80 3c 0f 60    ; cmp byte ptr [rdi + rcx], 0x60
+0026: 75 05          ; jne not_bt
+0028: 49 ff c0       ; inc r8
+002b: eb 08          ; jmp scan_next
+002d: 49 39 d0       ; not_bt: cmp r8, rdx
+0030: 74 13          ; je ok
+0032: 45 31 c0       ; xor r8d, r8d
+0035: 48 ff c1       ; scan_next: inc rcx
+0038: eb e3          ; jmp scan_loop
+003a: 49 39 d0       ; end_chk: cmp r8, rdx
+003d: 74 06          ; je ok
+003f: 31 c0          ; fail: xor eax, eax
+0041: 48 ff c8       ; dec rax
+0044: c3             ; ret
+0045: 48 89 c8       ; ok: mov rax, rcx
+0048: c3             ; ret

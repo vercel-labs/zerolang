@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 69 6e 64 65 6e 74 65 64 5f 63 6f 64 65 5f 6f 66 66 00 00 ; export "indented_code_off" func 0
+003b: 0a 88 01                                                    ; code section
+003e: 01 85 01                                                    ; 1 body
+0041: 01 04 7f                                                    ; 4 i32 locals (2=i, 3=col, 4=p, 5=c)
+0044: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                         ; if len > 4096 ret -1
+0050: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b             ; if line > 65536 - len ret -1
+0060: 02 40 03 40                                                 ; outer block + scan loop
+0064: 20 02 20 01 4f 0d 01                                        ; if i >= len exit
+006b: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 7f 0f 0b       ; p = line + i; if p >= 65536 ret -1
+007d: 20 04 2d 00 00 21 05                                        ; c = mem[p]
+0084: 20 05 41 20 46 04 40                                        ; if c == ' '
+008b: 20 03 41 01 6a 21 03                                        ; col++
+0092: 05                                                          ; else
+0093: 20 05 41 09 46 04 40                                        ; if c == '\t'
+009a: 20 03 41 7c 71 41 04 6a 21 03                               ; col = (col & -4) + 4
+00a4: 05 41 7f 0f 0b                                              ; else ret -1
+00a9: 0b                                                          ; end outer if
+00aa: 20 03 41 04 4f 04 40 20 02 41 01 6a 0f 0b                   ; if col >= 4 ret i + 1
+00b8: 20 02 41 01 6a 21 02 0c 00 0b 0b                            ; i++; continue
+00c3: 41 7f 0b                                                    ; ret -1

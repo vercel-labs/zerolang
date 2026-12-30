@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "initial_0xc0", "steps": [{ "args": ["i32:192"], "expected": "i32:1" }] },
+    { "name": "retry_0xff", "steps": [{ "args": ["i32:255"], "expected": "i32:1" }] },
+    { "name": "missing_fixed_0x80", "steps": [{ "args": ["i32:128"], "expected": "i32:0" }] },
+    { "name": "short_0x40", "steps": [{ "args": ["i32:64"], "expected": "i32:0" }] }
+  ]
+}

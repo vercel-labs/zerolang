@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 08                                        ; type section
+000a: 01 60 03 7e 7f 7f 01 7f                      ; (i64, i32, i32) -> i32
+0012: 03 02                                        ; function section
+0014: 01 00                                        ; 1 func: type 0
+0016: 07 10                                        ; export section
+0018: 01                                           ; 1 export
+0019: 0c 63 74 5f 73 65 6c 65 63 74 5f 75 38 00 00 ; export "ct_select_u8" func 0
+0028: 0a 12                                        ; code section
+002a: 01                                           ; 1 body
+002b: 10                                           ; body size (16)
+002c: 00                                           ; 0 locals
+002d: 20 01 20 02 20 00 42 00 52 1b 41 ff 01 71 0b ; select(a, b, cond != 0) & 0xff; end

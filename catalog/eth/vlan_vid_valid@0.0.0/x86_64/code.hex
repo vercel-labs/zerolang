@@ -1,0 +1,7 @@
+; eth/vlan_vid_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = vid (0..65535) -> rax = 1 if 1 <= vid <= 4094, else 0
+0000: 8d 4f ff          ; lea ecx, [rdi - 1]
+0003: 31 c0             ; xor eax, eax
+0005: 81 f9 fd 0f 00 00 ; cmp ecx, 4093
+000b: 0f 96 c0          ; setbe al
+000e: c3                ; ret

@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 07 13                                                 ; export section
+0017: 01                                                    ; 1 export
+0018: 0f 70 6b 74 5f 70 61 64 64 69 6e 67 5f 6c 65 6e 00 00 ; export "pkt_padding_len" func 0
+002a: 0a 41                                                 ; code section
+002c: 01                                                    ; 1 body
+002d: 3f                                                    ; body size (63)
+002e: 01 01 7f                                              ; local 2: i32 pad
+0031: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                ; if payload_len >u 32768: return -1
+003e: 20 01 41 08 47 20 01 41 10 47 71 04 40 41 7f 0f 0b    ; if bs != 8 && bs != 16: return -1
+004f: 20 01 20 00 41 05 6a 20 01 41 01 6b 71 6b 21 02       ; pad = bs - ((payload_len + 5) & (bs - 1))
+005f: 20 02 20 01 6a 20 02 20 02 41 04 49 1b 0b             ; return (pad <u 4) ? (pad + bs) : pad; end

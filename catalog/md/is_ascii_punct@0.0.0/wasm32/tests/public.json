@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bang",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "slash",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "digit_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "colon",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "at",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "upper_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lbrack",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:91"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "backtick",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:96"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lbrace",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:123"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:126"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "del",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "space",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "nul",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_13",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb08"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:13"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "untagged_ipv4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb0800"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:14"
+        }
+      ]
+    },
+    {
+      "name": "eth8023_len",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb05dc"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "vlan_trunc",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb81000064"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "vlan_ipv4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb810000640800"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:18"
+          ],
+          "expected": "i32:18"
+        }
+      ]
+    },
+    {
+      "name": "ad_ipv6",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb88a8000a86dd"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:18"
+          ],
+          "expected": "i32:18"
+        }
+      ]
+    },
+    {
+      "name": "vlan_bad_inner",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00112233445566778899aabb810000640500"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:18"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

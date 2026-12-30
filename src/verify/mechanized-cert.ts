@@ -140,7 +140,9 @@ function smtUsesFloatingPoint(smt2: string): boolean {
   );
 }
 
-type SExpr = string | readonly SExpr[];
+type SExpr =
+  | { readonly kind: "atom"; readonly value: string }
+  | { readonly kind: "list"; readonly items: readonly SExpr[] };
 
 const MAX_SMT2_BYTES = 16 * 1024 * 1024;
 const MAX_SEXPR_DEPTH = 64;
@@ -188,7 +190,7 @@ function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: read
     if (pos >= tokens.length) return { ok: false, message: "unexpected EOF in SMT-LIB" };
     const tok = tokens[pos++]!;
     if (tok === ")") return { ok: false, message: "unmatched ')' in SMT-LIB" };
-    if (tok !== "(") return { ok: true, node: tok };
+    if (tok !== "(") return { ok: true, node: { kind: "atom", value: tok } };
     const items: SExpr[] = [];
     while (pos < tokens.length && tokens[pos] !== ")") {
       const sub = parseOne(depth + 1);
@@ -199,7 +201,7 @@ function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: read
       return { ok: false, message: "unclosed '(' in SMT-LIB" };
     }
     pos += 1;
-    return { ok: true, node: items };
+    return { ok: true, node: { kind: "list", items } };
   };
 
   const forms: SExpr[] = [];
@@ -212,12 +214,17 @@ function parseSmtSExprs(smt2: string): { readonly ok: true; readonly forms: read
 }
 
 function parseSmtLiteral(expr: SExpr, varMap: ReadonlyMap<string, number>): number | null {
-  if (typeof expr === "string") {
-    const id = varMap.get(expr);
+  if (expr.kind === "atom") {
+    const id = varMap.get(expr.value);
     return id !== undefined ? id : null;
   }
-  if (expr.length === 2 && expr[0] === "not" && typeof expr[1] === "string") {
-    const id = varMap.get(expr[1]);
+  if (
+    expr.items.length === 2 &&
+    expr.items[0]!.kind === "atom" &&
+    expr.items[0]!.value === "not" &&
+    expr.items[1]!.kind === "atom"
+  ) {
+    const id = varMap.get(expr.items[1]!.value);
     return id !== undefined ? -id : null;
   }
   return null;
@@ -241,13 +248,14 @@ export function deriveDimacsCnfFromSmt2(
 
   for (let i = 0; i < parsed.forms.length; i++) {
     const form = parsed.forms[i]!;
-    if (!Array.isArray(form) || form.length === 0 || typeof form[0] !== "string") {
+    if (form.kind !== "list" || form.items.length === 0 || form.items[0]!.kind !== "atom") {
       return { ok: false, message: "top-level SMT-LIB form must be a command list" };
     }
-    const cmd = form[0];
+    const items = form.items;
+    const cmd = items[0]!.kind === "atom" ? items[0]!.value : "";
     if (sawCheckSat) {
       if (cmd === "exit") {
-        if (form.length !== 1) return { ok: false, message: "invalid exit command" };
+        if (items.length !== 1) return { ok: false, message: "invalid exit command" };
         if (i !== parsed.forms.length - 1) {
           return { ok: false, message: "no SMT-LIB commands may follow (exit)" };
         }
@@ -256,16 +264,18 @@ export function deriveDimacsCnfFromSmt2(
       return { ok: false, message: `command '${cmd}' is forbidden after (check-sat)` };
     }
     if (cmd === "set-logic") {
-      if (form.length !== 2 || typeof form[1] !== "string") {
+      if (items.length !== 2 || items[1]!.kind !== "atom") {
         return { ok: false, message: "invalid set-logic command" };
       }
       continue;
     }
     if (cmd === "declare-const") {
-      if (form.length !== 3 || typeof form[1] !== "string" || form[2] !== "Bool") {
+      const n1 = items.length === 3 ? items[1]! : null;
+      const n2 = items.length === 3 ? items[2]! : null;
+      if (n1 === null || n2 === null || n1.kind !== "atom" || n2.kind !== "atom" || n2.value !== "Bool") {
         return { ok: false, message: "certified SMT-to-CNF binding only admits Bool declare-const symbols" };
       }
-      const name = form[1];
+      const name = n1.value;
       if (name === "true" || name === "false" || varMap.has(name)) {
         return { ok: false, message: `duplicate or reserved Bool symbol '${name}'` };
       }
@@ -273,16 +283,22 @@ export function deriveDimacsCnfFromSmt2(
       continue;
     }
     if (cmd === "declare-fun") {
+      const n1 = items.length === 4 ? items[1]! : null;
+      const n2 = items.length === 4 ? items[2]! : null;
+      const n3 = items.length === 4 ? items[3]! : null;
       if (
-        form.length !== 4 ||
-        typeof form[1] !== "string" ||
-        !Array.isArray(form[2]) ||
-        form[2].length !== 0 ||
-        form[3] !== "Bool"
+        n1 === null ||
+        n2 === null ||
+        n3 === null ||
+        n1.kind !== "atom" ||
+        n2.kind !== "list" ||
+        n2.items.length !== 0 ||
+        n3.kind !== "atom" ||
+        n3.value !== "Bool"
       ) {
         return { ok: false, message: "certified SMT-to-CNF binding only admits nullary Bool declare-fun symbols" };
       }
-      const name = form[1];
+      const name = n1.value;
       if (name === "true" || name === "false" || varMap.has(name)) {
         return { ok: false, message: `duplicate or reserved Bool symbol '${name}'` };
       }
@@ -290,16 +306,21 @@ export function deriveDimacsCnfFromSmt2(
       continue;
     }
     if (cmd === "assert") {
-      if (form.length !== 2) return { ok: false, message: "invalid assert arity" };
-      const body = form[1]!;
-      if (body === "false") {
+      if (items.length !== 2) return { ok: false, message: "invalid assert arity" };
+      const body = items[1]!;
+      if (body.kind === "atom" && body.value === "false") {
         clauses.push([]);
         continue;
       }
-      if (Array.isArray(body) && body.length >= 2 && body[0] === "or") {
+      if (
+        body.kind === "list" &&
+        body.items.length >= 2 &&
+        body.items[0]!.kind === "atom" &&
+        body.items[0]!.value === "or"
+      ) {
         const cl: number[] = [];
-        for (let k = 1; k < body.length; k++) {
-          const lit = parseSmtLiteral(body[k]!, varMap);
+        for (let k = 1; k < body.items.length; k++) {
+          const lit = parseSmtLiteral(body.items[k]!, varMap);
           if (lit === null) {
             return { ok: false, message: "assert (or ...) contains non-literal or undeclared Bool symbol" };
           }
@@ -316,7 +337,7 @@ export function deriveDimacsCnfFromSmt2(
       return { ok: false, message: "assert body is outside verified propositional CNF lowering subset" };
     }
     if (cmd === "check-sat") {
-      if (form.length !== 1) return { ok: false, message: "invalid check-sat command" };
+      if (items.length !== 1) return { ok: false, message: "invalid check-sat command" };
       sawCheckSat = true;
       continue;
     }

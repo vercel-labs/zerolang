@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "bit0": { "op": "bitand", "a": { "op": "param", "name": "b0" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+    "n": { "op": "bitand", "a": { "op": "lshr", "a": { "op": "param", "name": "b0" }, "b": { "op": "lit", "sort": "u64", "v": 1 } }, "b": { "op": "lit", "sort": "u64", "v": 7 } },
+    "m": { "op": "bitand", "a": { "op": "lshr", "a": { "op": "param", "name": "b0" }, "b": { "op": "lit", "sort": "u64", "v": 4 } }, "b": { "op": "lit", "sort": "u64", "v": 7 } }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "packed" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "eq", "a": { "op": "let", "name": "bit0" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        "then": { "op": "lit", "sort": "u64", "v": 272 },
+        "else": {
+          "op": "ite",
+          "cond": { "op": "ne", "a": { "op": "let", "name": "n" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+          "then": { "op": "add", "a": { "op": "let", "name": "n" }, "b": { "op": "lit", "sort": "u64", "v": 1041 } },
+          "else": {
+            "op": "ite",
+            "cond": { "op": "eq", "a": { "op": "let", "name": "m" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+            "then": { "op": "lit", "sort": "u64", "v": 1809 },
+            "else": {
+              "op": "ite",
+              "cond": { "op": "eq", "a": { "op": "let", "name": "m" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+              "then": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" },
+              "else": { "op": "add", "a": { "op": "let", "name": "m" }, "b": { "op": "lit", "sort": "u64", "v": 1800 } }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

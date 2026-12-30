@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "not_tc_0x8180", "steps": [{ "args": ["i32:33152"], "expected": "i32:0" }] },
+    { "name": "tc_set_0x8380", "steps": [{ "args": ["i32:33664"], "expected": "i32:1" }] },
+    { "name": "only_tc_0x0200", "steps": [{ "args": ["i32:512"], "expected": "i32:1" }] }
+  ]
+}

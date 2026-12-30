@@ -180,6 +180,53 @@
       },
       "bundle_digest": "sha256:4e0350aa9b86f60f6f73a3e541ab1e016528565b1244265e607698074a1adb94",
       "tests_digest": "sha256:eb36586b768e9699593d39511f51679296a62f42b2417ab6d425f9012a690676"
+    },
+    "wasm32": {
+      "id": "log-wasm/syslog_pri_facility",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "log-wasm/syslog_pri_facility",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:90a2eb13976f963d9fc910fc140bcd06b41f2d2b994d3f804b363e5ef93bd201",
+        "code_bytes": 71,
+        "export": "syslog_pri_facility",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pri",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "facility",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9b9065cc2a8475cfdf44f512cff96bdb9c25041c0dc6f224c029259c13849043",
+        "wasm32/code.hex": "sha256:071607569f918ff046072ca91bc400696f903b89fbfb8288e14b043f522e3155",
+        "wasm32/tests/public.json": "sha256:53f3bdfec4e25ab5732d12b816a0249e6832feda11553ec1b233e789363fba4e"
+      },
+      "bundle_digest": "sha256:4b6bc9f4a3a4c00859c1a60ab6da5e43bf734096c88b9bce3b3e16e98fd04147",
+      "tests_digest": "sha256:f2b665b54af0393f7a5f224627bf7599bc6066827da0743f9b56b860da294932"
     }
   }
 }

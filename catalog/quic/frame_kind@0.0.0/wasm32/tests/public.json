@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "padding_0", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "ack_3", "steps": [{ "args": ["i32:3"], "expected": "i32:3" }] },
+    { "name": "crypto_6", "steps": [{ "args": ["i32:6"], "expected": "i32:5" }] },
+    { "name": "stream_14", "steps": [{ "args": ["i32:14"], "expected": "i32:7" }] },
+    { "name": "handshake_done_30", "steps": [{ "args": ["i32:30"], "expected": "i32:10" }] },
+    { "name": "datagram_48", "steps": [{ "args": ["i32:48"], "expected": "i32:0" }] }
+  ]
+}

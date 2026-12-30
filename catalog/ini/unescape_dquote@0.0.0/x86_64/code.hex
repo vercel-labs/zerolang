@@ -1,0 +1,43 @@
+; ini/unescape_dquote (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst (len B), rsi = src (len B), rdx = len -> rax = decoded length (0..len), or -1 on dangling '\'
+; rcx=i, r8=w, r9d=esc, eax=b
+0000: 31 c9                ; xor ecx, ecx
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 45 31 c9             ; xor r9d, r9d
+0008: 48 39 d1             ; loop: cmp rcx, rdx
+000b: 73 44                ; jae end
+000d: 0f b6 04 0e          ; movzx eax, byte ptr [rsi + rcx]
+0011: 45 85 c9             ; test r9d, r9d
+0014: 75 09                ; jnz do_esc
+0016: 3c 5c                ; cmp al, 0x5c
+0018: 75 26                ; jne store
+001a: 41 ff c1             ; inc r9d
+001d: eb 2d                ; jmp next
+001f: 45 31 c9             ; do_esc: xor r9d, r9d
+0022: 3c 6e                ; cmp al, 0x6e
+0024: 75 04                ; jne chk_r
+0026: b0 0a                ; mov al, 0x0a
+0028: eb 16                ; jmp store
+002a: 3c 72                ; chk_r: cmp al, 0x72
+002c: 75 04                ; jne chk_t
+002e: b0 0d                ; mov al, 0x0d
+0030: eb 0e                ; jmp store
+0032: 3c 74                ; chk_t: cmp al, 0x74
+0034: 75 04                ; jne chk_0
+0036: b0 09                ; mov al, 0x09
+0038: eb 06                ; jmp store
+003a: 3c 30                ; chk_0: cmp al, 0x30
+003c: 75 02                ; jne store
+003e: 31 c0                ; xor eax, eax
+0040: 49 39 d0             ; store: cmp r8, rdx
+0043: 73 15                ; jae fail
+0045: 42 88 04 07          ; mov byte ptr [rdi + r8], al
+0049: 49 ff c0             ; inc r8
+004c: 48 ff c1             ; next: inc rcx
+004f: eb b7                ; jmp loop
+0051: 45 85 c9             ; end: test r9d, r9d
+0054: 75 04                ; jnz fail
+0056: 4c 89 c0             ; mov rax, r8
+0059: c3                   ; ret
+005a: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0061: c3                   ; ret

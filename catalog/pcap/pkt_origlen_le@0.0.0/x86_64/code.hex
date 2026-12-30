@@ -1,0 +1,9 @@
+; pcap/pkt_origlen_le (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = u32le origlen at buf[12..16) if len >= 16, else -1
+0000: 48 83 fe 10 ; cmp rsi, 16
+0004: 72 04       ; jb fail
+0006: 8b 47 0c    ; mov eax, dword ptr [rdi + 12]
+0009: c3          ; ret
+000a: 31 c0       ; fail: xor eax, eax
+000c: 48 ff c8    ; dec rax
+000f: c3          ; ret

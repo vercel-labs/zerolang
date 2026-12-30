@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 07                                  ; type section
+000a: 01 60 02 7e 7e 01 7e                   ; (i64, i64) -> i64
+0011: 03 02                                  ; function section
+0013: 01 00                                  ; 1 func: type 0
+0015: 07 0d                                  ; export section
+0017: 01                                     ; 1 export
+0018: 09 63 74 5f 6c 74 5f 75 36 34 00 00    ; export "ct_lt_u64" func 0
+0024: 0a 0a                                  ; code section
+0026: 01                                     ; 1 body
+0027: 08                                     ; body size (8)
+0028: 00                                     ; 0 locals
+0029: 20 00 20 01 54 ad 0b                   ; i64.extend_i32_u(i64.lt_u(a, b)); end

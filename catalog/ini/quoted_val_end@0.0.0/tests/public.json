@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_dq",
+      "buffers": {
+        "val": "2222"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "close_off": 1
+      }
+    },
+    {
+      "name": "simple_dq",
+      "buffers": {
+        "val": "2268656c6c6f22202320636d74"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "close_off": 6
+      }
+    },
+    {
+      "name": "escaped_dq",
+      "buffers": {
+        "val": "22615c22625c5c632220747261696c696e67"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "close_off": 8
+      }
+    },
+    {
+      "name": "simple_sq",
+      "buffers": {
+        "val": "27615c62272023206c69746572616c"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "close_off": 4
+      }
+    },
+    {
+      "name": "unquoted",
+      "buffers": {
+        "val": "706c61696e"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "unterminated_dq",
+      "buffers": {
+        "val": "22616263"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "unterminated_esc",
+      "buffers": {
+        "val": "226162635c22"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "newline_in_quote",
+      "buffers": {
+        "val": "22610a6222"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "close_off": -1
+      }
+    },
+    {
+      "name": "short_len1",
+      "buffers": {
+        "val": "22"
+      },
+      "params": {
+        "val": {
+          "buffer": "val",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "close_off": -1
+      }
+    }
+  ]
+}

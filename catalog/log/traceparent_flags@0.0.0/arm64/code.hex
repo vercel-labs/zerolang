@@ -1,0 +1,34 @@
+; log-arm64/traceparent_flags (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = trace-flags (0..255) or -1
+0000: 3f dc 00 f1  ; cmp x1, #55
+0004: a1 03 00 54  ; b.ne fail (0078)
+0008: 02 08 40 39  ; ldrb w2, [x0, #2]
+000c: 5f b4 00 71  ; cmp w2, #0x2d
+0010: 41 03 00 54  ; b.ne fail
+0014: 02 8c 40 39  ; ldrb w2, [x0, #35]
+0018: 5f b4 00 71  ; cmp w2, #0x2d
+001c: e1 02 00 54  ; b.ne fail
+0020: 02 d0 40 39  ; ldrb w2, [x0, #52]
+0024: 5f b4 00 71  ; cmp w2, #0x2d
+0028: 81 02 00 54  ; b.ne fail
+002c: 02 d4 40 39  ; ldrb w2, [x0, #53]
+0030: 42 c0 00 51  ; sub w2, w2, #0x30
+0034: 5f 24 00 71  ; cmp w2, #9
+0038: a9 00 00 54  ; b.ls hi_ok (004c)
+003c: 42 c4 00 51  ; sub w2, w2, #0x31
+0040: 5f 14 00 71  ; cmp w2, #5
+0044: a8 01 00 54  ; b.hi fail (0078)
+0048: 42 28 00 11  ; add w2, w2, #10
+004c: 03 d8 40 39  ; hi_ok: ldrb w3, [x0, #54]
+0050: 63 c0 00 51  ; sub w3, w3, #0x30
+0054: 7f 24 00 71  ; cmp w3, #9
+0058: a9 00 00 54  ; b.ls lo_ok (006c)
+005c: 63 c4 00 51  ; sub w3, w3, #0x31
+0060: 7f 14 00 71  ; cmp w3, #5
+0064: a8 00 00 54  ; b.hi fail (0078)
+0068: 63 28 00 11  ; add w3, w3, #10
+006c: 60 10 02 2a  ; lo_ok: orr w0, w3, w2, lsl #4
+0070: 00 1c 40 92  ; and x0, x0, #0xff
+0074: c0 03 5f d6  ; ret
+0078: 00 00 80 92  ; fail: movn x0, #0
+007c: c0 03 5f d6  ; ret

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "query_0", "steps": [{ "args": ["i32:256"], "expected": "i32:0" }] },
+    { "name": "status_2", "steps": [{ "args": ["i32:4096"], "expected": "i32:2" }] },
+    { "name": "update_5", "steps": [{ "args": ["i32:43008"], "expected": "i32:5" }] }
+  ]
+}
