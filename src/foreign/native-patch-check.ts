@@ -684,7 +684,10 @@ export function checkTargetSymbolIsolation(
       spanSize = endVa - s.vaddr;
       if (spanSize <= 0) continue;
     }
-    const spanKey = String(entry.fileOffset) + ":" + String(spanSize);
+    // Key dedupe by `(vaddr, fileOffset, spanSize)`: relative branch targets depend on the
+    // instruction's virtual address, so identical file bytes mapped at a different executable
+    // VA must still be scanned independently.
+    const spanKey = String(s.vaddr) + ":" + String(entry.fileOffset) + ":" + String(spanSize);
     if (seenSpans.has(spanKey)) continue;
     seenSpans.add(spanKey);
 

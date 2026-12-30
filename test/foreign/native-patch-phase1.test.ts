@@ -1646,3 +1646,234 @@ test("Security rescan 3: 4,000 zero-sized sibling aliases at one address stay li
   if (badRes.ok === false) assert.equal(badRes.code, "target-tail-shared");
   assert.ok(badElapsedMs < 1500, `expected linear alias reject < 1500 ms, took ${badElapsedMs.toFixed(1)} ms`);
 });
+
+test("Security rescan 4: extended ELF section numbering resolves .eh_frame and fails closed on RX/RW mapping", () => {
+  const dir = fresh();
+  try {
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    const noOut = join(dir, "ext-shnum-no-out.elf");
+
+    // Helper: rewrite a valid ELF64 to use extended section numbering (`e_shnum = 0`,
+    // `shdr[0].sh_size = shnum`, `e_shstrndx = SHN_XINDEX (0xffff)`, `shdr[0].sh_link = shstrndx`).
+    const toExtendedSectionNumbering = (elf: Uint8Array): Uint8Array => {
+      const out = new Uint8Array(elf);
+      const shoff =
+        ((out[40]! | (out[41]! << 8) | (out[42]! << 16) | (out[43]! << 24)) >>> 0) +
+        ((out[44]! | (out[45]! << 8) | (out[46]! << 16) | (out[47]! << 24)) >>> 0) * 4294967296;
+      const shnum = out[60]! | (out[61]! << 8);
+      const shstrndx = out[62]! | (out[63]! << 8);
+      w16(out, 60, 0); // e_shnum = 0 sentinel
+      w16(out, 62, 0xffff); // e_shstrndx = SHN_XINDEX sentinel
+      w64(out, shoff + 32, shnum); // sh0.sh_size = real section count
+      w32(out, shoff + 40, shstrndx); // sh0.sh_link = real shstrndx
+      return out;
+    };
+
+    // 1. Extended numbering + .eh_frame mapped inside refused RX or RW PT_LOAD -> must be refused in check & apply
+    for (const [label, flags] of [
+      ["rx", 5],
+      ["rw", 6],
+    ] as const) {
+      const baseElf = buildSyntheticElf({
+        machine: 62,
+        symbols: [{ name: "hot_eh", bytes: X64_ORIG }],
+        ehFrame: { cfaBytes: [0x41, 0x0e, 0x10, 0x86, 0x02, 0x00, 0x00, 0x00], loadFlags: flags },
+      });
+      const extElf = toExtendedSectionNumbering(baseElf);
+      const elfPath = join(dir, `ext-eh-${label}.elf`);
+      const manPath = join(dir, `ext-eh-${label}.json`);
+      writeFileSync(elfPath, extElf);
+
+      const rChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "hot_eh", "--hex", X64_NEW_HEX]);
+      assert.equal(rChk.status, 1);
+      assert.equal((JSON.parse(rChk.stdout) as { code: string }).code, "eh-frame-unexpected-mapping");
+
+      writeFileSync(
+        manPath,
+        JSON.stringify(
+          makeHandWrittenCodeOnlyManifest({
+            elfBytes: extElf,
+            target: "linux-x86_64",
+            symbol: "hot_eh",
+            vaddr: 0x1000,
+            fileOffset: 0x1000,
+            origBytes: X64_ORIG,
+            newBytesPadded: newPadded,
+          }),
+        ),
+      );
+      const rApp = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", manPath, "--out", noOut]);
+      assert.equal(rApp.status, 1);
+      assert.equal((JSON.parse(rApp.stdout) as { code: string }).code, "eh-frame-unexpected-mapping");
+      assert.equal(existsSync(noOut), false);
+    }
+
+    // 2. Extended numbering + valid PF_R .eh_frame with non-NOP CFA -> code-only manifest still refused by apply
+    const validExtElf = toExtendedSectionNumbering(
+      buildSyntheticElf({
+        machine: 62,
+        symbols: [{ name: "hot_eh", bytes: X64_ORIG }],
+        ehFrame: { cfaBytes: [0x41, 0x0e, 0x10, 0x86, 0x02, 0x00, 0x00, 0x00], loadFlags: 4 },
+      }),
+    );
+    const validExtPath = join(dir, "ext-eh-ro.elf");
+    const validExtManPath = join(dir, "ext-eh-ro-codeonly.json");
+    writeFileSync(validExtPath, validExtElf);
+    writeFileSync(
+      validExtManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: validExtElf,
+          target: "linux-x86_64",
+          symbol: "hot_eh",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rCodeOnly = runCli(["native-patch-apply", "--elf", validExtPath, "--manifest", validExtManPath, "--out", noOut]);
+    assert.equal(rCodeOnly.status, 1);
+    assert.equal((JSON.parse(rCodeOnly.stdout) as { code: string }).code, "eh-frame-cfa-splice-required");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security rescan 5: same file bytes mapped at two executable VAs where only second branches into target interior", () => {
+  const dir = fresh();
+  try {
+    // One file range [0x1000, 0x1020) mapped at TWO non-overlapping executable VAs:
+    //   - PT_LOAD #0: va = 0x1000, fileOffset = 0x1000, size = 0x20 (PF_R | PF_X)
+    //   - PT_LOAD #1: va = 0x2000, fileOffset = 0x1000, size = 0x20 (PF_R | PF_X)
+    // Bytes at fileOffset 0x1000:
+    //   [+0x00..+0x03): `eb 0e c3` -> `jmp +14; ret`
+    //     - At va 0x1000 (`sib_low`):  jumps to 0x1002 + 14 = 0x1010 (NOT inside target [0x200a, 0x2015))
+    //     - At va 0x2000 (`sib_high`): jumps to 0x2002 + 14 = 0x2010 (INSIDE target [0x200a, 0x2015)!)
+    //   [+0x0a..+0x15): `fn_target` (X64_ORIG, 11 B) at va 0x200a (fileOffset 0x100a)
+    const codeOff = 0x1000;
+    const codeLen = 0x20;
+    const symtabOff = 0x2000;
+    const syms: { name: string; vaddr: number; size: number }[] = [
+      { name: "sib_low", vaddr: 0x1000, size: 3 },
+      { name: "sib_high", vaddr: 0x2000, size: 3 },
+      { name: "fn_target", vaddr: 0x200a, size: X64_ORIG.length },
+    ];
+    const strtab: number[] = [0];
+    const nameOffs: number[] = [];
+    for (const s of syms) {
+      nameOffs.push(strtab.length);
+      for (let i = 0; i < s.name.length; i++) strtab.push(s.name.charCodeAt(i));
+      strtab.push(0);
+    }
+    const shstrtab: number[] = [0];
+    const addSh = (s: string): number => {
+      const o = shstrtab.length;
+      for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+      shstrtab.push(0);
+      return o;
+    };
+    const shText = addSh(".text");
+    const shSym = addSh(".symtab");
+    const shStr = addSh(".strtab");
+    const shShstr = addSh(".shstrtab");
+
+    const symtabSize = (1 + syms.length) * 24;
+    const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+    const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+    const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+    const shnum = 5;
+    const buf = new Uint8Array(shdrOff + shnum * 64);
+
+    // ELF64 header (ET_DYN PIE, EM_X86_64)
+    buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+    buf[4] = 2; buf[5] = 1; buf[6] = 1;
+    w16(buf, 16, 3);
+    w16(buf, 18, 62);
+    w32(buf, 20, 1);
+    w64(buf, 24, 0x1000);
+    w64(buf, 32, 64);
+    w64(buf, 40, shdrOff);
+    w16(buf, 52, 64);
+    w16(buf, 54, 56);
+    w16(buf, 56, 3); // 2 PT_LOAD RX + 1 PT_GNU_STACK RW
+    w16(buf, 58, 64);
+    w16(buf, 60, shnum);
+    w16(buf, 62, 4);
+
+    // PT_LOAD #0: va 0x1000 -> fileOffset 0x1000
+    w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+    w64(buf, 64 + 8, codeOff); w64(buf, 64 + 16, 0x1000); w64(buf, 64 + 24, 0x1000);
+    w64(buf, 64 + 32, codeLen); w64(buf, 64 + 40, codeLen); w64(buf, 64 + 48, 0x1000);
+    // PT_LOAD #1: va 0x2000 -> SAME fileOffset 0x1000
+    w32(buf, 120 + 0, 1); w32(buf, 120 + 4, 5);
+    w64(buf, 120 + 8, codeOff); w64(buf, 120 + 16, 0x2000); w64(buf, 120 + 24, 0x2000);
+    w64(buf, 120 + 32, codeLen); w64(buf, 120 + 40, codeLen); w64(buf, 120 + 48, 0x1000);
+    // PT_GNU_STACK RW
+    w32(buf, 176 + 0, 0x6474e551); w32(buf, 176 + 4, 6); w64(buf, 176 + 48, 0x10);
+
+    // Code bytes at fileOffset 0x1000
+    for (let i = 0; i < codeLen; i++) buf[codeOff + i] = 0x90;
+    buf[codeOff + 0] = 0xeb; buf[codeOff + 1] = 0x0e; buf[codeOff + 2] = 0xc3;
+    for (let i = 0; i < X64_ORIG.length; i++) buf[codeOff + 0x0a + i] = X64_ORIG[i] as number;
+
+    // .symtab
+    for (let i = 0; i < syms.length; i++) {
+      const s = syms[i]!;
+      const off = symtabOff + (i + 1) * 24;
+      w32(buf, off + 0, nameOffs[i]!);
+      buf[off + 4] = (1 << 4) | 2; // STB_GLOBAL | STT_FUNC
+      w16(buf, off + 6, 1);
+      w64(buf, off + 8, s.vaddr);
+      w64(buf, off + 16, s.size);
+    }
+    for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+    for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+
+    const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+      const p = shdrOff + idx * 64;
+      w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+      w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+      w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+    };
+    writeSh(1, shText, 1, 6, 0x1000, codeOff, codeLen, 0, 0, 16, 0);
+    writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+    writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+    writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+
+    const elfPath = join(dir, "aliased-va.elf");
+    const manPath = join(dir, "aliased-va.json");
+    const noOut = join(dir, "aliased-va-no-out.elf");
+    writeFileSync(elfPath, buf);
+
+    // Check must scan sib_high at 0x2000 despite identical (fileOffset=0x1000, size=3) as sib_low at 0x1000
+    const rChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "fn_target", "--hex", X64_NEW_HEX]);
+    assert.equal(rChk.status, 1);
+    assert.equal((JSON.parse(rChk.stdout) as { code: string }).code, "target-tail-shared");
+
+    // Apply must also refuse
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    writeFileSync(
+      manPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: buf,
+          target: "linux-x86_64",
+          symbol: "fn_target",
+          vaddr: 0x200a,
+          fileOffset: 0x100a,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rApp = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", manPath, "--out", noOut]);
+    assert.equal(rApp.status, 1);
+    assert.equal((JSON.parse(rApp.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

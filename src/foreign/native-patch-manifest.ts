@@ -787,27 +787,87 @@ function findEhFrameSection(elfBytes: Uint8Array): FindEhFrameResult {
   if (elfBytes.length < 64) return { ok: true, found: false };
   const shoff = readU64LE(elfBytes, 40);
   const shentsize = readU16LE(elfBytes, 58);
-  const shnum = readU16LE(elfBytes, 60);
-  const shstrndx = readU16LE(elfBytes, 62);
-  if (
-    shoff === null ||
-    shoff === 0 ||
-    shentsize !== 64 ||
-    shnum === 0 ||
-    shnum > 65536 ||
-    shstrndx >= shnum ||
-    shoff + shnum * 64 > elfBytes.length
-  ) {
+  const rawShnum = readU16LE(elfBytes, 60);
+  const rawShstrndx = readU16LE(elfBytes, 62);
+  if (shoff === null) {
+    return {
+      ok: false,
+      code: "eh-frame-malformed",
+      message: "ELF e_shoff exceeds safe integer range",
+    };
+  }
+  if (shoff === 0) {
     return { ok: true, found: false };
+  }
+  if (shentsize !== 64) {
+    return {
+      ok: false,
+      code: "eh-frame-malformed",
+      message: `ELF e_shentsize is ${String(shentsize)}, expected 64`,
+    };
+  }
+
+  // Resolve extended ELF64 section numbering (`e_shnum === 0` -> sh0.sh_size,
+  // `e_shstrndx === SHN_XINDEX (0xffff)` -> sh0.sh_link) identically to `parseForeignElf`.
+  let shnum = rawShnum;
+  let shstrndx = rawShstrndx;
+  if (shnum === 0 || shstrndx === 0xffff) {
+    if (shoff + 64 > elfBytes.length) {
+      return {
+        ok: false,
+        code: "eh-frame-malformed",
+        message: "section header 0 extends past end of file",
+      };
+    }
+    if (shnum === 0) {
+      const extShnum = readU64LE(elfBytes, shoff + 32);
+      if (extShnum === null || extShnum > 65536) {
+        return {
+          ok: false,
+          code: "eh-frame-malformed",
+          message: "extended section count exceeds 65536 cap",
+        };
+      }
+      shnum = extShnum;
+    }
+    if (shstrndx === 0xffff) {
+      shstrndx = readU32LE(elfBytes, shoff + 40);
+    }
+  }
+
+  if (shnum === 0) {
+    return { ok: true, found: false };
+  }
+  if (shnum > 65536 || shoff + shnum * 64 > elfBytes.length) {
+    return {
+      ok: false,
+      code: "eh-frame-malformed",
+      message: "section header table extends past end of file or exceeds 65536 cap",
+    };
+  }
+  if (shstrndx === 0) {
+    return { ok: true, found: false };
+  }
+  if (shstrndx >= shnum) {
+    return {
+      ok: false,
+      code: "eh-frame-malformed",
+      message: `section string-table index ${String(shstrndx)} is out of bounds for ${String(shnum)} sections`,
+    };
   }
 
   const strSh = shoff + shstrndx * 64;
   const strOff = readU64LE(elfBytes, strSh + 24);
   const strSize = readU64LE(elfBytes, strSh + 32);
   if (strOff === null || strSize === null || strOff + strSize > elfBytes.length) {
-    return { ok: true, found: false };
+    return {
+      ok: false,
+      code: "eh-frame-malformed",
+      message: "section header string table extends past end of file",
+    };
   }
 
+  let matched: { fileOffset: number; vaddr: number; size: number } | null = null;
   for (let i = 0; i < shnum; i++) {
     const sh = shoff + i * 64;
     const nameOff = readU32LE(elfBytes, sh);
@@ -820,6 +880,13 @@ function findEhFrameSection(elfBytes: Uint8Array): FindEhFrameResult {
       name += String.fromCharCode(elfBytes[k] as number);
     }
     if (name === ".eh_frame") {
+      if (matched !== null) {
+        return {
+          ok: false,
+          code: "eh-frame-duplicate",
+          message: "ELF image contains multiple .eh_frame sections",
+        };
+      }
       const vaddr = readU64LE(elfBytes, sh + 16);
       const foff = readU64LE(elfBytes, sh + 24);
       const size = readU64LE(elfBytes, sh + 32);
@@ -849,6 +916,7 @@ function findEhFrameSection(elfBytes: Uint8Array): FindEhFrameResult {
         };
       }
       let badMappingFlags: string | null = null;
+      let validRo = false;
       for (let p = 0; p < phnum; p++) {
         const ph = phoff + p * 56;
         const pType = readU32LE(elfBytes, ph);
@@ -864,21 +932,28 @@ function findEhFrameSection(elfBytes: Uint8Array): FindEhFrameResult {
           vaddr === pVa + (foff - pOff)
         ) {
           if ((pFlags & 4) !== 0 && (pFlags & 2) === 0 && (pFlags & 1) === 0) {
-            return { ok: true, found: true, fileOffset: foff, vaddr, size };
+            validRo = true;
+            break;
           }
           badMappingFlags = formatSegmentFlags(pFlags);
           break;
         }
       }
-      return {
-        ok: false,
-        code: "eh-frame-unexpected-mapping",
-        message:
-          badMappingFlags !== null
-            ? `.eh_frame is mapped inside a ${badMappingFlags} PT_LOAD segment (expected strictly read-only PF_R)`
-            : ".eh_frame section is not mapped inside a strictly read-only PF_R PT_LOAD segment",
-      };
+      if (!validRo) {
+        return {
+          ok: false,
+          code: "eh-frame-unexpected-mapping",
+          message:
+            badMappingFlags !== null
+              ? `.eh_frame is mapped inside a ${badMappingFlags} PT_LOAD segment (expected strictly read-only PF_R)`
+              : ".eh_frame section is not mapped inside a strictly read-only PF_R PT_LOAD segment",
+        };
+      }
+      matched = { fileOffset: foff, vaddr, size };
     }
+  }
+  if (matched !== null) {
+    return { ok: true, found: true, fileOffset: matched.fileOffset, vaddr: matched.vaddr, size: matched.size };
   }
   return { ok: true, found: false };
 }
