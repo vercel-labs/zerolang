@@ -4,6 +4,8 @@
     { "name": "empty_unmasked_high_offset", "mem_writes": [{ "offset": 65534, "hex": "8900" }], "steps": [{ "args": ["i32:65534", "i32:2"], "expected": "i32:1" }] },
     { "name": "masked_2byte_payload_complete", "mem_writes": [{ "offset": 16, "hex": "818201020304aabb" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:1" }] },
     { "name": "masked_2byte_payload_short", "mem_writes": [{ "offset": 16, "hex": "818201020304aa" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
-    { "name": "ext64_2byte_complete", "mem_writes": [{ "offset": 16, "hex": "827f0000000000000002aabb" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:1" }] }
+    { "name": "ext64_2byte_complete", "mem_writes": [{ "offset": 16, "hex": "827f0000000000000002aabb" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:1" }] },
+    { "name": "ext16_len_127_complete", "mem_writes": [{ "offset": 16, "hex": "827e007f" }], "steps": [{ "args": ["i32:16", "i32:131"], "expected": "i32:1" }] },
+    { "name": "ext16_len_127_short", "mem_writes": [{ "offset": 16, "hex": "827e007f" }], "steps": [{ "args": ["i32:16", "i32:130"], "expected": "i32:0" }] }
   ]
 }

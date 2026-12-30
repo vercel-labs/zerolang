@@ -207,5 +207,7 @@ test("Area 11 ws RFC 6455 WebSocket framing & close code cross-arch execution pa
     assert.equal(callBuf(arch, "catalog/ws/is_server_frame@0.0.0", "is_server_frame", "8105"), 1n);
     assert.equal(callBuf(arch, "catalog/ws/close_payload_code@0.0.0", "close_payload_code", "03e8627965"), 1000n);
     assert.equal(callBuf(arch, "catalog/ws/frame_is_complete@0.0.0", "frame_is_complete", "818201020304aabb"), 1n);
+    assert.equal(callBuf(arch, "catalog/ws/frame_is_complete@0.0.0", "frame_is_complete", "827e007f" + "aa".repeat(127)), 1n);
+    assert.equal(callBuf(arch, "catalog/ws/frame_is_complete@0.0.0", "frame_is_complete", "827e007f" + "aa".repeat(126)), 0n);
   }
 });
