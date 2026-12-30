@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                      ; magic \0asm
+0004: 01 00 00 00                      ; version 1
+0008: 01 06                            ; type section
+000a: 01 60 01 7e 01 7f                ; (i64) -> i32
+0010: 03 02                            ; function section
+0012: 01 00                            ; func 0 -> type 0
+0014: 05 04                            ; memory section
+0016: 01 01 01 01                      ; 1 memory, min=1, max=1 page
+001a: 07 14                            ; export section
+001c: 02                               ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00       ; "memory" -> mem 0
+0026: 07 6e 6f 64 65 5f 69 64 00 00    ; "node_id" -> func 0
+0030: 0a 0e                            ; code section
+0032: 01                               ; 1 body
+0033: 0c                               ; body size
+0034: 00                               ; 0 locals
+0035: 20 00 42 0c 88 a7 41 ff 07 71 0b ; i32(id >>u 12) & 0x3ff, end

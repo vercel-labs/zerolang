@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_to_one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "discord_example_plus_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:175928847299117063"
+          ],
+          "expected": "i64:175928847299117064"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "seq_4094_to_4095",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775806"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "seq_4095_exhausted",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mid_ts_seq_4095_exhausted",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:175928847299121151"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "invalid_sign_bit_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
