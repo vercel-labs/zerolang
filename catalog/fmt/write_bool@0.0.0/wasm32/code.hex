@@ -15,10 +15,10 @@
 0038: 5a                                           ; body size (90 bytes)
 0039: 00                                           ; 0 locals
 003a: 20 02 04 40                                  ; if val != 0
-003e: 20 01 41 04 49 04 40 41 7f 0f 0b             ;   if cap <u 4 return -1
-0049: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b       ;   if dst >u 65532 return -1
-0056: 20 00 41 f4 e4 d5 ab 06 36 00 00             ;   i32.store(dst, "true")
-0061: 41 04 0f                                     ;   return 4
+003e: 20 01 41 04 49 04 40 41 7f 0f 0b             ; if cap <u 4 return -1
+0049: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b       ; if dst >u 65532 return -1
+0056: 20 00 41 f4 e4 d5 ab 06 36 00 00             ; i32.store(dst, "true")
+0061: 41 04 0f                                     ; return 4
 0064: 0b                                           ; end if
 0065: 20 01 41 05 49 04 40 41 7f 0f 0b             ; if cap <u 5 return -1
 0070: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b       ; if dst >u 65531 return -1

@@ -18,13 +18,13 @@
 0048: 20 00 41 17 76 41 ff 01 71 21 02                            ; exp = (bits >> 23) & 0xff
 0053: 20 00 41 ff ff ff 03 71 21 03                               ; mant = bits & 0x7fffff
 005d: 20 02 45 04 40                                              ; if exp == 0
-0062: 20 01 20 01 41 02 6a 20 03 45 1b 0f                         ;   return select(sign, sign+2, mant == 0)
+0062: 20 01 20 01 41 02 6a 20 03 45 1b 0f                         ; return select(sign, sign+2, mant == 0)
 006e: 0b                                                          ; end if
 006f: 20 02 41 ff 01 47 04 40                                     ; if exp != 255
-0077: 20 01 41 04 6a 0f                                           ;   return sign + 4
+0077: 20 01 41 04 6a 0f                                           ; return sign + 4
 007d: 0b                                                          ; end if
 007e: 20 03 45 04 40                                              ; if mant == 0
-0083: 20 01 41 06 6a 0f                                           ;   return sign + 6
+0083: 20 01 41 06 6a 0f                                           ; return sign + 6
 0089: 0b                                                          ; end if
 008a: 41 08 41 09 20 03 41 16 76 1b                               ; select(8, 9, (mant >> 22) != 0)
 0094: 0b                                                          ; end

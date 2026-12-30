@@ -1,34 +1,34 @@
-0000: 00 61 73 6d                               ; magic \0asm
-0004: 01 00 00 00                               ; version 1
-0008: 01 06                                     ; type section
-000a: 01 60 01 7e 01 7e                         ; (i64) -> i64
-0010: 03 02                                     ; function section
-0012: 01 00                                     ; 1 func: type 0
-0014: 05 04                                     ; memory section
-0016: 01 01 01 01                               ; 1 mem: min=1 max=1
-001a: 07 18                                     ; export section
-001c: 02                                        ; 2 exports
-001d: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
-0026: 0b 75 36 34 5f 6f 63 74 5f 6c 65 6e 00 00 ; export "u64_oct_len" func 0
-0034: 0a 9b 01                                  ; code section (155 bytes)
-0037: 01                                        ; 1 body
-0038: 98 01                                     ; body size (152 bytes)
-003a: 01 02 7e                                  ; 2 i64 locals: 1=acc, 2=hi
-003d: 42 01 21 01                               ; acc = 1
-0041: 20 00 42 21 88 22 02                      ; hi = v >> 33
-0048: 20 00 20 02 42 00 52 1b 21 00             ; v = select(hi, v, hi != 0)
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7e 01 7e                            ; (i64) -> i64
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; 1 func: type 0
+0014: 05 04                                        ; memory section
+0016: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001a: 07 18                                        ; export section
+001c: 02                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0026: 0b 75 36 34 5f 6f 63 74 5f 6c 65 6e 00 00    ; export "u64_oct_len" func 0
+0034: 0a 9b 01                                     ; code section (155 bytes)
+0037: 01                                           ; 1 body
+0038: 98 01                                        ; body size (152 bytes)
+003a: 01 02 7e                                     ; 2 i64 locals: 1=acc, 2=hi
+003d: 42 01 21 01                                  ; acc = 1
+0041: 20 00 42 21 88 22 02                         ; hi = v >> 33
+0048: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
 0052: 20 01 42 0b 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 11, acc, hi != 0)
-0061: 20 00 42 0f 88 22 02                      ; hi = v >> 15
-0068: 20 00 20 02 42 00 52 1b 21 00             ; v = select(hi, v, hi != 0)
+0061: 20 00 42 0f 88 22 02                         ; hi = v >> 15
+0068: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
 0072: 20 01 42 05 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 5, acc, hi != 0)
-0081: 20 00 42 09 88 22 02                      ; hi = v >> 9
-0088: 20 00 20 02 42 00 52 1b 21 00             ; v = select(hi, v, hi != 0)
+0081: 20 00 42 09 88 22 02                         ; hi = v >> 9
+0088: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
 0092: 20 01 42 03 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 3, acc, hi != 0)
-00a1: 20 00 42 03 88 22 02                      ; hi = v >> 3
-00a8: 20 00 20 02 42 00 52 1b 21 00             ; v = select(hi, v, hi != 0)
+00a1: 20 00 42 03 88 22 02                         ; hi = v >> 3
+00a8: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
 00b2: 20 01 42 01 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 1, acc, hi != 0)
-00c1: 20 01 42 01 7c                            ; acc + 1
-00c6: 20 01                                     ; acc
-00c8: 20 00 42 03 88 42 00 52                   ; (v >> 3) != 0
-00d0: 1b                                        ; select(acc + 1, acc, (v >> 3) != 0)
-00d1: 0b                                        ; end
+00c1: 20 01 42 01 7c                               ; acc + 1
+00c6: 20 01                                        ; acc
+00c8: 20 00 42 03 88 42 00 52                      ; (v >> 3) != 0
+00d0: 1b                                           ; select(acc + 1, acc, (v >> 3) != 0)
+00d1: 0b                                           ; end

@@ -16,7 +16,7 @@
 0034: 62 00 00 b5 ; is_max: cbnz x2, is_nan
 0038: 00 18 00 91 ; add x0, x0, #6
 003c: c0 03 5f d6 ; ret
-0040: 62 00 b0 36 ; is_nan: tbz x2, #22, is_snan
+0040: 62 00 b0 36 ; is_nan: tbz w2, #22, is_snan
 0044: 00 01 80 d2 ; mov x0, #8
 0048: c0 03 5f d6 ; ret
 004c: 20 01 80 d2 ; is_snan: mov x0, #9
