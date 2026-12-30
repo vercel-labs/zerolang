@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "peak_zero_uninvolved",
+      "params": {
+        "coord": 8192,
+        "peak": 0,
+        "start": 0,
+        "end": 0
+      },
+      "returns": {
+        "scalar": 16384
+      }
+    },
+    {
+      "name": "at_peak_pos",
+      "params": {
+        "coord": 16384,
+        "peak": 16384,
+        "start": 0,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": 16384
+      }
+    },
+    {
+      "name": "halfway_up_ramp",
+      "params": {
+        "coord": 8192,
+        "peak": 16384,
+        "start": 0,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": 8192
+      }
+    },
+    {
+      "name": "quarter_up_ramp",
+      "params": {
+        "coord": 4096,
+        "peak": 16384,
+        "start": 0,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": 4096
+      }
+    },
+    {
+      "name": "halfway_down_ramp",
+      "params": {
+        "coord": 12288,
+        "peak": 8192,
+        "start": 0,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": 8192
+      }
+    },
+    {
+      "name": "outside_below_start",
+      "params": {
+        "coord": 0,
+        "peak": 16384,
+        "start": 0,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": 0
+      }
+    },
+    {
+      "name": "outside_above_end",
+      "params": {
+        "coord": 16384,
+        "peak": 8192,
+        "start": 0,
+        "end": 12288
+      },
+      "returns": {
+        "scalar": 0
+      }
+    },
+    {
+      "name": "negative_region_half",
+      "params": {
+        "coord": 4294959104,
+        "peak": 4294950912,
+        "start": 4294950912,
+        "end": 0
+      },
+      "returns": {
+        "scalar": 8192
+      }
+    },
+    {
+      "name": "invalid_start_gt_peak",
+      "params": {
+        "coord": 0,
+        "peak": 4096,
+        "start": 8192,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": -1
+      }
+    },
+    {
+      "name": "invalid_oob_coord",
+      "params": {
+        "coord": 20000,
+        "peak": 16384,
+        "start": 0,
+        "end": 16384
+      },
+      "returns": {
+        "scalar": -1
+      }
+    }
+  ]
+}

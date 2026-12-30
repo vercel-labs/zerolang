@@ -1,0 +1,42 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "AV_with_neg80_kern",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000" },
+        { "offset": 64, "hex": "010000000200000003000000" },
+        { "offset": 112, "hex": "5802000058020000f4010000" },
+        { "offset": 160, "hex": "0002000c0001000000010002ffb0000200030014" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:112", "i32:3", "i32:160", "i32:20"], "expected": "i32:1640" }],
+      "mem_checks": [{ "offset": 16, "hex": "000000000802000074040000" }]
+    },
+    {
+      "name": "no_kern_table_len0",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000" },
+        { "offset": 64, "hex": "0100000002000000" },
+        { "offset": 112, "hex": "f40100002c010000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:112", "i32:2", "i32:160", "i32:0"], "expected": "i32:800" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000f4010000" }]
+    },
+    {
+      "name": "empty_run",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:112", "i32:0", "i32:160", "i32:0"], "expected": "i32:0" }]
+    },
+    {
+      "name": "malformed_kern_fail",
+      "mem_writes": [
+        { "offset": 16, "hex": "deadbeef" },
+        { "offset": 64, "hex": "01000000" },
+        { "offset": 112, "hex": "f4010000" },
+        { "offset": 160, "hex": "0002000c00010000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:112", "i32:1", "i32:160", "i32:8"], "expected": "i32:-2147483648" }],
+      "mem_checks": [{ "offset": 16, "hex": "deadbeef" }]
+    }
+  ]
+}

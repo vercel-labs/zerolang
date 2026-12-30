@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "single_byte_zero",
+      "buffers": { "out": "ffffffff", "buf": "00" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 },
+      "returns": { "consumed": 1 },
+      "post": { "out": "00000000" }
+    },
+    {
+      "name": "single_byte_127",
+      "buffers": { "out": "00000000", "buf": "7f" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 },
+      "returns": { "consumed": 1 },
+      "post": { "out": "7f000000" }
+    },
+    {
+      "name": "two_byte_128",
+      "buffers": { "out": "00000000", "buf": "8100" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 },
+      "returns": { "consumed": 2 },
+      "post": { "out": "80000000" }
+    },
+    {
+      "name": "three_byte_65536",
+      "buffers": { "out": "00000000", "buf": "848000" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 },
+      "returns": { "consumed": 3 },
+      "post": { "out": "00000100" }
+    },
+    {
+      "name": "five_byte_max_u32",
+      "buffers": { "out": "00000000", "buf": "8fffffff7f" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 },
+      "returns": { "consumed": 5 },
+      "post": { "out": "ffffffff" }
+    },
+    {
+      "name": "reject_leading_80",
+      "buffers": { "out": "deadbeef", "buf": "8001" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 },
+      "returns": { "consumed": -1 },
+      "post": { "out": "deadbeef" }
+    },
+    {
+      "name": "reject_u32_overflow",
+      "buffers": { "out": "deadbeef", "buf": "9080808000" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 },
+      "returns": { "consumed": -1 },
+      "post": { "out": "deadbeef" }
+    },
+    {
+      "name": "reject_six_bytes",
+      "buffers": { "out": "deadbeef", "buf": "818080808000" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 },
+      "returns": { "consumed": -1 },
+      "post": { "out": "deadbeef" }
+    },
+    {
+      "name": "reject_truncated",
+      "buffers": { "out": "deadbeef", "buf": "8180" },
+      "params": { "out": { "buffer": "out", "offset": 0, "len": 4 }, "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 },
+      "returns": { "consumed": -1 },
+      "post": { "out": "deadbeef" }
+    }
+  ]
+}
