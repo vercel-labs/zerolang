@@ -298,9 +298,21 @@
         "v": 0
       },
       "len": {
-        "op": "lit",
-        "sort": "u64",
-        "v": 44
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "valid"
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 44
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
       }
     },
     {

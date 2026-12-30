@@ -703,9 +703,21 @@
         "v": 0
       },
       "len": {
-        "op": "lit",
-        "sort": "u64",
-        "v": 24
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "valid"
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 24
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
       }
     },
     {
