@@ -331,11 +331,16 @@ jobs:
         run: pnpm run test:parity
 
   verify-strict:
-    name: Verify (scriptc --strict binary tests)
+    name: Verify (scriptc --strict binary tests, shard ${{ matrix.shard }} of 4)
     needs: [changes, build-zero]
     if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Four shards of test:strict:run in parallel against dist/zero, mirroring verify-node.
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
 
@@ -388,8 +393,10 @@ jobs:
             exit 1
           }
 
-      - name: Test the scriptc --strict binary
-        run: pnpm run test:strict:run
+      - name: Test the scriptc --strict binary (shard ${{ matrix.shard }} of 4)
+        env:
+          ZERO_BIN: dist/zero
+        run: node --test --test-shard=${{ matrix.shard }}/4 test/*.test.ts test/experimental/*.test.ts
 
   crosscheck:
     name: Verify (third decoder cross-check)

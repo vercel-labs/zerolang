@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "f_pad2_crlf", "mem_writes": [{ "offset": 64, "hex": "5a673d3d0d0a" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:6"], "expected": "i32:1" }], "mem_checks": [{ "offset": 16, "hex": "66" }] },
+    { "name": "foobar_wrapped", "mem_writes": [{ "offset": 64, "hex": "5a6d39760a596d4679" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:9"], "expected": "i32:6" }], "mem_checks": [{ "offset": 16, "hex": "666f6f626172" }] },
+    { "name": "noncanonical_pad_err", "mem_writes": [{ "offset": 64, "hex": "5a683d3d" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:4"], "expected": "i32:-1" }] }
+  ]
+}
