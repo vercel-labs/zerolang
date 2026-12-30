@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_bytes",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i64:512"
+        }
+      ]
+    },
+    {
+      "name": "one_byte",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i64:1024"
+        }
+      ]
+    },
+    {
+      "name": "exact_512",
+      "steps": [
+        {
+          "args": [
+            "i32:512"
+          ],
+          "expected": "i64:1024"
+        }
+      ]
+    },
+    {
+      "name": "513_bytes",
+      "steps": [
+        {
+          "args": [
+            "i32:513"
+          ],
+          "expected": "i64:1536"
+        }
+      ]
+    },
+    {
+      "name": "max_u32",
+      "steps": [
+        {
+          "args": [
+            "i32:4294967295"
+          ],
+          "expected": "i64:4294967808"
+        }
+      ]
+    }
+  ]
+}

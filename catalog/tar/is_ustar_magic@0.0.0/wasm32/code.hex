@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 1b                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0e 69 73 5f 75 73 74 61 72 5f 6d 61 67 69 63 00 00 ; export "is_ustar_magic" func 0
+0038: 0a 71                                              ; code section
+003a: 01                                                 ; 1 body
+003b: 6f                                                 ; body size (111)
+003c: 00                                                 ; 0 locals
+003d: 20 01 41 80 04 49 04 40 41 00 0f 0b                ; if len <u 512: return 0
+0049: 20 00 2d 00 81 02 41 f5 00 47 04 40 41 00 0f 0b    ; if hdr[257] != 'u': return 0
+0059: 20 00 2d 00 82 02 41 f3 00 47 04 40 41 00 0f 0b    ; if hdr[258] != 's': return 0
+0069: 20 00 2d 00 83 02 41 f4 00 47 04 40 41 00 0f 0b    ; if hdr[259] != 't': return 0
+0079: 20 00 2d 00 84 02 41 e1 00 47 04 40 41 00 0f 0b    ; if hdr[260] != 'a': return 0
+0089: 20 00 2d 00 85 02 41 f2 00 47 04 40 41 00 0f 0b    ; if hdr[261] != 'r': return 0
+0099: 20 00 2d 00 86 02 45                               ; hdr[262] == 0
+00a0: 20 00 2d 00 86 02 41 20 46 72 0b                   ; | (hdr[262] == ' '); end

@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 0b                                                    ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7e                         ; (i32*6) -> i64
+0015: 03 02                                                    ; function section
+0017: 01 00                                                    ; 1 func: type 0
+0019: 05 04                                                    ; memory section
+001b: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001f: 07 1e                                                    ; export section
+0021: 02                                                       ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+002b: 11 64 6f 73 5f 64 61 74 65 74 69 6d 65 5f 70 61 63 6b 00 00 ; export "dos_datetime_pack" func 0
+003f: 0a 71                                                    ; code section
+0041: 01                                                       ; 1 body
+0042: 6f                                                       ; body size (111)
+0043: 00                                                       ; 0 locals
+0044: 20 00 41 ff 00 4b 04 40 42 7f 0f 0b                      ; if y >u 127: return -1
+0050: 20 01 41 01 6b 41 0b 4b 04 40 42 7f 0f 0b                ; if (m-1) >u 11: return -1
+005e: 20 02 41 01 6b 41 1e 4b 04 40 42 7f 0f 0b                ; if (d-1) >u 30: return -1
+006c: 20 03 41 17 4b 04 40 42 7f 0f 0b                         ; if h >u 23: return -1
+0077: 20 04 41 3b 4b 04 40 42 7f 0f 0b                         ; if min >u 59: return -1
+0082: 20 05 41 3b 4b 04 40 42 7f 0f 0b                         ; if sec >u 59: return -1
+008d: 20 00 41 09 74 20 01 41 05 74 72 20 02 72 41 10 74       ; date << 16
+009e: 20 03 41 0b 74 72 20 04 41 05 74 72 20 05 41 01 76 72    ; | time
+00b0: ad 0b                                                    ; i64.extend_i32_u; end

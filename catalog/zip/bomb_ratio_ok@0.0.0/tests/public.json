@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_entry_ok",
+      "params": {
+        "comp": 0,
+        "uncomp": 0,
+        "max_ratio": 100,
+        "max_uncomp": 1048576
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "zero_comp_nonzero_uncomp_bomb",
+      "params": {
+        "comp": 0,
+        "uncomp": 1,
+        "max_ratio": 100,
+        "max_uncomp": 1048576
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "exact_ratio_ok",
+      "params": {
+        "comp": 1000,
+        "uncomp": 100000,
+        "max_ratio": 100,
+        "max_uncomp": 1048576
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "ratio_exceeded_bomb",
+      "params": {
+        "comp": 1000,
+        "uncomp": 100001,
+        "max_ratio": 100,
+        "max_uncomp": 1048576
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "max_uncomp_exceeded",
+      "params": {
+        "comp": 100000,
+        "uncomp": 1048577,
+        "max_ratio": 100,
+        "max_uncomp": 1048576
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "large_u32_no_overflow",
+      "params": {
+        "comp": 100000000,
+        "uncomp": 4000000000,
+        "max_ratio": 50,
+        "max_uncomp": 4294967295
+      },
+      "returns": {
+        "ok": 1
+      }
+    }
+  ]
+}

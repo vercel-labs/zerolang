@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "next_off"
+      },
+      "b": {
+        "op": "shl",
+        "a": {
+          "op": "add",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "size"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 511
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 9
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 9
+        }
+      }
+    }
+  ]
+}

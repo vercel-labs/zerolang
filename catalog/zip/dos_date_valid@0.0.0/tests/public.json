@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "jan_1_1980",
+      "params": {
+        "d": 33
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "leap_2000_feb29",
+      "params": {
+        "d": 10333
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "leap_2024_feb29",
+      "params": {
+        "d": 22621
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "nonleap_2025_feb29",
+      "params": {
+        "d": 23133
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "century_2100_feb29_invalid",
+      "params": {
+        "d": 61533
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "century_2100_feb28_valid",
+      "params": {
+        "d": 61532
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "apr_30_valid",
+      "params": {
+        "d": 23710
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "apr_31_invalid",
+      "params": {
+        "d": 23711
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "month_0_invalid",
+      "params": {
+        "d": 23567
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "month_13_invalid",
+      "params": {
+        "d": 23969
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "day_0_invalid",
+      "params": {
+        "d": 23584
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "dec_31_2107",
+      "params": {
+        "d": 65439
+      },
+      "returns": {
+        "valid": 1
+      }
+    }
+  ]
+}

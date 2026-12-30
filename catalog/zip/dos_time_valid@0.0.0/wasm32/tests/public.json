@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "midnight",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "max_valid_23_59_58",
+      "steps": [
+        {
+          "args": [
+            "i32:49021"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_hour_24",
+      "steps": [
+        {
+          "args": [
+            "i32:49152"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_min_60",
+      "steps": [
+        {
+          "args": [
+            "i32:1920"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_sec_30",
+      "steps": [
+        {
+          "args": [
+            "i32:30"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

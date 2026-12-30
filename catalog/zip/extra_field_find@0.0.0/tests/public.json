@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "find_first_ut",
+      "buffers": {
+        "buf": "555405000102030405010008001122334455667788"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21,
+        "target_id": 21589
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "find_second_zip64",
+      "buffers": {
+        "buf": "555405000102030405010008001122334455667788"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21,
+        "target_id": 1
+      },
+      "returns": {
+        "off": 9
+      }
+    },
+    {
+      "name": "not_found",
+      "buffers": {
+        "buf": "555405000102030405010008001122334455667788"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21,
+        "target_id": 30837
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "truncated_payload_fails",
+      "buffers": {
+        "buf": "55540500010203"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7,
+        "target_id": 21589
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "short_3",
+      "buffers": {
+        "buf": "555405"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3,
+        "target_id": 21589
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "target_id": 1
+      },
+      "returns": {
+        "off": -1
+      }
+    }
+  ]
+}

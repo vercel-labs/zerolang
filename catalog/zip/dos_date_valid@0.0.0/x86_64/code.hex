@@ -1,0 +1,40 @@
+; zip/dos_date_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = d (0..65535) -> rax = 1 if valid MS-DOS date (1980..2107, exact leap Feb), else 0
+0000: 89 f9             ; mov ecx, edi
+0002: c1 e9 05          ; shr ecx, 5
+0005: 83 e1 0f          ; and ecx, 15
+0008: 85 c9             ; test ecx, ecx
+000a: 74 57             ; jz ret0
+000c: 83 f9 0c          ; cmp ecx, 12
+000f: 77 52             ; ja ret0
+0011: 89 fa             ; mov edx, edi
+0013: 83 e2 1f          ; and edx, 31
+0016: 85 d2             ; test edx, edx
+0018: 74 49             ; jz ret0
+001a: 41 b8 1f 00 00 00 ; mov r8d, 31
+0020: 83 f9 02          ; cmp ecx, 2
+0023: 75 19             ; jne chk30
+0025: 41 b8 1c 00 00 00 ; mov r8d, 28
+002b: 89 f8             ; mov eax, edi
+002d: c1 e8 09          ; shr eax, 9
+0030: a8 03             ; test al, 3
+0032: 75 24             ; jnz cmp_day
+0034: 83 f8 78          ; cmp eax, 120
+0037: 74 1f             ; je cmp_day
+0039: 41 ff c0          ; inc r8d
+003c: eb 1a             ; jmp cmp_day
+003e: 83 f9 04          ; chk30: cmp ecx, 4
+0041: 74 0f             ; je set30
+0043: 83 f9 06          ; cmp ecx, 6
+0046: 74 0a             ; je set30
+0048: 83 f9 09          ; cmp ecx, 9
+004b: 74 05             ; je set30
+004d: 83 f9 0b          ; cmp ecx, 11
+0050: 75 06             ; jne cmp_day
+0052: 41 b8 1e 00 00 00 ; set30: mov r8d, 30
+0058: 44 39 c2          ; cmp_day: cmp edx, r8d
+005b: 77 06             ; ja ret0
+005d: b8 01 00 00 00    ; mov eax, 1
+0062: c3                ; ret
+0063: 31 c0             ; ret0: xor eax, eax
+0065: c3                ; ret

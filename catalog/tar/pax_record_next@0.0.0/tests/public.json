@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "minimal_5",
+      "buffers": {
+        "buf": "3520613d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "rec_len": 5
+      }
+    },
+    {
+      "name": "path_record_12",
+      "buffers": {
+        "buf": "313220706174683d666f6f0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "rec_len": 12
+      }
+    },
+    {
+      "name": "two_records_returns_first",
+      "buffers": {
+        "buf": "313220706174683d666f6f0a3520613d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "rec_len": 12
+      }
+    },
+    {
+      "name": "embedded_nl_in_val",
+      "buffers": {
+        "buf": "3820613d780a790a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "rec_len": 8
+      }
+    },
+    {
+      "name": "leading_zero_fail",
+      "buffers": {
+        "buf": "303520613d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    },
+    {
+      "name": "empty_key_fail",
+      "buffers": {
+        "buf": "35203d610a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    },
+    {
+      "name": "no_eq_fail",
+      "buffers": {
+        "buf": "3620616263640a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    },
+    {
+      "name": "missing_nl_fail",
+      "buffers": {
+        "buf": "3620613d6263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    },
+    {
+      "name": "truncated_fail",
+      "buffers": {
+        "buf": "323020613d620a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    },
+    {
+      "name": "short_4_fail",
+      "buffers": {
+        "buf": "34203d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    },
+    {
+      "name": "empty_fail",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "rec_len": -1
+      }
+    }
+  ]
+}

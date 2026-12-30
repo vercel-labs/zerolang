@@ -1,0 +1,159 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mode_0644_w8",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "val": 420,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8,
+        "width": 8
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "out": "3030303036343400"
+      }
+    },
+    {
+      "name": "size_zero_w12",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "val": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        },
+        "out_len": 12,
+        "width": 12
+      },
+      "returns": {
+        "written": 12
+      },
+      "post": {
+        "out": "303030303030303030303000"
+      }
+    },
+    {
+      "name": "max_u32_w12",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "val": 4294967295,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        },
+        "out_len": 12,
+        "width": 12
+      },
+      "returns": {
+        "written": 12
+      },
+      "post": {
+        "out": "333737373737373737373700"
+      }
+    },
+    {
+      "name": "overflow_w2_fails_clean",
+      "buffers": {
+        "out": "aaaa"
+      },
+      "params": {
+        "val": 8,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 2
+        },
+        "out_len": 2,
+        "width": 2
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaa"
+      }
+    },
+    {
+      "name": "short_buf_fails_clean",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaa"
+      },
+      "params": {
+        "val": 420,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 7
+        },
+        "out_len": 7,
+        "width": 8
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "width_1_invalid",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "val": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4,
+        "width": 1
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "width_13_invalid",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "val": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        },
+        "out_len": 16,
+        "width": 13
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_511",
+      "mem_writes": [
+        {
+          "offset": 257,
+          "hex": "7573746172003030"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:511"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "posix_ustar",
+      "mem_writes": [
+        {
+          "offset": 156,
+          "hex": "30"
+        },
+        {
+          "offset": 257,
+          "hex": "7573746172003030"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:512"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pax_x",
+      "mem_writes": [
+        {
+          "offset": 156,
+          "hex": "78"
+        },
+        {
+          "offset": 257,
+          "hex": "7573746172003030"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:512"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "gnu_tar",
+      "mem_writes": [
+        {
+          "offset": 257,
+          "hex": "7573746172202000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:512"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "v7_tar",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "61"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:512"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "zero_block",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:512"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
