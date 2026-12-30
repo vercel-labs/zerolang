@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "bits9": "x0"
+  },
+  "ret_bindings": {
+    "packed": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x10",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 9
+        },
+        "b": {
+          "op": "reg",
+          "name": "x2",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 9
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              },
+              "b": {
+                "op": "reg",
+                "name": "x2",
+                "sort": "u64"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

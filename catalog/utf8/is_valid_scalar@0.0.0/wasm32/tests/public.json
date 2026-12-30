@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nul",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_max",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "before_surrogates",
+      "steps": [
+        {
+          "args": [
+            "i32:55295"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "surrogate_min",
+      "steps": [
+        {
+          "args": [
+            "i32:55296"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "surrogate_mid",
+      "steps": [
+        {
+          "args": [
+            "i32:56320"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "surrogate_max",
+      "steps": [
+        {
+          "args": [
+            "i32:57343"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "after_surrogates",
+      "steps": [
+        {
+          "args": [
+            "i32:57344"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bmp_max",
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "supp_min",
+      "steps": [
+        {
+          "args": [
+            "i32:65536"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "unicode_max",
+      "steps": [
+        {
+          "args": [
+            "i32:1114111"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_max",
+      "steps": [
+        {
+          "args": [
+            "i32:1114112"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "u32_max",
+      "steps": [
+        {
+          "args": [
+            "i32:4294967295"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

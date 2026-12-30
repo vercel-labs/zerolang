@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "short_two_bytes",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "efbb"
+        }
+      ]
+    },
+    {
+      "name": "exact_bom",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "efbbbf"
+        }
+      ]
+    },
+    {
+      "name": "bom_plus_text",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "efbbbf6869"
+        }
+      ]
+    },
+    {
+      "name": "wrong_third_byte",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "efbbbe"
+        }
+      ]
+    },
+    {
+      "name": "utf16_bom",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "fffe0000"
+        }
+      ]
+    },
+    {
+      "name": "ascii_text",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+; coap/opt_is_critical (linux-x86_64, zerolang-leaf-v1)
+; rdi = num (u32) -> rax = 1 if RFC 7252 §5.4.1 CoAP option number is critical (num & 1), else 0
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 01 ; and eax, 1
+0005: c3       ; ret

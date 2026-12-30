@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nul_1",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_max_1",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cont_0",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "overlong_c1_0",
+      "steps": [
+        {
+          "args": [
+            "i32:193"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lead2_min",
+      "steps": [
+        {
+          "args": [
+            "i32:194"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "lead2_max",
+      "steps": [
+        {
+          "args": [
+            "i32:223"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "lead3_min",
+      "steps": [
+        {
+          "args": [
+            "i32:224"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "lead3_max",
+      "steps": [
+        {
+          "args": [
+            "i32:239"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "lead4_min",
+      "steps": [
+        {
+          "args": [
+            "i32:240"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "lead4_max",
+      "steps": [
+        {
+          "args": [
+            "i32:244"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "invalid_f5_0",
+      "steps": [
+        {
+          "args": [
+            "i32:245"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "invalid_ff_0",
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

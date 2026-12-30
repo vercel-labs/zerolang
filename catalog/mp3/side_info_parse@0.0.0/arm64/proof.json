@@ -1,0 +1,106 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "invariants": [
+    {
+      "label": "emit",
+      "offset": "0xa8",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x5",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "mdb"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x6",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "scfsi"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "p23"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "bv"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x10",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "gg"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "req"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

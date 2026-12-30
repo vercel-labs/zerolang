@@ -1,0 +1,236 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "tab",
+      "steps": [
+        {
+          "args": [
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lf",
+      "steps": [
+        {
+          "args": [
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "vt",
+      "steps": [
+        {
+          "args": [
+            "i32:11"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ff",
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cr",
+      "steps": [
+        {
+          "args": [
+            "i32:13"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "sp",
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "nel",
+      "steps": [
+        {
+          "args": [
+            "i32:133"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "nbsp",
+      "steps": [
+        {
+          "args": [
+            "i32:160"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ogham",
+      "steps": [
+        {
+          "args": [
+            "i32:5760"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "en_quad",
+      "steps": [
+        {
+          "args": [
+            "i32:8192"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "hair_sp",
+      "steps": [
+        {
+          "args": [
+            "i32:8202"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lsep",
+      "steps": [
+        {
+          "args": [
+            "i32:8232"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "psep",
+      "steps": [
+        {
+          "args": [
+            "i32:8233"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "nnbsp",
+      "steps": [
+        {
+          "args": [
+            "i32:8239"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mmsp",
+      "steps": [
+        {
+          "args": [
+            "i32:8287"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ideographic",
+      "steps": [
+        {
+          "args": [
+            "i32:12288"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "nul",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "letter_a",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "zwsp",
+      "steps": [
+        {
+          "args": [
+            "i32:8203"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bom",
+      "steps": [
+        {
+          "args": [
+            "i32:65279"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "emoji",
+      "steps": [
+        {
+          "args": [
+            "i32:128512"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

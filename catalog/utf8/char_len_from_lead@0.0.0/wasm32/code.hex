@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 05 04                                                          ; memory section
+0016: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001a: 07 1f                                                          ; export section
+001c: 02                                                             ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0026: 12 63 68 61 72 5f 6c 65 6e 5f 66 72 6f 6d 5f 6c 65 61 64 00 00 ; export "char_len_from_lead" func 0
+003b: 0a 42                                                          ; code section
+003d: 01 40                                                          ; 1 body
+003f: 00                                                             ; 0 locals
+0040: 20 00 41 ff 00 4d 04 40 41 01 0f 0b                            ; <=0x7f -> 1
+004c: 20 00 41 c2 01 49 04 40 41 00 0f 0b                            ; <0xc2 -> 0
+0058: 20 00 41 df 01 4d 04 40 41 02 0f 0b                            ; <=0xdf -> 2
+0064: 20 00 41 ef 01 4d 04 40 41 03 0f 0b                            ; <=0xef -> 3
+0070: 20 00 41 f4 01 4d 04 40 41 04 0f 0b                            ; <=0xf4 -> 4
+007c: 41 00 0b                                                       ; ret 0

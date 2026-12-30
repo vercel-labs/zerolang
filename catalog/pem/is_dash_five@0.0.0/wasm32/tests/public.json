@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "five_dashes_high_offset", "mem_writes": [{ "offset": 65531, "hex": "2d2d2d2d2d" }], "steps": [{ "args": ["i32:65531", "i32:5"], "expected": "i32:1" }] },
+    { "name": "four_dashes", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] },
+    { "name": "wrong_fifth", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d41" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:0" }] }
+  ]
+}

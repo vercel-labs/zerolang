@@ -1,0 +1,194 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "tab",
+      "params": {
+        "cp": 9
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "lf",
+      "params": {
+        "cp": 10
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "vt",
+      "params": {
+        "cp": 11
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "ff",
+      "params": {
+        "cp": 12
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "cr",
+      "params": {
+        "cp": 13
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "sp",
+      "params": {
+        "cp": 32
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "nel",
+      "params": {
+        "cp": 133
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "nbsp",
+      "params": {
+        "cp": 160
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "ogham",
+      "params": {
+        "cp": 5760
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "en_quad",
+      "params": {
+        "cp": 8192
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "hair_sp",
+      "params": {
+        "cp": 8202
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "lsep",
+      "params": {
+        "cp": 8232
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "psep",
+      "params": {
+        "cp": 8233
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "nnbsp",
+      "params": {
+        "cp": 8239
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "mmsp",
+      "params": {
+        "cp": 8287
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "ideographic",
+      "params": {
+        "cp": 12288
+      },
+      "returns": {
+        "is_ws": 1
+      }
+    },
+    {
+      "name": "nul",
+      "params": {
+        "cp": 0
+      },
+      "returns": {
+        "is_ws": 0
+      }
+    },
+    {
+      "name": "letter_a",
+      "params": {
+        "cp": 65
+      },
+      "returns": {
+        "is_ws": 0
+      }
+    },
+    {
+      "name": "zwsp",
+      "params": {
+        "cp": 8203
+      },
+      "returns": {
+        "is_ws": 0
+      }
+    },
+    {
+      "name": "bom",
+      "params": {
+        "cp": 65279
+      },
+      "returns": {
+        "is_ws": 0
+      }
+    },
+    {
+      "name": "emoji",
+      "params": {
+        "cp": 128512
+      },
+      "returns": {
+        "is_ws": 0
+      }
+    }
+  ]
+}

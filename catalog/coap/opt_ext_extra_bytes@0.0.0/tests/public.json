@@ -1,0 +1,50 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "n0",
+      "params": {
+        "nib": 0
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "n12",
+      "params": {
+        "nib": 12
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "n13_ext1",
+      "params": {
+        "nib": 13
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "n14_ext2",
+      "params": {
+        "nib": 14
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "n15_marker",
+      "params": {
+        "nib": 15
+      },
+      "returns": {
+        "extra": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1b                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0e 62 36 34 5f 63 68 61 72 5f 63 6f 75 6e 74 00 00             ; export "b64_char_count" func 0
+0038: 0a 83 01                                                       ; code section
+003b: 01                                                             ; 1 body
+003c: 80 01                                                          ; body size
+003e: 01 04 7f                                                       ; locals: p(2), stop(3), cnt(4), ch(5) : i32
+0041: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if buf >u 65536 return 0
+004e: 20 01 41 80 80 04 20 00 6b 4b 04 40 41 00 0f 0b                ; if len >u 65536-buf return 0
+005e: 20 00 20 01 6a 22 03 41 80 80 04 4b 04 40 41 00 0f 0b          ; stop = buf+len; guard <= 65536
+0070: 20 00 21 02                                                    ; p = buf
+0074: 02 40 03 40                                                    ; block; loop
+0078: 20 02 20 03 4f 0d 01                                           ; if p >=u stop break
+007f: 20 02 2d 00 00 22 05 41 20 72 41 e1 00 6b 41 19 4d             ; ch=*p; alpha
+0090: 20 05 41 30 6b 41 09 4d 72                                     ; || digit
+0099: 20 05 41 2b 46 72 20 05 41 2f 46 72 20 05 41 3d 46 72          ; || '+' || '/' || '='
+00ab: 20 04 6a 21 04                                                 ; cnt += valid (0 or 1!)
+00b0: 20 02 41 01 6a 21 02 0c 00                                     ; p++; continue
+00b9: 0b 0b                                                          ; end loop; end block
+00bb: 20 04 0b                                                       ; return cnt; end

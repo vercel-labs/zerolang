@@ -1,0 +1,13 @@
+; pem/is_cert_label (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) == "CERTIFICATE" (len == 11), else 0
+0000: 48 83 fe 0b                   ; cmp rsi, 11
+0004: 75 1e                         ; jne ret0 (0024)
+0006: 48 b8 43 45 52 54 49 46 49 43 ; movabs rax, 0x4349464954524543
+0010: 48 39 07                      ; cmp qword ptr [rdi], rax
+0013: 75 0f                         ; jne ret0 (0024)
+0015: 81 7f 07 43 41 54 45          ; cmp dword ptr [rdi + 7], 0x45544143
+001c: 75 06                         ; jne ret0 (0024)
+001e: b8 01 00 00 00                ; mov eax, 1
+0023: c3                            ; ret
+0024: 31 c0                         ; ret0: xor eax, eax
+0026: c3                            ; ret

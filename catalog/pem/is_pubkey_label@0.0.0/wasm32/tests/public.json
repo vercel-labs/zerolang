@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "pubkey_high_offset", "mem_writes": [{ "offset": 65526, "hex": "5055424c4943204b4559" }], "steps": [{ "args": ["i32:65526", "i32:10"], "expected": "i32:1" }] },
+    { "name": "privkey_rejected", "mem_writes": [{ "offset": 16, "hex": "50524956415445204b4559" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "upper_A", "steps": [{ "args": ["i32:65"], "expected": "i32:1" }] },
+    { "name": "plus", "steps": [{ "args": ["i32:43"], "expected": "i32:1" }] },
+    { "name": "slash", "steps": [{ "args": ["i32:47"], "expected": "i32:1" }] },
+    { "name": "pad_eq_0", "steps": [{ "args": ["i32:61"], "expected": "i32:0" }] },
+    { "name": "space_0", "steps": [{ "args": ["i32:32"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,14 @@
+; coap/write_empty_ack (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst, rsi = cap, rdx = mid (0..65535) -> rax = 4 if cap >= 4 (writes Empty ACK 60 00 mid_hi mid_lo), else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 18          ; jb ret0
+0006: c6 07 60       ; mov byte ptr [rdi], 0x60
+0009: c6 47 01 00    ; mov byte ptr [rdi + 1], 0
+000d: 89 d0          ; mov eax, edx
+000f: c1 e8 08       ; shr eax, 8
+0012: 88 47 02       ; mov byte ptr [rdi + 2], al
+0015: 88 57 03       ; mov byte ptr [rdi + 3], dl
+0018: b8 04 00 00 00 ; mov eax, 4
+001d: c3             ; ret
+001e: 31 c0          ; ret0: xor eax, eax
+0020: c3             ; ret

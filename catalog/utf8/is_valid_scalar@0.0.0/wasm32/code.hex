@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> i32
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0f 69 73 5f 76 61 6c 69 64 5f 73 63 61 6c 61 72 00 00 ; export "is_valid_scalar" func 0
+0038: 0a 15                                                 ; code section
+003a: 01 13                                                 ; 1 body
+003c: 00                                                    ; 0 locals
+003d: 20 00 41 ff ff c3 00 4d 20 00 41 0b 76 41 1b 47 71 0b ; cp <= 0x10ffff && (cp>>11) != 0x1b

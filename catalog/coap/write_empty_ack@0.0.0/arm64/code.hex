@@ -1,0 +1,14 @@
+; coap-arm64/write_empty_ack (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst, x1 = cap, x2 = mid (0..65535) -> x0 = 4 if cap >= 4 (writes Empty ACK 60 00 mid_hi mid_lo), else 0
+0000: 3f 10 00 f1 ; cmp x1, #4
+0004: 23 01 00 54 ; b.lo ret0
+0008: 03 0c 80 d2 ; mov x3, #0x60
+000c: 03 00 00 39 ; strb w3, [x0]
+0010: 1f 04 00 39 ; strb wzr, [x0, #1]
+0014: 43 fc 48 d3 ; lsr x3, x2, #8
+0018: 03 08 00 39 ; strb w3, [x0, #2]
+001c: 02 0c 00 39 ; strb w2, [x0, #3]
+0020: 80 00 80 d2 ; mov x0, #4
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 d2 ; ret0: mov x0, #0
+002c: c0 03 5f d6 ; ret
