@@ -1,0 +1,30 @@
+; url-wasm/is_host_forbidden (wasm32-core, zerolang-wasm32-leaf-v1)
+; (ch: i32) -> i32 (1 if WHATWG URL §1.3 forbidden host code point, else 0)
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 06                                                       ; type section
+000a: 01 60 01 7f 01 7f                                           ; (i32) -> i32
+0010: 03 02                                                       ; func section
+0012: 01 00                                                       ; func 0 -> type 0
+0014: 05 04                                                       ; memory section
+0016: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001a: 07 1e                                                       ; export section (30B)
+001c: 02                                                          ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory"
+0026: 11 69 73 5f 68 6f 73 74 5f 66 6f 72 62 69 64 64 65 6e 00 00 ; export "is_host_forbidden"
+003a: 0a 4e                                                       ; code section (78B)
+003c: 01                                                          ; 1 body
+003d: 4c                                                          ; body size (76B)
+003e: 00                                                          ; 0 extra locals
+003f: 20 00 41 3e 6b 41 02 4d                                     ; (ch - 0x3e) <=u 2
+0047: 20 00 41 db 00 6b 41 03 4d 72                               ; | ((ch - 0x5b) <=u 3)
+0051: 20 00 41 09 6b 41 01 4d 72                                  ; | ((ch - 0x09) <=u 1)
+005a: 20 00 45 72                                                 ; | (ch == 0)
+005e: 20 00 41 0d 46 72                                           ; | (ch == 0x0d)
+0064: 20 00 41 20 46 72                                           ; | (ch == 0x20)
+006a: 20 00 41 23 46 72                                           ; | (ch == 0x23)
+0070: 20 00 41 2f 46 72                                           ; | (ch == 0x2f)
+0076: 20 00 41 3a 46 72                                           ; | (ch == 0x3a)
+007c: 20 00 41 3c 46 72                                           ; | (ch == 0x3c)
+0082: 20 00 41 fc 00 46 72                                        ; | (ch == 0x7c)
+0089: 0b                                                          ; end

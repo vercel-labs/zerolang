@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "full_https_uri",
+      "buffers": { "uri": "68747470733a2f2f6578616d706c652e636f6d3a383038302f612f623f6b3d7623746f70", "out": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+      "params": { "uri": { "buffer": "uri", "offset": 0, "len": 36 }, "len": 36, "out_spans": { "buffer": "out", "offset": 0, "len": 40 } },
+      "returns": { "mask": 15 },
+      "post": { "out": "0000000005000000080000001000000018000000040000001d000000030000002100000003000000" }
+    },
+    {
+      "name": "protocol_relative",
+      "buffers": { "uri": "2f2f63646e2e6578616d706c652e636f6d2f6170702e6a73", "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "uri": { "buffer": "uri", "offset": 0, "len": 24 }, "len": 24, "out_spans": { "buffer": "out", "offset": 0, "len": 40 } },
+      "returns": { "mask": 2 },
+      "post": { "out": "0000000000000000020000000f000000110000000700000000000000000000000000000000000000" }
+    },
+    {
+      "name": "mailto_opaque_path",
+      "buffers": { "uri": "6d61696c746f3a7540652e63", "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "uri": { "buffer": "uri", "offset": 0, "len": 12 }, "len": 12, "out_spans": { "buffer": "out", "offset": 0, "len": 40 } },
+      "returns": { "mask": 1 },
+      "post": { "out": "00000000060000000000000000000000070000000500000000000000000000000000000000000000" }
+    },
+    {
+      "name": "relative_path_with_colon",
+      "buffers": { "uri": "612f623a63", "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "uri": { "buffer": "uri", "offset": 0, "len": 5 }, "len": 5, "out_spans": { "buffer": "out", "offset": 0, "len": 40 } },
+      "returns": { "mask": 0 },
+      "post": { "out": "00000000000000000000000000000000000000000500000000000000000000000000000000000000" }
+    },
+    {
+      "name": "file_triple_slash",
+      "buffers": { "uri": "66696c653a2f2f2f657463", "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" },
+      "params": { "uri": { "buffer": "uri", "offset": 0, "len": 11 }, "len": 11, "out_spans": { "buffer": "out", "offset": 0, "len": 40 } },
+      "returns": { "mask": 3 },
+      "post": { "out": "00000000040000000700000000000000070000000400000000000000000000000000000000000000" }
+    },
+    {
+      "name": "empty_uri",
+      "buffers": { "uri": "", "out": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+      "params": { "uri": { "buffer": "uri", "offset": 0, "len": 0 }, "len": 0, "out_spans": { "buffer": "out", "offset": 0, "len": 40 } },
+      "returns": { "mask": 0 },
+      "post": { "out": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" }
+    }
+  ]
+}

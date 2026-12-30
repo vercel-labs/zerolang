@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "single_pair", "mem_writes": [{ "offset": 16, "hex": "613d31" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:1" }] },
+    { "name": "two_pairs", "mem_writes": [{ "offset": 16, "hex": "613d3126623d32" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:2" }] },
+    { "name": "three_pairs", "mem_writes": [{ "offset": 16, "hex": "613d3126623d3226633d33" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:3" }] },
+    { "name": "only_amp", "mem_writes": [{ "offset": 16, "hex": "26" }], "steps": [{ "args": ["i32:16", "i32:1"], "expected": "i32:2" }] }
+  ]
+}
