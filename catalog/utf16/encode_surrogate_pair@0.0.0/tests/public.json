@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "min_supp",
+      "params": {
+        "cp": 65536
+      },
+      "returns": {
+        "pair": 3691042816
+      }
+    },
+    {
+      "name": "grinning",
+      "params": {
+        "cp": 128512
+      },
+      "returns": {
+        "pair": 3724597309
+      }
+    },
+    {
+      "name": "max_supp",
+      "params": {
+        "cp": 1114111
+      },
+      "returns": {
+        "pair": 3758087167
+      }
+    },
+    {
+      "name": "bmp_max",
+      "params": {
+        "cp": 65535
+      },
+      "returns": {
+        "pair": 0
+      }
+    },
+    {
+      "name": "ascii_A",
+      "params": {
+        "cp": 65
+      },
+      "returns": {
+        "pair": 0
+      }
+    },
+    {
+      "name": "out_of_range",
+      "params": {
+        "cp": 1114112
+      },
+      "returns": {
+        "pair": 0
+      }
+    }
+  ]
+}

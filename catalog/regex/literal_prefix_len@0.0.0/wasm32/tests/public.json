@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "pure_literal", "mem_writes": [{ "offset": 16, "hex": "68656c6c6f" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:5" }] },
+    { "name": "stop_dot", "mem_writes": [{ "offset": 16, "hex": "666f6f2e2a626172" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:3" }] },
+    { "name": "stop_plus_keeps_prev", "mem_writes": [{ "offset": 16, "hex": "666f6f2b626172" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:3" }] },
+    { "name": "stop_star_backs_up", "mem_writes": [{ "offset": 16, "hex": "666f6f2a626172" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:2" }] },
+    { "name": "stop_qmark_backs_up", "mem_writes": [{ "offset": 16, "hex": "666f6f3f626172" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:2" }] },
+    { "name": "stop_lbrace_backs_up", "mem_writes": [{ "offset": 16, "hex": "666f6f7b302c327d" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:2" }] },
+    { "name": "single_char_star", "mem_writes": [{ "offset": 16, "hex": "612a" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] },
+    { "name": "leading_anchor", "mem_writes": [{ "offset": 16, "hex": "5e666f6f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] },
+    { "name": "leading_group", "mem_writes": [{ "offset": 16, "hex": "2861626329" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:0" }] },
+    { "name": "stop_dollar", "mem_writes": [{ "offset": 16, "hex": "61626324" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:3" }] },
+    { "name": "stop_bslash", "mem_writes": [{ "offset": 16, "hex": "61625c64" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:2" }] }
+  ]
+}

@@ -1,0 +1,50 @@
+; fmt/parse_bool (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 ("1","t","T","true","TRUE","True"), 0 ("0","f","F","false","FALSE","False"), else -1
+0000: 48 83 fe 01    ; cmp rsi, 1
+0004: 75 1d          ; jne chk4
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 31          ; cmp al, '1'
+000b: 74 65          ; je ret1
+000d: 3c 74          ; cmp al, 't'
+000f: 74 61          ; je ret1
+0011: 3c 54          ; cmp al, 'T'
+0013: 74 5d          ; je ret1
+0015: 3c 30          ; cmp al, '0'
+0017: 74 56          ; je ret0
+0019: 3c 66          ; cmp al, 'f'
+001b: 74 52          ; je ret0
+001d: 3c 46          ; cmp al, 'F'
+001f: 74 4e          ; je ret0
+0021: eb 55          ; jmp fail
+0023: 48 83 fe 04    ; chk4: cmp rsi, 4
+0027: 75 19          ; jne chk5
+0029: 8b 07          ; mov eax, dword ptr [rdi]
+002b: 3d 74 72 75 65 ; cmp eax, 0x65757274 ("true")
+0030: 74 40          ; je ret1
+0032: 3d 54 52 55 45 ; cmp eax, 0x45555254 ("TRUE")
+0037: 74 39          ; je ret1
+0039: 3d 54 72 75 65 ; cmp eax, 0x65757254 ("True")
+003e: 74 32          ; je ret1
+0040: eb 36          ; jmp fail
+0042: 48 83 fe 05    ; chk5: cmp rsi, 5
+0046: 75 30          ; jne fail
+0048: 8b 07          ; mov eax, dword ptr [rdi]
+004a: 0f b6 57 04    ; movzx edx, byte ptr [rdi + 4]
+004e: 80 fa 65       ; cmp dl, 'e'
+0051: 75 10          ; jne chk_FALS
+0053: 3d 66 61 6c 73 ; cmp eax, 0x736c6166 ("fals")
+0058: 74 15          ; je ret0
+005a: 3d 46 61 6c 73 ; cmp eax, 0x736c6146 ("Fals")
+005f: 74 0e          ; je ret0
+0061: eb 15          ; jmp fail
+0063: 80 fa 45       ; chk_FALS: cmp dl, 'E'
+0066: 75 10          ; jne fail
+0068: 3d 46 41 4c 53 ; cmp eax, 0x534c4146 ("FALS")
+006d: 75 09          ; jne fail
+006f: 31 c0          ; ret0: xor eax, eax
+0071: c3             ; ret
+0072: b8 01 00 00 00 ; ret1: mov eax, 1
+0077: c3             ; ret
+0078: 31 c0          ; fail: xor eax, eax
+007a: 48 ff c8       ; dec rax
+007d: c3             ; ret

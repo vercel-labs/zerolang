@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "client_hello",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "server_hello",
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "encrypted_ext",
+      "steps": [
+        {
+          "args": [
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "finished",
+      "steps": [
+        {
+          "args": [
+            "i32:20"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "key_update",
+      "steps": [
+        {
+          "args": [
+            "i32:24"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "invalid_25",
+      "steps": [
+        {
+          "args": [
+            "i32:25"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

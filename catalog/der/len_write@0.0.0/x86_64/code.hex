@@ -1,0 +1,39 @@
+; der/len_write (linux-x86_64, zerolang-leaf-v1)
+; rdi = val (0..4294967295), rsi = out, rdx = out_len -> rax = 1..5 written on success, -1 if short
+0000: b9 01 00 00 00       ; mov ecx, 1
+0005: 48 83 ff 7f          ; cmp rdi, 0x7f
+0009: 76 2f                ; jbe sized
+000b: b9 02 00 00 00       ; mov ecx, 2
+0010: 48 81 ff ff 00 00 00 ; cmp rdi, 0xff
+0017: 76 21                ; jbe sized
+0019: b9 03 00 00 00       ; mov ecx, 3
+001e: 48 81 ff ff ff 00 00 ; cmp rdi, 0xffff
+0025: 76 13                ; jbe sized
+0027: b9 04 00 00 00       ; mov ecx, 4
+002c: 48 81 ff ff ff ff 00 ; cmp rdi, 0xffffff
+0033: 76 05                ; jbe sized
+0035: b9 05 00 00 00       ; mov ecx, 5
+003a: 48 39 ca             ; sized: cmp rdx, rcx
+003d: 72 35                ; jb fail
+003f: 48 83 fa 01          ; cmp rdx, 1
+0043: 72 2f                ; jb fail
+0045: 48 83 f9 01          ; cmp rcx, 1
+0049: 75 09                ; jne long_w
+004b: 40 88 3e             ; mov byte ptr [rsi], dil
+004e: b8 01 00 00 00       ; mov eax, 1
+0053: c3                   ; ret
+0054: 8d 41 7f             ; long_w: lea eax, [rcx + 0x7f]
+0057: 88 06                ; mov byte ptr [rsi], al
+0059: 89 f8                ; mov eax, edi
+005b: 4c 8d 41 ff          ; lea r8, [rcx - 1]
+005f: 49 39 d0             ; loop: cmp r8, rdx
+0062: 73 10                ; jae fail
+0064: 42 88 04 06          ; mov byte ptr [rsi + r8], al
+0068: c1 e8 08             ; shr eax, 8
+006b: 49 ff c8             ; dec r8
+006e: 75 ef                ; jnz loop
+0070: 48 89 c8             ; mov rax, rcx
+0073: c3                   ; ret
+0074: 31 c0                ; fail: xor eax, eax
+0076: 48 ff c8             ; dec rax
+0079: c3                   ; ret

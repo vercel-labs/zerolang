@@ -1,0 +1,151 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_cap4",
+      "buffers": {
+        "hdr": "000000000000000000000000000000000400000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 4
+      },
+      "returns": {
+        "is_full_or_err": 0
+      }
+    },
+    {
+      "name": "partial_cap4",
+      "buffers": {
+        "hdr": "020000000000000002000000000000000400000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 4
+      },
+      "returns": {
+        "is_full_or_err": 0
+      }
+    },
+    {
+      "name": "full_cap4",
+      "buffers": {
+        "hdr": "010000000000000004000000000000000400000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 4
+      },
+      "returns": {
+        "is_full_or_err": 1
+      }
+    },
+    {
+      "name": "cap_mismatch",
+      "buffers": {
+        "hdr": "000000000000000001000000000000000400000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 8
+      },
+      "returns": {
+        "is_full_or_err": {
+          "u64": "0xffffffffffffffea"
+        }
+      }
+    },
+    {
+      "name": "head_oob",
+      "buffers": {
+        "hdr": "040000000000000000000000000000000400000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 4
+      },
+      "returns": {
+        "is_full_or_err": {
+          "u64": "0xffffffffffffffea"
+        }
+      }
+    },
+    {
+      "name": "len_oob",
+      "buffers": {
+        "hdr": "000000000000000005000000000000000400000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 4
+      },
+      "returns": {
+        "is_full_or_err": {
+          "u64": "0xffffffffffffffea"
+        }
+      }
+    },
+    {
+      "name": "zero_cap",
+      "buffers": {
+        "hdr": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 0
+      },
+      "returns": {
+        "is_full_or_err": {
+          "u64": "0xffffffffffffffea"
+        }
+      }
+    },
+    {
+      "name": "cap_too_large",
+      "buffers": {
+        "hdr": "000000000000000000000000000000000102000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 24
+        },
+        "cap": 513
+      },
+      "returns": {
+        "is_full_or_err": {
+          "u64": "0xffffffffffffffea"
+        }
+      }
+    }
+  ]
+}

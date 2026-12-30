@@ -1,0 +1,11 @@
+; utf16/is_unicode_control (linux-x86_64, zerolang-leaf-v1)
+; rdi = cp (u32) -> rax = 1 if Unicode Cc control (0x00..0x1f or 0x7f..0x9f), else 0
+0000: 83 ff 1f       ; cmp edi, 0x1f
+0003: 76 0b          ; jbe ret1
+0005: 8d 47 81       ; lea eax, [rdi - 0x7f]
+0008: 83 f8 20       ; cmp eax, 0x20
+000b: 76 03          ; jbe ret1
+000d: 31 c0          ; xor eax, eax
+000f: c3             ; ret
+0010: b8 01 00 00 00 ; ret1: mov eax, 1
+0015: c3             ; ret

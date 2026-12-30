@@ -1,0 +1,17 @@
+; fmt/digit_to_ascii (linux-x86_64, zerolang-leaf-v1)
+; rdi = d (0..255), rsi = upper (u64) -> rax = ASCII char or -1
+0000: 83 ff 23 ; cmp edi, 35
+0003: 77 16    ; ja fail
+0005: 83 ff 09 ; cmp edi, 9
+0008: 77 04    ; ja alpha
+000a: 8d 47 30 ; lea eax, [rdi + 0x30]
+000d: c3       ; ret
+000e: 48 85 f6 ; alpha: test rsi, rsi
+0011: 75 04    ; jne upper
+0013: 8d 47 57 ; lea eax, [rdi + 0x57]
+0016: c3       ; ret
+0017: 8d 47 37 ; upper: lea eax, [rdi + 0x37]
+001a: c3       ; ret
+001b: 31 c0    ; fail: xor eax, eax
+001d: 48 ff c8 ; dec rax
+0020: c3       ; ret

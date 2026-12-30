@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "all_zeros",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "00000000000050008000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "all_ff",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffff5fffbfffffffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "mixed_bits",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0123456789abcdef0123456789abcdef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0123456789ab5def8123456789abcdef"
+        }
+      ]
+    },
+    {
+      "name": "canary_unaligned",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a5deadbeefcafef00d123456789abcdef05a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "a5deadbeefcafe500d923456789abcdef05a"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_noop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65521"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

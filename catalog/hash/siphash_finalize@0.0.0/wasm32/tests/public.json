@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ab_init_xor",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "756471736168697465666e656d7f616b6173676d61627f6b7b6c7e726e696b7b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i64:1088776009278692618"
+        }
+      ]
+    },
+    {
+      "name": "all_zero",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

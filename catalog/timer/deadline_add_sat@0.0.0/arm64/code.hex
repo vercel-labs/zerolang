@@ -1,0 +1,6 @@
+; timer-arm64/deadline_add_sat (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = now (u64), x1 = delta (u64) -> x0 = sat_add(now, delta)
+0000: 00 00 01 ab ; adds x0, x0, x1
+0004: 43 00 00 54 ; b.cc done
+0008: 00 00 80 92 ; movn x0, #0
+000c: c0 03 5f d6 ; done: ret

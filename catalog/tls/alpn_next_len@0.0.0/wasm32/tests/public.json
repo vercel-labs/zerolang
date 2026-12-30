@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "h2",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "026832"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "http11",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "08687474702f312e31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "empty_proto",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0068"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "truncated",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "036832"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "short_1",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "01"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

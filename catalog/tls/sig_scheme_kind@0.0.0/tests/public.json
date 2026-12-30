@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ecdsa_p256",
+      "params": {
+        "scheme": 1027
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "pss_rsae_256",
+      "params": {
+        "scheme": 2052
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "pss_pss_512",
+      "params": {
+        "scheme": 2059
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "ed25519",
+      "params": {
+        "scheme": 2055
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "pkcs1_256",
+      "params": {
+        "scheme": 1025
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "unknown",
+      "params": {
+        "scheme": 513
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

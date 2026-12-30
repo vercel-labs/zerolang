@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:-5451962507482445012"
+        }
+      ]
+    }
+  ]
+}

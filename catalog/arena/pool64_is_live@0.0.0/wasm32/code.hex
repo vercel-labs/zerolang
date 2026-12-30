@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7e 01 7e                               ; (hdr: i32, idx: i64) -> live_or_err: i64
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 1b                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0e 70 6f 6f 6c 36 34 5f 69 73 5f 6c 69 76 65 00 00 ; export "pool64_is_live" func 0
+0038: 0a 3e                                              ; code section
+003a: 01 3c                                              ; 1 body, 60 bytes
+003c: 01 01 7e                                           ; 1 i64 local: 2=cap
+003f: 20 00 41 e8 ff 03 4b 04 40 42 6a 0f 0b             ; if hdr >u 65512 return -22
+004c: 20 00 29 00 08 21 02                               ; cap = [hdr+8]
+0053: 20 02 50                                           ; cap == 0
+0056: 20 02 42 c0 00 56 72                               ; | (cap >u 64)
+005d: 20 01 20 02 5a 72                                  ; | (idx >=u cap)
+0063: 04 40 42 6a 0f 0b                                  ; if invalid return -22
+0069: 20 00 29 00 10 20 01 88 42 01 85 42 01 83 0b       ; return (([hdr+16] >>u idx) ^ 1) & 1

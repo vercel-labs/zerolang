@@ -1,0 +1,22 @@
+; tls-arm64/inner_plaintext_unpad (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = index of rightmost non-zero byte (0..len-1) if in 20..24, else -1
+0000: 02 00 80 d2 ; movz x2, #0 (i = 0)
+0004: 03 00 80 92 ; movn x3, #0 (last_pos = -1)
+0008: 04 00 80 52 ; movz w4, #0 (last_b = 0)
+000c: 5f 00 01 eb ; loop: cmp x2, x1
+0010: e2 00 00 54 ; b.hs done
+0014: 05 68 62 38 ; ldrb w5, [x0, x2]
+0018: 65 00 00 34 ; cbz w5, next
+001c: e3 03 02 aa ; mov x3, x2
+0020: e4 03 05 2a ; mov w4, w5
+0024: 42 04 00 91 ; next: add x2, x2, #1
+0028: f9 ff ff 17 ; b loop
+002c: 7f 00 01 eb ; done: cmp x3, x1
+0030: c2 00 00 54 ; b.hs fail
+0034: 84 50 00 51 ; sub w4, w4, #20
+0038: 9f 10 00 71 ; cmp w4, #4
+003c: 68 00 00 54 ; b.hi fail
+0040: e0 03 03 aa ; mov x0, x3
+0044: c0 03 5f d6 ; ret
+0048: 00 00 80 92 ; fail: movn x0, #0
+004c: c0 03 5f d6 ; ret

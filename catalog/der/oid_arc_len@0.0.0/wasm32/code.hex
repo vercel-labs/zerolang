@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 18                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0b 6f 69 64 5f 61 72 63 5f 6c 65 6e 00 00          ; export "oid_arc_len" func 0
+0035: 0a a4 01                                           ; code section
+0038: 01                                                 ; 1 body
+0039: a1 01                                              ; body size (161)
+003b: 01 01 7f                                           ; local 2: i32 b0
+003e: 20 01 45 04 40 41 7f 0f 0b                         ; if len == 0: return -1
+0047: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b             ; if buf >u 65531: return -1
+0054: 20 00 2d 00 00 22 02 41 80 01 46 04 40 41 7f 0f 0b ; b0=buf[0]; if b0 == 0x80: return -1
+0065: 20 02 41 80 01 49 04 40 41 01 0f 0b                ; if b0 <u 0x80: return 1
+0071: 20 01 41 02 49 04 40 41 7f 0f 0b                   ; if len <u 2: return -1
+007c: 20 00 2d 00 01 41 80 01 49 04 40 41 02 0f 0b       ; if buf[1] <u 0x80: return 2
+008b: 20 01 41 03 49 04 40 41 7f 0f 0b                   ; if len <u 3: return -1
+0096: 20 00 2d 00 02 41 80 01 49 04 40 41 03 0f 0b       ; if buf[2] <u 0x80: return 3
+00a5: 20 01 41 04 49 04 40 41 7f 0f 0b                   ; if len <u 4: return -1
+00b0: 20 00 2d 00 03 41 80 01 49 04 40 41 04 0f 0b       ; if buf[3] <u 0x80: return 4
+00bf: 20 01 41 05 49 04 40 41 7f 0f 0b                   ; if len <u 5: return -1
+00ca: 20 00 2d 00 04 41 80 01 49 04 40 41 05 0f 0b       ; if buf[4] <u 0x80: return 5
+00d9: 41 7f 0b                                           ; return -1; end

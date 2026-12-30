@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bin_1",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:49", "i32:2"], "expected": "i32:1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "bin_2_reject",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:50", "i32:2"], "expected": "i32:-1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "hex_upper_F",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:70", "i32:16"], "expected": "i32:15" }],
+      "mem_checks": []
+    },
+    {
+      "name": "hex_lower_a",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:97", "i32:16"], "expected": "i32:10" }],
+      "mem_checks": []
+    },
+    {
+      "name": "base36_z",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:122", "i32:36"], "expected": "i32:35" }],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_radix_1",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:48", "i32:1"], "expected": "i32:-1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_radix_37",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:48", "i32:37"], "expected": "i32:-1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "punct_reject",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:47", "i32:10"], "expected": "i32:-1" }],
+      "mem_checks": []
+    }
+  ]
+}

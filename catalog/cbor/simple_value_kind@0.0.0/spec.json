@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "kind"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "param",
+            "name": "ib"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 224
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "ib"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 243
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 5
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "ib"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 247
+              }
+            },
+            "then": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "ib"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 243
+              }
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "ib"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 251
+                }
+              },
+              "then": {
+                "op": "sub",
+                "a": {
+                  "op": "param",
+                  "name": "ib"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 242
+                }
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "ib"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 255
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 10
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
