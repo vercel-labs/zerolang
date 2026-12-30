@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "a",
+      "kind": "ptr",
+      "access": "read",
+      "span_param": "a_len"
+    },
+    {
+      "name": "a_len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "b",
+      "kind": "ptr",
+      "access": "read",
+      "span_param": "b_len"
+    },
+    {
+      "name": "b_len",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "order",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "a_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 4096
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "b_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 4096
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "a"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 61440
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "b"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 61440
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "order"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "18446744073709551615"
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "order"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        }
+      ]
+    }
+  ]
+}
