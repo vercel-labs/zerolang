@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 18                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0b 69 73 5f 6f 6b 5f 72 65 70 6c 79 00 00                      ; export "is_ok_reply" func 0
+0035: 0a 4a                                                          ; code section
+0037: 01                                                             ; 1 body
+0038: 48                                                             ; body size
+0039: 00                                                             ; 0 locals
+003a: 20 01 41 05 49 04 40 41 00 0f 0b                               ; if len <u 5 return 0
+0045: 20 00 41 fb ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65531 return 0
+0052: 20 00 2d 00 00 41 2b 46 20 00 2d 00 01 41 cf 00 46 71          ; '+' && 'O'
+0064: 20 00 2d 00 02 41 cb 00 46 71 20 00 2d 00 03 41 0d 46 71       ; && 'K' && '\r'
+0077: 20 00 2d 00 04 41 0a 46 71 0b                                  ; && '\n'; end
