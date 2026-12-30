@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                              ; (i32, i32, i32) -> i32
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; 1 func: type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001c: 07 21                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0028: 14 77 69 6e 5f 74 6f 5f 70 6f 73 69 78 5f 73 6c 61 73 68 65 73 00 00 ; export "win_to_posix_slashes" func 0
+003f: 0a 65                                                                ; code section
+0041: 01                                                                   ; 1 body
+0042: 63                                                                   ; body size (99)
+0043: 01 02 7f                                                             ; 2 i32 locals: 3=i, 4=b
+0046: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                               ; if dst >u 61440: return 0
+0053: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                               ; if src >u 61440: return 0
+0060: 20 02 41 80 20 4b 04 40 41 00 0f 0b                                  ; if len >u 4096: return 0
+006c: 20 02 45 04 40 41 00 0f 0b                                           ; if len == 0: return 0
+0075: 03 40                                                                ; loop (insn 28 = 0x1c)
+0077: 20 01 20 03 6a 2d 00 00 22 04 41 dc 00 46 04 40 41 2f 21 04 0b       ; b = src[i]; if b == '\\': b = '/'
+008c: 20 00 20 03 6a 20 04 3a 00 00                                        ; dst[i] = b
+0096: 20 03 41 01 6a 22 03 20 02 49 0d 00                                  ; i++; br_if 0 (i <u len)
+00a2: 0b                                                                   ; end loop
+00a3: 20 02 0b                                                             ; return len; end
