@@ -5173,6 +5173,28 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     return usageError("verify-receipt --require-functional, --require-ct, and --require-secret-erasure require --policy <id>");
   }
 
+  const hwFlags = flags.filter((f) => f.name === "hw-attestation");
+  let hwAttestationPath: string | null = null;
+  if (hwFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --hw-attestation <path>");
+  }
+  if (hwFlags.length === 1) {
+    const rawHw = hwFlags[0]!.value;
+    if (rawHw === null || rawHw.length === 0) {
+      return usageError("verify-receipt --hw-attestation requires a file path");
+    }
+    hwAttestationPath = rawHw;
+  }
+  const requireShstk = flags.some((f) => f.name === "require-shstk");
+  const requireIbt = flags.some((f) => f.name === "require-ibt");
+  const requireBti = flags.some((f) => f.name === "require-bti");
+  const requireDit = flags.some((f) => f.name === "require-dit");
+  if ((requireShstk || requireIbt || requireBti || requireDit) && hwAttestationPath === null) {
+    return usageError(
+      "verify-receipt --require-shstk, --require-ibt, --require-bti, and --require-dit require --hw-attestation <path>",
+    );
+  }
+
   const res = verifyProofReceiptFile({
     receiptPath,
     hexPath,
@@ -5189,6 +5211,11 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     requireFunctional,
     requireConstantTime,
     requireSecretErasure,
+    hwAttestationPath,
+    requireShstk,
+    requireIbt,
+    requireBti,
+    requireDit,
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }

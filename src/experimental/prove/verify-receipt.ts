@@ -29,6 +29,13 @@ import {
   verifyProofReceiptSeal,
   type ProofSealPayload,
 } from "./attestation.ts";
+import {
+  evaluateDeployedHwAttestation,
+  type DeployedArch,
+  type DeployedAttestationResult,
+  type LoaderProfile,
+  type RuntimeHwAttestation,
+} from "../../verify/hw-attestation.ts";
 import { evaluateProofReceiptPolicy } from "./policy-adapter.ts";
 import {
   checkCompleteVcs,
@@ -109,6 +116,11 @@ export type VerifyReceiptOptions = {
   requireFunctional?: boolean;
   requireConstantTime?: boolean;
   requireSecretErasure?: boolean;
+  hwAttestationPath?: string | null;
+  requireShstk?: boolean;
+  requireIbt?: boolean;
+  requireBti?: boolean;
+  requireDit?: boolean;
 };
 
 export type VerifyReceiptResult =
@@ -132,6 +144,7 @@ export type VerifyReceiptResult =
       statement_id: string;
       seal_verified: true;
       policy_decision?: AssurancePolicyDecision;
+      hw_attestation?: DeployedAttestationResult;
     }
   | {
       ok: false;
@@ -139,6 +152,7 @@ export type VerifyReceiptResult =
       code: string;
       message: string;
       policy_decision?: AssurancePolicyDecision;
+      hw_attestation?: DeployedAttestationResult;
     };
 
 function asNum(v: JsonValue | null): number | null {
@@ -224,6 +238,76 @@ function checkNoRejectedReductions(root: JsonObject): { ok: true } | { ok: false
   return { ok: true };
 }
 
+function parseRuntimeHwAttestation(
+  rawText: string,
+): { ok: true; attestation: RuntimeHwAttestation } | { ok: false; message: string } {
+  const jp = parseJson(rawText, 256 * 1024);
+  if (!jp.ok) return { ok: false, message: `hw-attestation JSON invalid: ${jp.message}` };
+  const obj = asObj(jp.value);
+  if (obj === null) return { ok: false, message: "hw-attestation root must be a JSON object" };
+
+  const archStr = asString(objGet(obj, "arch"));
+  if (archStr !== "x86_64" && archStr !== "aarch64") {
+    return { ok: false, message: `hw-attestation arch must be 'x86_64' or 'aarch64', got '${String(archStr)}'` };
+  }
+  const loaderStr = asString(objGet(obj, "loader_profile"));
+  if (loaderStr !== "guest_exec" && loaderStr !== "emulator" && loaderStr !== "native_kernel") {
+    return {
+      ok: false,
+      message: `hw-attestation loader_profile must be 'guest_exec', 'emulator', or 'native_kernel', got '${String(loaderStr)}'`,
+    };
+  }
+  const verifiedImg = asString(objGet(obj, "verified_image_sha256"));
+  const mappedBuf = asString(objGet(obj, "mapped_buffer_sha256"));
+  if (verifiedImg === null || mappedBuf === null) {
+    return { ok: false, message: "hw-attestation requires verified_image_sha256 and mapped_buffer_sha256 strings" };
+  }
+
+  const reqBool = (name: string): boolean | null => {
+    const b = asBool(objGet(obj, name));
+    return b === null ? null : b;
+  };
+  const guardPages = reqBool("guard_pages_mapped");
+  const wxPages = reqBool("wx_pages_present");
+  const cetMarker = reqBool("cet_marker_present");
+  const shstk = reqBool("shstk_enforced");
+  const ibt = reqBool("ibt_enforced");
+  const bti = reqBool("bti_enforced");
+  const dit = reqBool("dit_enforced");
+  if (
+    guardPages === null ||
+    wxPages === null ||
+    cetMarker === null ||
+    shstk === null ||
+    ibt === null ||
+    bti === null ||
+    dit === null
+  ) {
+    return {
+      ok: false,
+      message:
+        "hw-attestation requires boolean guard_pages_mapped, wx_pages_present, cet_marker_present, shstk_enforced, ibt_enforced, bti_enforced, and dit_enforced fields",
+    };
+  }
+
+  return {
+    ok: true,
+    attestation: {
+      arch: archStr as DeployedArch,
+      loader_profile: loaderStr as LoaderProfile,
+      verified_image_sha256: verifiedImg,
+      mapped_buffer_sha256: mappedBuf,
+      guard_pages_mapped: guardPages,
+      wx_pages_present: wxPages,
+      cet_marker_present: cetMarker,
+      shstk_enforced: shstk,
+      ibt_enforced: ibt,
+      bti_enforced: bti,
+      dit_enforced: dit,
+    },
+  };
+}
+
 function fail(code: string, message: string): VerifyReceiptResult {
   return { ok: false, schema: VERIFY_RECEIPT_REPORT_SCHEMA, code, message };
 }
@@ -240,6 +324,17 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     return fail(
       "verify-receipt-policy-required",
       "requireFunctional, requireConstantTime, and requireSecretErasure require an explicit policy (local-replay, conditional-release, or deployed-execution)",
+    );
+  }
+  const hasHwRequirement =
+    opts.requireShstk === true ||
+    opts.requireIbt === true ||
+    opts.requireBti === true ||
+    opts.requireDit === true;
+  if (hasHwRequirement && (opts.hwAttestationPath === undefined || opts.hwAttestationPath === null)) {
+    return fail(
+      "verify-receipt-hw-attestation-required",
+      "requireShstk, requireIbt, requireBti, and requireDit require hwAttestationPath (--hw-attestation <path>)",
     );
   }
   const recRead = readBoundedRegularFile(opts.receiptPath, "receipt");
@@ -681,6 +776,56 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     policyDecision = decision;
   }
 
+  let hwAttestationResult: DeployedAttestationResult | undefined = undefined;
+  if (opts.hwAttestationPath !== undefined && opts.hwAttestationPath !== null) {
+    const hwRead = readBoundedRegularFile(opts.hwAttestationPath, "hw-attestation", 256 * 1024);
+    if (!hwRead.ok) return fail(hwRead.code, hwRead.message);
+    const parsedHw = parseRuntimeHwAttestation(hwRead.text);
+    if (!parsedHw.ok) return fail("verify-receipt-hw-attestation-invalid", parsedHw.message);
+    const att = parsedHw.attestation;
+
+    const expectedArch: DeployedArch | null =
+      target === "linux-x86_64" ? "x86_64" : target === "linux-aarch64" ? "aarch64" : null;
+    if (expectedArch === null || att.arch !== expectedArch) {
+      return fail(
+        "verify-receipt-hw-attestation-arch-mismatch",
+        `hw-attestation arch '${att.arch}' does not match receipt target '${target}'`,
+      );
+    }
+    const expectedImageHex = subject.image_sha256.replace(/^sha256:/, "");
+    if (att.verified_image_sha256 !== expectedImageHex) {
+      return fail(
+        "verify-receipt-hw-attestation-image-mismatch",
+        `hw-attestation verified_image_sha256 '${att.verified_image_sha256}' does not match receipt image_sha256 '${expectedImageHex}'`,
+      );
+    }
+
+    const allowedProfiles: readonly LoaderProfile[] =
+      opts.policy === "deployed-execution"
+        ? ["guest_exec", "native_kernel"]
+        : ["guest_exec", "emulator", "native_kernel"];
+    const hwEval = evaluateDeployedHwAttestation(att, {
+      require_shstk: opts.requireShstk === true,
+      require_ibt: opts.requireIbt === true,
+      require_bti: opts.requireBti === true,
+      require_dit:
+        opts.requireDit === true ||
+        (opts.policy === "deployed-execution" && opts.requireConstantTime === true && expectedArch === "aarch64"),
+      allowed_loader_profiles: allowedProfiles,
+    });
+    if (!hwEval.ok) {
+      return {
+        ok: false,
+        schema: VERIFY_RECEIPT_REPORT_SCHEMA,
+        code: "verify-receipt-hw-attestation-failed",
+        message: `hardware attestation failed: ${hwEval.violations.join("; ")}`,
+        ...(policyDecision !== undefined ? { policy_decision: policyDecision } : {}),
+        hw_attestation: hwEval,
+      };
+    }
+    hwAttestationResult = hwEval;
+  }
+
   const okResult: VerifyReceiptResult = {
     ok: true,
     schema: VERIFY_RECEIPT_REPORT_SCHEMA,
@@ -703,6 +848,9 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   };
   if (policyDecision !== undefined) {
     okResult.policy_decision = policyDecision;
+  }
+  if (hwAttestationResult !== undefined) {
+    okResult.hw_attestation = hwAttestationResult;
   }
   return okResult;
 }

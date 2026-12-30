@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -347,6 +347,186 @@ test("CLI: verify-receipt --policy enforces solver provenance and crosscheck tie
       assert.equal(apiRes.ok, false, "programmatic axis requirement without policy must fail closed");
       if (!apiRes.ok) {
         assert.equal(apiRes.code, "verify-receipt-policy-required");
+      }
+    }
+
+    // 7. Hardware attestation wiring (`--hw-attestation` + `--require-shstk` / `--require-ibt`):
+    const parsedRec = JSON.parse(readFileSync(recSelfPinned, "utf8")) as {
+      subject: { image_sha256: string };
+    };
+    const imgHex = parsedRec.subject.image_sha256.replace(/^sha256:/, "");
+    const writeHw = (name: string, obj: Record<string, unknown>): string => {
+      const p = join(work, name);
+      writeFileSync(p, JSON.stringify(obj, null, 2) + "\n", "utf8");
+      return p;
+    };
+    const goodHwPath = writeHw("hw-good.json", {
+      arch: "x86_64",
+      loader_profile: "guest_exec",
+      verified_image_sha256: imgHex,
+      mapped_buffer_sha256: imgHex,
+      guard_pages_mapped: true,
+      wx_pages_present: false,
+      cet_marker_present: true,
+      shstk_enforced: true,
+      ibt_enforced: true,
+      bti_enforced: false,
+      dit_enforced: false,
+    });
+    const rHwOk = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", goodHwPath,
+      "--require-shstk",
+      "--require-ibt",
+    ]);
+    assert.equal(rHwOk.status, 0, rHwOk.stdout + rHwOk.stderr);
+    const jHwOk = JSON.parse(rHwOk.stdout) as {
+      ok: boolean;
+      hw_attestation?: { ok: boolean; live_enforcements: { shstk_enforced: boolean; ibt_enforced: boolean } };
+    };
+    assert.equal(jHwOk.ok, true);
+    assert.equal(jHwOk.hw_attestation?.ok, true);
+    assert.equal(jHwOk.hw_attestation?.live_enforcements.shstk_enforced, true);
+    assert.equal(jHwOk.hw_attestation?.live_enforcements.ibt_enforced, true);
+
+    // Negative A: marker-only CET (cet_marker_present: true, shstk_enforced: false) MUST fail closed.
+    const markerOnlyPath = writeHw("hw-marker-only.json", {
+      arch: "x86_64",
+      loader_profile: "guest_exec",
+      verified_image_sha256: imgHex,
+      mapped_buffer_sha256: imgHex,
+      guard_pages_mapped: true,
+      wx_pages_present: false,
+      cet_marker_present: true,
+      shstk_enforced: false,
+      ibt_enforced: true,
+      bti_enforced: false,
+      dit_enforced: false,
+    });
+    const rHwMarker = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", markerOnlyPath,
+      "--require-shstk",
+    ]);
+    assert.equal(rHwMarker.status, 1, "marker-only CET must fail closed");
+    assert.equal((JSON.parse(rHwMarker.stdout) as { code: string }).code, "verify-receipt-hw-attestation-failed");
+
+    // Negative B: mapped_buffer_sha256 tamper MUST fail closed.
+    const tamperedBufPath = writeHw("hw-tampered.json", {
+      arch: "x86_64",
+      loader_profile: "guest_exec",
+      verified_image_sha256: imgHex,
+      mapped_buffer_sha256: "f".repeat(64),
+      guard_pages_mapped: true,
+      wx_pages_present: false,
+      cet_marker_present: true,
+      shstk_enforced: true,
+      ibt_enforced: true,
+      bti_enforced: false,
+      dit_enforced: false,
+    });
+    const rHwTamper = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", tamperedBufPath,
+    ]);
+    assert.equal(rHwTamper.status, 1, "mapped_buffer_sha256 tamper must fail closed");
+    assert.equal((JSON.parse(rHwTamper.stdout) as { code: string }).code, "verify-receipt-hw-attestation-failed");
+
+    // Negative C: verified_image_sha256 mismatch against receipt image_sha256 MUST fail closed.
+    const wrongImgPath = writeHw("hw-wrong-img.json", {
+      arch: "x86_64",
+      loader_profile: "guest_exec",
+      verified_image_sha256: "a".repeat(64),
+      mapped_buffer_sha256: "a".repeat(64),
+      guard_pages_mapped: true,
+      wx_pages_present: false,
+      cet_marker_present: true,
+      shstk_enforced: true,
+      ibt_enforced: true,
+      bti_enforced: false,
+      dit_enforced: false,
+    });
+    const rHwWrongImg = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", wrongImgPath,
+    ]);
+    assert.equal(rHwWrongImg.status, 1, "attaching hw attestation for a different image must fail closed");
+    assert.equal(
+      (JSON.parse(rHwWrongImg.stdout) as { code: string }).code,
+      "verify-receipt-hw-attestation-image-mismatch",
+    );
+
+    // Negative D: cross-arch aarch64 attestation on linux-x86_64 receipt MUST fail closed.
+    const crossArchPath = writeHw("hw-arm64.json", {
+      arch: "aarch64",
+      loader_profile: "native_kernel",
+      verified_image_sha256: imgHex,
+      mapped_buffer_sha256: imgHex,
+      guard_pages_mapped: true,
+      wx_pages_present: false,
+      cet_marker_present: false,
+      shstk_enforced: false,
+      ibt_enforced: false,
+      bti_enforced: true,
+      dit_enforced: true,
+    });
+    const rHwArch = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", crossArchPath,
+    ]);
+    assert.equal(rHwArch.status, 1, "cross-arch hw attestation must fail closed");
+    assert.equal(
+      (JSON.parse(rHwArch.stdout) as { code: string }).code,
+      "verify-receipt-hw-attestation-arch-mismatch",
+    );
+
+    // Negative E: CLI & programmatic API refuse --require-shstk / requireShstk without --hw-attestation.
+    const rHwUsage = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--require-shstk",
+    ]);
+    assert.equal(rHwUsage.status, 2, "--require-shstk without --hw-attestation must exit 2");
+
+    const hwApiCases: readonly Partial<Parameters<typeof verifyProofReceiptFile>[0]>[] = [
+      { requireShstk: true },
+      { requireIbt: true },
+      { requireBti: true },
+      { requireDit: true },
+    ];
+    for (let i = 0; i < hwApiCases.length; i++) {
+      const apiRes = verifyProofReceiptFile({
+        receiptPath: recSelfPinned,
+        hexPath,
+        wasmPath: null,
+        specPath,
+        contractPath,
+        hintsPath,
+        keyPath,
+        requireTrustedSolver: false,
+        disallowCacheHit: false,
+        ...hwApiCases[i],
+      });
+      assert.equal(apiRes.ok, false, "programmatic hw requirement without hwAttestationPath must fail closed");
+      if (!apiRes.ok) {
+        assert.equal(apiRes.code, "verify-receipt-hw-attestation-required");
       }
     }
   } finally {
