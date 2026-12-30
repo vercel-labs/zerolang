@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:17fd965a4fb28cd9e20896b147489baf2fa581b03263b5307fc9b5ee0574c44c",
       "tests_digest": "sha256:eacc068b133c64ac7a08632bf1bd1b8cfdfdedd2d36ac197f095f38cd96fc3c6"
+    },
+    "wasm32": {
+      "id": "jpeg-wasm/is_exif_app1",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "jpeg-wasm/is_exif_app1",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:545b711b2c40c20c4c7ec704faa22e1500494a91ff81b1fedc429f5249f92beb",
+        "code_bytes": 116,
+        "export": "is_exif_app1",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:704ba6a497a1ec7e98d745a7edbb6c32df79daec065eeafd76d2c4ac1e88bf82",
+        "wasm32/code.hex": "sha256:81edc1f918827d9d5cf452116d1d14edc51d81a82d94364ec6509d3ae9896e2d",
+        "wasm32/spec.json": "sha256:0d85562917077cbed65a7c2918bf36f96c5772550023f87d38ac250e95a6ed4c",
+        "wasm32/tests/public.json": "sha256:505b9017d1a22c0c0930bba890343b34d7434e1e81e43754fde06de5912badd9"
+      },
+      "bundle_digest": "sha256:f43a8d0836397e779953323cfea9d9ac8e86bc04edefa4415d72b69828c0a383",
+      "tests_digest": "sha256:f6423ee5f39933c9bdaba91fd653b59c01ec038099c85f4270eb135ee494697a"
     }
   }
 }
