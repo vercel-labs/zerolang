@@ -1,0 +1,155 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_zero",
+      "buffers": {
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "initstate": {
+          "u64": "0x0"
+        },
+        "initseq": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "00000000000000000100000000000000"
+      }
+    },
+    {
+      "name": "seed_42_seq_54",
+      "buffers": {
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "initstate": {
+          "u64": "0x2a"
+        },
+        "initseq": {
+          "u64": "0x36"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "2a000000000000006d00000000000000"
+      }
+    },
+    {
+      "name": "max_state_seq_0",
+      "buffers": {
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "initstate": {
+          "u64": "0xffffffffffffffff"
+        },
+        "initseq": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "ffffffffffffffff0100000000000000"
+      }
+    },
+    {
+      "name": "seq_high_bit",
+      "buffers": {
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "initstate": {
+          "u64": "0x7b"
+        },
+        "initseq": {
+          "u64": "0x8000000000000000"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "7b000000000000000100000000000000"
+      }
+    },
+    {
+      "name": "both_max",
+      "buffers": {
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "initstate": {
+          "u64": "0xffffffffffffffff"
+        },
+        "initseq": {
+          "u64": "0xffffffffffffffff"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "ffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "seq_1",
+      "buffers": {
+        "state": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 16
+        },
+        "initstate": {
+          "u64": "0x1"
+        },
+        "initseq": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "state": "01000000000000000300000000000000"
+      }
+    }
+  ]
+}

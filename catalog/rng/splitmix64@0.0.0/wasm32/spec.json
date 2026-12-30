@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "state", "kind": "ptr", "elem": "u8", "access": "readwrite", "fixed_span": 8, "nullable": false }
+  ],
+  "returns": [{ "name": "value", "sort": "u64" }],
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "state" }, "b": { "op": "lit", "sort": "u64", "v": 65528 } }
+  ],
+  "ensures": [
+    { "op": "eq", "a": { "op": "load_u64", "mem": "post", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "add", "a": { "op": "load_u64", "mem": "pre", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "lit", "sort": "u64", "v": "0x9e3779b97f4a7c15" } } },
+    { "op": "frame_outside", "ptr": "state", "off": { "op": "lit", "sort": "u64", "v": 0 }, "len": { "op": "lit", "sort": "u64", "v": 8 } }
+  ]
+}

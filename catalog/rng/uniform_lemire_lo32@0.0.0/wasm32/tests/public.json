@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_rand",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:100"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "zero_bound",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:12345",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "half_of_100",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2147483648",
+            "i64:100"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "max_u32_of_100",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967295",
+            "i64:100"
+          ],
+          "expected": "i64:4294967196"
+        }
+      ]
+    },
+    {
+      "name": "max_x_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967295",
+            "i64:4294967295"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "high_bits_ignored",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1311768467015204864",
+            "i64:-7378697632060800924"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

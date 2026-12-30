@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 08                                              ; type section
+000a: 01 60 03 7f 7e 7e 01 7e                            ; (state: i32, initstate: i64, initseq: i64) -> status: i64
+0012: 03 02                                              ; function section
+0014: 01 00                                              ; 1 func: type 0
+0016: 05 04                                              ; memory section
+0018: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001c: 07 19                                              ; export section
+001e: 02                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0028: 0c 70 63 67 33 32 5f 73 65 74 73 65 71 00 00       ; export "pcg32_setseq" func 0
+0037: 0a 27                                              ; code section (39 bytes)
+0039: 01 25                                              ; 1 body (37 bytes)
+003b: 00                                                 ; 0 locals
+003c: 20 00 41 f0 ff 03 4b 04 40 42 00 0f 0b             ; if state >u 65520 return 0
+0049: 20 00 20 01 37 00 00                               ; [state+0] = initstate
+0050: 20 00 20 02 42 01 86 42 01 84 37 00 08             ; [state+8] = (initseq << 1) | 1
+005d: 42 00 0b                                           ; return 0

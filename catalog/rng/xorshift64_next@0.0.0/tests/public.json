@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "state": "0000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      },
+      "post": {
+        "state": "0000000000000000"
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "state": "0100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x40822041"
+        }
+      },
+      "post": {
+        "state": "4120824000000000"
+      }
+    },
+    {
+      "name": "seed_42",
+      "buffers": {
+        "state": "2a00000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xa95514aaa"
+        }
+      },
+      "post": {
+        "state": "aa4a51950a000000"
+      }
+    },
+    {
+      "name": "seed_deadbeef",
+      "buffers": {
+        "state": "efbeadde00000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x37c59ca7bf06be52"
+        }
+      },
+      "post": {
+        "state": "52be06bfa79cc537"
+      }
+    },
+    {
+      "name": "max_u64",
+      "buffers": {
+        "state": "ffffffffffffffff"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x3f801fc0"
+        }
+      },
+      "post": {
+        "state": "c01f803f00000000"
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {
+        "state": "0000000000000080"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x8100000000000000"
+        }
+      },
+      "post": {
+        "state": "0000000000000081"
+      }
+    }
+  ]
+}

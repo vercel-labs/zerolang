@@ -1,0 +1,5 @@
+0000: 89 f8                ; mov eax, edi          ; zero-ext rand_u32
+0002: 89 f1                ; mov ecx, esi          ; zero-ext bound
+0004: 48 0f af c1          ; imul rax, rcx         ; 64-bit unsigned product
+0008: 48 c1 e8 20          ; shr rax, 32           ; upper 32 bits
+000c: c3                   ; ret
