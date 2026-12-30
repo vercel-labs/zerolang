@@ -16,7 +16,13 @@
  */
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
-import { verifyElfHardening, type ElfHardeningFacts } from "../verify/elf.ts";
+import {
+  parseGnuPropertyNoteBytes,
+  verifyElfHardening,
+  type ElfHardeningFacts,
+  type ElfVerifyResult,
+  type SegmentFacts,
+} from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { resolveForeignAbiContext } from "./abi.ts";
@@ -62,6 +68,14 @@ export type InspectElfOptions = {
   callerStackBytes?: number;
   maxLeafBytes?: number;
   maxSymbols?: number;
+  requireHardening?: boolean;
+};
+
+export type InspectElfHardeningFailure = {
+  check: string;
+  code: string;
+  invariant: string;
+  message: string;
 };
 
 export type InspectedSymbol = {
@@ -99,10 +113,16 @@ export type InspectElfHardeningSummary = {
   entry_bti: boolean | null;
 };
 
-export type InspectElfReport = {
+const PT_LOAD = 1;
+const PT_GNU_STACK = 0x6474e551;
+const PT_GNU_PROPERTY = 0x6474e553;
+const PF_X = 1;
+const PF_W = 2;
+const PF_R = 4;
+const ARM64_GUARD_GAP_BYTES = 0x10000;
+
+type InspectElfReportBody = {
   schema: "zerolang-inspect-elf-v1";
-  ok: true;
-  code: "inspected";
   whole_image_verified: false;
   elf_sha256: string;
   target: ForeignTargetId;
@@ -123,6 +143,7 @@ export type InspectElfReport = {
     hardening_code: string;
     hardening_message: string;
     hardening_violated_invariant: string | null;
+    hardening_failed_checks: InspectElfHardeningFailure[];
     segment_count: number;
     exec_bytes: number;
     hardening: InspectElfHardeningSummary;
@@ -171,6 +192,20 @@ export type InspectElfReport = {
   };
 };
 
+export type InspectElfReportOk = InspectElfReportBody & {
+  ok: true;
+  code: "inspected";
+};
+
+export type InspectElfReportHardeningFailed = InspectElfReportBody & {
+  ok: false;
+  code: "hardening-failed";
+  message: string;
+  failed_checks: InspectElfHardeningFailure[];
+};
+
+export type InspectElfReport = InspectElfReportOk | InspectElfReportHardeningFailed;
+
 export type InspectElfError = {
   ok: false;
   code: string;
@@ -179,6 +214,300 @@ export type InspectElfError = {
 };
 
 export type InspectElfResult = InspectElfReport | InspectElfError;
+
+function checkNameForHardeningCode(code: string, invariant: string | null): string {
+  if (code === "elf-stack") return "nx_stack";
+  if (code === "elf-wx") return "wx";
+  if (code === "elf-guard-gap") return "guard_gaps";
+  if (code === "elf-cet") return "cet_property";
+  if (code === "elf-program-header") return "program_headers";
+  if (code === "elf-layout" && invariant === "entry point") return "entry_point";
+  if (code === "elf-segment-unaligned" || code === "elf-segment-overlap" || code === "elf-layout") {
+    return "segments";
+  }
+  return code;
+}
+
+function collectHardeningFailures(
+  bytes: Uint8Array,
+  elf: ParsedForeignElf,
+  arch: ArchDescriptor,
+  hardeningResult: ElfVerifyResult,
+): InspectElfHardeningFailure[] {
+  if (hardeningResult.ok) {
+    return [];
+  }
+
+  const failures: InspectElfHardeningFailure[] = [];
+  const seen = new Set<string>();
+  const addFailure = (check: string, code: string, invariant: string, message: string): void => {
+    const key = check + ":" + code + ":" + message;
+    if (seen.has(key)) return;
+    seen.add(key);
+    failures.push({ check, code, invariant, message });
+  };
+
+  const segments = hardeningResult.elf.segments;
+  if (segments.length > 0) {
+    const stackHeaders: SegmentFacts[] = [];
+    const loads: SegmentFacts[] = [];
+    const propertyHeaders: SegmentFacts[] = [];
+    for (let i = 0; i < segments.length; i++) {
+      const seg = segments[i] as SegmentFacts;
+      if (seg.type === PT_GNU_STACK) {
+        stackHeaders.push(seg);
+      } else if (seg.type === PT_LOAD) {
+        loads.push(seg);
+      } else if (seg.type === PT_GNU_PROPERTY) {
+        propertyHeaders.push(seg);
+      }
+    }
+
+    if (stackHeaders.length === 0) {
+      addFailure(
+        "nx_stack",
+        "elf-stack",
+        "stack permissions",
+        "the image has no PT_GNU_STACK header, so its stack would be executable",
+      );
+    } else {
+      for (let i = 0; i < stackHeaders.length; i++) {
+        if (((stackHeaders[i] as SegmentFacts).flags & PF_X) !== 0) {
+          addFailure(
+            "nx_stack",
+            "elf-stack",
+            "stack permissions",
+            "the image requests an executable stack",
+          );
+          break;
+        }
+      }
+    }
+
+    if (loads.length === 0) {
+      addFailure("segments", "elf-layout", "segments", "the image has no PT_LOAD segment");
+    } else {
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i] as SegmentFacts;
+        if ((load.file_offset % arch.pageBytes) !== (load.vaddr % arch.pageBytes)) {
+          addFailure(
+            "segments",
+            "elf-segment-unaligned",
+            "segments",
+            "segment " +
+              String(load.index) +
+              " is not page-congruent (offset " +
+              String(load.file_offset) +
+              ", address " +
+              String(load.vaddr) +
+              ")",
+          );
+        }
+        if (elf.elfType === "ET_EXEC" && load.vaddr < arch.pageBytes) {
+          addFailure(
+            "segments",
+            "elf-layout",
+            "segments",
+            "segment " + String(load.index) + " maps the null page",
+          );
+        }
+        if (load.file_offset > bytes.length || load.file_size > bytes.length - load.file_offset) {
+          addFailure(
+            "segments",
+            "elf-layout",
+            "segments",
+            "segment " +
+              String(load.index) +
+              " runs past the " +
+              String(bytes.length) +
+              "-byte image",
+          );
+        }
+        if (load.vaddr > Number.MAX_SAFE_INTEGER - load.memory_size) {
+          addFailure(
+            "segments",
+            "elf-layout",
+            "segments",
+            "segment " + String(load.index) + " virtual address range overflows 2^53",
+          );
+        }
+        if (load.file_size > load.memory_size) {
+          addFailure(
+            "segments",
+            "elf-layout",
+            "segments",
+            "segment " + String(load.index) + " has p_filesz larger than p_memsz",
+          );
+        }
+        if ((load.flags & PF_R) === 0) {
+          addFailure(
+            "wx",
+            "elf-wx",
+            "segment permissions",
+            "segment " + String(load.index) + " is not readable",
+          );
+        }
+        if ((load.flags & PF_W) !== 0 && (load.flags & PF_X) !== 0) {
+          addFailure(
+            "wx",
+            "elf-wx",
+            "segment permissions",
+            "segment " + String(load.index) + " is both writable and executable",
+          );
+        }
+        if ((load.flags & PF_X) !== 0 && load.memory_size > load.file_size) {
+          addFailure(
+            "wx",
+            "elf-wx",
+            "segment permissions",
+            "executable segment " +
+              String(load.index) +
+              " has p_memsz larger than p_filesz (zero-filled tail in an executable segment)",
+          );
+        }
+      }
+
+      const byAddress = loads.slice();
+      byAddress.sort((a, b) => a.vaddr - b.vaddr);
+      const guardGapBytes = arch.id === "linux-aarch64" ? ARM64_GUARD_GAP_BYTES : arch.pageBytes;
+      for (let i = 1; i < byAddress.length; i++) {
+        const previous = byAddress[i - 1] as SegmentFacts;
+        const current = byAddress[i] as SegmentFacts;
+        if (previous.vaddr > Number.MAX_SAFE_INTEGER - previous.memory_size) continue;
+        if (previous.vaddr + previous.memory_size > current.vaddr) {
+          addFailure(
+            "segments",
+            "elf-segment-overlap",
+            "segments",
+            "segments " +
+              String(previous.index) +
+              " and " +
+              String(current.index) +
+              " overlap in memory",
+          );
+          continue;
+        }
+        const prevMapPageEnd = Math.ceil((previous.vaddr + previous.memory_size) / guardGapBytes) * guardGapBytes;
+        const curMapPageStart = Math.floor(current.vaddr / guardGapBytes) * guardGapBytes;
+        if (curMapPageStart < prevMapPageEnd) {
+          const wxConflict =
+            ((previous.flags & PF_X) !== 0 && (current.flags & PF_W) !== 0) ||
+            ((previous.flags & PF_W) !== 0 && (current.flags & PF_X) !== 0);
+          addFailure(
+            wxConflict ? "wx" : "segments",
+            wxConflict ? "elf-wx" : "elf-segment-overlap",
+            wxConflict ? "segment permissions" : "segments",
+            "segments " +
+              String(previous.index) +
+              " and " +
+              String(current.index) +
+              (wxConflict
+                ? " share a mapped page with both writable and executable permissions"
+                : " overlap once rounded to " + String(guardGapBytes) + "-byte pages"),
+          );
+        }
+      }
+
+      let hasExecEntry = false;
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i] as SegmentFacts;
+        if ((load.flags & PF_X) !== 0 && elf.entry >= load.vaddr && elf.entry < load.vaddr + load.file_size) {
+          hasExecEntry = true;
+          break;
+        }
+      }
+      if (!hasExecEntry) {
+        addFailure(
+          "entry_point",
+          "elf-layout",
+          "entry point",
+          "entry point 0x" + elf.entry.toString(16) + " does not fall inside an executable PT_LOAD segment",
+        );
+      }
+    }
+
+    if (propertyHeaders.length > 1) {
+      addFailure(
+        "cet_property",
+        "elf-cet",
+        "CET properties",
+        "the image has more than one PT_GNU_PROPERTY header",
+      );
+    }
+    if (propertyHeaders.length > 0) {
+      const propertyHeader = propertyHeaders[0] as SegmentFacts;
+      let propInLoad = false;
+      for (let i = 0; i < loads.length; i++) {
+        const load = loads[i] as SegmentFacts;
+        if ((load.flags & PF_R) === 0 || (load.flags & PF_W) !== 0) continue;
+        if (
+          propertyHeader.file_offset >= load.file_offset &&
+          propertyHeader.file_size <= (load.file_offset + load.file_size) - propertyHeader.file_offset &&
+          propertyHeader.vaddr >= load.vaddr &&
+          propertyHeader.memory_size <= (load.vaddr + load.memory_size) - propertyHeader.vaddr &&
+          propertyHeader.vaddr - load.vaddr === propertyHeader.file_offset - load.file_offset
+        ) {
+          propInLoad = true;
+          break;
+        }
+      }
+      if (
+        (propertyHeader.flags & PF_R) === 0 ||
+        (propertyHeader.flags & (PF_W | PF_X)) !== 0 ||
+        propertyHeader.file_size < 16 ||
+        propertyHeader.file_size !== propertyHeader.memory_size ||
+        propertyHeader.align !== 8 ||
+        (propertyHeader.file_offset % 8) !== 0 ||
+        (propertyHeader.vaddr % 8) !== 0 ||
+        propertyHeader.file_offset > bytes.length ||
+        propertyHeader.file_size > bytes.length - propertyHeader.file_offset ||
+        !propInLoad
+      ) {
+        addFailure(
+          "cet_property",
+          "elf-cet",
+          "CET properties",
+          "PT_GNU_PROPERTY must be read-only, 8-byte aligned, file-backed, and contained inside a read-only PT_LOAD segment",
+        );
+      } else {
+        const parsedProp = parseGnuPropertyNoteBytes(bytes, propertyHeader.file_offset, propertyHeader.file_size);
+        if (parsedProp.ok === false) {
+          addFailure("cet_property", "elf-cet", "CET properties", parsedProp.message);
+        }
+      }
+    }
+  }
+
+  const primaryCheck = checkNameForHardeningCode(hardeningResult.code, hardeningResult.violatedInvariant);
+  let hasPrimary = false;
+  for (let i = 0; i < failures.length; i++) {
+    const f = failures[i] as InspectElfHardeningFailure;
+    if (f.check === primaryCheck && f.code === hardeningResult.code) {
+      hasPrimary = true;
+      break;
+    }
+  }
+  if (!hasPrimary) {
+    addFailure(
+      primaryCheck,
+      hardeningResult.code,
+      hardeningResult.violatedInvariant ?? primaryCheck,
+      hardeningResult.message,
+    );
+  }
+
+  return failures;
+}
+
+function formatHardeningFailureMessage(failures: readonly InspectElfHardeningFailure[]): string {
+  const parts: string[] = [];
+  for (let i = 0; i < failures.length; i++) {
+    const f = failures[i] as InspectElfHardeningFailure;
+    parts.push(`${f.check} (${f.code}: ${f.message})`);
+  }
+  const prefix = failures.length === 1 ? "ELF64 hardening check failed: " : "ELF64 hardening checks failed: ";
+  return prefix + parts.join(", ");
+}
 
 function isGoBinary(elf: ParsedForeignElf): boolean {
   if (elf.sourceTable === "gopclntab") return true;
@@ -655,10 +984,10 @@ export function inspectForeignElf(
     leafAuditStatus = "none-verified";
   }
 
-  return {
+  const hardeningFailedChecks = collectHardeningFailures(bytes, elf, arch, hardeningResult);
+
+  const reportBody: InspectElfReportBody = {
     schema: INSPECT_ELF_SCHEMA,
-    ok: true,
-    code: "inspected",
     whole_image_verified: false,
     elf_sha256: elf.elfSha256,
     target: elf.target,
@@ -679,6 +1008,7 @@ export function inspectForeignElf(
       hardening_code: hardeningResult.code,
       hardening_message: hardeningResult.message,
       hardening_violated_invariant: hardeningResult.violatedInvariant,
+      hardening_failed_checks: hardeningFailedChecks,
       segment_count: elf.loadSegments.length,
       exec_bytes: elf.execBytes,
       hardening: toHardeningSummary(hardeningResult.elf.hardening),
@@ -725,5 +1055,49 @@ export function inspectForeignElf(
       truncated: options.symbol === undefined || options.symbol === null ? candidates.length > maxSymbols : false,
       symbols: audited,
     },
+  };
+
+  if (options.requireHardening === true && !hardeningResult.ok) {
+    return {
+      schema: reportBody.schema,
+      ok: false,
+      code: "hardening-failed",
+      message: formatHardeningFailureMessage(hardeningFailedChecks),
+      failed_checks: hardeningFailedChecks,
+      whole_image_verified: reportBody.whole_image_verified,
+      elf_sha256: reportBody.elf_sha256,
+      target: reportBody.target,
+      elf_type: reportBody.elf_type,
+      bytes: reportBody.bytes,
+      entry: reportBody.entry,
+      binary_class: reportBody.binary_class,
+      recommended_elf_mode: reportBody.recommended_elf_mode,
+      recommended_allow_syscalls: reportBody.recommended_allow_syscalls,
+      tiers: reportBody.tiers,
+      container: reportBody.container,
+      symbols: reportBody.symbols,
+      syscalls: reportBody.syscalls,
+      leaf_audit: reportBody.leaf_audit,
+    };
+  }
+
+  return {
+    schema: reportBody.schema,
+    ok: true,
+    code: "inspected",
+    whole_image_verified: reportBody.whole_image_verified,
+    elf_sha256: reportBody.elf_sha256,
+    target: reportBody.target,
+    elf_type: reportBody.elf_type,
+    bytes: reportBody.bytes,
+    entry: reportBody.entry,
+    binary_class: reportBody.binary_class,
+    recommended_elf_mode: reportBody.recommended_elf_mode,
+    recommended_allow_syscalls: reportBody.recommended_allow_syscalls,
+    tiers: reportBody.tiers,
+    container: reportBody.container,
+    symbols: reportBody.symbols,
+    syscalls: reportBody.syscalls,
+    leaf_audit: reportBody.leaf_audit,
   };
 }
