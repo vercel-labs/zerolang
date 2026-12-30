@@ -180,6 +180,18 @@ export const PINNED_HOST_SHIM_MANIFEST: HostShimManifest = {
   ],
 };
 
+export const HOST_SHIM_GPU_HEADER_FILE = "native/zl-gpu-v1.h";
+
+export const PINNED_HOST_SHIM_GPU_HEADER: {
+  readonly rel_path: typeof HOST_SHIM_GPU_HEADER_FILE;
+  readonly bytes: number;
+  readonly sha256: string;
+} = {
+  rel_path: HOST_SHIM_GPU_HEADER_FILE,
+  bytes: 29675,
+  sha256: "c2e586e0e3829c5ea55ac532ab689fe47429a8989f140a2787d6d255e6ab3dc8",
+};
+
 export function hostShimOsForAppTarget(
   target: "linux-x86_64" | "darwin-aarch64" | "win32-x86_64",
 ): HostShimOs {
@@ -188,8 +200,48 @@ export function hostShimOsForAppTarget(
   return "win32";
 }
 
+export function verifyPinnedHostShimGpuHeader(repoRoot: string): HostShimVerifyResult {
+  const full = join(repoRoot, HOST_SHIM_GPU_HEADER_FILE);
+  if (!existsSync(full)) {
+    return {
+      ok: false,
+      code: "shim-missing",
+      os: null,
+      message: `shared host shim header '${HOST_SHIM_GPU_HEADER_FILE}' is missing`,
+    };
+  }
+  const buf = readFileSync(full);
+  const actualSha = sha256Buf(buf);
+  if (buf.length !== PINNED_HOST_SHIM_GPU_HEADER.bytes || actualSha !== PINNED_HOST_SHIM_GPU_HEADER.sha256) {
+    return {
+      ok: false,
+      code: "shim-digest-mismatch",
+      os: null,
+      message: `shared host shim header '${HOST_SHIM_GPU_HEADER_FILE}' digest mismatch (expected ${PINNED_HOST_SHIM_GPU_HEADER.sha256}, got ${actualSha})`,
+    };
+  }
+  return { ok: true, root_sha256: PINNED_HOST_SHIM_MANIFEST.root_sha256 };
+}
+
+export function verifyPinnedHostShimGpuHeaderSha256(gpuHeaderSha256: string): HostShimVerifyResult {
+  const normalized = gpuHeaderSha256.startsWith("sha256:")
+    ? gpuHeaderSha256.slice("sha256:".length)
+    : gpuHeaderSha256;
+  if (!HEX64_RE.test(normalized) || normalized !== PINNED_HOST_SHIM_GPU_HEADER.sha256) {
+    return {
+      ok: false,
+      code: "shim-digest-mismatch",
+      os: null,
+      message: `shared host shim header digest (${gpuHeaderSha256}) disagrees with compiled-in pin (${PINNED_HOST_SHIM_GPU_HEADER.sha256})`,
+    };
+  }
+  return { ok: true, root_sha256: PINNED_HOST_SHIM_MANIFEST.root_sha256 };
+}
+
 export function verifyPinnedHostShims(repoRoot: string): HostShimVerifyResult {
-  return verifyHostShimManifest(repoRoot, PINNED_HOST_SHIM_MANIFEST);
+  const shimsRes = verifyHostShimManifest(repoRoot, PINNED_HOST_SHIM_MANIFEST);
+  if (!shimsRes.ok) return shimsRes;
+  return verifyPinnedHostShimGpuHeader(repoRoot);
 }
 
 /**

@@ -8,9 +8,13 @@ import {
   ALL_HOST_SHIM_OSES,
   buildHostShimManifest,
   HOST_SHIM_FILES,
+  HOST_SHIM_GPU_HEADER_FILE,
   hostShimOsForAppTarget,
+  PINNED_HOST_SHIM_GPU_HEADER,
   PINNED_HOST_SHIM_MANIFEST,
   verifyHostShimManifest,
+  verifyPinnedHostShimGpuHeader,
+  verifyPinnedHostShimGpuHeaderSha256,
   verifyPinnedHostShims,
   verifyPinnedHostShimSourceSha256,
 } from "../src/xplat/shim-attestation.ts";
@@ -79,6 +83,11 @@ test("PINNED_HOST_SHIM_MANIFEST matches live repo shims and buildAppTemplate fai
     "compiled-in PINNED_HOST_SHIM_MANIFEST must match native/app-template-{linux.c,macos.m,win32.c} on disk",
   );
   assert.equal(verifyPinnedHostShims(REPO_ROOT).ok, true);
+  assert.equal(verifyPinnedHostShimGpuHeader(REPO_ROOT).ok, true);
+  assert.equal(verifyPinnedHostShimGpuHeaderSha256(`sha256:${PINNED_HOST_SHIM_GPU_HEADER.sha256}`).ok, true);
+  const badHdrSha = verifyPinnedHostShimGpuHeaderSha256("sha256:" + "0".repeat(64));
+  assert.equal(badHdrSha.ok, false);
+  if (!badHdrSha.ok) assert.equal(badHdrSha.code, "shim-digest-mismatch");
 
   // Positive + negative source_sha256 pin verification across all 3 OS targets.
   for (const s of PINNED_HOST_SHIM_MANIFEST.shims) {
@@ -95,23 +104,40 @@ test("PINNED_HOST_SHIM_MANIFEST matches live repo shims and buildAppTemplate fai
   assert.equal(hostShimOsForAppTarget("darwin-aarch64"), "macos");
   assert.equal(hostShimOsForAppTarget("win32-x86_64"), "win32");
 
-  // Negative: buildAppTemplate refuses to compile when any host shim is mutated by 1 byte.
+  // Negative: buildAppTemplate refuses to compile when any host shim OR shared native/zl-gpu-v1.h is mutated by 1 byte.
   const work = mkdtempSync(join(tmpdir(), "zerolang-build-tpl-tamper-"));
   try {
     mkdirSync(join(work, "native"), { recursive: true });
     for (const os of ALL_HOST_SHIM_OSES) {
       cpSync(join(REPO_ROOT, HOST_SHIM_FILES[os]), join(work, HOST_SHIM_FILES[os]));
     }
+    cpSync(join(REPO_ROOT, HOST_SHIM_GPU_HEADER_FILE), join(work, HOST_SHIM_GPU_HEADER_FILE));
+    assert.equal(verifyPinnedHostShims(work).ok, true);
+
     const linuxPath = join(work, HOST_SHIM_FILES.linux);
-    const orig = readFileSync(linuxPath);
-    const mutated = Buffer.from(orig);
-    mutated[0] = (mutated[0]! ^ 0x01) & 0xff;
-    writeFileSync(linuxPath, mutated);
+    const origLinux = readFileSync(linuxPath);
+    const mutatedLinux = Buffer.from(origLinux);
+    mutatedLinux[0] = (mutatedLinux[0]! ^ 0x01) & 0xff;
+    writeFileSync(linuxPath, mutatedLinux);
 
     const buildRes = buildAppTemplate("linux-x86_64", { root: work, outDir: join(work, "out") });
     assert.equal(buildRes.ok, false, "buildAppTemplate must refuse 1-byte tampered host shim");
     if (!buildRes.ok) {
       assert.equal(buildRes.code, "shim-digest-mismatch");
+    }
+    writeFileSync(linuxPath, origLinux);
+
+    // Mutate only native/zl-gpu-v1.h while all 3 OS shims remain untouched.
+    const gpuHdrPath = join(work, HOST_SHIM_GPU_HEADER_FILE);
+    const origHdr = readFileSync(gpuHdrPath);
+    const mutatedHdr = Buffer.from(origHdr);
+    mutatedHdr[0] = (mutatedHdr[0]! ^ 0x01) & 0xff;
+    writeFileSync(gpuHdrPath, mutatedHdr);
+
+    const hdrBuildRes = buildAppTemplate("linux-x86_64", { root: work, outDir: join(work, "out") });
+    assert.equal(hdrBuildRes.ok, false, "buildAppTemplate must refuse 1-byte tampered native/zl-gpu-v1.h");
+    if (!hdrBuildRes.ok) {
+      assert.equal(hdrBuildRes.code, "shim-digest-mismatch");
     }
   } finally {
     rmSync(work, { recursive: true, force: true });

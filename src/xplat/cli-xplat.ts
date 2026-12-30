@@ -33,6 +33,7 @@ import { fileURLToPath } from "node:url";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   hostShimOsForAppTarget,
+  verifyPinnedHostShimGpuHeaderSha256,
   verifyPinnedHostShimSourceSha256,
 } from "./shim-attestation.ts";
 
@@ -2140,6 +2141,7 @@ type RawAppTemplateManifestEntry = {
   bytes?: number;
   sha256?: string;
   source_sha256?: string;
+  gpu_header_sha256?: string;
 };
 
 type RawAppTemplateManifest = {
@@ -2343,6 +2345,16 @@ function resolveAppTemplateBytes(opts: {
             ok: false,
             code: "app-template-shim-tampered",
             message: shimCheck.message,
+          };
+        }
+      }
+      if (typeof matched.gpu_header_sha256 === "string") {
+        const hdrCheck = verifyPinnedHostShimGpuHeaderSha256(matched.gpu_header_sha256);
+        if (!hdrCheck.ok) {
+          return {
+            ok: false,
+            code: "app-template-shim-tampered",
+            message: hdrCheck.message,
           };
         }
       }
