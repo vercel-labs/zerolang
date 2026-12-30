@@ -1,0 +1,2 @@
+0000: 89 f8                ; mov eax, edi          ; zero-extend lower 32 bits
+0002: c3                   ; ret
