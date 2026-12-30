@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 17                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0a 6d 61 67 69 63 5f 6b 69 6e 64 00 00                         ; export "magic_kind" func 0
+0034: 0a 7e                                                          ; code section
+0036: 01                                                             ; 1 body
+0037: 7c                                                             ; body size
+0038: 01 01 7f                                                       ; 1 i32 local (2=m)
+003b: 20 01 41 18 49 04 40 41 00 0f 0b                               ; if len <u 24 return 0
+0046: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if len >u 65536 return 0
+0053: 20 00 41 e8 ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65512 return 0
+0060: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if buf + len >u 65536 return 0
+0070: 20 00 28 00 00 22 02 41 d4 87 cb 8d 7a 46 04 40 41 01 0f 0b    ; m=mem32[buf]; if LE us return 1
+0084: 20 02 41 a1 e5 8e a6 7d 46 04 40 41 02 0f 0b                   ; if BE us return 2
+0093: 20 02 41 cd f8 c8 8d 7a 46 04 40 41 03 0f 0b                   ; if LE ns return 3
+00a2: 20 02 41 a1 e5 f2 e9 04 46 04 40 41 04 0f 0b                   ; if BE ns return 4
+00b1: 41 00                                                          ; result 0
+00b3: 0b                                                             ; end
