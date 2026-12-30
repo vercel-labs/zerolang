@@ -1863,7 +1863,32 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   const hasWaivers = waivedRangesCount > 0 || waivedFacts.length > 0;
 
   let checkedLinking: CheckedLinkingResult | undefined = undefined;
+  if (rangeSummaries.length === 0 && options.requireCheckedLinking === true) {
+    return withProvedFields({
+      ok: false,
+      code: "checked-linking-failed",
+      message: "whole-image checked linking failed: project defines no verifiable ranges",
+      project: project.dir,
+      target: project.file.target,
+      abi: project.file.abi,
+      elf: elfResult,
+      derived_syscalls: derivedSyscalls,
+      ranges: rangeSummaries,
+      cached_ranges: cachedCount,
+      verified_ranges: verifiedCount,
+      waived_ranges: waivedRangesCount,
+      audit,
+      lint: lintSummary,
+    });
+  }
   if (rangeSummaries.length > 0) {
+    const baseProvedAxes: readonly LinkingAxis[] = [
+      "memory_spatial",
+      "memory_temporal",
+      "control_flow",
+      "syscalls",
+      "termination",
+    ];
     const waivedAxesByRange = new Map<string, Set<LinkingAxis>>();
     if (ledger !== null) {
       for (let i = 0; i < ledger.exceptions.length; i++) {
@@ -1881,37 +1906,172 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           set.add("termination");
         } else if (ex.kind === "raw-syscall") {
           set.add("syscalls");
+        } else {
+          // Unknown waiver kind fails closed by invalidating every base axis on the range.
+          for (let a = 0; a < baseProvedAxes.length; a++) {
+            set.add(baseProvedAxes[a]!);
+          }
         }
       }
     }
-    const baseProvedAxes: readonly LinkingAxis[] = [
-      "memory_spatial",
-      "memory_temporal",
-      "control_flow",
-      "syscalls",
-      "termination",
-    ];
     const linkedRanges: LinkedRangeSummary[] = [];
     for (let i = 0; i < rangeSummaries.length; i++) {
       const rs = rangeSummaries[i]!;
       const rangeWaived = waivedAxesByRange.get(rs.range_id);
-      const waivedList: LinkingAxis[] = rangeWaived !== undefined ? Array.from(rangeWaived) : [];
-      if (waivedList.length === 0 && (rs.waived_by !== null || (rs.waivers !== undefined && rs.waivers.length > 0))) {
-        waivedList.push("memory_spatial");
+      const waivedSet = new Set<LinkingAxis>();
+      if (rangeWaived !== undefined) {
+        for (const ax of rangeWaived) {
+          waivedSet.add(ax);
+        }
+      }
+      if (waivedSet.size === 0 && (rs.waived_by !== null || (rs.waivers !== undefined && rs.waivers.length > 0))) {
+        for (let a = 0; a < baseProvedAxes.length; a++) {
+          waivedSet.add(baseProvedAxes[a]!);
+        }
+      }
+      const waivedList: LinkingAxis[] = Array.from(waivedSet);
+      const provedList: LinkingAxis[] = [];
+      if (rs.ok) {
+        for (let a = 0; a < baseProvedAxes.length; a++) {
+          const ax = baseProvedAxes[a]!;
+          if (!waivedSet.has(ax)) {
+            provedList.push(ax);
+          }
+        }
       }
       linkedRanges.push({
         range_id: rs.range_id,
         verified: rs.ok,
         abi: project.file.abi,
         accepts_secret: false,
-        proved_axes: rs.ok ? baseProvedAxes : [],
+        proved_axes: provedList,
         waived_axes: waivedList,
       });
     }
+
+    // Extract real cross-range call / tail-call edges and resolve the actual entry range
+    // (from ELF `e_entry` / startup envelope handoff on ELF targets, or offset 0 on raw targets).
     const edges: LinkedCallEdge[] = [];
-    const entryRange = rangeSummaries.find((r) => r.kind === "authored") ?? rangeSummaries[0]!;
+    let resolvedEntryRangeId: string | null = null;
+    if (!isWasmTarget(project.file.target)) {
+      const arch = archById(project.file.target) ?? DEFAULT_ARCH;
+      type RangeAddrInfo = {
+        readonly range_id: string;
+        readonly kind: string;
+        readonly va: number;
+        readonly file_offset: number;
+        readonly used_length: number;
+        readonly capacity: number;
+      };
+      const rangeInfos: RangeAddrInfo[] = [];
+      for (let i = 0; i < project.file.ranges.length; i++) {
+        const r = project.file.ranges[i]!;
+        if (r.kind === "data") continue;
+        const va =
+          elfResult !== null && elfResult.elf.segments.length > 0
+            ? codeVaForRange(elfResult.elf.segments, r.file_offset, r.used_length)
+            : r.file_offset;
+        if (va === null) continue;
+        rangeInfos.push({
+          range_id: r.range_id,
+          kind: r.kind ?? "authored",
+          va,
+          file_offset: r.file_offset,
+          used_length: r.used_length,
+          capacity: r.capacity,
+        });
+      }
+      const findRangeAtVa = (va: number): RangeAddrInfo | null => {
+        for (let i = 0; i < rangeInfos.length; i++) {
+          const ri = rangeInfos[i]!;
+          if (va >= ri.va && va < ri.va + ri.capacity) {
+            return ri;
+          }
+        }
+        return null;
+      };
+
+      // Resolve actual entry range from ELF e_entry (or startup envelope handoff call).
+      if (elfResult !== null && elfResult.elf.segments.length > 0) {
+        const directEntry = findRangeAtVa(elfResult.elf.entry);
+        if (directEntry !== null) {
+          resolvedEntryRangeId = directEntry.range_id;
+        } else if (
+          elfResult.elf.envelope.bytes > 0 &&
+          elfResult.elf.entry >= elfResult.elf.envelope.vaddr &&
+          elfResult.elf.entry < elfResult.elf.envelope.vaddr + elfResult.elf.envelope.bytes &&
+          elfResult.elf.envelope.file_offset >= 0 &&
+          elfResult.elf.envelope.file_offset + elfResult.elf.envelope.bytes <= project.app.length
+        ) {
+          const envBytes: number[] = [];
+          for (let b = 0; b < elfResult.elf.envelope.bytes; b++) {
+            envBytes.push(project.app[elfResult.elf.envelope.file_offset + b]!);
+          }
+          const envDec = decodeSpanMemoized(decodeMemo, arch, elfResult.elf.envelope.file_offset, envBytes);
+          if (envDec.ok) {
+            for (let k = 0; k < envDec.insns.length; k++) {
+              const insn = envDec.insns[k]!;
+              if ((insn.branchKind === "call" || insn.branchKind === "jmp") && insn.branchTarget !== null) {
+                const targetVa = elfResult.elf.envelope.vaddr + insn.branchTarget;
+                const hit = findRangeAtVa(targetVa);
+                if (hit !== null) {
+                  resolvedEntryRangeId = hit.range_id;
+                  break;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Extract cross-range call & tail-call edges across every executable range.
+      const seenEdges = new Set<string>();
+      for (let i = 0; i < rangeInfos.length; i++) {
+        const src = rangeInfos[i]!;
+        if (src.used_length <= 0 || src.file_offset < 0 || src.file_offset + src.used_length > project.app.length) {
+          continue;
+        }
+        const bytes: number[] = [];
+        for (let b = 0; b < src.used_length; b++) {
+          bytes.push(project.app[src.file_offset + b]!);
+        }
+        const dec = decodeSpanMemoized(decodeMemo, arch, src.file_offset, bytes);
+        if (!dec.ok) continue;
+        for (let k = 0; k < dec.insns.length; k++) {
+          const insn = dec.insns[k]!;
+          if (
+            (insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+            insn.branchTarget !== null
+          ) {
+            const targetVa = src.va + insn.branchTarget;
+            if (targetVa >= src.va && targetVa < src.va + src.used_length) {
+              continue; // intra-range control flow
+            }
+            const dst = findRangeAtVa(targetVa);
+            const edgeKind: "call" | "tail_call" = insn.branchKind === "call" ? "call" : "tail_call";
+            const toRangeId = dst !== null ? dst.range_id : `unmapped@${String(targetVa)}`;
+            const edgeKey = `${src.range_id}->${toRangeId}:${edgeKind}`;
+            if (!seenEdges.has(edgeKey)) {
+              seenEdges.add(edgeKey);
+              edges.push({
+                from_range: src.range_id,
+                to_range: toRangeId,
+                kind: edgeKind,
+                passes_secret: false,
+              });
+            }
+          }
+        }
+      }
+    }
+
+    const fallbackEntry = rangeSummaries.find((r) => r.kind === "authored") ?? rangeSummaries[0]!;
+    const entryRangeId =
+      elfResult !== null && elfResult.elf.segments.length > 0
+        ? (resolvedEntryRangeId ?? `unmapped-entry@${String(elfResult.elf.entry)}`)
+        : (resolvedEntryRangeId ?? fallbackEntry.range_id);
     checkedLinking = evaluateCheckedImageLinking({
-      entry_range_id: entryRange.range_id,
+      entry_range_id: entryRangeId,
       root_abi: project.file.abi,
       ranges: linkedRanges,
       edges,
@@ -1955,7 +2115,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     cached_ranges: cachedCount,
     verified_ranges: verifiedCount,
     waived_ranges: waivedRangesCount,
-    ...(checkedLinking !== undefined ? { checked_linking: checkedLinking } : {}),
+    checked_linking: checkedLinking,
     audit,
     lint: lintSummary,
   });
