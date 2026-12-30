@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "mixed"
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "mul",
+          "a": {
+            "op": "bitxor",
+            "a": {
+              "op": "mul",
+              "a": {
+                "op": "bitxor",
+                "a": {
+                  "op": "param",
+                  "name": "value"
+                },
+                "b": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "param",
+                    "name": "value"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 30
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "13787848793156543929"
+              }
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "value"
+                  },
+                  "b": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "param",
+                      "name": "value"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 30
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "13787848793156543929"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 27
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "10723151780598845931"
+          }
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "bitxor",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "value"
+                  },
+                  "b": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "param",
+                      "name": "value"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 30
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "13787848793156543929"
+                }
+              },
+              "b": {
+                "op": "lshr",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "param",
+                      "name": "value"
+                    },
+                    "b": {
+                      "op": "lshr",
+                      "a": {
+                        "op": "param",
+                        "name": "value"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 30
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "13787848793156543929"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 27
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "10723151780598845931"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 31
+          }
+        }
+      }
+    }
+  ]
+}

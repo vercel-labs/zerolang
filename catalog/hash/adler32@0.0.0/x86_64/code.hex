@@ -1,0 +1,21 @@
+; hash/adler32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = Adler-32 checksum ((s2 << 16) | s1)
+0000: b8 01 00 00 00    ; mov eax, 1 (s1 = 1)
+0005: 31 d2             ; xor edx, edx (s2 = 0)
+0007: 31 c9             ; xor ecx, ecx (i = 0)
+0009: 48 39 f1          ; loop: cmp rcx, rsi
+000c: 73 29             ; jae done
+000e: 44 0f b6 04 0f    ; movzx r8d, byte ptr [rdi + rcx]
+0013: 44 01 c0          ; add eax, r8d
+0016: 3d f1 ff 00 00    ; cmp eax, 65521
+001b: 72 05             ; jb s1_ok
+001d: 2d f1 ff 00 00    ; sub eax, 65521
+0022: 01 c2             ; s1_ok: add edx, eax
+0024: 81 fa f1 ff 00 00 ; cmp edx, 65521
+002a: 72 06             ; jb s2_ok
+002c: 81 ea f1 ff 00 00 ; sub edx, 65521
+0032: 48 ff c1          ; s2_ok: inc rcx
+0035: eb d2             ; jmp loop
+0037: c1 e2 10          ; done: shl edx, 16
+003a: 09 d0             ; or eax, edx
+003c: c3                ; ret
