@@ -4,8 +4,10 @@
     {
       "name": "buf",
       "kind": "ptr",
+      "elem": "u8",
       "access": "read",
-      "span_param": "len"
+      "span_param": "len",
+      "nullable": false
     },
     {
       "name": "len",
@@ -29,7 +31,19 @@
       "b": {
         "op": "lit",
         "sort": "u32",
-        "v": 4096
+        "v": 65536
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "buf"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65531
       }
     },
     {
