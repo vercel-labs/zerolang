@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "x", "kind": "int", "sort": "u32" },
+    { "name": "y", "kind": "int", "sort": "u32" },
+    { "name": "scale_shift", "kind": "int", "sort": "u32" },
+    { "name": "seed", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "packed_vel", "sort": "u32" }],
+  "lets": {
+    "gx": { "op": "lshr", "a": { "op": "param", "name": "x" }, "b": { "op": "param", "name": "scale_shift" } },
+    "gy": { "op": "lshr", "a": { "op": "param", "name": "y" }, "b": { "op": "param", "name": "scale_shift" } },
+    "t1": { "op": "sub", "a": { "op": "shl", "a": { "op": "let", "name": "gx" }, "b": { "op": "lit", "sort": "u32", "v": 5 } }, "b": { "op": "let", "name": "gx" } },
+    "t2": { "op": "sub", "a": { "op": "shl", "a": { "op": "let", "name": "gy" }, "b": { "op": "lit", "sort": "u32", "v": 7 } }, "b": { "op": "let", "name": "gy" } },
+    "base": { "op": "add", "a": { "op": "add", "a": { "op": "let", "name": "t1" }, "b": { "op": "let", "name": "t2" } }, "b": { "op": "param", "name": "seed" } },
+    "h1": { "op": "add", "a": { "op": "let", "name": "base" }, "b": { "op": "lit", "sort": "u32", "v": 127 } },
+    "p1": { "op": "bitand", "a": { "op": "add", "a": { "op": "bitxor", "a": { "op": "bitxor", "a": { "op": "let", "name": "h1" }, "b": { "op": "lshr", "a": { "op": "let", "name": "h1" }, "b": { "op": "lit", "sort": "u32", "v": 7 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h1" }, "b": { "op": "lit", "sort": "u32", "v": 13 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h1" }, "b": { "op": "lit", "sort": "u32", "v": 3 } } }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    "h2": { "op": "sub", "a": { "op": "let", "name": "base" }, "b": { "op": "lit", "sort": "u32", "v": 127 } },
+    "p2": { "op": "bitand", "a": { "op": "add", "a": { "op": "bitxor", "a": { "op": "bitxor", "a": { "op": "let", "name": "h2" }, "b": { "op": "lshr", "a": { "op": "let", "name": "h2" }, "b": { "op": "lit", "sort": "u32", "v": 7 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h2" }, "b": { "op": "lit", "sort": "u32", "v": 13 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h2" }, "b": { "op": "lit", "sort": "u32", "v": 3 } } }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    "h3": { "op": "sub", "a": { "op": "let", "name": "base" }, "b": { "op": "lit", "sort": "u32", "v": 31 } },
+    "p3": { "op": "bitand", "a": { "op": "add", "a": { "op": "bitxor", "a": { "op": "bitxor", "a": { "op": "let", "name": "h3" }, "b": { "op": "lshr", "a": { "op": "let", "name": "h3" }, "b": { "op": "lit", "sort": "u32", "v": 7 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h3" }, "b": { "op": "lit", "sort": "u32", "v": 13 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h3" }, "b": { "op": "lit", "sort": "u32", "v": 3 } } }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    "h4": { "op": "add", "a": { "op": "let", "name": "base" }, "b": { "op": "lit", "sort": "u32", "v": 31 } },
+    "p4": { "op": "bitand", "a": { "op": "add", "a": { "op": "bitxor", "a": { "op": "bitxor", "a": { "op": "let", "name": "h4" }, "b": { "op": "lshr", "a": { "op": "let", "name": "h4" }, "b": { "op": "lit", "sort": "u32", "v": 7 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h4" }, "b": { "op": "lit", "sort": "u32", "v": 13 } } }, "b": { "op": "lshr", "a": { "op": "let", "name": "h4" }, "b": { "op": "lit", "sort": "u32", "v": 3 } } }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    "vx16": { "op": "bitand", "a": { "op": "sub", "a": { "op": "let", "name": "p1" }, "b": { "op": "let", "name": "p2" } }, "b": { "op": "lit", "sort": "u32", "v": 65535 } },
+    "vy16": { "op": "bitand", "a": { "op": "sub", "a": { "op": "let", "name": "p3" }, "b": { "op": "let", "name": "p4" } }, "b": { "op": "lit", "sort": "u32", "v": 65535 } }
+  },
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "scale_shift" }, "b": { "op": "lit", "sort": "u32", "v": 8 } }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "packed_vel" },
+      "b": { "op": "bitor", "a": { "op": "let", "name": "vx16" }, "b": { "op": "shl", "a": { "op": "let", "name": "vy16" }, "b": { "op": "lit", "sort": "u32", "v": 16 } } }
+    }
+  ]
+}

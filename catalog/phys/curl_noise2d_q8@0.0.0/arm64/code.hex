@@ -1,0 +1,40 @@
+; arm64 leaf: phys/curl_noise2d_q8(x0=x, x1=y, x2=scale_shift, x3=seed) -> x0
+0000: 00 24 c2 1a ; lsrv w0, w0, w2 (gx)
+0004: 21 24 c2 1a ; lsrv w1, w1, w2 (gy)
+; base = ((gx<<5)-gx) + ((gy<<7)-gy) + seed -> w7
+0008: 04 68 1b 53 ; lsl w4, w0, #5
+000c: 84 00 00 4b ; sub w4, w4, w0
+0010: 25 60 19 53 ; lsl w5, w1, #7
+0014: a5 00 01 4b ; sub w5, w5, w1
+0018: 87 00 05 0b ; add w7, w4, w5
+001c: e7 00 03 0b ; add w7, w7, w3 (base)
+; p_yp = mix(base + 127) -> w8
+0020: e0 fc 01 11 ; add w0, w7, #127
+0024: 06 1c 40 4a ; eor w6, w0, w0, lsr #7
+0028: c6 34 40 4a ; eor w6, w6, w0, lsr #13
+002c: c6 0c 40 0b ; add w6, w6, w0, lsr #3
+0030: c8 1c 00 12 ; and w8, w6, #255
+; vx = p_yp - mix(base - 127) -> w8
+0034: e0 fc 01 51 ; sub w0, w7, #127
+0038: 06 1c 40 4a ; eor w6, w0, w0, lsr #7
+003c: c6 34 40 4a ; eor w6, w6, w0, lsr #13
+0040: c6 0c 40 0b ; add w6, w6, w0, lsr #3
+0044: c6 1c 00 12 ; and w6, w6, #255
+0048: 08 01 06 4b ; sub w8, w8, w6
+; p_xm = mix(base - 31) -> w9
+004c: e0 7c 00 51 ; sub w0, w7, #31
+0050: 06 1c 40 4a ; eor w6, w0, w0, lsr #7
+0054: c6 34 40 4a ; eor w6, w6, w0, lsr #13
+0058: c6 0c 40 0b ; add w6, w6, w0, lsr #3
+005c: c9 1c 00 12 ; and w9, w6, #255
+; vy = p_xm - mix(base + 31) -> w9
+0060: e0 7c 00 11 ; add w0, w7, #31
+0064: 06 1c 40 4a ; eor w6, w0, w0, lsr #7
+0068: c6 34 40 4a ; eor w6, w6, w0, lsr #13
+006c: c6 0c 40 0b ; add w6, w6, w0, lsr #3
+0070: c6 1c 00 12 ; and w6, w6, #255
+0074: 29 01 06 4b ; sub w9, w9, w6
+; pack (vx & 0xffff) | ((vy & 0xffff) << 16)
+0078: 00 3d 00 12 ; and w0, w8, #0xffff
+007c: 00 40 09 2a ; orr w0, w0, w9, lsl #16
+0080: c0 03 5f d6 ; ret

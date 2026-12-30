@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "head_t0", "params": { "dst_c": 16, "head_c": 192, "tail_c": 32, "t_q8": 0 }, "returns": { "out_c": 208 } },
+    { "name": "mid_t128", "params": { "dst_c": 16, "head_c": 192, "tail_c": 32, "t_q8": 128 }, "returns": { "out_c": 128 } },
+    { "name": "tail_t256", "params": { "dst_c": 16, "head_c": 192, "tail_c": 32, "t_q8": 256 }, "returns": { "out_c": 48 } },
+    { "name": "saturate_255", "params": { "dst_c": 200, "head_c": 128, "tail_c": 128, "t_q8": 64 }, "returns": { "out_c": 255 } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "head_t0", "args": ["i32:16", "i32:192", "i32:32", "i32:0"], "expected": "i32:208" },
+    { "name": "mid_t128", "args": ["i32:16", "i32:192", "i32:32", "i32:128"], "expected": "i32:128" },
+    { "name": "tail_t256", "args": ["i32:16", "i32:192", "i32:32", "i32:256"], "expected": "i32:48" },
+    { "name": "saturate_255", "args": ["i32:200", "i32:128", "i32:128", "i32:64"], "expected": "i32:255" }
+  ]
+}

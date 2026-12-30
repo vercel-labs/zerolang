@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "origin_s1", "args": ["i32:0", "i32:0", "i32:0", "i32:1"], "expected": "i32:12189727" },
+    { "name": "grid_shift4", "args": ["i32:32", "i32:64", "i32:4", "i32:42"], "expected": "i32:4289921056" },
+    { "name": "mid_shift2", "args": ["i32:100", "i32:200", "i32:2", "i32:7"], "expected": "i32:4290117656" },
+    { "name": "coarse_shift8", "args": ["i32:1000", "i32:500", "i32:8", "i32:99"], "expected": "i32:4290707483" }
+  ]
+}
