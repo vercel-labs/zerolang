@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 6c 65 6e 5f 64 65 6c 69 6d 5f 74 6f 74 61 6c 00 00 ; export "len_delim_total" func 0
+0039: 0a 74                                                 ; code section
+003b: 01                                                    ; 1 body
+003c: 72                                                    ; body size (114)
+003d: 01 02 7f                                              ; 2 i32 locals: 2=b0, 3=b1
+0040: 20 01 45 04 40 41 7f 0f 0b                            ; if len == 0: return -1
+0049: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                ; if buf >u 65534: return -1
+0056: 20 00 2d 00 00 22 02 41 ff 00 4d 04 40                ; b0=buf[0]; if b0 <=u 0x7f:
+0063: 20 02 41 01 6a 22 03 20 01 4b 04 40 41 7f 0f 0b       ; tot=b0+1; if tot>len: return -1
+0073: 20 03 0f 0b                                           ; return tot; end if
+0077: 20 01 41 02 49 04 40 41 7f 0f 0b                      ; if len <u 2: return -1
+0082: 20 00 2d 00 01 22 03 41 1f 4b 04 40 41 7f 0f 0b       ; b1=buf[1]; if b1 >u 0x1f: return -1
+0092: 20 02 41 ff 00 71 20 03 41 07 74 72 41 02 6a 22 03    ; tot=((b0&0x7f)|(b1<<7))+2
+00a3: 20 01 4b 04 40 41 7f 0f 0b                            ; if tot >u len: return -1
+00ac: 20 03 0b                                              ; return tot; end

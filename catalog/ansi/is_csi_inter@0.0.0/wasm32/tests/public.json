@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "space",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "slash",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "dquote",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:34"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "below_1f",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:31"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "above_30",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "del",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:127"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

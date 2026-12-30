@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0d 64 65 63 6f 64 65 5f 66 69 78 69 6e 74 00 00 ; export "decode_fixint" func 0
+0037: 0a 41                                           ; code section (65 bytes)
+0039: 01                                              ; 1 body
+003a: 3f                                              ; body size (63 bytes)
+003b: 01 01 7f                                        ; 1 i32 local: 2=b
+003e: 20 01 45 04 40 41 80 02 0f 0b                   ; if len == 0 return 256
+0048: 20 00 41 ff ff 03 4b 04 40 41 80 02 0f 0b       ; if buf >u 65535 return 256
+0056: 20 00 2d 00 00 21 02                            ; b = buf[0]
+005d: 20 02 41 ff 00 4d 04 40 20 02 0f 0b             ; if b <=u 127 return b
+0069: 20 02 41 80 02 6b 41 80 02 20 02 41 e0 01 4f 1b ; select(b - 256, 256, b >=u 0xe0)
+0079: 0b                                              ; end

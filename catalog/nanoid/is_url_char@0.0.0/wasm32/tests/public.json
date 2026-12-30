@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "upper_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:122"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "digit_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "hyphen",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:45"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "underscore",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:95"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "plus_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:43"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "slash_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "space_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

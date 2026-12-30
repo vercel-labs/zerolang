@@ -1,0 +1,8 @@
+; mpack-arm64/is_valid_format (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = 1 if valid MessagePack format byte (b != 0xc1), else 0
+0000: 1f 04 03 f1 ; cmp x0, #0xc1
+0004: 60 00 00 54 ; b.eq ret0
+0008: 20 00 80 d2 ; mov x0, #1
+000c: c0 03 5f d6 ; ret
+0010: 00 00 80 d2 ; ret0: mov x0, #0
+0014: c0 03 5f d6 ; ret

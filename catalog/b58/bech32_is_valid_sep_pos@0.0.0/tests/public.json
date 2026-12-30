@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "min_valid",
+      "params": {
+        "sep": 1,
+        "total_len": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bc_bech32",
+      "params": {
+        "sep": 2,
+        "total_len": 42
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "max_len_90",
+      "params": {
+        "sep": 83,
+        "total_len": 90
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "empty_hrp",
+      "params": {
+        "sep": 0,
+        "total_len": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "short_cksum",
+      "params": {
+        "sep": 2,
+        "total_len": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "over_90",
+      "params": {
+        "sep": 2,
+        "total_len": 91
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "sep_over_83",
+      "params": {
+        "sep": 84,
+        "total_len": 90
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "zero_zero",
+      "params": {
+        "sep": 0,
+        "total_len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

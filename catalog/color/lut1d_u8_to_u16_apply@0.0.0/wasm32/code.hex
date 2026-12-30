@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 09                                                                   ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                              ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                   ; function section
+0015: 01 00                                                                   ; 1 func: type 0
+0017: 05 04                                                                   ; memory section
+0019: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001d: 07 22                                                                   ; export section
+001f: 02                                                                      ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0029: 15 6c 75 74 31 64 5f 75 38 5f 74 6f 5f 75 31 36 5f 61 70 70 6c 79 00 00 ; export "lut1d_u8_to_u16_apply" func 0
+0041: 0a bf 01                                                                ; code section
+0044: 01                                                                      ; 1 body
+0045: bc 01                                                                   ; body size
+0047: 01 04 7f                                                                ; 4 i32 locals (4=i, 5=saddr, 6=daddr, 7=laddr)
+004a: 20 02 41 80 80 02 4b 04 40 41 7f 0f 0b                                  ; if n >u 32768 return -1
+0057: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                  ; if src >u 65536 return -1
+0064: 20 01 20 02 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if src + n >u 65536 return -1
+0074: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                                  ; if dst >u 65536 return -1
+0081: 20 00 20 02 41 01 74 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if dst + 2*n >u 65536 return -1
+0094: 20 03 41 80 fc 03 4b 04 40 41 7f 0f 0b                                  ; if lut >u 65024 return -1
+00a1: 02 40 03 40                                                             ; block $done; loop $L
+00a5: 20 04 20 02 4f 0d 01                                                    ; br_if $done (i >=u n)
+00ac: 20 01 20 04 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b                   ; saddr = src + i; guard < 65536
+00be: 20 00 20 04 41 01 74 6a 22 06 41 fe ff 03 4b 04 40 41 7f 0f 0b          ; daddr = dst + 2*i; guard <= 65534
+00d3: 20 03 20 05 2d 00 00 41 01 74 6a 22 07 41 fe ff 03 4b 04 40 41 7f 0f 0b ; laddr = lut + 2*mem[saddr]; guard <= 65534
+00eb: 20 06 20 07 2f 00 00 3b 00 00                                           ; mem16[daddr] = mem16[laddr]
+00f5: 20 04 41 01 6a 21 04 0c 00                                              ; i++; br $L
+00fe: 0b 0b                                                                   ; end loop; end block
+0100: 41 00                                                                   ; result 0
+0102: 0b                                                                      ; end

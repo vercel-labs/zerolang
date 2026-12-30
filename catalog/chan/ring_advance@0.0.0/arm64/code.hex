@@ -1,0 +1,5 @@
+; chan-arm64/ring_advance (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = idx (u32), x1 = delta (u32), x2 = mask (u32) -> x0 = (idx + delta) & mask (u32)
+0000: 00 00 01 0b ; add w0, w0, w1
+0004: 00 00 02 0a ; and w0, w0, w2
+0008: c0 03 5f d6 ; ret

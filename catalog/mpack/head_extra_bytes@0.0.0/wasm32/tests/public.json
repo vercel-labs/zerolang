@@ -1,0 +1,330 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "fixint_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "nil_c0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:192"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "never_c1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:193"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "true_c3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:195"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bin8_c4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:196"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bin16_c5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:197"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bin32_c6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:198"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ext8_c7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:199"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ext16_c8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:200"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ext32_c9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:201"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "f32_ca",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:202"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "f64_cb",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:203"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "u8_cc",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:204"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "u16_cd",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:205"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "u32_ce",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:206"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "u64_cf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:207"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "i8_d0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:208"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "i64_d3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:211"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "fixext1_d4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:212"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "str8_d9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:217"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "str16_da",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:218"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "str32_db",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:219"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "arr16_dc",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:220"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "map32_df",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:223"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "negfix_ff",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

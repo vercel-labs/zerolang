@@ -266,6 +266,63 @@
       },
       "bundle_digest": "sha256:e2a3da12d8a0b63d50f18013b11dcd9f447f16fc3287fb957a4092f1d94b7a6b",
       "tests_digest": "sha256:9818d305fe87757571e1d13144f673f69e3a7950b9db68c1cb73c84ad4141afc"
+    },
+    "wasm32": {
+      "id": "cli-wasm/env_key_prefix_match",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cli-wasm/env_key_prefix_match",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:66f708c75d98fa57382a158e420c3548d35faa89d81dc4ab3a9594755b8e8da7",
+        "code_bytes": 389,
+        "export": "env_key_prefix_match",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "entry",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "key_eq",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "matched",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": "len"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:6855bfc77f4f210e12652772611fbb1f26a4b0fb74d1cfe47192665f52487919",
+        "wasm32/code.hex": "sha256:834d97373ef5cb4abcb6978a09f61caa33d9c9609a4a84afb44681f44116bc2b",
+        "wasm32/tests/public.json": "sha256:b48c60f3d8f57a22a0db5b5a134771a4b94d6b54979db2bc8c85f2fd85a76fb9"
+      },
+      "bundle_digest": "sha256:2e7a4e51489be79680e17716e7484a5727a97049ec68ea0f7af4d1a217651b60",
+      "tests_digest": "sha256:dc877548f3b971b87c1dec6addd924d3ab767755e16ce61a19141ee6cb234160"
     }
   }
 }

@@ -1,0 +1,91 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "b",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "mlen",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "b"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "mlen"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "b"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 128
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "b"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 143
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "param",
+            "name": "b"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 128
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": "0xffffffff"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+; h2/max_frame_size_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = size (u32) -> rax = 1 if RFC 9113 §6.5.2 SETTINGS_MAX_FRAME_SIZE in [16384, 16777215], else 0
+0000: 8d 87 00 c0 ff ff ; lea eax, [rdi - 16384]
+0006: 3d ff bf ff 00    ; cmp eax, 16760831
+000b: 76 03             ; jbe ret1 (0010)
+000d: 31 c0             ; xor eax, eax
+000f: c3                ; ret
+0010: b8 01 00 00 00    ; ret1: mov eax, 1
+0015: c3                ; ret

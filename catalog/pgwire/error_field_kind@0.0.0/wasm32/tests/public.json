@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "severity_S", "steps": [{ "args": ["i32:83"], "expected": "i32:1" }] },
+    { "name": "severity_V", "steps": [{ "args": ["i32:86"], "expected": "i32:1" }] },
+    { "name": "sqlstate_C", "steps": [{ "args": ["i32:67"], "expected": "i32:2" }] },
+    { "name": "message_M", "steps": [{ "args": ["i32:77"], "expected": "i32:3" }] },
+    { "name": "detail_D", "steps": [{ "args": ["i32:68"], "expected": "i32:4" }] },
+    { "name": "hint_H", "steps": [{ "args": ["i32:72"], "expected": "i32:5" }] },
+    { "name": "pos_P", "steps": [{ "args": ["i32:80"], "expected": "i32:6" }] },
+    { "name": "nul_term", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 62 6f 6f 6c 5f 76 61 72 69 6e 74 5f 76 61 6c 69 64 00 00 ; export "bool_varint_valid" func 0
+003b: 0a 2e                                                       ; code section
+003d: 01                                                          ; 1 body
+003e: 2c                                                          ; body size (44)
+003f: 01 01 7f                                                    ; local 2: i32 v
+0042: 20 01 45 04 40 41 7f 0f 0b                                  ; if len == 0: return -1
+004b: 20 00 41 ff ff 03 4b 04 40 41 7f 0f 0b                      ; if buf >u 65535: return -1
+0058: 20 00 2d 00 00 22 02 41 01 4b 04 40 41 7f 0f 0b             ; v = buf[0]; if v >u 1: return -1
+0068: 20 02 0b                                                    ; return v; end

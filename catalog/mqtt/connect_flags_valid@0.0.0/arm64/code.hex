@@ -1,0 +1,13 @@
+; mqtt-arm64/connect_flags_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = f (0..255) -> x0 = 1 if valid MQTT v5.0 §3.1.2.3 CONNECT flags, else 0
+0000: 20 01 00 37 ; tbnz w0, #0, ret0
+0004: 01 04 7d 92 ; and x1, x0, #0x18
+0008: 3f 60 00 f1 ; cmp x1, #0x18
+000c: c0 00 00 54 ; b.eq ret0
+0010: 60 00 10 37 ; tbnz w0, #2, ret1
+0014: 1f 08 7d f2 ; tst x0, #0x38
+0018: 61 00 00 54 ; b.ne ret0
+001c: 20 00 80 d2 ; ret1: mov x0, #1
+0020: c0 03 5f d6 ; ret
+0024: 00 00 80 d2 ; ret0: mov x0, #0
+0028: c0 03 5f d6 ; ret

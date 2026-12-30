@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ok_0",
+      "params": {
+        "head": 0,
+        "tail": 0,
+        "cap": 8,
+        "closed": 0
+      },
+      "returns": {
+        "slot": 0
+      }
+    },
+    {
+      "name": "ok_wrap",
+      "params": {
+        "head": 4294967294,
+        "tail": 10,
+        "cap": 16,
+        "closed": 0
+      },
+      "returns": {
+        "slot": 10
+      }
+    },
+    {
+      "name": "full",
+      "params": {
+        "head": 0,
+        "tail": 8,
+        "cap": 8,
+        "closed": 0
+      },
+      "returns": {
+        "slot": -1
+      }
+    },
+    {
+      "name": "closed",
+      "params": {
+        "head": 0,
+        "tail": 3,
+        "cap": 8,
+        "closed": 1
+      },
+      "returns": {
+        "slot": -1
+      }
+    },
+    {
+      "name": "non_pow2",
+      "params": {
+        "head": 0,
+        "tail": 3,
+        "cap": 6,
+        "closed": 0
+      },
+      "returns": {
+        "slot": -1
+      }
+    },
+    {
+      "name": "zero_cap",
+      "params": {
+        "head": 0,
+        "tail": 0,
+        "cap": 0,
+        "closed": 0
+      },
+      "returns": {
+        "slot": -1
+      }
+    }
+  ]
+}

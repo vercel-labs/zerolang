@@ -1,0 +1,8 @@
+; h2/error_code_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if RFC 9113 §7 HTTP/2 error code (0..13), else 0
+0000: 83 ff 0d       ; cmp edi, 13
+0003: 76 03          ; jbe ret1 (0008)
+0005: 31 c0          ; xor eax, eax
+0007: c3             ; ret
+0008: b8 01 00 00 00 ; ret1: mov eax, 1
+000d: c3             ; ret

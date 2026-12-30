@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fixext1",
+      "params": {
+        "b": 212
+      },
+      "returns": {
+        "plen": 1
+      }
+    },
+    {
+      "name": "fixext2",
+      "params": {
+        "b": 213
+      },
+      "returns": {
+        "plen": 2
+      }
+    },
+    {
+      "name": "fixext4",
+      "params": {
+        "b": 214
+      },
+      "returns": {
+        "plen": 4
+      }
+    },
+    {
+      "name": "fixext8",
+      "params": {
+        "b": 215
+      },
+      "returns": {
+        "plen": 8
+      }
+    },
+    {
+      "name": "fixext16",
+      "params": {
+        "b": 216
+      },
+      "returns": {
+        "plen": 16
+      }
+    },
+    {
+      "name": "int64_no",
+      "params": {
+        "b": 211
+      },
+      "returns": {
+        "plen": -1
+      }
+    },
+    {
+      "name": "str8_no",
+      "params": {
+        "b": 217
+      },
+      "returns": {
+        "plen": -1
+      }
+    }
+  ]
+}

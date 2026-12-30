@@ -244,6 +244,63 @@
       },
       "bundle_digest": "sha256:8bd8e6c00dc9c4e40052eb010c98042fb8de76610828c09834fb0a8c0dd06ae7",
       "tests_digest": "sha256:5e204ed3e30b8900f2f5414811450cae05e15081824ecf110cfaae5dff1d2806"
+    },
+    "wasm32": {
+      "id": "cli-wasm/parse_u64_dec",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cli-wasm/parse_u64_dec",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e6157abebaff70f33dd0f297b1072917e365ad21d5820f3ca491950780450f20",
+        "code_bytes": 262,
+        "export": "parse_u64_dec",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "arg",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out_val",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": "len"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c992b93f30706ee1030f06a91c5ad5503ae6dbbefcc6014c7c3576ffd81d1ac0",
+        "wasm32/code.hex": "sha256:0c73a1dc4071900d91f6c8f1ed3a6356f9c7113445e897f26b8976d2d3e449b3",
+        "wasm32/tests/public.json": "sha256:4294acb07d80bf6caa21b3bf46fe7a71dac52a66f2bb0e3e688fcfe69de3e091"
+      },
+      "bundle_digest": "sha256:985d928871ae0959bcfe928677e64b2746b96128f495d19e6358cf75728f81d9",
+      "tests_digest": "sha256:fe428782ea33990772077d4359000e09850d4498dfd926fc120edf2ae0db352c"
     }
   }
 }

@@ -1,0 +1,140 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "all_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "picks_c_exact",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:10",
+            "i32:20",
+            "i32:15"
+          ],
+          "expected": "i32:15"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "tie_pa_pb_picks_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:10",
+            "i32:10",
+            "i32:20"
+          ],
+          "expected": "i32:10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "picks_b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:10",
+            "i32:200",
+            "i32:20"
+          ],
+          "expected": "i32:200"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "picks_a_horiz",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:200",
+            "i32:10",
+            "i32:20"
+          ],
+          "expected": "i32:200"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "picks_c_diag",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:100",
+            "i32:100",
+            "i32:100"
+          ],
+          "expected": "i32:100"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "picks_c_extremes",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:10",
+            "i32:250",
+            "i32:255"
+          ],
+          "expected": "i32:10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "picks_c_true",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:50",
+            "i32:50",
+            "i32:100"
+          ],
+          "expected": "i32:50"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255",
+            "i32:255",
+            "i32:255"
+          ],
+          "expected": "i32:255"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

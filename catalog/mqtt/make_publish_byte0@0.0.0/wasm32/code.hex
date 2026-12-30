@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1f                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 12 6d 61 6b 65 5f 70 75 62 6c 69 73 68 5f 62 79 74 65 30 00 00 ; export "make_publish_byte0" func 0
+003d: 0a 3b                                                          ; code section (59 bytes)
+003f: 01                                                             ; 1 body
+0040: 39                                                             ; body size (57 bytes)
+0041: 00                                                             ; 0 locals
+0042: 20 00 41 01 4b 20 01 41 02 4b 72 20 02 41 01 4b 72             ; dup>1 || qos>2 || retain>1
+0053: 04 40 41 7f 0f 0b                                              ; if invalid -> -1
+0059: 20 01 45 20 00 41 00 47 71 04 40 41 7f 0f 0b                   ; if qos==0 && dup!=0 -> -1
+0068: 41 30 20 00 41 03 74 72 20 01 41 01 74 72 20 02 72             ; 0x30|(dup<<3)|(qos<<1)|retain
+0079: 0b                                                             ; end
