@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "cert", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d424547494e2043455254494649434154452d2d2d2d2d" }], "steps": [{ "args": ["i32:16", "i32:27"], "expected": "i32:22" }] },
+    { "name": "internal_hyphen", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d424547494e20582d464f4f2d2d2d2d2d" }], "steps": [{ "args": ["i32:16", "i32:21"], "expected": "i32:16" }] },
+    { "name": "empty_label_err", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d424547494e202d2d2d2d2d" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i32:-1" }] },
+    { "name": "only_4_dashes_err", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d424547494e20412d2d2d2d" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i32:-1" }] }
+  ]
+}

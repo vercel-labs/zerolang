@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "sec_of_day",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "packed",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "sec_of_day"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 86399
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "packed"
+      },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "bitor",
+          "a": {
+            "op": "shl",
+            "a": {
+              "op": "udiv",
+              "a": {
+                "op": "param",
+                "name": "sec_of_day"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 3600
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 16
+            }
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "udiv",
+              "a": {
+                "op": "urem",
+                "a": {
+                  "op": "param",
+                  "name": "sec_of_day"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 3600
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 60
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 8
+            }
+          }
+        },
+        "b": {
+          "op": "urem",
+          "a": {
+            "op": "urem",
+            "a": {
+              "op": "param",
+              "name": "sec_of_day"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 3600
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 60
+          }
+        }
+      }
+    }
+  ]
+}

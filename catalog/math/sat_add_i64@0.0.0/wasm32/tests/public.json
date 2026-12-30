@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "normal_pos",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:10",
+            "i64:20"
+          ],
+          "expected": "i64:30"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "normal_mixed",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807",
+            "i64:-10"
+          ],
+          "expected": "i64:9223372036854775797"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_pos",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807",
+            "i64:1"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_pos_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807",
+            "i64:9223372036854775807"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_neg",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:-1"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_neg_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "dst": "rdi",
+    "dst_len": "rsi",
+    "format": "rdx",
+    "ntracks": "rcx",
+    "division": "r8"
+  },
+  "ret_bindings": {
+    "written": "rax"
+  },
+  "invariants": [
+    {
+      "label": "emit",
+      "offset": "0x73",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "dst"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "dst_len"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "dst_len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 14
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -393,10 +393,12 @@
       "proof_notes": "Verified arm64 implementation of geom/subdiv_loop_step@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:62d54abd10c31f61a8d78b1095b80d68ee2649b84e1ba0785d1ca89b52f4ad79",
+        "arm64/proof.json": "sha256:10ea9443a503b1890c08536e96317a363b03eea8a28f2076e3ac4c8f29a7f535",
+        "arm64/spec.json": "sha256:478c88aea23c7cdb1a83e2ea66026136069863806ce8df1aac6111e4785d5d6e",
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
         "tests/public.json": "sha256:f1e644269f36624611b7ac30b63325f28a9ba964f44d84cb483a2325785c79f1"
       },
-      "bundle_digest": "sha256:27a9cc3680149a4b2ee720dafdbfb2622719d8e71d938be2f60d042e98502ada",
+      "bundle_digest": "sha256:b6f7af7513009ed0258c8f2c2e9ddba0de97693d69a8daff3a09f310342255d3",
       "tests_digest": "sha256:d40b08ccf2f1b3b71892f287347f57f2f433f36ad9bc3a0812d6863188cfd2bf"
     },
     "wasm32": {
@@ -463,9 +465,11 @@
       "files": {
         "intent.md": "sha256:00c43d35a5f18348899b0d52bbb7f96d97aa3b6a9ba9e0cc30db0258dc968498",
         "wasm32/code.hex": "sha256:6f72dc9e490ea29d164053cda2648317054fbb03348ecc6a0bf71578439a2d9e",
+        "wasm32/proof.json": "sha256:3c0b3e36109f1105333bae950f36506fd40e229344bdbc59327e4d033bcc9e42",
+        "wasm32/spec.json": "sha256:34cf3eed5da0c1bb4f24f81d909976f541e05daf58237781dd19537ecee0f90e",
         "wasm32/tests/public.json": "sha256:15966f8a56fa58f2ef080d83e4d69dc5c929e2edaf23009687ddb9b866b7ebe5"
       },
-      "bundle_digest": "sha256:00572c9ef6eeee21af7dedf201c1358a8d625010b535c055b6bed35a53f6a868",
+      "bundle_digest": "sha256:1b9a3157ef5a7bb6672bf98ef67a0d8ca9ffdde136a8e036437f0fef7dee6946",
       "tests_digest": "sha256:df3be0db057bb333f33ad938cb25db65567cc112e506674dc327fa865db70314"
     }
   }

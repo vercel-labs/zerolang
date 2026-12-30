@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 06                                                                               ; type section
+000a: 01 60 01 7e 01 7e                                                                   ; (i64) -> i64
+0010: 03 02                                                                               ; function section
+0012: 01 00                                                                               ; func 0 -> type 0
+0014: 05 04                                                                               ; memory section
+0016: 01 01 01 01                                                                         ; 1 memory, min=1, max=1 page
+001a: 07 18                                                                               ; export section
+001c: 02                                                                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                          ; "memory" -> mem 0
+0026: 0b 61 62 73 5f 69 36 34 5f 73 61 74 00 00                                           ; "abs_i64_sat" -> func 0
+0034: 0a 1f                                                                               ; code section
+0036: 01                                                                                  ; 1 body
+0037: 1d                                                                                  ; body size
+0038: 00                                                                                  ; 0 locals
+0039: 20 00 42 7f 42 01 88 42 00 20 00 7d 20 00 42 01 42 3f 86 51 1b 20 00 42 00 59 1b 0b ; select(x, select(INT64_MAX, -x, x==INT64_MIN), x>=s0), end

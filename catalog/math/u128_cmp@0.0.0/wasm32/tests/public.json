@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "equal_zero",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 96,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "equal_max",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffffffffffffffffffffffffffffffff"
+        },
+        {
+          "offset": 96,
+          "hex": "ffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "hi_lt",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffffffffffffffff0100000000000000"
+        },
+        {
+          "offset": 96,
+          "hex": "00000000000000000200000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "hi_gt_unsigned_sign_bit",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00000000000000000000000000000080"
+        },
+        {
+          "offset": 96,
+          "hex": "ffffffffffffffffffffffffffffff7f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "same_hi_lo_lt",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0a000000000000000500000000000000"
+        },
+        {
+          "offset": 96,
+          "hex": "0b000000000000000500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "same_hi_lo_gt",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00000000000000800500000000000000"
+        },
+        {
+          "offset": 96,
+          "hex": "ffffffffffffff7f0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
