@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1c                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0f 68 64 72 5f 69 73 5f 77 61 6c 5f 6d 6f 64 65 00 00          ; export "hdr_is_wal_mode" func 0
+0039: 0a 87 01                                                       ; code section (135 bytes)
+003c: 01                                                             ; 1 body
+003d: 84 01                                                          ; body size (132 bytes)
+003f: 01 02 7f                                                       ; locals: w (2), r (3)
+0042: 20 01 41 e4 00 49 04 40 41 7f 0f 0b                            ; if len <u 100 return -1
+004e: 20 00 28 00 00 41 d3 a2 b1 ca 06 47 04 40 41 7f 0f 0b          ; buf[0..4] != "SQLi"
+0060: 20 00 28 00 04 41 f4 ca 81 b1 06 47 04 40 41 7f 0f 0b          ; buf[4..8] != "te f"
+0072: 20 00 28 00 08 41 ef e4 b5 8b 06 47 04 40 41 7f 0f 0b          ; buf[8..12] != "orma"
+0084: 20 00 28 00 0c 41 f4 c0 cc 01 47 04 40 41 7f 0f 0b             ; buf[12..16] != "t 3\0"
+0095: 20 00 2d 00 12 22 02 20 00 2d 00 13 22 03 47 04 40 41 7f 0f 0b ; if buf[18]!=buf[19] return -1
+00aa: 20 02 41 01 46 04 40 41 00 0f 0b                               ; if w == 1 return 0
+00b5: 20 02 41 02 46 04 40 41 01 0f 0b                               ; if w == 2 return 1
+00c0: 41 7f 0b                                                       ; return -1; end

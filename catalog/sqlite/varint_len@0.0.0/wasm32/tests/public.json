@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty_truncated", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:-1" }] },
+    { "name": "one_byte_0x7f", "mem_writes": [{ "offset": 16, "hex": "7f" }], "steps": [{ "args": ["i32:16", "i32:1"], "expected": "i32:1" }] },
+    { "name": "two_bytes_0x8100", "mem_writes": [{ "offset": 16, "hex": "8100" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:2" }] },
+    { "name": "nine_bytes_all_ff", "mem_writes": [{ "offset": 16, "hex": "ffffffffffffffffff" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:9" }] },
+    { "name": "eight_bytes_cont_truncated", "mem_writes": [{ "offset": 16, "hex": "ffffffffffffffff" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:-1" }] }
+  ]
+}

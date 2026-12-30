@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "leaf_idx0", "mem_writes": [{ "offset": 16, "hex": "0d000000020010000018001000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:30", "i32:0"], "expected": "i32:24" }] },
+    { "name": "leaf_idx1", "mem_writes": [{ "offset": 16, "hex": "0d000000020010000018001000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:30", "i32:1"], "expected": "i32:16" }] },
+    { "name": "idx_oob_rejected", "mem_writes": [{ "offset": 16, "hex": "0d000000020010000018001000000000aaaaaaaaaaaaaaaaaaaaaaaaaaaa" }], "steps": [{ "args": ["i32:16", "i32:30", "i32:2"], "expected": "i32:-1" }] },
+    { "name": "off_inside_hdr_rejected", "mem_writes": [{ "offset": 16, "hex": "0d000000010010000008000000000000" }], "steps": [{ "args": ["i32:16", "i32:16", "i32:0"], "expected": "i32:-1" }] },
+    { "name": "off_past_len_rejected", "mem_writes": [{ "offset": 16, "hex": "0d000000010010000020000000000000" }], "steps": [{ "args": ["i32:16", "i32:16", "i32:0"], "expected": "i32:-1" }] }
+  ]
+}

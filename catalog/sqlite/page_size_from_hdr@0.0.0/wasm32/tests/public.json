@@ -1,0 +1,30 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_99",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d61742033001000" }],
+      "steps": [{ "args": ["i32:16", "i32:99"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "page_4096",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d61742033001000" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:4096" }]
+    },
+    {
+      "name": "page_512",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d61742033000200" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:512" }]
+    },
+    {
+      "name": "raw_1_is_65536",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d61742033000001" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:65536" }]
+    },
+    {
+      "name": "non_pow2_3000_rejected",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d61742033000bb8" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:-1" }]
+    }
+  ]
+}
