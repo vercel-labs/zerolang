@@ -770,8 +770,21 @@ type CieMeta = {
   hasAugData: boolean;
 };
 
-function findEhFrameSection(elfBytes: Uint8Array): { fileOffset: number; vaddr: number; size: number } | null {
-  if (elfBytes.length < 64) return null;
+type FindEhFrameResult =
+  | { ok: true; found: false }
+  | { ok: true; found: true; fileOffset: number; vaddr: number; size: number }
+  | { ok: false; code: string; message: string };
+
+function formatSegmentFlags(pFlags: number): string {
+  let s = "";
+  if ((pFlags & 4) !== 0) s += "R";
+  if ((pFlags & 2) !== 0) s += "W";
+  if ((pFlags & 1) !== 0) s += "X";
+  return s.length > 0 ? s : "NONE";
+}
+
+function findEhFrameSection(elfBytes: Uint8Array): FindEhFrameResult {
+  if (elfBytes.length < 64) return { ok: true, found: false };
   const shoff = readU64LE(elfBytes, 40);
   const shentsize = readU16LE(elfBytes, 58);
   const shnum = readU16LE(elfBytes, 60);
@@ -785,14 +798,14 @@ function findEhFrameSection(elfBytes: Uint8Array): { fileOffset: number; vaddr: 
     shstrndx >= shnum ||
     shoff + shnum * 64 > elfBytes.length
   ) {
-    return null;
+    return { ok: true, found: false };
   }
 
   const strSh = shoff + shstrndx * 64;
   const strOff = readU64LE(elfBytes, strSh + 24);
   const strSize = readU64LE(elfBytes, strSh + 32);
   if (strOff === null || strSize === null || strOff + strSize > elfBytes.length) {
-    return null;
+    return { ok: true, found: false };
   }
 
   for (let i = 0; i < shnum; i++) {
@@ -811,10 +824,14 @@ function findEhFrameSection(elfBytes: Uint8Array): { fileOffset: number; vaddr: 
       const foff = readU64LE(elfBytes, sh + 24);
       const size = readU64LE(elfBytes, sh + 32);
       if (vaddr === null || foff === null || size === null || foff + size > elfBytes.length) {
-        return null;
+        return {
+          ok: false,
+          code: "eh-frame-malformed",
+          message: ".eh_frame section header has invalid or out-of-bounds offset/size",
+        };
       }
       // Verify `.eh_frame` is strictly mapped inside a read-only (`PF_R`, non-writable,
-      // non-executable) `PT_LOAD` segment so splices can never write outside mapped sections.
+      // non-executable) `PT_LOAD` segment. Fail closed if mapped RX, RW, RWX, or unmapped.
       const phoff = readU64LE(elfBytes, 32);
       const phentsize = readU16LE(elfBytes, 54);
       const phnum = readU16LE(elfBytes, 56);
@@ -825,15 +842,18 @@ function findEhFrameSection(elfBytes: Uint8Array): { fileOffset: number; vaddr: 
         phnum > 1024 ||
         phoff + phnum * 56 > elfBytes.length
       ) {
-        return null;
+        return {
+          ok: false,
+          code: "eh-frame-malformed",
+          message: "cannot verify .eh_frame PT_LOAD mapping due to invalid program headers",
+        };
       }
-      let mappedRo = false;
+      let badMappingFlags: string | null = null;
       for (let p = 0; p < phnum; p++) {
         const ph = phoff + p * 56;
         const pType = readU32LE(elfBytes, ph);
         const pFlags = readU32LE(elfBytes, ph + 4);
         if (pType !== 1) continue; // PT_LOAD
-        if ((pFlags & 4) === 0 || (pFlags & 2) !== 0 || (pFlags & 1) !== 0) continue; // PF_R only
         const pOff = readU64LE(elfBytes, ph + 8);
         const pVa = readU64LE(elfBytes, ph + 16);
         const pFsz = readU64LE(elfBytes, ph + 32);
@@ -843,34 +863,48 @@ function findEhFrameSection(elfBytes: Uint8Array): { fileOffset: number; vaddr: 
           foff + size <= pOff + pFsz &&
           vaddr === pVa + (foff - pOff)
         ) {
-          mappedRo = true;
+          if ((pFlags & 4) !== 0 && (pFlags & 2) === 0 && (pFlags & 1) === 0) {
+            return { ok: true, found: true, fileOffset: foff, vaddr, size };
+          }
+          badMappingFlags = formatSegmentFlags(pFlags);
           break;
         }
       }
-      if (!mappedRo) return null;
-      return { fileOffset: foff, vaddr, size };
+      return {
+        ok: false,
+        code: "eh-frame-unexpected-mapping",
+        message:
+          badMappingFlags !== null
+            ? `.eh_frame is mapped inside a ${badMappingFlags} PT_LOAD segment (expected strictly read-only PF_R)`
+            : ".eh_frame section is not mapped inside a strictly read-only PF_R PT_LOAD segment",
+      };
     }
   }
-  return null;
+  return { ok: true, found: false };
 }
 
 /**
  * Inspects `.eh_frame` (when present via ELF section headers) to locate any DWARF32 FDE
  * covering `[targetVa, targetVa + targetSize)`.
  *
- * Detects non-null LSDA (EH landing pads) so `native-patch-check` refuses them fail-closed,
- * and returns exact `DW_CFA_*` instruction byte spans so Phase 1 frameless leaf replacements
- * can propose exact in-place `DW_CFA_nop` splices.
+ * Fails closed when `.eh_frame` is present but mapped outside a strictly read-only (`PF_R`)
+ * `PT_LOAD` segment (such as RX or RW), detects non-null LSDA (EH landing pads), and returns
+ * exact `DW_CFA_*` instruction byte spans so Phase 1 frameless leaf replacements can propose
+ * exact in-place `DW_CFA_nop` splices.
  */
 export function inspectEhFrameFdeForTarget(
   elfBytes: Uint8Array,
   targetVa: number,
   targetSize: number,
 ): EhFrameFdeInspection {
-  const sec = findEhFrameSection(elfBytes);
-  if (sec === null || sec.size === 0) {
+  const secRes = findEhFrameSection(elfBytes);
+  if (secRes.ok === false) {
+    return { ok: false, code: secRes.code, message: secRes.message };
+  }
+  if (!secRes.found || secRes.size === 0) {
     return { ok: true, found: false };
   }
+  const sec = secRes;
 
   const secStart = sec.fileOffset;
   const secEnd = secStart + sec.size;

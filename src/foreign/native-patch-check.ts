@@ -600,21 +600,22 @@ export function checkTargetSymbolIsolation(
 ): { ok: true } | { ok: false; code: string; message: string } {
   const targetEnd = targetVa + targetSize;
 
-  // 1. Check all defined executable symbols — including zero-sized `STT_FUNC` symbols (whose
-  //    `elf-symbols.ts` entry carries `shndx !== 0`, `size === 0`, `executable === false`) — for
-  //    ICF aliasing at `targetVa` or interior/overlapping entry points inside `[targetVa, targetEnd)`.
+  // 1. Check all validated executable symbols (including `.gopclntab` Go entries whose `shndx`
+  //    may be 0 when no `.text` section header exists) AND defined zero-sized `STT_FUNC` symbols
+  //    (`shndx !== 0`, `size === 0`) mapped inside an executable `PT_LOAD` segment.
   const execSyms: { sym: ElfSymbolEntry; fileOffset: number }[] = [];
   for (let i = 0; i < parsed.symbols.length; i++) {
     const s = parsed.symbols[i] as ElfSymbolEntry;
-    if (s.shndx === 0) continue; // SHN_UNDEF
-    let resolvedFileOff: number | null = s.fileOffset;
-    if (!s.executable) {
-      if (s.size !== 0) continue;
+    let resolvedFileOff: number | null = null;
+    if (s.executable && s.fileOffset !== null) {
+      resolvedFileOff = s.fileOffset;
+    } else if (s.shndx !== 0 && s.size === 0) {
       const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
       if (seg === null) continue;
       resolvedFileOff = seg.fileOffset + (s.vaddr - seg.vaddr);
+    } else {
+      continue;
     }
-    if (resolvedFileOff === null) continue;
     execSyms.push({ sym: s, fileOffset: resolvedFileOff });
 
     if (s.vaddr === targetVa) {
@@ -649,8 +650,20 @@ export function checkTargetSymbolIsolation(
 
   // 2. Scan every sibling executable symbol (including zero-sized siblings bounded by the next
   //    higher symbol or segment end) without ever skipping siblings that contain unsupported
-  //    instructions. Fail closed if total scanned bytes exceed `MAX_SIBLING_SCAN_BYTES`.
+  //    instructions. Precompute `nextHigherVa` in one linear pass and deduplicate identical
+  //    `(fileOffset, spanSize)` spans so many aliases at one address remain O(N log N).
   execSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
+  const nextHigherVa: number[] = new Array<number>(execSyms.length);
+  let nextVa = -1;
+  for (let i = execSyms.length - 1; i >= 0; i--) {
+    const curVa = execSyms[i]!.sym.vaddr;
+    if (i + 1 < execSyms.length && execSyms[i + 1]!.sym.vaddr > curVa) {
+      nextVa = execSyms[i + 1]!.sym.vaddr;
+    }
+    nextHigherVa[i] = nextVa;
+  }
+
+  const seenSpans = new Set<string>();
   let scannedBytes = 0;
   for (let i = 0; i < execSyms.length; i++) {
     const entry = execSyms[i]!;
@@ -661,12 +674,9 @@ export function checkTargetSymbolIsolation(
       const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
       if (seg === null) continue;
       let endVa = seg.vaddr + seg.fileSize;
-      for (let j = i + 1; j < execSyms.length; j++) {
-        const nxt = execSyms[j]!.sym;
-        if (nxt.vaddr > s.vaddr) {
-          if (nxt.vaddr < endVa) endVa = nxt.vaddr;
-          break;
-        }
+      const nh = nextHigherVa[i] as number;
+      if (nh > s.vaddr && nh < endVa) {
+        endVa = nh;
       }
       if (s.vaddr < targetVa && targetVa < endVa) {
         endVa = targetVa;
@@ -674,6 +684,10 @@ export function checkTargetSymbolIsolation(
       spanSize = endVa - s.vaddr;
       if (spanSize <= 0) continue;
     }
+    const spanKey = String(entry.fileOffset) + ":" + String(spanSize);
+    if (seenSpans.has(spanKey)) continue;
+    seenSpans.add(spanKey);
+
     if (entry.fileOffset + spanSize > elfBytes.length) {
       return {
         ok: false,

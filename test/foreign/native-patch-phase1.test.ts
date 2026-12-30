@@ -34,6 +34,7 @@ import {
   type NativePatchManifest,
   type NativePatchSplice,
 } from "../../src/foreign/native-patch-manifest.ts";
+import { checkNativePatch } from "../../src/foreign/native-patch-check.ts";
 import { runCli } from "../harness.ts";
 
 function fresh(): string {
@@ -81,6 +82,7 @@ function buildSyntheticElf(opts: {
   ehFrame?: {
     cfaBytes: readonly number[];
     lsdaPtr?: number;
+    loadFlags?: number;
   };
 }): Uint8Array {
   const codeOff = 0x1000;
@@ -238,9 +240,9 @@ function buildSyntheticElf(opts: {
   phPos += 56;
 
   if (hasEh) {
-    // PT_LOAD #1: R .eh_frame
+    // PT_LOAD #1: .eh_frame (PF_R by default; tests may override to PF_R|PF_X or PF_R|PF_W)
     w32(buf, phPos + 0, 1); // PT_LOAD
-    w32(buf, phPos + 4, 4); // PF_R
+    w32(buf, phPos + 4, opts.ehFrame?.loadFlags ?? 4);
     w64(buf, phPos + 8, ehOff);
     w64(buf, phPos + 16, ehVa);
     w64(buf, phPos + 24, ehVa);
@@ -1396,4 +1398,251 @@ test("Review fixes: zero-sized STT_FUNC isolation and resilient sibling branch s
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/**
+ * Builds a minimal Go ELF64 PIE with `.gopclntab` v1.20 (`0xfffffff1`) and NO section named
+ * `.text` (its executable section is named `.code`), so `parseGoPclntabSection` emits
+ * executable symbols with `shndx === 0`.
+ */
+function buildSyntheticGoNoTextElf(funcs: readonly { name: string; offset: number; bytes: readonly number[] }[]): Uint8Array {
+  const codeOff = 0x1000;
+  const codeVa = 0x1000;
+  let maxCodeEnd = 16;
+  for (const fn of funcs) {
+    if (fn.offset + fn.bytes.length > maxCodeEnd) maxCodeEnd = fn.offset + fn.bytes.length;
+  }
+  const codeLen = (maxCodeEnd + 15) & ~15;
+
+  // Build `.gopclntab` v1.20 in a PF_R segment at 0x2000
+  const pclnOff = 0x2000;
+  const pclnVa = 0x2000;
+  const funcnameOffset = 72;
+  const funcnames: number[] = [];
+  const nameOffs: number[] = [];
+  for (const fn of funcs) {
+    nameOffs.push(funcnames.length);
+    for (let i = 0; i < fn.name.length; i++) funcnames.push(fn.name.charCodeAt(i));
+    funcnames.push(0);
+  }
+  while (funcnames.length % 8 !== 0) funcnames.push(0);
+  const pclnOffset = funcnameOffset + funcnames.length;
+  const nfunc = funcs.length;
+  // functab: (nfunc + 1) * 8 bytes, followed by nfunc * 8 bytes of _func structs (entryOff, nameOff)
+  const ftabBytes = (nfunc + 1) * 8;
+  const pclnSize = pclnOffset + ftabBytes + nfunc * 8;
+
+  // .shstrtab: "", ".code", ".gopclntab", ".shstrtab" (explicitly NO ".text"!)
+  const shstrtab: number[] = [0];
+  const addSh = (s: string): number => {
+    const o = shstrtab.length;
+    for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+    shstrtab.push(0);
+    return o;
+  };
+  const shCode = addSh(".code");
+  const shPcln = addSh(".gopclntab");
+  const shShstr = addSh(".shstrtab");
+
+  const shstrOff = 0x3000;
+  const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+  const shnum = 4; // NULL, .code, .gopclntab, .shstrtab
+  const buf = new Uint8Array(shdrOff + shnum * 64);
+
+  // ELF64 header
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 3); // ET_DYN PIE
+  w16(buf, 18, 62); // EM_X86_64
+  w32(buf, 20, 1);
+  w64(buf, 24, codeVa);
+  w64(buf, 32, 64);
+  w64(buf, 40, shdrOff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 3); // PT_LOAD RX, PT_LOAD R, PT_GNU_STACK
+  w16(buf, 58, 64);
+  w16(buf, 60, shnum);
+  w16(buf, 62, 3); // shstrndx
+
+  // PT_LOAD #0: RX code
+  w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+  w64(buf, 64 + 8, codeOff); w64(buf, 64 + 16, codeVa); w64(buf, 64 + 24, codeVa);
+  w64(buf, 64 + 32, codeLen); w64(buf, 64 + 40, codeLen); w64(buf, 64 + 48, 0x1000);
+  // PT_LOAD #1: R .gopclntab
+  w32(buf, 120 + 0, 1); w32(buf, 120 + 4, 4);
+  w64(buf, 120 + 8, pclnOff); w64(buf, 120 + 16, pclnVa); w64(buf, 120 + 24, pclnVa);
+  w64(buf, 120 + 32, pclnSize); w64(buf, 120 + 40, pclnSize); w64(buf, 120 + 48, 0x1000);
+  // PT_GNU_STACK RW
+  w32(buf, 176 + 0, 0x6474e551); w32(buf, 176 + 4, 6); w64(buf, 176 + 48, 0x10);
+
+  // Code bytes
+  for (const fn of funcs) {
+    for (let i = 0; i < fn.bytes.length; i++) buf[codeOff + fn.offset + i] = fn.bytes[i] as number;
+  }
+
+  // .gopclntab header (v1.20 = 0xfffffff1, minLC=1, ptrSize=8)
+  w32(buf, pclnOff + 0, 0xfffffff1);
+  buf[pclnOff + 4] = 0; buf[pclnOff + 5] = 0; buf[pclnOff + 6] = 1; buf[pclnOff + 7] = 8;
+  w64(buf, pclnOff + 8, nfunc);
+  w64(buf, pclnOff + 24, codeVa); // textStart
+  w64(buf, pclnOff + 32, funcnameOffset);
+  w64(buf, pclnOff + 64, pclnOffset);
+  for (let i = 0; i < funcnames.length; i++) buf[pclnOff + funcnameOffset + i] = funcnames[i] as number;
+
+  const ftabBase = pclnOff + pclnOffset;
+  for (let i = 0; i < nfunc; i++) {
+    const fn = funcs[i]!;
+    const funcStructOff = ftabBytes + i * 8;
+    w32(buf, ftabBase + i * 8 + 0, fn.offset);
+    w32(buf, ftabBase + i * 8 + 4, funcStructOff);
+    w32(buf, ftabBase + funcStructOff + 0, fn.offset);
+    w32(buf, ftabBase + funcStructOff + 4, nameOffs[i]!);
+  }
+  // Sentinel end offset
+  const lastFn = funcs[nfunc - 1]!;
+  w32(buf, ftabBase + nfunc * 8 + 0, lastFn.offset + lastFn.bytes.length);
+
+  for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+
+  const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, align: number): void => {
+    const p = shdrOff + idx * 64;
+    w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+    w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size); w64(buf, p + 48, align);
+  };
+  writeSh(1, shCode, 1, 6, codeVa, codeOff, codeLen, 16);
+  writeSh(2, shPcln, 1, 2, pclnVa, pclnOff, pclnSize, 8);
+  writeSh(3, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 1);
+
+  return buf;
+}
+
+test("Security rescan 1: Go binary without .text section keeps shndx===0 .gopclntab siblings in isolation checks", () => {
+  const dir = fresh();
+  try {
+    // main.target is [0x1000, 0x1010) (next entry is 0x1010); main.sibling at 0x1010 jumps to 0x1006 (`eb f4`)
+    const targetBytes = [...X64_ORIG, 0x90, 0x90, 0x90, 0x90, 0x90]; // 16 B
+    const goElf = buildSyntheticGoNoTextElf([
+      { name: "main.target", offset: 0x0, bytes: targetBytes },
+      { name: "main.sibling", offset: 0x10, bytes: [0xeb, 0xf4, 0xc3] },
+    ]);
+    const goPath = join(dir, "go-notext.elf");
+    const manPath = join(dir, "go-notext.json");
+    const noOut = join(dir, "go-notext.out");
+    writeFileSync(goPath, goElf);
+
+    // Check refuses interior branch from Go sibling whose shndx === 0
+    const rChk = runCli(["native-patch-check", "--elf", goPath, "--symbol", "main.target", "--hex", X64_NEW_HEX]);
+    assert.equal(rChk.status, 1);
+    assert.equal((JSON.parse(rChk.stdout) as { code: string }).code, "target-tail-shared");
+
+    // Apply also refuses hand-written manifest
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, ...new Array<number>(targetBytes.length - 5).fill(0xcc)];
+    writeFileSync(
+      manPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: goElf,
+          target: "linux-x86_64",
+          symbol: "main.target",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: targetBytes,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rApp = runCli(["native-patch-apply", "--elf", goPath, "--manifest", manPath, "--out", noOut]);
+    assert.equal(rApp.status, 1);
+    assert.equal((JSON.parse(rApp.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security rescan 2: .eh_frame mapped inside RX or RW PT_LOAD fails closed in check & apply", () => {
+  const dir = fresh();
+  try {
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    const noOut = join(dir, "eh-badmap-no-out.elf");
+
+    for (const [label, flags] of [
+      ["rx", 5], // PF_R | PF_X
+      ["rw", 6], // PF_R | PF_W
+    ] as const) {
+      const elfBytes = buildSyntheticElf({
+        machine: 62,
+        symbols: [{ name: "hot_eh", bytes: X64_ORIG }],
+        ehFrame: { cfaBytes: [0x41, 0x0e, 0x10, 0x86, 0x02, 0x00, 0x00, 0x00], loadFlags: flags },
+      });
+      const elfPath = join(dir, `eh-${label}.elf`);
+      const manPath = join(dir, `eh-${label}.json`);
+      writeFileSync(elfPath, elfBytes);
+
+      const rChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "hot_eh", "--hex", X64_NEW_HEX]);
+      assert.equal(rChk.status, 1, `expected check failure for ${label} .eh_frame`);
+      assert.equal((JSON.parse(rChk.stdout) as { code: string }).code, "eh-frame-unexpected-mapping");
+
+      writeFileSync(
+        manPath,
+        JSON.stringify(
+          makeHandWrittenCodeOnlyManifest({
+            elfBytes,
+            target: "linux-x86_64",
+            symbol: "hot_eh",
+            vaddr: 0x1000,
+            fileOffset: 0x1000,
+            origBytes: X64_ORIG,
+            newBytesPadded: newPadded,
+          }),
+        ),
+      );
+      const rApp = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", manPath, "--out", noOut]);
+      assert.equal(rApp.status, 1, `expected apply failure for ${label} .eh_frame`);
+      assert.equal((JSON.parse(rApp.stdout) as { code: string }).code, "eh-frame-unexpected-mapping");
+      assert.equal(existsSync(noOut), false);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security rescan 3: 4,000 zero-sized sibling aliases at one address stay linear and within time bound", () => {
+  const syms: SyntheticSym[] = [
+    { name: "fn_main", bytes: X64_ORIG },
+    { name: "sib_anchor", bytes: [0x90, 0xc3] }, // at 0x1010
+  ];
+  for (let i = 0; i < 4000; i++) {
+    syms.push({ name: `zero_alias_${String(i)}`, bytes: [], vaddrOverride: 0x1010, sizeOverride: 0 });
+  }
+  const cleanElf = buildSyntheticElf({ machine: 62, symbols: syms });
+
+  const t0 = performance.now();
+  const res = checkNativePatch(cleanElf, {
+    symbol: "fn_main",
+    replacementBytes: [0x48, 0x8d, 0x04, 0x77, 0xc3],
+  });
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.ok, true, res.ok ? "" : res.message);
+  assert.ok(elapsedMs < 1500, `expected linear alias scan < 1500 ms, took ${elapsedMs.toFixed(1)} ms`);
+
+  // Also verify an interior branch at the aliased address is still rejected rapidly
+  const badSyms: SyntheticSym[] = [
+    { name: "fn_main", bytes: X64_ORIG },
+    { name: "sib_anchor", bytes: [0xeb, 0xf4, 0xc3] }, // at 0x1010 -> jumps to 0x1006 inside fn_main
+  ];
+  for (let i = 0; i < 4000; i++) {
+    badSyms.push({ name: `zero_alias_${String(i)}`, bytes: [], vaddrOverride: 0x1010, sizeOverride: 0 });
+  }
+  const badElf = buildSyntheticElf({ machine: 62, symbols: badSyms });
+  const t1 = performance.now();
+  const badRes = checkNativePatch(badElf, {
+    symbol: "fn_main",
+    replacementBytes: [0x48, 0x8d, 0x04, 0x77, 0xc3],
+  });
+  const badElapsedMs = performance.now() - t1;
+  assert.equal(badRes.ok, false);
+  if (badRes.ok === false) assert.equal(badRes.code, "target-tail-shared");
+  assert.ok(badElapsedMs < 1500, `expected linear alias reject < 1500 ms, took ${badElapsedMs.toFixed(1)} ms`);
 });
