@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "leading_comma",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2c62"
+        }
+      ]
+    },
+    {
+      "name": "lone_comma",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2c"
+        }
+      ]
+    },
+    {
+      "name": "two_items",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "612c62"
+        }
+      ]
+    },
+    {
+      "name": "three_items",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:11"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "666f6f2c6261722c62617a"
+        }
+      ]
+    },
+    {
+      "name": "no_comma",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "73696e676c65"
+        }
+      ]
+    },
+    {
+      "name": "trailing_comma",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6162632c"
+        }
+      ]
+    },
+    {
+      "name": "single_char",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "78"
+        }
+      ]
+    }
+  ]
+}
