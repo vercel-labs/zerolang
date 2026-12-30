@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 08                                  ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                ; (i32, i32, i32) -> i32
+0012: 03 02                                  ; function section
+0014: 01 00                                  ; 1 func: type 0
+0016: 05 04                                  ; memory section
+0018: 01 01 01 01                            ; 1 mem: min=1 max=1
+001c: 07 17                                  ; export section
+001e: 02                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00             ; export "memory" mem 0
+0028: 0a 77 72 69 74 65 5f 62 6f 6f 6c 00 00 ; export "write_bool" func 0
+0035: 0a 87 01                               ; code section
+0038: 01 84 01                               ; 1 body, 132 bytes
+003b: 00                                     ; 0 locals
+003c: 20 02 04 40                            ; if val != 0
+0040: 20 01 41 04 49 04 40 41 7f 0f 0b       ; if cap < 4 ret -1
+004b: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b ; if dst > 65532 ret -1
+0058: 20 00 41 f4 00 3a 00 00                ; dst[0] = 't'
+0060: 20 00 41 f2 00 3a 00 01                ; dst[1] = 'r'
+0068: 20 00 41 f5 00 3a 00 02                ; dst[2] = 'u'
+0070: 20 00 41 e5 00 3a 00 03                ; dst[3] = 'e'
+0078: 41 04 0f 0b                            ; return 4; end if
+007c: 20 01 41 05 49 04 40 41 7f 0f 0b       ; if cap < 5 ret -1
+0087: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b ; if dst > 65531 ret -1
+0094: 20 00 41 e6 00 3a 00 00                ; dst[0] = 'f'
+009c: 20 00 41 e1 00 3a 00 01                ; dst[1] = 'a'
+00a4: 20 00 41 ec 00 3a 00 02                ; dst[2] = 'l'
+00ac: 20 00 41 f3 00 3a 00 03                ; dst[3] = 's'
+00b4: 20 00 41 e5 00 3a 00 04                ; dst[4] = 'e'
+00bc: 41 05 0b                               ; return 5, end

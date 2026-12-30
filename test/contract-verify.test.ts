@@ -980,27 +980,16 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "anim-arm64/skin_lbs_3d", code: "illegal-memory-access" },
   { id: "phys-arm64/sap_aabb3d_pairs", code: "illegal-memory-access" },
   { id: "phys-arm64/sph_density_pressure_3d", code: "illegal-memory-access" },
-  // Stdlib URL (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
-  { id: "url/parse_rfc3986", code: "capacity-overflow" },
-  { id: "url/percent_encode", code: "capacity-overflow" },
-  { id: "url/query_encode", code: "capacity-overflow" },
-  { id: "url/scheme_is_special", code: "capacity-overflow" },
-  // Stdlib Area 20 (`regex/`) routines (`zerolang-func-v2` / multi-buffer / scaled-span);
-  // all verified under their own profiles by `zero catalog verify --dir` and `qualifyCatalog`.
-  { id: "regex/cclass_compile", code: "capacity-overflow" },
-  { id: "regex-arm64/cclass_compile", code: "non-monotone-back-edge" },
-  { id: "regex/escape_meta", code: "illegal-memory-access" },
-  { id: "regex-arm64/escape_meta", code: "illegal-memory-access" },
-  { id: "regex/find_literal", code: "non-monotone-back-edge" },
-  { id: "regex-arm64/find_literal", code: "illegal-memory-access" },
-  { id: "regex/fuzzy_subseq_score", code: "capacity-overflow" },
-  { id: "regex-arm64/fuzzy_subseq_score", code: "illegal-memory-access" },
-  { id: "regex/myers_search_dist", code: "capacity-overflow" },
-  { id: "regex/nfa_epsilon_close", code: "capacity-overflow" },
-  { id: "regex-arm64/nfa_epsilon_close", code: "illegal-memory-access" },
-  { id: "regex/nfa_step", code: "capacity-overflow" },
-  { id: "regex-arm64/nfa_step", code: "illegal-memory-access" },
-  { id: "regex/quantifier_bounds", code: "capacity-overflow" },
+  // Stdlib Area 16 (`json`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "json/compact", code: "capacity-overflow" },
+  { id: "json/write_i64", code: "capacity-overflow" },
+  { id: "json/parse_i64", code: "capacity-overflow" },
+  { id: "json/validate", code: "capacity-overflow" },
+  { id: "json/skip_value", code: "capacity-overflow" },
+  { id: "json/array_count", code: "capacity-overflow" },
+  { id: "json/object_count", code: "capacity-overflow" },
+  { id: "json/array_elem_off", code: "capacity-overflow" },
+  { id: "json/find_key", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
