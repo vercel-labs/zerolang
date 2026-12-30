@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "legacy_journal_1_1", "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d617420330010000101" }], "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:0" }] },
+    { "name": "wal_mode_2_2", "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d617420330010000202" }], "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:1" }] },
+    { "name": "mismatched_1_2_rejected", "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d617420330010000102" }], "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:-1" }] },
+    { "name": "unsupported_3_3_rejected", "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d617420330010000303" }], "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:-1" }] }
+  ]
+}

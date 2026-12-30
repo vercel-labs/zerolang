@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty_preserves_init", "steps": [{ "args": ["i32:16", "i32:0", "i64:42"], "expected": "i64:42" }] },
+    { "name": "one_block_1_2", "mem_writes": [{ "offset": 16, "hex": "0100000002000000" }], "steps": [{ "args": ["i32:16", "i32:8", "i64:0"], "expected": "i64:12884901889" }] },
+    { "name": "two_blocks_chained", "mem_writes": [{ "offset": 16, "hex": "01000000020000000a00000014000000" }], "steps": [{ "args": ["i32:16", "i32:16", "i64:0"], "expected": "i64:158913789966" }] },
+    { "name": "incremental_continue", "mem_writes": [{ "offset": 16, "hex": "0a00000014000000" }], "steps": [{ "args": ["i32:16", "i32:8", "i64:12884901889"], "expected": "i64:158913789966" }] },
+    { "name": "trailing_partial_ignored", "mem_writes": [{ "offset": 16, "hex": "0100000002000000ffffff" }], "steps": [{ "args": ["i32:16", "i32:11", "i64:0"], "expected": "i64:12884901889" }] }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "interior_table_child_42", "buffers": { "page": "05000000010010000000002a" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "child_pgno": 42 } },
+    { "name": "interior_index_child_max_u32", "buffers": { "page": "0200000001001000ffffffff" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "child_pgno": 4294967295 } },
+    { "name": "leaf_table_rejected", "buffers": { "page": "0d000000010010000000002a" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "child_pgno": -1 } },
+    { "name": "zero_pgno_rejected", "buffers": { "page": "050000000100100000000000" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "child_pgno": -1 } },
+    { "name": "short_11_rejected", "buffers": { "page": "0500000001001000000000" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "child_pgno": -1 } }
+  ]
+}

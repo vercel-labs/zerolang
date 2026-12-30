@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7e 01 7e                                                    ; (i32, i32, i64) -> i64
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; func 0 -> type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 21                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 14 77 61 6c 5f 63 68 65 63 6b 73 75 6d 5f 73 74 65 70 5f 6c 65 00 00       ; export "wal_checksum_step_le" func 0
+003f: 0a 73                                                                      ; code section
+0041: 01                                                                         ; 1 body
+0042: 71                                                                         ; body size
+0043: 01 04 7f                                                                   ; locals: s0(3), s1(4), end(5), i(6)
+0046: 20 00 41 f8 df 03 4b 04 40 20 02 0f 0b                                     ; if buf >u 61432 return init
+0053: 20 01 41 80 20 4b 04 40 20 02 0f 0b                                        ; if len >u 4096 return init
+005f: 20 02 a7 21 03                                                             ; s0 = wrap(init)
+0064: 20 02 42 20 88 a7 21 04                                                    ; s1 = wrap(init >>> 32)
+006c: 20 01 41 78 71 21 05                                                       ; end = len & -8
+0073: 02 40 03 40                                                                ; block $done; loop $loop
+0077: 20 06 20 05 4f 0d 01                                                       ; if i >=u end br $done
+007e: 20 03 20 00 20 06 6a 28 00 00 6a 20 04 6a 21 03                            ; s0 += u32le(buf+i) + s1
+008e: 20 04 20 00 20 06 6a 28 00 04 6a 20 03 6a 21 04                            ; s1 += u32le(buf+i+4) + s0
+009e: 20 06 41 08 6a 21 06 0c 00 0b 0b                                           ; i += 8; br $loop; end; end
+00a9: 20 04 ad 42 20 86 20 03 ad 84 0b                                           ; return (u64(s1)<<32)|u64(s0); end
