@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "qos0_plain",
+      "params": {
+        "dup": 0,
+        "qos": 0,
+        "retain": 0
+      },
+      "returns": {
+        "b0": 48
+      }
+    },
+    {
+      "name": "qos0_retain",
+      "params": {
+        "dup": 0,
+        "qos": 0,
+        "retain": 1
+      },
+      "returns": {
+        "b0": 49
+      }
+    },
+    {
+      "name": "qos1_dup",
+      "params": {
+        "dup": 1,
+        "qos": 1,
+        "retain": 0
+      },
+      "returns": {
+        "b0": 58
+      }
+    },
+    {
+      "name": "qos2_dup_ret",
+      "params": {
+        "dup": 1,
+        "qos": 2,
+        "retain": 1
+      },
+      "returns": {
+        "b0": 61
+      }
+    },
+    {
+      "name": "qos0_dup_err",
+      "params": {
+        "dup": 1,
+        "qos": 0,
+        "retain": 0
+      },
+      "returns": {
+        "b0": -1
+      }
+    },
+    {
+      "name": "qos3_err",
+      "params": {
+        "dup": 0,
+        "qos": 3,
+        "retain": 0
+      },
+      "returns": {
+        "b0": -1
+      }
+    },
+    {
+      "name": "dup2_err",
+      "params": {
+        "dup": 2,
+        "qos": 1,
+        "retain": 0
+      },
+      "returns": {
+        "b0": -1
+      }
+    }
+  ]
+}

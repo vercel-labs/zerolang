@@ -1,0 +1,235 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "mqtt",
+  "name": "publish_retain",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "mqtt/publish_retain",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "mqtt/publish_retain",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:3b1ff96828c21d1a31fe5b8c570baba08cc47dccbf72a032747965b97692a999",
+        "code_bytes": 22,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "b0",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "retain",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:435d7ede0e61a1e3f43866e7c5ef7b06b6d7b96cf9e9f61599235e9a7e724154",
+        "spec.json": "sha256:68e49065af086692e1bfc52e9f6cf6dccd70aa9c34c7e0e2d26ea8543bb82338",
+        "tests/public.json": "sha256:f3aece1827ece5800d740b17355151b7b01d496fd29dfab0807b5ccc4a589e2a",
+        "x86_64/code.hex": "sha256:b656f2b7757816c5c5fc396d8fd025c7a929950f827e6940a7ae6718c2655e71"
+      },
+      "bundle_digest": "sha256:865f7dda08e739e2ca83a0e01e7e31942927e2b380d6c0244434b365a2b3f260",
+      "tests_digest": "sha256:4d70e6650cee1f0aa7b5286bff903d7f8b5ad3e4363f3ea4af28dd53c344b182"
+    },
+    "arm64": {
+      "id": "mqtt-arm64/publish_retain",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "mqtt-arm64/publish_retain",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:329cf9f320fefbf4688e21681a465d854b41d0852675f35c0be595beec569092",
+        "code_bytes": 28,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "b0",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "retain",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:c12a3faeb91280fd967dbd99d3cfca59143a27a52d981b93899d6b4679defc32",
+        "intent.md": "sha256:435d7ede0e61a1e3f43866e7c5ef7b06b6d7b96cf9e9f61599235e9a7e724154",
+        "spec.json": "sha256:68e49065af086692e1bfc52e9f6cf6dccd70aa9c34c7e0e2d26ea8543bb82338",
+        "tests/public.json": "sha256:f3aece1827ece5800d740b17355151b7b01d496fd29dfab0807b5ccc4a589e2a"
+      },
+      "bundle_digest": "sha256:b6a9c0ada328944ad2d2f6032eb0ed743e59fd798ac298ac5b22e6c2f38911f5",
+      "tests_digest": "sha256:4d70e6650cee1f0aa7b5286bff903d7f8b5ad3e4363f3ea4af28dd53c344b182"
+    },
+    "wasm32": {
+      "id": "mqtt-wasm/publish_retain",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "mqtt-wasm/publish_retain",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c2e7b1ae578301efabc96361fa6f66f23bc1ca2d3a298efcc94da99a18ff9524",
+        "code_bytes": 77,
+        "export": "publish_retain",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "b0",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "retain",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:435d7ede0e61a1e3f43866e7c5ef7b06b6d7b96cf9e9f61599235e9a7e724154",
+        "wasm32/code.hex": "sha256:452de7290b63047bb331b801c33abec96493345e8bd66d6f281cbe15a49c331e",
+        "wasm32/spec.json": "sha256:1b4d2be1828056d60fc293ab82327ffabeeaa1821e8a31e3f5e22674c7b9bc0d",
+        "wasm32/tests/public.json": "sha256:b594e7f7233f8e9c0275800405e215824d0fd6d7b4098c5fcc900b97220a4296"
+      },
+      "bundle_digest": "sha256:e1347268e45209009d9861dbece86ff8d108108995cc7a09576b5ce3a789ac9f",
+      "tests_digest": "sha256:400af8a69f52e4578287a95ccf0ff07fb0e5acdfb9974ce34d21438c618b9500"
+    }
+  }
+}

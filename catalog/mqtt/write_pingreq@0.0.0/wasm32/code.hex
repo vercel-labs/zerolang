@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0d 77 72 69 74 65 5f 70 69 6e 67 72 65 71 00 00 ; export "write_pingreq" func 0
+0037: 0a 2d                                           ; code section (45 bytes)
+0039: 01                                              ; 1 body
+003a: 2b                                              ; body size (43 bytes)
+003b: 00                                              ; 0 locals
+003c: 20 01 41 02 49 04 40 41 00 0f 0b                ; if cap <u 2 -> 0
+0047: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b          ; if dst >u 61440 -> 0
+0054: 20 00 41 c0 01 3a 00 00                         ; dst[0] = 0xc0
+005c: 20 00 41 00 3a 00 01                            ; dst[1] = 0
+0063: 41 02                                           ; i32.const 2
+0065: 0b                                              ; end
