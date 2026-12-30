@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "is_loopback"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "ipv4_be32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 24
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 127
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}
