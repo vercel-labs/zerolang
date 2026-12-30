@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "none_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "rel_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "exec_2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dyn_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "core_4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "loos_fe00",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65024"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
