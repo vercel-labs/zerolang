@@ -1,0 +1,14 @@
+; smtp-arm64/is_crlf_terminated (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 2 and buf[len-2..len] == "\r\n", else 0
+0000: 3f 08 00 f1 ; cmp x1, #2
+0004: 23 01 00 54 ; b.lo ret0
+0008: 22 08 00 d1 ; sub x2, x1, #2
+000c: 02 00 02 8b ; add x2, x0, x2
+0010: 42 00 40 79 ; ldrh w2, [x2, #0]
+0014: a3 41 81 52 ; movz w3, #0x0a0d
+0018: 5f 00 03 6b ; cmp w2, w3
+001c: 61 00 00 54 ; b.ne ret0
+0020: 20 00 80 d2 ; movz x0, #1
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 d2 ; ret0: movz x0, #0
+002c: c0 03 5f d6 ; ret

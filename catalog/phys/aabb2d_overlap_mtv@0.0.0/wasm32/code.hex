@@ -1,0 +1,35 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1f                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 12 61 61 62 62 32 64 5f 6f 76 65 72 6c 61 70 5f 6d 74 76 00 00 ; export "aabb2d_overlap_mtv" func 0
+003d: 0a ff 01                                                       ; code section (255 bytes)
+0040: 01                                                             ; 1 body
+0041: fc 01                                                          ; body size (252 bytes)
+0043: 01 0a 7e                                                       ; 10 i64 locals: 3=ax,4=bx,5=ox1,6=ox2,7=oy1,8=oy2,9=px,10=dx,11=py,12=dy
+0046: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if a >u 61440 -> 0
+0053: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if b >u 61440 -> 0
+0060: 20 02 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if mtv >u 61440 -> 0
+006d: 02 40                                                          ; block nohit
+006f: 20 00 34 00 00 22 03 20 00 34 00 08 7c                         ; ax = a.x; ax + a.w
+007c: 20 01 34 00 00 22 04 7d 22 05 42 00 57 0d 00                   ; bx = b.x; ox1 = ax+a.w-bx; if <=0 br nohit
+008b: 20 04 20 01 34 00 08 7c 20 03 7d 22 06 42 00 57 0d 00          ; ox2 = bx+b.w-ax; if <=0 br nohit
+009d: 20 00 34 00 04 22 03 20 00 34 00 0c 7c                         ; ay = a.y; ay + a.h
+00aa: 20 01 34 00 04 22 04 7d 22 07 42 00 57 0d 00                   ; by = b.y; oy1 = ay+a.h-by; if <=0 br nohit
+00b9: 20 04 20 01 34 00 0c 7c 20 03 7d 22 08 42 00 57 0d 00          ; oy2 = by+b.h-ay; if <=0 br nohit
+00cb: 20 05 20 06 20 05 20 06 57 1b 21 09                            ; px = (ox1 <=s ox2) ? ox1 : ox2
+00d7: 42 00 20 05 7d 20 06 20 05 20 06 57 1b 21 0a                   ; dx = (ox1 <=s ox2) ? -ox1 : ox2
+00e6: 20 07 20 08 20 07 20 08 57 1b 21 0b                            ; py = (oy1 <=s oy2) ? oy1 : oy2
+00f2: 42 00 20 07 7d 20 08 20 07 20 08 57 1b 21 0c                   ; dy = (oy1 <=s oy2) ? -oy1 : oy2
+0101: 20 09 20 0b 57 04 40                                           ; if px <=s py
+0108: 20 02 20 0a a7 36 00 00 20 02 41 00 36 00 04 41 01 0f 0b       ; mtv[0]=dx; mtv[4]=0; return 1
+011b: 20 02 41 00 36 00 00 20 02 20 0c a7 36 00 04 41 01 0f          ; mtv[0]=0; mtv[4]=dy; return 1
+012d: 0b                                                             ; end block
+012e: 20 02 41 00 36 00 00 20 02 41 00 36 00 04 41 00 0b             ; mtv[0]=0; mtv[4]=0; i32.const 0; end

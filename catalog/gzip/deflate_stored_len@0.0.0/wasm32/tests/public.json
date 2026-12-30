@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty_stored_bfinal1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hello_5b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010500faff68656c6c6f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "bfinal0_3b_extra",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000300fcff61626399"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "truncated_header",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_btype1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "030000ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_btype2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "050000ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_nlen_xor",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010500fbff68656c6c6f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "truncated_payload",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010500faff68656c6c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

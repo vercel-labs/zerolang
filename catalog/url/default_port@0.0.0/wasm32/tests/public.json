@@ -1,0 +1,216 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "http",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "68747470"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:80"
+        }
+      ]
+    },
+    {
+      "name": "HTTP_upper",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "48545450"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:80"
+        }
+      ]
+    },
+    {
+      "name": "https",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6874747073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:443"
+        }
+      ]
+    },
+    {
+      "name": "Https_mixed",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "4874747073"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:443"
+        }
+      ]
+    },
+    {
+      "name": "ws",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "7773"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:80"
+        }
+      ]
+    },
+    {
+      "name": "WSS_upper",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "575353"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:443"
+        }
+      ]
+    },
+    {
+      "name": "ftp",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "667470"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:21"
+        }
+      ]
+    },
+    {
+      "name": "FTP_upper",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "465450"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:21"
+        }
+      ]
+    },
+    {
+      "name": "file_no_port",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "66696c65"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "httpx_unknown",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6874747078"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "mailto_unknown",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6d61696c746f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

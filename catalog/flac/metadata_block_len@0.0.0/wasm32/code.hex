@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; func 0 -> type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 page min=1 max=1
+001b: 07 1f                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 12 6d 65 74 61 64 61 74 61 5f 62 6c 6f 63 6b 5f 6c 65 6e 00 00          ; export "metadata_block_len" func 0
+003c: 0a 39                                                                   ; code section
+003e: 01 37                                                                   ; 1 body
+0040: 00                                                                      ; 0 locals
+0041: 20 01 41 04 49 04 40 41 7f 0f 0b                                        ; if len <u 4 return -1
+004c: 20 00 2d 00 00 41 ff 00 71 41 ff 00 46 04 40 41 7f 0f 0b                ; if (buf[0]&0x7f)==127 return -1
+005f: 20 00 2d 00 01 41 10 74 20 00 2d 00 02 41 08 74 72 20 00 2d 00 03 72 0b ; return BE24(buf[1..4]); end

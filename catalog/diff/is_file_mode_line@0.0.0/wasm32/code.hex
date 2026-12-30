@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; func 0 -> type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 page min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 69 73 5f 66 69 6c 65 5f 6d 6f 64 65 5f 6c 69 6e 65 00 00 ; export "is_file_mode_line" func 0
+003b: 0a b9 01                                                    ; code section
+003e: 01 b6 01                                                    ; 1 body
+0041: 01 01 7e                                                    ; 1 i64 local: 2=w0
+0044: 20 01 41 09 49 04 40 41 00 0f 0b                            ; if len <u 9 return 0
+004f: 20 00 29 00 00 22 02 42 ef d8 91 83 d2 ed 9b b2 e5 00 51 20 02 42 ee ca dd 83 d2 ed 9b b2 e5 00 51 72 04 40 20 00 2d 00 08 41 20 46 0f 0b ; "old mode "/"new mode "
+007d: 20 01 41 0e 49 04 40 41 00 0f 0b                            ; if len <u 14 return 0
+0088: 20 02 42 ee ca dd 83 e2 ac 9a b6 e5 00 51 04 40 20 00 28 00 08 41 a0 da bd a3 06 46 20 00 2f 00 0c 41 e5 c0 00 46 71 04 40 41 02 0f 0b 41 00 0f 0b ; "new file mode "
+00b9: 20 01 41 12 49 04 40 41 00 0f 0b                            ; if len <u 18 return 0
+00c4: 20 02 42 e4 ca b1 ab c6 ae 99 b2 20 51 20 00 29 00 08 42 e6 d2 b1 ab 86 a4 db b7 e4 00 51 71 20 00 2f 00 10 41 e5 c0 00 46 71 04 40 41 03 0f 0b ; "deleted file mode "
+00f4: 41 00 0b                                                    ; return 0; end

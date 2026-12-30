@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "disabled_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "every_step_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:7",
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "hit_16_mod_8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16",
+            "i64:8"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "miss_17_mod_8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:17",
+            "i64:8"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "non_pow2_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:6",
+            "i64:3"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

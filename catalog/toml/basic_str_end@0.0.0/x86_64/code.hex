@@ -1,0 +1,38 @@
+; toml/basic_str_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of closing '"' in TOML v1.0.0 basic string, or -1
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 45          ; jb fail
+0006: 80 3f 22       ; cmp byte ptr [rdi], 0x22
+0009: 75 40          ; jne fail
+000b: b9 01 00 00 00 ; mov ecx, 1
+0010: 31 d2          ; xor edx, edx
+0012: 48 39 f1       ; loop: cmp rcx, rsi
+0015: 73 34          ; jae fail
+0017: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+001b: 85 d2          ; test edx, edx
+001d: 74 0c          ; je no_esc
+001f: 3c 7f          ; cmp al, 0x7f
+0021: 74 28          ; je fail
+0023: 3c 20          ; cmp al, 0x20
+0025: 72 24          ; jb fail
+0027: 31 d2          ; xor edx, edx
+0029: eb 1b          ; jmp next
+002b: 3c 22          ; no_esc: cmp al, 0x22
+002d: 74 22          ; je found
+002f: 3c 5c          ; cmp al, 0x5c
+0031: 75 07          ; jne chk_c
+0033: ba 01 00 00 00 ; mov edx, 1
+0038: eb 0c          ; jmp next
+003a: 3c 7f          ; chk_c: cmp al, 0x7f
+003c: 74 0d          ; je fail
+003e: 3c 20          ; cmp al, 0x20
+0040: 73 04          ; jae next
+0042: 3c 09          ; cmp al, 0x09
+0044: 75 05          ; jne fail
+0046: 48 ff c1       ; next: inc rcx
+0049: eb c7          ; jmp loop
+004b: 31 c0          ; fail: xor eax, eax
+004d: 48 ff c8       ; dec rax
+0050: c3             ; ret
+0051: 48 89 c8       ; found: mov rax, rcx
+0054: c3             ; ret

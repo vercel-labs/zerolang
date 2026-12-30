@@ -1,0 +1,18 @@
+; flac/ogg_page_segments_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 27 + buf[26] if valid OggS v0 page header fitting in len, else -1
+0000: 48 83 fe 1b    ; cmp rsi, 27
+0004: 72 1f          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 4f 67 67 53 ; cmp eax, 0x5367674f ; "OggS"
+000d: 75 16          ; jne fail
+000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0013: 85 c0          ; test eax, eax
+0015: 75 0e          ; jnz fail
+0017: 0f b6 47 1a    ; movzx eax, byte ptr [rdi + 26]
+001b: 48 83 c0 1b    ; add rax, 27
+001f: 48 39 f0       ; cmp rax, rsi
+0022: 77 01          ; ja fail
+0024: c3             ; ret
+0025: 31 c0          ; fail: xor eax, eax
+0027: 48 ff c8       ; dec rax
+002a: c3             ; ret

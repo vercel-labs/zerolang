@@ -1,0 +1,22 @@
+; ws/is_client_frame (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if complete masked client-to-server RFC 6455 frame header, else 0
+0000: 48 83 fe 06    ; cmp rsi, 6
+0004: 72 2e          ; jb ret0 (0034)
+0006: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
+000a: f6 c1 80       ; test cl, 0x80
+000d: 74 25          ; jz ret0 (0034)
+000f: 83 e1 7f       ; and ecx, 0x7f
+0012: b8 06 00 00 00 ; mov eax, 6
+0017: 83 f9 7e       ; cmp ecx, 126
+001a: 75 05          ; jne chk127 (0021)
+001c: 83 c0 02       ; add eax, 2
+001f: eb 08          ; jmp chk_len (0029)
+0021: 83 f9 7f       ; chk127: cmp ecx, 127
+0024: 75 03          ; jne chk_len (0029)
+0026: 83 c0 08       ; add eax, 8
+0029: 48 39 f0       ; chk_len: cmp rax, rsi
+002c: 77 06          ; ja ret0 (0034)
+002e: b8 01 00 00 00 ; mov eax, 1
+0033: c3             ; ret
+0034: 31 c0          ; ret0: xor eax, eax
+0036: c3             ; ret

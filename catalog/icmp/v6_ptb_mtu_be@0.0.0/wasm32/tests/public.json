@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mtu_1280",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000000000500"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i64:1280"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mtu_9000",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000000002328"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i64:9000"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mtu_max",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "02000000ffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i64:4294967295"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_code",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0201000000000500"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_type",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0100000000000500"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "02000000000005"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:7"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

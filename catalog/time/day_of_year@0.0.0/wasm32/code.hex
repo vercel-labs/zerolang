@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                                                                 ; magic \0asm
+0004: 01 00 00 00                                                                                                 ; version 1
+0008: 01 08                                                                                                       ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                                     ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                                       ; function section
+0014: 01 00                                                                                                       ; 1 func: type 0
+0016: 05 04                                                                                                       ; memory section
+0018: 01 01 01 01                                                                                                 ; 1 mem: min=1 max=1
+001c: 07 18                                                                                                       ; export section
+001e: 02                                                                                                          ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                                  ; export "memory" mem 0
+0028: 0b 64 61 79 5f 6f 66 5f 79 65 61 72 00 00                                                                   ; export "day_of_year" func 0
+0036: 0a a2 01                                                                                                    ; code section
+0039: 01                                                                                                          ; 1 body
+003a: 9f 01                                                                                                       ; body size
+003c: 01 02 7f                                                                                                    ; 2 i32 locals: 3=leap, 4=dim
+003f: 20 01 41 01 6b 41 0b 4b 04 40 41 00 0f 0b                                                                   ; if (month-1) >u 11 return 0
+004d: 20 02 45 04 40 41 00 0f 0b                                                                                  ; if day == 0 return 0
+0056: 20 00 41 03 71 45 20 00 41 e4 00 70 41 00 47 20 00 41 90 03 70 45 72 71 21 03                               ; leap
+0070: 20 01 41 02 46 04 40 41 1c 20 03 6a 21 04 05                                                                ; if m==2 dim=28+leap else
+007f: 20 01 41 04 46 20 01 41 06 46 72 20 01 41 09 46 72 20 01 41 0b 46 72 04 40 41 1e 21 04 05 41 1f 21 04 0b 0b ; dim=30 or 31
+00a3: 20 02 20 04 4b 04 40 41 00 0f 0b                                                                            ; if day >u dim return 0
+00ae: 20 01 41 02 4d 04 40                                                                                        ; if month <=u 2
+00b5: 20 01 41 01 6b 41 1f 6c 20 02 6a 0f 0b                                                                      ; return (month-1)*31 + day
+00c2: 20 01 41 03 6b 41 99 01 6c 41 02 6a 41 05 6e 41 3b 6a 20 03 6a 20 02 6a                                     ; ((m-3)*153+2)/5 + 59 + leap + day
+00da: 0b                                                                                                          ; end

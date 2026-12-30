@@ -1,0 +1,9 @@
+; coap/code_pack (linux-x86_64, zerolang-leaf-v1)
+; rdi = cls (0..7), rsi = detail (0..31) -> rax = packed 8-bit RFC 7252 §12.1 CoAP code ((cls & 7) << 5) | (detail & 31)
+0000: 89 f8    ; mov eax, edi
+0002: 83 e0 07 ; and eax, 7
+0005: c1 e0 05 ; shl eax, 5
+0008: 89 f2    ; mov edx, esi
+000a: 83 e2 1f ; and edx, 31
+000d: 01 d0    ; add eax, edx
+000f: c3       ; ret

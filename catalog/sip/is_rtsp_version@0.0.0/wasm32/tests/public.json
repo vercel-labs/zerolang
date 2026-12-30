@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "525453502f312e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "rtsp_1_0",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "525453502f312e3020323030204f4b0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:17"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rtsp_2_0",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "525453502f322e3020323030204f4b0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:17"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rtsp_1_1_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "525453502f312e31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "sip_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5349502f322e3020323030204f4b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

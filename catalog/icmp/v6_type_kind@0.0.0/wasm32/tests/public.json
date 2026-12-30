@@ -1,0 +1,148 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "unreach_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ptb_2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "time_ex_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "param_4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "other_5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "echo_req_128",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "echo_rep_129",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:129"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ndp_rs_133",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:133"
+          ],
+          "expected": "i32:7"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ndp_redir_137",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:137"
+          ],
+          "expected": "i32:7"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "other_138",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:138"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

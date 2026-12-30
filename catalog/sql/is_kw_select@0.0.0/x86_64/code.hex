@@ -1,0 +1,31 @@
+; sql/is_kw_select (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len>=6 && ci(buf[0..6])=="select" && (len==6 || !is_ident_cont(buf[6])), else 0
+0000: 48 83 fe 06    ; cmp rsi, 6
+0004: 72 4d          ; jb ret0
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 0d 20 20 20 20 ; or eax, 0x20202020
+000d: 3d 73 65 6c 65 ; cmp eax, 0x656c6573
+0012: 75 3f          ; jne ret0
+0014: 0f b7 47 04    ; movzx eax, word ptr [rdi + 4]
+0018: 0d 20 20 00 00 ; or eax, 0x2020
+001d: 3d 63 74 00 00 ; cmp eax, 0x7463
+0022: 75 2f          ; jne ret0
+0024: 48 83 fe 06    ; cmp rsi, 6
+0028: 74 23          ; je ret1
+002a: 0f b6 4f 06    ; movzx ecx, byte ptr [rdi + 6]
+002e: 89 ca          ; mov edx, ecx
+0030: 83 ca 20       ; or edx, 0x20
+0033: 83 ea 61       ; sub edx, 0x61
+0036: 83 fa 19       ; cmp edx, 25
+0039: 76 18          ; jbe ret0
+003b: 8d 51 d0       ; lea edx, [rcx - 0x30]
+003e: 83 fa 09       ; cmp edx, 9
+0041: 76 10          ; jbe ret0
+0043: 83 f9 5f       ; cmp ecx, 0x5f
+0046: 74 0b          ; je ret0
+0048: 83 f9 24       ; cmp ecx, 0x24
+004b: 74 06          ; je ret0
+004d: b8 01 00 00 00 ; ret1: mov eax, 1
+0052: c3             ; ret
+0053: 31 c0          ; ret0: xor eax, eax
+0055: c3             ; ret

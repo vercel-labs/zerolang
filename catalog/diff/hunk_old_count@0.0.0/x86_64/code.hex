@@ -1,0 +1,49 @@
+; diff/hunk_old_count (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = old-file count (0..999999999; 1 if omitted after "@@ -<start> "), or -1
+; rcx=i, edx=acc, r8d=state(0=start_digits, 1=count_digits), r9d=digits_in_state
+0000: 48 83 fe 06    ; cmp rsi, 6
+0004: 72 6c          ; jb fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 40 40 20 2d ; cmp eax, 0x2d204040 ; "@@ -"
+000d: 75 63          ; jne fail
+000f: b9 04 00 00 00 ; mov ecx, 4
+0014: 31 d2          ; xor edx, edx
+0016: 45 31 c0       ; xor r8d, r8d
+0019: 45 31 c9       ; xor r9d, r9d
+001c: 48 39 f1       ; loop: cmp rcx, rsi
+001f: 73 51          ; jae fail
+0021: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0025: 83 e8 30       ; sub eax, 0x30
+0028: 3c 09          ; cmp al, 9
+002a: 77 18          ; ja non_dig
+002c: 41 83 f9 09    ; cmp r9d, 9
+0030: 73 40          ; jae fail
+0032: 41 ff c1       ; inc r9d
+0035: 45 85 c0       ; test r8d, r8d
+0038: 74 05          ; jz next
+003a: 6b d2 0a       ; imul edx, edx, 10
+003d: 01 c2          ; add edx, eax
+003f: 48 ff c1       ; next: inc rcx
+0042: eb d8          ; jmp loop
+0044: 45 85 c9       ; non_dig: test r9d, r9d
+0047: 74 29          ; jz fail
+0049: 45 85 c0       ; test r8d, r8d
+004c: 75 10          ; jnz chk_cnt_end
+004e: 3c f0          ; cmp al, 0xf0 ; ' ' - '0'
+0050: 74 1a          ; je ret1
+0052: 3c fc          ; cmp al, 0xfc ; ',' - '0'
+0054: 75 1c          ; jne fail
+0056: 41 ff c0       ; inc r8d
+0059: 45 31 c9       ; xor r9d, r9d
+005c: eb e1          ; jmp next
+005e: 3c f0          ; chk_cnt_end: cmp al, 0xf0 ; ' ' - '0'
+0060: 75 10          ; jne fail
+0062: 89 d0          ; mov eax, edx
+0064: 3d ff c9 9a 3b ; cmp eax, 0x3b9ac9ff
+0069: 77 07          ; ja fail
+006b: c3             ; ret
+006c: b8 01 00 00 00 ; ret1: mov eax, 1
+0071: c3             ; ret
+0072: 31 c0          ; fail: xor eax, eax
+0074: 48 ff c8       ; dec rax
+0077: c3             ; ret

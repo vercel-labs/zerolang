@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7f 01 7e                            ; (i32) -> i64
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; 1 func: type 0
+0014: 05 04                                        ; memory section
+0016: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001a: 07 18                                        ; export section
+001c: 02                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0026: 0b 73 68 6f 72 74 5f 74 6f 5f 75 73 00 00    ; export "short_to_us" func 0
+0034: 0a 0f                                        ; code section (15 bytes)
+0036: 01                                           ; 1 body
+0037: 0d                                           ; body size (13 bytes)
+0038: 00                                           ; 0 locals
+0039: 20 00 ad 42 c0 84 3d 7e 42 10 88             ; ((u64)raw * 1_000_000) >> 16
+0044: 0b                                           ; end

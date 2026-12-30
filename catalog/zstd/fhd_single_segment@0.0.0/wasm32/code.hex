@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7e 01 7e                                              ; (fhd: i64) -> single_seg: i64
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 05 04                                                          ; memory section
+0016: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001a: 07 1f                                                          ; export section
+001c: 02                                                             ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0026: 12 66 68 64 5f 73 69 6e 67 6c 65 5f 73 65 67 6d 65 6e 74 00 00 ; export "fhd_single_segment" func 0
+003b: 0a 0c                                                          ; code section (12 bytes)
+003d: 01 0a                                                          ; 1 body (10 bytes)
+003f: 00                                                             ; 0 locals (1B)
+0040: 20 00 42 05 88 42 01 83 0b                                     ; (fhd >>u 5) & 1 (9B)

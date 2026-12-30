@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "v4_client",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4",
+            "i32:3"
+          ],
+          "expected": "i32:35"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "v4_server",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4",
+            "i32:4"
+          ],
+          "expected": "i32:36"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "v3_client_unsync",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3",
+            "i32:3",
+            "i32:3"
+          ],
+          "expected": "i32:219"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_valid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3",
+            "i32:7",
+            "i32:7"
+          ],
+          "expected": "i32:255"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_li",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4",
+            "i32:4",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_vn",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_mode",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

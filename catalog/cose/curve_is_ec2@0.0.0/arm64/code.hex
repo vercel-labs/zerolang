@@ -1,0 +1,9 @@
+; cose-arm64/curve_is_ec2 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = crv (0..255) -> x0 = 1 if RFC 9053 EC2 NIST curve (1=P-256, 2=P-384, 3=P-521), else 0
+0000: 01 04 00 d1 ; sub x1, x0, #1
+0004: 3f 08 00 f1 ; cmp x1, #2
+0008: 69 00 00 54 ; b.ls ret1
+000c: 00 00 80 d2 ; mov x0, #0
+0010: c0 03 5f d6 ; ret
+0014: 20 00 80 d2 ; ret1: mov x0, #1
+0018: c0 03 5f d6 ; ret

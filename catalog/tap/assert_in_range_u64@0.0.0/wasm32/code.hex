@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 08                                                             ; type section
+000a: 01 60 03 7e 7e 7e 01 7e                                           ; (val: i64, lo: i64, hi: i64) -> ok: i64
+0012: 03 02                                                             ; function section
+0014: 01 00                                                             ; 1 func: type 0
+0016: 05 04                                                             ; memory section
+0018: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001c: 07 20                                                             ; export section
+001e: 02                                                                ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0028: 13 61 73 73 65 72 74 5f 69 6e 5f 72 61 6e 67 65 5f 75 36 34 00 00 ; export "assert_in_range_u64" func 0
+003e: 0a 10                                                             ; code section (16 bytes)
+0040: 01 0e                                                             ; 1 body (14 bytes)
+0042: 00                                                                ; 0 locals (1B)
+0043: 20 00 20 01 5a 20 00 20 02 58 71 ad 0b                            ; zext(val >=u lo && val <=u hi) (13B)

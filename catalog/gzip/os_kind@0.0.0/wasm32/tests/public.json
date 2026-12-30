@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "fat_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ntfs_11",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:11"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "unix_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "mac_7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:7"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "macos_19",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:19"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "unknown_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "amiga_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "vms_2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "other_42",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:42"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

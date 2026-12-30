@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; func 0 -> type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 page min=1 max=1
+001b: 07 20                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 13 68 75 6e 6b 5f 68 65 61 64 65 72 5f 65 6e 64 5f 6f 66 66 00 00          ; export "hunk_header_end_off" func 0
+003d: 0a 8d 01                                                                   ; code section
+0040: 01 8a 01                                                                   ; 1 body
+0043: 01 03 7f                                                                   ; 3 i32 locals: 2=i, 3=st, 4=c
+0046: 20 01 41 06 49 04 40 41 7f 0f 0b                                           ; if len <u 6 return -1
+0051: 20 00 2f 00 00 41 c0 80 01 47 20 00 2d 00 02 41 20 47 72 04 40 41 7f 0f 0b ; prefix != "@@ " -> -1
+006a: 41 03 21 02 41 00 21 03                                                    ; i = 3; st = 0
+0072: 02 40 03 40                                                                ; block; loop
+0076: 20 02 20 01 4f 0d 01                                                       ; if i >=u len break
+007d: 20 00 20 02 6a 2d 00 00 22 04 41 20 46 04 40 41 01 21 03 05 20 04 41 c0 00 46 04 40 20 03 41 02 46 04 40 20 02 41 02 6b 0f 0b 20 03 41 01 46 04 40 41 02 21 03 05 41 00 21 03 0b 05 41 00 21 03 0b 0b
+00bf: 20 02 41 01 6a 21 02 0c 00 0b 0b                                           ; i++; continue; end loop; end block
+00ca: 41 7f 0b                                                                   ; return -1; end

@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "explicit_count",
+      "buffers": {
+        "line": "4040202d34322c37202b34352c3920404020666e20662829"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 24
+        },
+        "len": 24
+      },
+      "returns": {
+        "count": 7
+      }
+    },
+    {
+      "name": "zero_count_added",
+      "buffers": {
+        "line": "4040202d302c30202b312c33204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "omitted_count_default_1",
+      "buffers": {
+        "line": "4040202d31202b312c32204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "max_9_digits",
+      "buffers": {
+        "line": "4040202d312c393939393939393939202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "count": 999999999
+      }
+    },
+    {
+      "name": "overflow_10_digits",
+      "buffers": {
+        "line": "4040202d312c31303030303030303030202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 22
+        },
+        "len": 22
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "missing_count_after_comma",
+      "buffers": {
+        "line": "4040202d312c202b31204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "bad_prefix",
+      "buffers": {
+        "line": "2b2b202d312c33202b312c33204040"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "count": -1
+      }
+    }
+  ]
+}

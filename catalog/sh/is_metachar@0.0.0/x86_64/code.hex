@@ -1,0 +1,23 @@
+; sh/is_metachar (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if POSIX §3.219 shell metacharacter (| & ; < > ( ) SP HTAB LF), else 0
+0000: 83 ff 7c       ; cmp edi, 0x7c
+0003: 74 2a          ; je ret1 (0x2f)
+0005: 83 ff 20       ; cmp edi, 0x20
+0008: 74 25          ; je ret1 (0x2f)
+000a: 83 ff 26       ; cmp edi, 0x26
+000d: 74 20          ; je ret1 (0x2f)
+000f: 83 ff 3e       ; cmp edi, 0x3e
+0012: 74 1b          ; je ret1 (0x2f)
+0014: 8d 47 f7       ; lea eax, [rdi - 9]
+0017: 83 f8 01       ; cmp eax, 1
+001a: 76 13          ; jbe ret1 (0x2f)
+001c: 8d 47 d8       ; lea eax, [rdi - 0x28]
+001f: 83 f8 01       ; cmp eax, 1
+0022: 76 0b          ; jbe ret1 (0x2f)
+0024: 8d 47 c5       ; lea eax, [rdi - 0x3b]
+0027: 83 f8 01       ; cmp eax, 1
+002a: 76 03          ; jbe ret1 (0x2f)
+002c: 31 c0          ; xor eax, eax
+002e: c3             ; ret
+002f: b8 01 00 00 00 ; ret1: mov eax, 1
+0034: c3             ; ret

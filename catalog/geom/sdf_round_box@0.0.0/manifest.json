@@ -100,12 +100,64 @@
         }
       },
       "files": {
-        "intent.md": "sha256:58f87e079300f6e850120398a33c3c241bd3c3e168835246362b91c28833a892",
+        "intent.md": "sha256:43a5da6d93de5a787e8d4ba52687031a170af46b6705f7fac1a1cb204919461c",
         "tests/public.json": "sha256:ca83e2a8ed62c766d3a6b8df8ef31a5d479c0f5bc5060e8c78545c715e1905f1",
         "x86_64/code.hex": "sha256:b64b7b76380df07b3d14fd5b92211a214b47c34253717c508081db826b276296"
       },
-      "bundle_digest": "sha256:35e983bc785793692524eba766bbe47579eebe1b46403cfea903c86e5fd04b39",
+      "bundle_digest": "sha256:c992c1b06c9b3c1c03a22b86b0bca5663735b0152555c9cc5c4bc13ea32851a2",
       "tests_digest": "sha256:74ab76495d12f084d2a68948ff7a6ce6220f97d97b698e4392d1f424c380a3c4"
+    },
+    "wasm32": {
+      "id": "geom-wasm/sdf_round_box",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/sdf_round_box",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4a4fb54201035b9376b1605ff50c4b3f5820d86517df82a5a7ff6f8bf8645b58",
+        "code_bytes": 209,
+        "export": "sdf_round_box",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "params_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "out",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:43a5da6d93de5a787e8d4ba52687031a170af46b6705f7fac1a1cb204919461c",
+        "wasm32/code.hex": "sha256:94a4055c85e919d5106c2b4a16a95f825e41b3f393bf6e9f3d111abd5b7dc67d",
+        "wasm32/tests/public.json": "sha256:f127100393c8e4ebfef244a3a43c9ed83e0e9c8e13387230b399585e088e7ffe"
+      },
+      "bundle_digest": "sha256:45c8ddea7a98df51f1ea512300c3220980310f1c2e2788bf496b187fe3ce353d",
+      "tests_digest": "sha256:030f32c9e693b364de16bab770d1033902794b2f2d9bccb3e7bedab1e5baa3d3"
     }
   }
 }

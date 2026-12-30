@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "scan_loop",
+      "offset": "0x4b",
+      "ranking": { "op": "sub", "a": { "op": "zext", "target": "u64", "x": { "op": "param", "name": "len" } }, "b": { "op": "zext", "target": "u64", "x": { "op": "reg", "name": "local2", "sort": "u32" } } },
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "mem_unchanged_all" },
+          { "op": "eq", "a": { "op": "zext", "target": "u64", "x": { "op": "reg", "name": "local0", "sort": "u32" } }, "b": { "op": "param", "name": "arg" } },
+          { "op": "eq", "a": { "op": "reg", "name": "local1", "sort": "u32" }, "b": { "op": "param", "name": "len" } },
+          { "op": "ule", "a": { "op": "reg", "name": "local2", "sort": "u32" }, "b": { "op": "param", "name": "len" } }
+        ]
+      }
+    }
+  ]
+}

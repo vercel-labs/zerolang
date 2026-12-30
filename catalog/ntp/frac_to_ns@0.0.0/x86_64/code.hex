@@ -1,0 +1,7 @@
+; ntp/frac_to_ns (linux-x86_64, zerolang-leaf-v1)
+; rdi = frac (u32) -> rax = ((u64)frac * 1_000_000_000) >> 32 (0..999_999_999)
+0000: b8 00 ca 9a 3b ; mov eax, 0x3b9aca00
+0005: 48 0f af c7    ; imul rax, rdi
+0009: 48 c1 e8 20    ; shr rax, 32
+000d: 89 c0          ; mov eax, eax
+000f: c3             ; ret

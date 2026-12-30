@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "lt0_1b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:132"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "lt1_2b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:153"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "lt2_4b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:154"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "lt3_indet",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:155"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "old_tag0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "new_fmt",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:193"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

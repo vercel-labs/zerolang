@@ -1,0 +1,295 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ny_before_first_trans",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b00000ffffc7c001044553540045445400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 91
+        },
+        "len": 91,
+        "unix_sec": {
+          "u64": "0x6553f100"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "b0b9ffff0000000000000000"
+      }
+    },
+    {
+      "name": "ny_exact_spring_trans",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b00000ffffc7c001044553540045445400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 91
+        },
+        "len": 91,
+        "unix_sec": {
+          "u64": "0x65ed5a70"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "c0c7ffff0100000004000000"
+      }
+    },
+    {
+      "name": "ny_mid_summer_edt",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b00000ffffc7c001044553540045445400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 91
+        },
+        "len": 91,
+        "unix_sec": {
+          "u64": "0x66851e00"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "c0c7ffff0100000004000000"
+      }
+    },
+    {
+      "name": "ny_exact_fall_trans",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b00000ffffc7c001044553540045445400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 91
+        },
+        "len": 91,
+        "unix_sec": {
+          "u64": "0x67271160"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "b0b9ffff0000000000000000"
+      }
+    },
+    {
+      "name": "ny_winter_est",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b00000ffffc7c001044553540045445400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 91
+        },
+        "len": 91,
+        "unix_sec": {
+          "u64": "0x67748580"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "b0b9ffff0000000000000000"
+      }
+    },
+    {
+      "name": "ny_after_last_trans",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b00000ffffc7c001044553540045445400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 91
+        },
+        "len": 91,
+        "unix_sec": {
+          "u64": "0x684ee180"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "c0c7ffff0100000004000000"
+      }
+    },
+    {
+      "name": "utc_zero_transitions",
+      "buffers": {
+        "buf": "545a69663300000000000000000000000000000000000000000000000000000000000000000000010000000400000000000055544300",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 54
+        },
+        "len": 54,
+        "unix_sec": {
+          "u64": "0xfffffffffffeae80"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_info": "000000000000000000000000"
+      }
+    },
+    {
+      "name": "truncated_rejected",
+      "buffers": {
+        "buf": "545a6966320000000000000000000000000000000000000000000000000000000000000300000002000000080000000065ed5a7000000000672711600000000067cd3c70010001ffffb9b000",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 76
+        },
+        "len": 76,
+        "unix_sec": {
+          "u64": "0x0"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "bad_ttype_rejected",
+      "buffers": {
+        "buf": "545a69663200000000000000000000000000000000000000000000000000000000000001000000010000000400000000000003e805ffffb9b0000045535400",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 63
+        },
+        "len": 63,
+        "unix_sec": {
+          "u64": "0x7d0"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "bad_isdst_rejected",
+      "buffers": {
+        "buf": "545a69663200000000000000000000000000000000000000000000000000000000000000000000010000000400000000020055544300",
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 54
+        },
+        "len": 54,
+        "unix_sec": {
+          "u64": "0x0"
+        },
+        "out_info": {
+          "buffer": "out_info",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out_info": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

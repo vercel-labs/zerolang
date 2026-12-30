@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_320x240_rgba_srgb",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f696600000140000000f00400"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i64:17195598144"
+        }
+      ]
+    },
+    {
+      "name": "valid_16x32_rgb_linear",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f696600000010000000200301"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i64:1112398626832"
+        }
+      ]
+    },
+    {
+      "name": "bad_magic",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f696700000010000000100400"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "zero_width",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f696600000000000000100400"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_channels_2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f696600000010000000100200"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_colorspace_2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f696600000010000000100402"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "too_short",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "716f6966000000100000001004"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

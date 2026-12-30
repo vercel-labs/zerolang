@@ -114,6 +114,63 @@
       },
       "bundle_digest": "sha256:e32eafcc500665494128d4bf2db7897b54c5166d4f81230b1559e8c87e547f3c",
       "tests_digest": "sha256:381db3b54257ae2bc9e827c75af78db33a0f69600520e46c16629d175b224e41"
+    },
+    "wasm32": {
+      "id": "img-wasm/fmt_ppm_header",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "img-wasm/fmt_ppm_header",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9ef0dd206c6dc86f30b758edb3f986fe90964c93a67e466a01afedce76b8105f",
+        "code_bytes": 462,
+        "export": "fmt_ppm_header",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "width",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "height",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "written",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:efe9af443a93486ce6a48adee5a931506af1f78322ef7f150c22270f18377d8a",
+        "wasm32/code.hex": "sha256:8515be46a5607bd4b78e5790f4e64dfa27a81d6550185f07edf8aeae80b34f68",
+        "wasm32/tests/public.json": "sha256:c69282059940f2dd24afd26095fe83cf088c0508b8bd82bf663901fe9e3e84f2"
+      },
+      "bundle_digest": "sha256:5c468a5d2aa21bc8165ea7eb19946839f9740ccdd16294637df6e845b960944c",
+      "tests_digest": "sha256:60718bdc8e526c6bd722883294c84c85e07c4e8217a851ba21799549c473edba"
     }
   }
 }

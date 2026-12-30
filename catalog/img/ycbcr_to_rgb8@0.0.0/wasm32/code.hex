@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 0d                                                                                                 ; type section (2 types)
+000a: 02 60 01 7f 01 7f                                                                                     ; type 0: (i32) -> i32
+0010: 60 03 7f 7f 7f 01 7f                                                                                  ; type 1: (i32, i32, i32) -> i32
+0017: 03 03                                                                                                 ; function section
+0019: 02 00 01                                                                                              ; func 0 -> type 0, func 1 -> type 1
+001c: 05 04                                                                                                 ; memory section
+001e: 01 01 01 01                                                                                           ; 1 page min=1 max=1
+0022: 07 1a                                                                                                 ; export section
+0024: 02                                                                                                    ; 2 exports
+0025: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+002e: 0d 79 63 62 63 72 5f 74 6f 5f 72 67 62 38 00 01                                                       ; export "ycbcr_to_rgb8" func 1
+003e: 0a 84 02                                                                                              ; code section
+0041: 02                                                                                                    ; 2 bodies
+0042: 1c                                                                                                    ; body 0: clamp8(v)
+0043: 00                                                                                                    ; 0 locals
+0044: 20 00 41 00 48 04 40 41 00 0f 0b 20 00 41 ff 01 4a 04 40 41 ff 01 0f 0b 20 00 0b                      ; clamp [0,255]; end
+005f: e4 01                                                                                                 ; body 1: ycbcr_to_rgb8
+0061: 01 06 7f                                                                                              ; 6 i32 locals: 3=i, 4=sp, 5=dp, 6=y, 7=cb, 8=cr
+0064: 20 02 41 d5 aa 01 4b 04 40 41 7f 0f 0b                                                                ; if npixels >u 21845 return -1
+0071: 20 00 41 80 80 04 20 02 41 03 6c 6b 4b 04 40 41 7f 0f 0b                                              ; guard dst
+0084: 20 01 41 80 80 04 20 02 41 03 6c 6b 4b 04 40 41 7f 0f 0b                                              ; guard src
+0097: 41 00 21 03                                                                                           ; i = 0
+009b: 02 40 03 40                                                                                           ; block; loop
+009f: 20 03 20 02 4f 0d 01                                                                                  ; if i >=u npixels break
+00a6: 20 01 20 03 41 03 6c 6a 22 04 41 fd ff 03 4b 0d 01 20 00 20 03 41 03 6c 6a 22 05 41 fd ff 03 4b 0d 01 ; sp, dp <= 65533
+00c8: 20 04 2d 00 00 21 06 20 04 2d 00 01 41 80 01 6b 21 07 20 04 2d 00 02 41 80 01 6b 21 08                ; y, cb=Cb-128, cr=Cr-128
+00e5: 20 05 20 06 20 08 41 ba b3 01 6c 41 80 c0 00 6a 41 0e 75 6a 10 00 3a 00 00                            ; R
+00fe: 20 05 20 06 20 07 41 fa 53 6c 20 08 41 cc a4 7f 6c 6a 41 80 c0 00 6a 41 0e 75 6a 10 00 3a 00 01       ; G
+011e: 20 05 20 06 20 07 41 e8 e2 01 6c 41 80 c0 00 6a 41 0e 75 6a 10 00 3a 00 02                            ; B
+0137: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                      ; i++; continue
+0142: 41 00 0b                                                                                              ; return 0; end

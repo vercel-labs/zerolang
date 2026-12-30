@@ -1,0 +1,14 @@
+; cose/pgp_pkt_tag (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = RFC 4880 §4.2 OpenPGP packet tag (0 if b0<0x80; b0&63 if b0>=0xc0; (b0>>2)&15 otherwise)
+0000: 81 ff 80 00 00 00 ; cmp edi, 0x80
+0006: 72 15             ; jb ret0
+0008: 89 f8             ; mov eax, edi
+000a: 81 ff c0 00 00 00 ; cmp edi, 0xc0
+0010: 73 07             ; jae new_fmt
+0012: c1 e8 02          ; shr eax, 2
+0015: 83 e0 0f          ; and eax, 15
+0018: c3                ; ret
+0019: 83 e0 3f          ; new_fmt: and eax, 63
+001c: c3                ; ret
+001d: 31 c0             ; ret0: xor eax, eax
+001f: c3                ; ret

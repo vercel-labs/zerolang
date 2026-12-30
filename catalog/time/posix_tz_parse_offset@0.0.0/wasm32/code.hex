@@ -1,0 +1,70 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 22                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 15 70 6f 73 69 78 5f 74 7a 5f 70 61 72 73 65 5f 6f 66 66 73 65 74 00 00    ; export "posix_tz_parse_offset" func 0
+0040: 0a dc 04                                                                   ; code section
+0043: 01                                                                         ; 1 body
+0044: d9 04                                                                      ; body size
+0046: 01 07 7f                                                                   ; 7 i32 locals: 3=pos, 4=neg, 5=hh, 6=mm, 7=ss, 8=d, 9=mag
+0049: 20 01 45 04 40 41 7f 0f 0b                                                 ; if len == 0 return -1
+0052: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                     ; if len >u 65536 return -1
+005f: 20 00 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                     ; if buf >u 65520 return -1
+006c: 20 02 41 fc ff 03 4b 04 40 41 7f 0f 0b                                     ; if out_off >u 65532 return -1
+0079: 20 00 2d 00 00 22 08 41 2d 46 04 40 41 01 21 04 41 01 21 03 05             ; if buf[0]=='-' { neg=1; pos=1 } else
+008e: 20 08 41 2b 46 04 40 41 01 21 03 0b 0b                                     ; if buf[0]=='+' { pos=1 }
+009b: 20 03 20 01 4f 04 40 41 7f 0f 0b                                           ; if pos >=u len return -1
+00a6: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 04 40 41 7f 0f 0b          ; d = buf[pos]-'0'; if d >u 9 return -1
+00bc: 20 08 21 05 20 03 41 01 6a 21 03                                           ; hh = d; pos++
+00c7: 02 40                                                                      ; block $h_done
+00c9: 20 03 20 01 4f 0d 00                                                       ; br_if $h_done (pos >=u len)
+00d0: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 0d 00                      ; d = buf[pos]-'0'; br_if $h_done (d >u 9)
+00e2: 20 05 41 0a 6c 20 08 6a 21 05 20 03 41 01 6a 21 03                         ; hh = hh*10+d; pos++
+00f3: 20 03 20 01 4f 0d 00                                                       ; br_if $h_done (pos >=u len)
+00fa: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 0d 00                      ; d = buf[pos]-'0'; br_if $h_done (d >u 9)
+010c: 20 05 41 0a 6c 20 08 6a 21 05 20 03 41 01 6a 21 03                         ; hh = hh*10+d; pos++
+011d: 20 03 20 01 4f 0d 00                                                       ; br_if $h_done (pos >=u len)
+0124: 20 00 20 03 6a 2d 00 00 41 30 6b 41 09 4d 04 40 41 7f 0f 0b                ; if 4th digit return -1
+0138: 0b                                                                         ; end block $h_done
+0139: 20 05 41 a7 01 4b 04 40 41 7f 0f 0b                                        ; if hh >u 167 return -1
+0145: 02 40                                                                      ; block $finish
+0147: 20 03 20 01 4f 0d 00                                                       ; br_if $finish (pos >=u len)
+014e: 20 00 20 03 6a 2d 00 00 41 3a 47 0d 00                                     ; br_if $finish (buf[pos] != ':')
+015b: 20 03 41 01 6a 21 03                                                       ; pos++
+0162: 20 03 20 01 4f 04 40 41 7f 0f 0b                                           ; if pos >=u len return -1
+016d: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 04 40 41 7f 0f 0b          ; d = buf[pos]-'0'; if d >u 9 return -1
+0183: 20 08 21 06 20 03 41 01 6a 21 03                                           ; mm = d; pos++
+018e: 02 40                                                                      ; block $m_done
+0190: 20 03 20 01 4f 0d 00                                                       ; br_if $m_done (pos >=u len)
+0197: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 0d 00                      ; br_if $m_done (d >u 9)
+01a9: 20 06 41 0a 6c 20 08 6a 21 06 20 03 41 01 6a 21 03                         ; mm = mm*10+d; pos++
+01ba: 20 03 20 01 4f 0d 00                                                       ; br_if $m_done (pos >=u len)
+01c1: 20 00 20 03 6a 2d 00 00 41 30 6b 41 09 4d 04 40 41 7f 0f 0b                ; if 3rd digit return -1
+01d5: 0b                                                                         ; end block $m_done
+01d6: 20 06 41 3b 4b 04 40 41 7f 0f 0b                                           ; if mm >u 59 return -1
+01e1: 20 03 20 01 4f 0d 00                                                       ; br_if $finish (pos >=u len)
+01e8: 20 00 20 03 6a 2d 00 00 41 3a 47 0d 00                                     ; br_if $finish (buf[pos] != ':')
+01f5: 20 03 41 01 6a 21 03                                                       ; pos++
+01fc: 20 03 20 01 4f 04 40 41 7f 0f 0b                                           ; if pos >=u len return -1
+0207: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 04 40 41 7f 0f 0b          ; d = buf[pos]-'0'; if d >u 9 return -1
+021d: 20 08 21 07 20 03 41 01 6a 21 03                                           ; ss = d; pos++
+0228: 02 40                                                                      ; block $s_done
+022a: 20 03 20 01 4f 0d 00                                                       ; br_if $s_done (pos >=u len)
+0231: 20 00 20 03 6a 2d 00 00 41 30 6b 22 08 41 09 4b 0d 00                      ; br_if $s_done (d >u 9)
+0243: 20 07 41 0a 6c 20 08 6a 21 07 20 03 41 01 6a 21 03                         ; ss = ss*10+d; pos++
+0254: 20 03 20 01 4f 0d 00                                                       ; br_if $s_done (pos >=u len)
+025b: 20 00 20 03 6a 2d 00 00 41 30 6b 41 09 4d 04 40 41 7f 0f 0b                ; if 3rd digit return -1
+026f: 0b                                                                         ; end block $s_done
+0270: 20 07 41 3b 4b 04 40 41 7f 0f 0b                                           ; if ss >u 59 return -1
+027b: 0b                                                                         ; end block $finish
+027c: 20 05 41 90 1c 6c 20 06 41 3c 6c 6a 20 07 6a 21 09                         ; mag = hh*3600 + mm*60 + ss
+028d: 20 02 20 09 41 00 20 09 6b 20 04 1b 36 02 00                               ; out_off[0] = neg ? mag : -mag
+029c: 20 03                                                                      ; result pos
+029e: 0b                                                                         ; end

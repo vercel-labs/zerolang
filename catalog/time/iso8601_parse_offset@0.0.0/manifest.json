@@ -220,6 +220,57 @@
       },
       "bundle_digest": "sha256:88cb61904cbe60de82b7826cdc7de75d3e525f6fa300c3f80134ee23d28657bc",
       "tests_digest": "sha256:de53b8a01b7ad9f65198b6c01a84670b7f103522c286122c41529f409dbd14c7"
+    },
+    "wasm32": {
+      "id": "time-wasm/iso8601_parse_offset",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/iso8601_parse_offset",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0b0f02bd984d9ef64e5b599eef5f4de38df7c25e7658d1a6ffea51a21cde274a",
+        "code_bytes": 346,
+        "export": "iso8601_parse_offset",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "offset_sec",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9e5302637a0147a6e50c74e92864b91e1053d1ee57bcb2968fbb2f0d2f50b360",
+        "wasm32/code.hex": "sha256:d01eba9427a21e09e7066c7326e09abe0c38cf5cdbd3f0949cff53775f33e101",
+        "wasm32/tests/public.json": "sha256:446100ee32af57232ff210bbdec0cb8462dfd6d9ece15a09d7f4e5fb5a91262c"
+      },
+      "bundle_digest": "sha256:dd7ed25422daa0413fdf785aee4e110333fcba6cbd02139af0511064c0427c3b",
+      "tests_digest": "sha256:060a855b2180562380797a69d855157b1c0d4cef1cb3002c6e0a87cc9bf49f5a"
     }
   }
 }

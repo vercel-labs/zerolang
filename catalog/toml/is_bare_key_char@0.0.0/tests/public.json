@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "upper_A",
+      "buffers": {},
+      "params": {
+        "b": 65
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "upper_Z",
+      "buffers": {},
+      "params": {
+        "b": 90
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "lower_a",
+      "buffers": {},
+      "params": {
+        "b": 97
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "lower_z",
+      "buffers": {},
+      "params": {
+        "b": 122
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "digit_0",
+      "buffers": {},
+      "params": {
+        "b": 48
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "digit_9",
+      "buffers": {},
+      "params": {
+        "b": 57
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "dash",
+      "buffers": {},
+      "params": {
+        "b": 45
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "underscore",
+      "buffers": {},
+      "params": {
+        "b": 95
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "dot",
+      "buffers": {},
+      "params": {
+        "b": 46
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "space",
+      "buffers": {},
+      "params": {
+        "b": 32
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "eq",
+      "buffers": {},
+      "params": {
+        "b": 61
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "nul",
+      "buffers": {},
+      "params": {
+        "b": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

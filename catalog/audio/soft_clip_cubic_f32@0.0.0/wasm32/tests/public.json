@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_count",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "00002040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:256"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "00002040"
+        }
+      ]
+    },
+    {
+      "name": "clamp_and_cubic_curve",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "000040c00000c0bf000040bf000000000000003f0000c03f00008840"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:7"
+          ],
+          "expected": "i32:256"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "000080bf000080bf000030bf00000000be84f63e0000803f0000803f"
+        }
+      ]
+    }
+  ]
+}

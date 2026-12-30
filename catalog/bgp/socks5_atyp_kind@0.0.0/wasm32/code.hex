@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 06                                                    ; type section
+000a: 01 60 01 7f 01 7f                                        ; (i32) -> i32
+0010: 03 02                                                    ; function section
+0012: 01 00                                                    ; 1 func: type 0
+0014: 05 04                                                    ; memory section
+0016: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001a: 07 1d                                                    ; export section
+001c: 02                                                       ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0026: 10 73 6f 63 6b 73 35 5f 61 74 79 70 5f 6b 69 6e 64 00 00 ; export "socks5_atyp_kind" func 0
+0039: 0a 24                                                    ; code section (36 bytes)
+003b: 01                                                       ; 1 body
+003c: 22                                                       ; body size (34 bytes)
+003d: 00                                                       ; 0 locals
+003e: 20 00 41 01 46 04 40 41 01 0f 0b                         ; if atyp == 1 -> 1
+0049: 20 00 41 03 46 04 40 41 02 0f 0b                         ; if atyp == 3 -> 2
+0054: 41 03 41 00 20 00 41 04 46 1b                            ; select(3, 0, atyp == 4)
+005e: 0b                                                       ; end

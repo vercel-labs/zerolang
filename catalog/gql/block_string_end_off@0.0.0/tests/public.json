@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_block", "buffers": { "b": "222222222222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "end_off": 6 } },
+    { "name": "escaped_triple", "buffers": { "b": "222222615c22222262222222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "end_off": 12 } },
+    { "name": "multiline", "buffers": { "b": "222222610a6222222220" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "end_off": 9 } },
+    { "name": "unterminated", "buffers": { "b": "222222612222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "end_off": -1 } }
+  ]
+}

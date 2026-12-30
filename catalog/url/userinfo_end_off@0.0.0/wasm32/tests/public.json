@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "user_pass_host",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "757365723a70617373406578616d706c652e636f6d2f70"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:23"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "multiple_at_picks_last",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "75736572406576696c2e636f6d40676f6f642e636f6d2f78"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:24"
+          ],
+          "expected": "i32:13"
+        }
+      ]
+    },
+    {
+      "name": "empty_userinfo",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "40686f7374"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "at_in_path_ignored",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6578616d706c652e636f6d2f4075736572"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:17"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "at_in_query_ignored",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6578616d706c652e636f6d3f656d61696c3d614062"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:21"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "at_in_fragment_ignored",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6578616d706c652e636f6d23614062"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:15"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "plain_host",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6578616d706c652e636f6d3a38303830"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

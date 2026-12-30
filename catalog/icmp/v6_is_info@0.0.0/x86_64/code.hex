@@ -1,0 +1,6 @@
+; icmp/v6_is_info (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if RFC 4443 §2.1 ICMPv6 Informational message (128..255), else 0
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 07 ; shr eax, 7
+0005: 83 e0 01 ; and eax, 1
+0008: c3       ; ret

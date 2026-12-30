@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "41434b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "invite",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "494e56495445207369703a626f624062696c6f78692e636f6d205349502f322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ack",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "41434b207369703a626f624062696c6f78692e636f6d205349502f322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:30"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "bye",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "425945207369703a626f624062696c6f78692e636f6d205349502f322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:30"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "cancel",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "43414e43454c207369703a626f624062696c6f78692e636f6d205349502f322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:33"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "options",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "4f5054494f4e53207369703a6361726f6c406368696361676f2e636f6d205349502f322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:37"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "invite_no_sp",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "494e56495445"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "http_get_other",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "474554202f20485454502f312e31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
