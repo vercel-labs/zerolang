@@ -10,21 +10,22 @@
 001e: 02                                                             ; 2 exports
 001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
 0028: 11 66 33 32 5f 74 6f 5f 73 31 36 5f 73 74 65 72 65 6f 00 00    ; export "f32_to_s16_stereo" func 0
-003c: 0a 6f                                                          ; code section (111 bytes)
+003c: 0a 7e                                                          ; code section (126 bytes)
 003e: 01                                                             ; 1 body
-003f: 6d                                                             ; body size (109 bytes)
-0040: 01 01 7f                                                       ; local: 3=i(i32)
-0043: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if dst >u 61440 -> 0
-0050: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if src >u 61440 -> 0
-005d: 20 02 41 80 08 4b 04 40 41 00 0f 0b                            ; if count >u 1024 -> 0
-0069: 20 02 45 04 40 41 00 0f 0b                                     ; if count == 0 -> 0
-0072: 03 40                                                          ; loop
-0074: 20 00 20 03 41 01 74 6a                                        ; dst + (i << 1)
-007c: 20 01 20 03 41 02 74 6a 2a 00 00                               ; src[i]
-0087: 43 00 00 80 bf 97                                              ; max(-1.0)
-008d: 43 00 00 80 3f 96                                              ; min(1.0)
-0093: 43 00 fe ff 46 94 a8                                           ; * 32767.0; i32.trunc_f32_s
-009a: 3b 00 00                                                       ; i32.store16
-009d: 20 03 41 01 6a 22 03 20 02 49 0d 00                            ; i++; br_if 0 (i <u count)
-00a9: 0b                                                             ; end loop
-00aa: 20 02 0b                                                       ; local.get count; end
+003f: 7c                                                             ; body size (124 bytes)
+0040: 02 01 7f 01 7d                                                 ; locals: 3=i(i32), 4=x(f32)
+0045: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if dst >u 61440 -> 0
+0052: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                         ; if src >u 61440 -> 0
+005f: 20 02 41 80 08 4b 04 40 41 00 0f 0b                            ; if count >u 1024 -> 0
+006b: 20 02 45 04 40 41 00 0f 0b                                     ; if count == 0 -> 0
+0074: 03 40                                                          ; loop
+0076: 20 00 20 03 41 01 74 6a                                        ; dst + (i << 1)
+007e: 20 01 20 03 41 02 74 6a 2a 00 00 22 04                         ; x = src[i]
+008b: 43 00 00 00 00 20 04 20 04 5b 1b                               ; select(x, 0.0, x == x) (NaN -> 0.0)
+0096: 43 00 00 80 bf 97                                              ; max(-1.0)
+009c: 43 00 00 80 3f 96                                              ; min(1.0)
+00a2: 43 00 fe ff 46 94 a8                                           ; * 32767.0; i32.trunc_f32_s
+00a9: 3b 00 00                                                       ; i32.store16
+00ac: 20 03 41 01 6a 22 03 20 02 49 0d 00                            ; i++; br_if 0 (i <u count)
+00b8: 0b                                                             ; end loop
+00b9: 20 02 0b                                                       ; local.get count; end
