@@ -1,0 +1,17 @@
+; cose-arm64/age_is_stanza_prefix (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if len >= 3 and buf[0..3] == "-> " (age v1 recipient stanza prefix), else 0
+0000: 3f 0c 00 f1 ; cmp x1, #3
+0004: 83 01 00 54 ; b.lo ret0
+0008: 02 00 40 39 ; ldrb w2, [x0]
+000c: 5f b4 00 f1 ; cmp x2, #0x2d
+0010: 21 01 00 54 ; b.ne ret0
+0014: 02 04 40 39 ; ldrb w2, [x0, #1]
+0018: 5f f8 00 f1 ; cmp x2, #0x3e
+001c: c1 00 00 54 ; b.ne ret0
+0020: 02 08 40 39 ; ldrb w2, [x0, #2]
+0024: 5f 80 00 f1 ; cmp x2, #0x20
+0028: 61 00 00 54 ; b.ne ret0
+002c: 20 00 80 d2 ; mov x0, #1
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 d2 ; ret0: mov x0, #0
+0038: c0 03 5f d6 ; ret
