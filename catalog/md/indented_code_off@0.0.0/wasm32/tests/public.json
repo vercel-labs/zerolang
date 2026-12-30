@@ -1,0 +1,162 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "three_spaces",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20202078"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "four_spaces",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20202020636f6465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "leading_tab",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "09636f6465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "two_sp_then_tab",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "202009636f6465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "three_sp_then_tab",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20202009636f6465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "only_three_sp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "202020"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "only_four_sp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "20202020"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "high_mem_exact_64k",
+      "mem_writes": [
+        {
+          "offset": 65528,
+          "hex": "20202020636f6465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65528",
+            "i32:8"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    }
+  ]
+}

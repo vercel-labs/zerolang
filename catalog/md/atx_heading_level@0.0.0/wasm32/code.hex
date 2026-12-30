@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 07                                                                                  ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                   ; (i32, i32) -> i32
+0011: 03 02                                                                                  ; function section
+0013: 01 00                                                                                  ; 1 func: type 0
+0015: 05 04                                                                                  ; memory section
+0017: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001b: 07 1e                                                                                  ; export section
+001d: 02                                                                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0027: 11 61 74 78 5f 68 65 61 64 69 6e 67 5f 6c 65 76 65 6c 00 00                            ; export "atx_heading_level" func 0
+003b: 0a b4 01                                                                               ; code section
+003e: 01 b1 01                                                                               ; 1 body
+0041: 01 05 7f                                                                               ; 5 i32 locals (2=i, 3=lvl, 4=st, 5=p, 6=c)
+0044: 20 01 41 80 20 4b 04 40 41 00 0f 0b                                                    ; if len > 4096 ret 0
+0050: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b                                        ; if line > 65536 - len ret 0
+0060: 02 40 03 40                                                                            ; outer block + scan loop
+0064: 20 02 20 01 4f 0d 01                                                                   ; if i >= len exit
+006b: 20 00 20 02 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b                                  ; p = line + i; if p >= 65536 ret 0
+007d: 20 05 2d 00 00 21 06                                                                   ; c = mem[p]
+0084: 20 04 45 20 06 41 20 46 71 04 40                                                       ; if st == 0 && c == ' '
+008f: 20 02 41 03 4f 04 40 41 00 0f 0b                                                       ; if i >= 3 (4th space) ret 0
+009a: 05                                                                                     ; else (not leading space)
+009b: 41 01 21 04                                                                            ; st = 1
+009f: 20 06 41 23 46 04 40                                                                   ; if c == '#'
+00a6: 20 03 41 01 6a 22 03 41 06 4b 04 40 41 00 0f 0b                                        ; lvl++; if lvl > 6 ret 0
+00b6: 05                                                                                     ; else (not '#')
+00b7: 20 06 41 20 46 20 06 41 09 46 72 20 06 41 0a 46 72 20 06 41 0d 46 72 04 40 20 03 0f 0b ; if ws/nl ret lvl
+00d4: 41 00 0f                                                                               ; ret 0
+00d7: 0b 0b                                                                                  ; end inner if + outer if
+00d9: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                       ; i++; continue
+00e4: 20 03 41 06 4b 04 40 41 00 0f 0b                                                       ; if lvl > 6 ret 0
+00ef: 20 03 0b                                                                               ; ret lvl
