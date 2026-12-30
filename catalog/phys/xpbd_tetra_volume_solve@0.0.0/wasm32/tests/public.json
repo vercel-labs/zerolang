@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "squashed_unit_tet",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000000000000000000000000803f0000803f00000000000000000000803f000000000000803f000000000000803f00000000000000000000003f0000803f0000803fcdcc4c3d0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "6ddea7bd6ddea7bd6dde27be0000803fe77d8a3f00000000000000000000803f00000000e77d8a3f000000000000803f00000000000000009bf7293f0000803f0000803fcdcc4c3d6dde273e00000000"
+        }
+      ]
+    },
+    {
+      "name": "oob_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65500"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

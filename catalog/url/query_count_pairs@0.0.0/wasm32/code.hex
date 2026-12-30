@@ -27,5 +27,5 @@
 0076: 0c 00                                                       ; br $scan
 0078: 0b                                                          ; end loop
 0079: 0b                                                          ; end block
-007a: 20 03                                                       ; return count
+007a: 20 03                                                       ; result count
 007c: 0b                                                          ; end func

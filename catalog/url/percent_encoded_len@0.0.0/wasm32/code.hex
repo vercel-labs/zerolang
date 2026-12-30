@@ -33,5 +33,5 @@
 0099: 0c 00                                                             ; br $scan
 009b: 0b                                                                ; end loop
 009c: 0b                                                                ; end block
-009d: 20 03                                                             ; return out
+009d: 20 03                                                             ; result out
 009f: 0b                                                                ; end func

@@ -154,12 +154,20 @@ export type SIntVal = {
   align: number;
 };
 
+export type ScaledUpperLen = { readonly scale: number; readonly max: number };
+
 export type IntVal = {
   tag: "int";
   lo: number;
   hi: number;
   minMinusLen: number | null;
   maxMinusLen: number | null;
+  /**
+   * Optional scaled upper bound relative to the entry length `L`:
+   * proven `val <= scale * L + max` with `scale >= 2` (produced by constant-count left shifts
+   * of length-bounded indices, e.g. `r9 = i << 4` where `i <= L - 1` gives `r9 <= 16*L - 16`).
+   */
+  scaledMaxMinusLen?: ScaledUpperLen;
   /**
    * The value's proven divisor, a power of two. One means no alignment is known. An
    * aligned value stays aligned through a constant step of the same multiple, which is
@@ -936,6 +944,13 @@ export function shrConstVal(v: RegVal, rawCount: number, opWidth: 32 | 64): RegV
   return topVal();
 }
 
+export function withScaledUpper(v: RegVal, s: ScaledUpperLen | undefined): RegVal {
+  if (v.tag !== "int" || s === undefined || s.scale < 2 || !Number.isSafeInteger(s.max)) {
+    return v;
+  }
+  return { ...v, scaledMaxMinusLen: s };
+}
+
 export function intVal(
   lo: number,
   hi: number,
@@ -1586,7 +1601,10 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
         continue;
       }
     }
-    next.regs[i] = intVal(lo, hi, minMinusLen, maxMinusLen, align, value.nonZeroWidth);
+    next.regs[i] = withScaledUpper(
+      intVal(lo, hi, minMinusLen, maxMinusLen, align, value.nonZeroWidth),
+      value.scaledMaxMinusLen,
+    );
   }
   // Tighten every pointer's offset interval from its proven affine walks. When a loop
   // exits and its counter reaches an exact constant (such as 0), this snaps the pointer
@@ -2327,7 +2345,12 @@ export function equalVal(x: RegVal, y: RegVal): boolean {
         x.maxMinusLen === yi.maxMinusLen &&
         x.align === yi.align &&
         x.nonZeroWidth === yi.nonZeroWidth &&
-        x.maxBitWidth === yi.maxBitWidth
+        x.maxBitWidth === yi.maxBitWidth &&
+        (x.scaledMaxMinusLen === undefined
+          ? yi.scaledMaxMinusLen === undefined
+          : yi.scaledMaxMinusLen !== undefined &&
+            x.scaledMaxMinusLen.scale === yi.scaledMaxMinusLen.scale &&
+            x.scaledMaxMinusLen.max === yi.scaledMaxMinusLen.max)
       );
     }
     case "sint": {
@@ -2419,14 +2442,26 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     }
     case "int": {
       const bi = b as IntVal;
-      return intVal(
-        Math.min(a.lo, bi.lo),
-        Math.max(a.hi, bi.hi),
-        minNull(a.minMinusLen, bi.minMinusLen),
-        maxNull(a.maxMinusLen, bi.maxMinusLen),
-        a.align < bi.align ? a.align : bi.align,
-        joinNonZeroWidth(a.nonZeroWidth, bi.nonZeroWidth),
-        joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(bi)),
+      const joinedScaled: ScaledUpperLen | undefined =
+        a.scaledMaxMinusLen !== undefined &&
+        bi.scaledMaxMinusLen !== undefined &&
+        a.scaledMaxMinusLen.scale === bi.scaledMaxMinusLen.scale
+          ? {
+              scale: a.scaledMaxMinusLen.scale,
+              max: Math.max(a.scaledMaxMinusLen.max, bi.scaledMaxMinusLen.max),
+            }
+          : undefined;
+      return withScaledUpper(
+        intVal(
+          Math.min(a.lo, bi.lo),
+          Math.max(a.hi, bi.hi),
+          minNull(a.minMinusLen, bi.minMinusLen),
+          maxNull(a.maxMinusLen, bi.maxMinusLen),
+          a.align < bi.align ? a.align : bi.align,
+          joinNonZeroWidth(a.nonZeroWidth, bi.nonZeroWidth),
+          joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(bi)),
+        ),
+        joinedScaled,
       );
     }
     case "sint": {
@@ -2524,6 +2559,7 @@ function widenInt(
     maxMinusLen: number | null;
     align: number;
     nonZeroWidth?: NonZeroWidth;
+    scaledMaxMinusLen?: ScaledUpperLen;
   },
   newV: {
     lo: number;
@@ -2532,6 +2568,7 @@ function widenInt(
     maxMinusLen: number | null;
     align: number;
     nonZeroWidth?: NonZeroWidth;
+    scaledMaxMinusLen?: ScaledUpperLen;
   },
   limit: number,
   thresholds: WidenThresholds | null = null,
@@ -2588,7 +2625,17 @@ function widenInt(
   // The widened range holds values from both paths, so it keeps only the divisor both
   // paths prove.
   const align = oldV.align < newV.align ? oldV.align : newV.align;
-  return intVal(lo, hi, minMinusLen, maxMinusLen, align, joinNonZeroWidth(oldV.nonZeroWidth, newV.nonZeroWidth));
+  const widenedScaled: ScaledUpperLen | undefined =
+    oldV.scaledMaxMinusLen !== undefined &&
+    newV.scaledMaxMinusLen !== undefined &&
+    oldV.scaledMaxMinusLen.scale === newV.scaledMaxMinusLen.scale &&
+    newV.scaledMaxMinusLen.max <= oldV.scaledMaxMinusLen.max
+      ? oldV.scaledMaxMinusLen
+      : undefined;
+  return withScaledUpper(
+    intVal(lo, hi, minMinusLen, maxMinusLen, align, joinNonZeroWidth(oldV.nonZeroWidth, newV.nonZeroWidth)),
+    widenedScaled,
+  );
 }
 
 function widenSInt(
@@ -3006,6 +3053,15 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
     if (b.nonZeroWidth !== undefined) {
       const aNz = effectiveNonZeroWidth(a);
       if (aNz === undefined || aNz > b.nonZeroWidth) return false;
+    }
+    if (b.scaledMaxMinusLen !== undefined) {
+      if (
+        a.scaledMaxMinusLen === undefined ||
+        a.scaledMaxMinusLen.scale !== b.scaledMaxMinusLen.scale ||
+        a.scaledMaxMinusLen.max > b.scaledMaxMinusLen.max
+      ) {
+        return false;
+      }
     }
     return true;
   }
