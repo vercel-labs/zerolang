@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "FPCR",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "or",
+        "args": [
+          {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "k"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "k"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      },
+      "else": {
+        "op": "ule",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      }
+    }
+  ]
+}

@@ -343,10 +343,12 @@
       "proof_notes": "Verified arm64 exact Tom Forsyth (2006) vertex cache score evaluator (Tier 2, 1e-5).",
       "files": {
         "arm64/code.hex": "sha256:623eaf14954dc979db7ec81c74839bd53b5b604163c5989d01ba16f264ded945",
+        "arm64/proof.json": "sha256:f401eef155583529b521c6c6b6c84e91bf7d0cd3b6e426d7ed6da315078c1fda",
+        "arm64/spec.json": "sha256:947261be458d67aa5469c70054d6072edbe4231eb0dcf657906e5d1c3ea7d121",
         "intent.md": "sha256:317cdfb4c1481c818ed79004b4d9dfd0cf37d31a449dcd81f75438fa685478e1",
         "tests/public.json": "sha256:bf1b4029ccd721defabb423910b782ee5cbb93664fa2aa3790d68a81bc890e08"
       },
-      "bundle_digest": "sha256:cc9175cf94a6126da4b139f82b28426407a0c3c507910a4411f64010e7f9b0c2",
+      "bundle_digest": "sha256:b7bb7e6489731e4cc5f0f8a31831c9d0abb21cc19b123ad2663c5c30393c566b",
       "tests_digest": "sha256:b6d8ce3d4c49eeef2fa107170a49b0cfa48739d2e6ec3d0364f1410383e87dc7"
     },
     "wasm32": {
@@ -403,9 +405,11 @@
       "files": {
         "intent.md": "sha256:317cdfb4c1481c818ed79004b4d9dfd0cf37d31a449dcd81f75438fa685478e1",
         "wasm32/code.hex": "sha256:78ab5e68f939f34d3a1e8796a78028058366d63936808d8434ddedd8cc2993a0",
+        "wasm32/proof.json": "sha256:7e08c05a0842bf9b52cdb2fee1fa63e856c4b321c5a5e42ef560ae072f0b9387",
+        "wasm32/spec.json": "sha256:8c54cbb44347618304ddeb9de442e3efa8f18ac5e25facd452bd26363954e8cd",
         "wasm32/tests/public.json": "sha256:5461b67c5384cda128caeb44b23f0593a6e03a7561ed3a168b886173f76f4793"
       },
-      "bundle_digest": "sha256:8d2c980032e5ae959cb928f4ea67e8f70652701fe9b405a315a905a97727080b",
+      "bundle_digest": "sha256:9aca48b4f6c850a5367152b1e615c20c6217b4ba9e850df1b482f0d97dbf9f46",
       "tests_digest": "sha256:c4657e61fea24304bfed16cfe7d0be308a0e5ffd87a46a4d0df49d9449c8dc01"
     }
   }
