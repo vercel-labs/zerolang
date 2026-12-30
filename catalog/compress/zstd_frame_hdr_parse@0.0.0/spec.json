@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "b0": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+    "b1": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "lit", "sort": "u64", "v": 1 } },
+    "b2": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "lit", "sort": "u64", "v": 2 } },
+    "b3": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "lit", "sort": "u64", "v": 3 } },
+    "fhd": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "lit", "sort": "u64", "v": 4 } },
+    "wdesc": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "lit", "sort": "u64", "v": 5 } },
+    "base_ok": {
+      "op": "and",
+      "args": [
+        { "op": "uge", "a": { "op": "param", "name": "len" }, "b": { "op": "lit", "sort": "u64", "v": 5 } },
+        { "op": "eq", "a": { "op": "let", "name": "b0" }, "b": { "op": "lit", "sort": "u8", "v": 40 } },
+        { "op": "eq", "a": { "op": "let", "name": "b1" }, "b": { "op": "lit", "sort": "u8", "v": 181 } },
+        { "op": "eq", "a": { "op": "let", "name": "b2" }, "b": { "op": "lit", "sort": "u8", "v": 47 } },
+        { "op": "eq", "a": { "op": "let", "name": "b3" }, "b": { "op": "lit", "sort": "u8", "v": 253 } },
+        { "op": "eq", "a": { "op": "bitand", "a": { "op": "let", "name": "fhd" }, "b": { "op": "lit", "sort": "u8", "v": 8 } }, "b": { "op": "lit", "sort": "u8", "v": 0 } }
+      ]
+    },
+    "single_seg": { "op": "ne", "a": { "op": "bitand", "a": { "op": "let", "name": "fhd" }, "b": { "op": "lit", "sort": "u8", "v": 32 } }, "b": { "op": "lit", "sort": "u8", "v": 0 } },
+    "packed_win": {
+      "op": "bitor",
+      "a": { "op": "shl", "a": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "wdesc" } }, "b": { "op": "lit", "sort": "u64", "v": 8 } },
+      "b": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "fhd" } }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "packed" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "base_ok" },
+        "then": {
+          "op": "ite",
+          "cond": { "op": "let", "name": "single_seg" },
+          "then": { "op": "zext", "target": "u64", "x": { "op": "let", "name": "fhd" } },
+          "else": {
+            "op": "ite",
+            "cond": { "op": "uge", "a": { "op": "param", "name": "len" }, "b": { "op": "lit", "sort": "u64", "v": 6 } },
+            "then": { "op": "let", "name": "packed_win" },
+            "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" }
+          }
+        },
+        "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" }
+      }
+    }
+  ]
+}
