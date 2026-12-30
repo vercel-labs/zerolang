@@ -44,6 +44,134 @@
           "hex": "0da2ad3d8099e13d96e9033e00000000ee9abd3ee3d7e93e4a0f013f00000000941b083f4aec213fceefc93e00000000e9453b3f2c12c83edabc4b3e00000000495f8d3eb3980c3fe449233f00000000f8fee33eb461a63ede18de3e000000008433053fe193f83e74279e3e00000000c024c23d4a8e5d3fbe58333f000000001cf9b93ed08bcf3e3500f13e000000009d8af63e3469153f3e22cd3e000000001763273fce7ac73e9f59163f00000000cfc2c33e6eb80f3fdbf3de3e000000001199e23e9fcc943e1028da3e000000002931033fbf22f73ee327223f000000004f3f633eddf3373f42ae0c3f000000000caeb83e931cfe3e3c2bcb3e00000000d1fb0c3fb854163f63b93d3f00000000c1262b3f23a5c23efdd7133f00000000b5fec43ee94f0f3f120fd53e000000002982f83e547f973e0a63863e0000000094de063f6e78e73e29421e3f00000000de6f783e58292b3fbe0bea3e00000000e36fd13ef281e23ed0fdb43e00000000c1b8003f38f7163f9938163f00000000229b353fbfcaab3ef9f8093f0000000013f1cd3ecc00123fa0f2d23e00000000290dde3e348f393f661e223f0000000048ea103fe006ec3e4bddf43e00000000bd37723e213f2a3f9516bf3e00000000efe3db3e6b64d93eda491d3f0000000017b1023fae11063f8dcf023f00000000daa2363fcca18f3ec104ae3e00000000fd93bd3ecb4d183f79f03a3f00000000ffd4dc3e44cf363f2996153f000000002dd7103f209cef3ef428db3e000000003a737c3e75fd313fe5dc463f00000000f24ee33ed41fc43eba68103f0000000065ab063f3b7f003f80b3dc3e000000003383343f7845943ecb8c9b3e00000000254ac93e9630003f5471103f00000000d1f0e23e27f5353f9d53073f0000000035b1103f467ae73e241abc3e0000000056418e3e7d66233f057a2a3f00000000beacd23e8c3bc23e79f8083f00000000d1f40f3fd05b0b3fd66ab73e00000000d5c82d3fc830913ec370183f00000000d5f1d83e8b78f93efd76e93e000000003632f03e1d24273f0c03ad3e00000000476e143fd691df3ea069313f0000000009ab943e9a54173ffc42073f00000000d1ffda3e23bfaf3eab79d23e0000000010af0e3fa5880b3f2bc9353f00000000e89b323f04373c3f3372083f00000000cf21d73ef432fb3e160ec03e0000000020e6e83e94141f3f2a0e903e00000000b873203f44cec33e8368083f00000000c4c33b3e632a183f88e5cf3e00000000d700bb3e9a8c983e73878d3e000000001894173f9881073f1d2e1b3f00000000b1a74d3f9c13433fcde70a3f0000000057ceaa3e3048e53efb2a8a3e00000000f9d8063fe773203fdcc6163f0000000042cf1e3f4b19c53e9a1ef93e00000000e765703e1447183f10c87b3e00000000"
         }
       ]
+    },
+    {
+      "name": "reject_wrapping_dims_65536x65536",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000001000000010001000000000000000000803f0000803f0000803f00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1088",
+            "i32:2112",
+            "i32:3136",
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ]
+    },
+    {
+      "name": "reject_wrapping_dims_65537x65536",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "010001000000010001000000000000000000803f0000803f0000803f00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1088",
+            "i32:2112",
+            "i32:3136",
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ]
+    },
+    {
+      "name": "reject_zero_width",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000000800000001000000000000000000803f0000803f0000803f00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1088",
+            "i32:2112",
+            "i32:3136",
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ]
+    },
+    {
+      "name": "reject_oob_dst_buffer",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "080000000800000001000000000000000000803f0000803f0000803f00000000"
+        },
+        {
+          "offset": 65000,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65000",
+            "i32:1088",
+            "i32:2112",
+            "i32:3136",
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:65000"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 65000,
+          "hex": "deadbeefcafebabe1122334455667788"
+        }
+      ]
     }
   ]
 }
