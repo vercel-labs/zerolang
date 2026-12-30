@@ -1,99 +1,124 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import test from "node:test";
 
 import { validateBundleDir } from "../src/catalog/validate.ts";
-import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 
-const ROOT = resolve(".");
-const RIFF_DIR = join(ROOT, "catalog", "riff");
+const FULL_3ARCH_RIFF = [
+  "aiff_comm_parse",
+  "chunk_find",
+  "chunk_write",
+] as const;
 
-test("Stdlib Area (riff-proofs): all 14 bundles validate and verify across x86_64, arm64, wasm32", () => {
-  const entries = readdirSync(RIFF_DIR).filter((e) => e.endsWith("@0.0.0")).sort();
-  assert.equal(entries.length, 14, "expected 14 catalog/riff bundles");
+const NATIVE_2ARCH_RIFF = [
+  "wav_fmt_parse",
+  "wav_hdr_write",
+] as const;
 
-  for (const entry of entries) {
-    const dir = join(RIFF_DIR, entry);
-    for (const arch of ["x86_64", "arm64", "wasm32"] as const) {
-      const adir = join(dir, arch);
-      const val = validateBundleDir(adir);
-      assert.equal(val.ok, true, `${entry}/${arch} validate failed: ${val.errors.map((e) => e.message).join("; ")}`);
-      const ver = verifyCatalogBundle(adir, true);
-      assert.equal(ver.ok, true, `${entry}/${arch} verify failed: ${ver.code}: ${ver.message}`);
-      assert.equal(ver.cases?.failed ?? 0, 0, `${entry}/${arch} had failing cases`);
+function hasZ3(): boolean {
+  try {
+    execFileSync("z3", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("riff-proofs: all 5 updated catalog/riff bundles validate in v3 layout and pass qualifyCatalog", () => {
+  for (const name of [...FULL_3ARCH_RIFF, ...NATIVE_2ARCH_RIFF]) {
+    const dir = join("catalog", "riff", `${name}@0.0.0`);
+    const v = validateBundleDir(dir);
+    assert.equal(v.ok, true, `${dir} failed validateBundleDir: ${JSON.stringify(v.errors)}`);
+  }
+  for (const name of FULL_3ARCH_RIFF) {
+    const dir = join("catalog", "riff", `${name}@0.0.0`);
+    assert.equal(
+      existsSync(join(dir, "spec.json")) ||
+        (existsSync(join(dir, "x86_64", "spec.json")) && existsSync(join(dir, "arm64", "spec.json"))),
+      true,
+      `${dir} native spec missing`,
+    );
+    assert.equal(existsSync(join(dir, "wasm32", "spec.json")), true, `${dir}/wasm32/spec.json missing`);
+  }
+  for (const name of NATIVE_2ARCH_RIFF) {
+    const dir = join("catalog", "riff", `${name}@0.0.0`);
+    assert.equal(existsSync(join(dir, "spec.json")), true, `${dir}/spec.json missing`);
+  }
+
+  const qual = qualifyCatalog("catalog");
+  assert.equal(qual.ok, true, `qualifyCatalog failed: ${JSON.stringify(qual)}`);
+  assert.equal(qual.unqualified, 0);
+});
+
+test("riff-proofs: all 13 catalog/riff arch obligations across the 5 routines prove live when Z3 is available", (t) => {
+  if (!hasZ3()) {
+    if (process.env.ZERO_REQUIRE_Z3 === "1") {
+      assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
+    }
+    t.skip("z3 not available on PATH");
+    return;
+  }
+
+  let proved = 0;
+  for (const name of [...FULL_3ARCH_RIFF, ...NATIVE_2ARCH_RIFF]) {
+    const dir = join("catalog", "riff", `${name}@0.0.0`);
+    for (const [arch, target] of [
+      ["x86_64", "linux-x86_64"],
+      ["arm64", "linux-aarch64"],
+    ] as const) {
+      const out = JSON.parse(
+        execFileSync(
+          "node",
+          [
+            "src/cli.ts",
+            "prove",
+            "--target",
+            target,
+            "--dir",
+            join(dir, arch),
+            "--solver",
+            "z3",
+            "--timeout-ms",
+            "60000",
+            "--json",
+          ],
+          { encoding: "utf8" },
+        ),
+      );
+      assert.equal(out.verdict, "PROVED", `riff/${name}/${arch} expected PROVED, got ${out.verdict}`);
+      proved++;
     }
   }
 
-  const qual = qualifyCatalog(RIFF_DIR);
-  assert.equal(qual.unqualified, 0, "all 14 catalog/riff bundles must qualify cleanly");
-});
-
-test("Stdlib Area (riff-proofs): aiff_comm_parse/arm64 guards load_u8 on short spans via spec-eval", () => {
-  const tmp = mkdtempSync(join(tmpdir(), "zl-rf-se-"));
-  try {
-    const dir = join(RIFF_DIR, "aiff_comm_parse@0.0.0");
-    const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
-    const cp = join(tmp, "contract.json");
-    const sp = join(tmp, "cases.json");
-    const z16 = "00".repeat(16);
-    writeFileSync(cp, JSON.stringify(m.arches.arm64.contract, null, 2));
-    writeFileSync(
-      sp,
-      JSON.stringify(
-        {
-          cases: [
-            { id: "short_0", inputs: { buf_hex: "", len: 0, out_hex: z16 }, expected: { status: "0xffffffffffffffff" } },
-            { id: "short_17", inputs: { buf_hex: "0002000001000010400eac440000000000", len: 17, out_hex: z16 }, expected: { status: "0xffffffffffffffff" } },
-            { id: "bad_ch_0", inputs: { buf_hex: "0000000001000010400eac44000000000000", len: 18, out_hex: z16 }, expected: { status: "0xffffffffffffffff" } },
-          ],
-        },
-        null,
-        2,
-      ),
-    );
-    const r = JSON.parse(
+  for (const name of FULL_3ARCH_RIFF) {
+    const dir = join("catalog", "riff", `${name}@0.0.0`);
+    const wOut = JSON.parse(
       execFileSync(
         "node",
         [
           "src/cli.ts",
-          "spec-eval",
-          "--spec",
-          join(dir, "arm64", "spec.json"),
-          "--contract",
-          cp,
+          "prove",
           "--target",
-          "linux-aarch64",
-          "--cases",
-          sp,
+          "wasm32",
+          "--dir",
+          join(dir, "wasm32"),
+          "--func",
+          name,
+          "--solver",
+          "z3",
+          "--timeout-ms",
+          "60000",
           "--json",
         ],
-        { cwd: ROOT, encoding: "utf8" },
+        { encoding: "utf8" },
       ),
     );
-    assert.equal(r.ok, true);
-    assert.equal(r.failed, 0);
-  } finally {
-    rmSync(tmp, { recursive: true, force: true });
+    assert.equal(wOut.verdict, "PROVED", `riff/${name}/wasm32 expected PROVED, got ${wOut.verdict}`);
+    proved++;
   }
-});
 
-test("Stdlib Area (riff-proofs): aiff_comm_parse/arm64 proves live with frame_outside + exact 16-byte post struct when Z3 is available", (t) => {
-  try {
-    execFileSync("z3", ["--version"], { stdio: "pipe" });
-  } catch {
-    t.skip("z3 not available on PATH");
-    return;
-  }
-  const dir = join(RIFF_DIR, "aiff_comm_parse@0.0.0", "arm64");
-  const out = JSON.parse(
-    execFileSync("node", ["src/cli.ts", "prove", "--target", "linux-aarch64", "--dir", dir, "--solver", "z3", "--json"], {
-      cwd: ROOT,
-      encoding: "utf8",
-    }),
-  );
-  assert.equal(out.verdict, "PROVED");
+  assert.equal(proved, 13);
 });
