@@ -1,0 +1,97 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "wasm-canonical",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "params": [
+    {
+      "name": "v_norm_in",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "nbrs_in",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "out",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "k",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "status",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "or",
+        "args": [
+          {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "k"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "k"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      },
+      "else": {
+        "op": "ule",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      }
+    }
+  ]
+}

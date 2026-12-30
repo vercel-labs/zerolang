@@ -1026,6 +1026,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "time/tzif_v2_offset", code: "capacity-overflow" },
   // Stdlib PEM (`zerolang-func-v2` > 128B x86-64); verified and proved under its own profile.
   { id: "pem/body_decode", code: "capacity-overflow" },
+  // Stdlib MIME (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
+  { id: "mime/media_type_parse", code: "capacity-overflow" },
+  { id: "mime/qprint_decode", code: "capacity-overflow" },
+  { id: "mime/qprint_encode", code: "capacity-overflow" },
+  { id: "mime/rfc2047_q_decode", code: "capacity-overflow" },
+  { id: "mime/rfc2047_q_encode", code: "capacity-overflow" },
   // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
   { id: "yaml/classify_line", code: "capacity-overflow" },

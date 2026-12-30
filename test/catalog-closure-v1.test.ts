@@ -14,6 +14,7 @@ import {
 } from "../src/catalog/closure.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 
 function toHexLines(bytes: readonly number[]): string {
   return bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ") + "\n";
@@ -1024,6 +1025,12 @@ test("closure verifier enforces width-clamped integer param bounds at call sites
     const okU8Res = verifyClosureBundle(okU8Dir);
     assert.equal(okU8Res.ok, true, JSON.stringify(okU8Res));
 
+    // Also verify end-to-end via verifyCatalogBundle (zero catalog verify path).
+    const catOkRes = verifyCatalogBundle(okU8Dir, false);
+    assert.equal(catOkRes.ok, true, catOkRes.message);
+    assert.equal(catOkRes.closure?.slots_verified, 2);
+    assert.equal(catOkRes.closure?.edges_verified, 1);
+
     // 3. Negative: u16 callee declares max: 100000 (proved under clamped [0, 65535] on a 65536 B buffer),
     //    caller passes 70000 -> MUST fail closed!
     const caller70k = movEsiCallCallee(70000);
@@ -1042,6 +1049,10 @@ test("closure verifier enforces width-clamped integer param bounds at call sites
       assert.equal(badU16Res.code, "contract-precondition-failed");
       assert.equal(badU16Res.slot_id, "caller");
     }
+
+    const catBadRes = verifyCatalogBundle(badU16Dir, false);
+    assert.equal(catBadRes.ok, false, "verifyCatalogBundle must refuse closure bundle with failed callee precondition");
+    assert.equal(catBadRes.code, "contract-precondition-failed");
 
     // 4. Negative: inverted narrow entry range (width: 8, min: 300, max: 500) -> MUST fail closed.
     const invDir = join(tmp, "inv-u8");

@@ -1,0 +1,57 @@
+; mime/qprint_encode (linux-x86_64, zerolang-func-v2)
+; rdi = dst (span buf_len), rsi = src (span buf_len), rdx = buf_len, rcx = src_len -> rax = written or -1
+0000: 48 39 d1             ; cmp rcx, rdx
+0003: 0f 87 a7 00 00 00    ; ja err (0xb0)
+0009: 31 c0                ; xor eax, eax
+000b: 45 31 c0             ; xor r8d, r8d
+000e: 4c 8d 5a fd          ; lea r11, [rdx - 3]
+0012: 49 39 c8             ; loop: cmp r8, rcx
+0015: 0f 83 9c 00 00 00    ; jae done (0xb7)
+001b: 49 39 d0             ; cmp r8, rdx
+001e: 0f 83 8c 00 00 00    ; jae err (0xb0)
+0024: 46 0f b6 0c 06       ; movzx r9d, byte ptr [rsi + r8]
+0029: 41 83 f9 09          ; cmp r9d, 9
+002d: 74 15                ; je emit_raw (0x44)
+002f: 41 83 f9 3d          ; cmp r9d, 0x3d
+0033: 74 1d                ; je emit_esc (0x52)
+0035: 45 89 ca             ; mov r10d, r9d
+0038: 41 83 ea 20          ; sub r10d, 0x20
+003c: 41 83 fa 5e          ; cmp r10d, 94
+0040: 76 02                ; jbe emit_raw (0x44)
+0042: eb 0e                ; jmp emit_esc (0x52)
+0044: 48 39 d0             ; emit_raw: cmp rax, rdx
+0047: 73 67                ; jae err (0xb0)
+0049: 44 88 0c 07          ; mov byte ptr [rdi + rax], r9b
+004d: 48 ff c0             ; inc rax
+0050: eb 56                ; jmp next (0xa8)
+0052: 48 83 fa 03          ; emit_esc: cmp rdx, 3
+0056: 72 58                ; jb err (0xb0)
+0058: 4c 39 d8             ; cmp rax, r11
+005b: 77 53                ; ja err (0xb0)
+005d: 48 39 d0             ; cmp rax, rdx
+0060: 73 4e                ; jae err (0xb0)
+0062: c6 04 07 3d          ; mov byte ptr [rdi + rax], 0x3d
+0066: 48 ff c0             ; inc rax
+0069: 45 89 ca             ; mov r10d, r9d
+006c: 41 c1 ea 04          ; shr r10d, 4
+0070: 41 83 fa 0a          ; cmp r10d, 10
+0074: 72 04                ; jb hi_dig (0x7a)
+0076: 41 83 c2 07          ; add r10d, 7
+007a: 41 83 c2 30          ; hi_dig: add r10d, 0x30
+007e: 48 39 d0             ; cmp rax, rdx
+0081: 73 2d                ; jae err (0xb0)
+0083: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+0087: 48 ff c0             ; inc rax
+008a: 41 83 e1 0f          ; and r9d, 0x0f
+008e: 41 83 f9 0a          ; cmp r9d, 10
+0092: 72 04                ; jb lo_dig (0x98)
+0094: 41 83 c1 07          ; add r9d, 7
+0098: 41 83 c1 30          ; lo_dig: add r9d, 0x30
+009c: 48 39 d0             ; cmp rax, rdx
+009f: 73 0f                ; jae err (0xb0)
+00a1: 44 88 0c 07          ; mov byte ptr [rdi + rax], r9b
+00a5: 48 ff c0             ; inc rax
+00a8: 49 ff c0             ; next: inc r8
+00ab: e9 62 ff ff ff       ; jmp loop (0x12)
+00b0: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+00b7: c3                   ; done: ret
