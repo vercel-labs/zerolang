@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "clear_bit_0",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "feff"
+        }
+      ]
+    },
+    {
+      "name": "clear_bit_7",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:7"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "7fff"
+        }
+      ]
+    },
+    {
+      "name": "clear_bit_11",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:11"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "fff7"
+        }
+      ]
+    },
+    {
+      "name": "idempotent_clear",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:3"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "00ff"
+        }
+      ]
+    },
+    {
+      "name": "oob_exact_einval",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:16"
+          ],
+          "expected": "i64:-22"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ffff"
+        }
+      ]
+    },
+    {
+      "name": "oob_empty_einval",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:-22"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_einval",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:61441",
+            "i64:8",
+            "i64:0"
+          ],
+          "expected": "i64:-22"
+        }
+      ]
+    }
+  ]
+}

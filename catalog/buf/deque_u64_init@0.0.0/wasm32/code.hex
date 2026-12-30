@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7e 01 7e                                                 ; (hdr: i32, cap: i64) -> status: i64
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; 1 func: type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 1b                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 0e 64 65 71 75 65 5f 75 36 34 5f 69 6e 69 74 00 00                   ; export "deque_u64_init" func 0
+0038: 0a 3f                                                                ; code section (63 bytes)
+003a: 01 3d                                                                ; 1 body (61 bytes)
+003c: 00                                                                   ; 0 locals (1B)
+003d: 20 00 41 e8 ff 03 4b 04 40 42 6a 0f 0b                               ; if hdr >u 65512 return -22 (13B)
+004a: 20 00 42 00 37 00 00 20 00 42 00 37 00 08                            ; hdr.head=0; hdr.len=0 (14B)
+0058: 20 01 50 20 01 42 80 04 56 72 04 40 20 00 42 00 37 00 10 42 6a 0f 0b ; if cap==0||cap>512 { hdr.cap=0; return -22 } (23B)
+006f: 20 00 20 01 37 00 10 42 00 0b                                        ; hdr.cap=cap; return 0 (10B)
