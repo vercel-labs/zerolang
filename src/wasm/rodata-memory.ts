@@ -14,15 +14,17 @@
 
 export const WASM_RODATA_MEM1_MAX_PAGES = 4; // 4 * 65536 = 262,144 B (256 KiB)
 
+export type WasmRoMem1ProofOk = {
+  readonly ok: true;
+  readonly mem1MinPages: number;
+  readonly mem1MaxPages: number;
+  readonly functionsScanned: number;
+  readonly mem1Loads: number;
+  readonly mem1CopySources: number;
+};
+
 export type WasmRoMem1ProofResult =
-  | {
-      readonly ok: true;
-      readonly mem1MinPages: number;
-      readonly mem1MaxPages: number;
-      readonly functionsScanned: number;
-      readonly mem1Loads: number;
-      readonly mem1CopySources: number;
-    }
+  | WasmRoMem1ProofOk
   | {
       readonly ok: false;
       readonly code: string;
@@ -125,7 +127,7 @@ function readClosedBlockType(c: Cursor): boolean {
 
 function readMemArg(c: Cursor): { readonly align: number; readonly memIdx: number; readonly offset: number } | null {
   const alignFlags = readU32Leb(c);
-  if (alignFlags === null) return null;
+  if (alignFlags === null || (alignFlags & ~0x7f) !== 0) return null;
   let memIdx = 0;
   if ((alignFlags & 0x40) !== 0) {
     const m = readU32Leb(c);
@@ -165,12 +167,19 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
   const declaredMemories: { readonly min: number; readonly max: number | null; readonly shared: boolean; readonly mem64: boolean }[] = [];
   const exportedMemoryIndices: number[] = [];
   let codeSection: { readonly start: number; readonly end: number } | null = null;
+  const seenNonCustomSections = new Set<number>();
 
   const top: Cursor = { bytes, pos: 8, end: bytes.length };
   while (top.pos < top.end) {
     const secStart = top.pos;
     const secId = readByte(top);
     if (secId === null) return fail("wasm-truncated", secStart, "truncated section header");
+    if (secId !== 0) {
+      if (seenNonCustomSections.has(secId)) {
+        return fail("wasm-duplicate-section", secStart, `duplicate non-custom section ${String(secId)}`);
+      }
+      seenNonCustomSections.add(secId);
+    }
     const secLen = readU32Leb(top);
     if (secLen === null || top.pos + secLen > top.end) {
       return fail("wasm-truncated", secStart, `truncated section ${String(secId)}`);
@@ -207,8 +216,8 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
         } else if (kind === 0x02) {
           importedMemories += 1;
           const fl = readByte(sc);
-          if (fl === null || (fl & ~0x07) !== 0 || readU32Leb(sc) === null) {
-            return fail("wasm-invalid-import", sc.pos, "invalid or truncated memory import");
+          if (fl === null || (fl & ~0x03) !== 0 || readU32Leb(sc) === null) {
+            return fail("wasm-invalid-import", sc.pos, "invalid, memory64, or truncated memory import");
           }
           if ((fl & 0x01) !== 0 && readU32Leb(sc) === null) return fail("wasm-truncated", sc.pos, "truncated memory import max");
         } else if (kind === 0x03) {
@@ -238,7 +247,9 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
       if (count === null) return fail("wasm-truncated", sc.pos, "truncated memory section");
       for (let i = 0; i < count; i++) {
         const fl = readByte(sc);
-        if (fl === null || (fl & ~0x07) !== 0) return fail("wasm-truncated", sc.pos, "invalid memory flags");
+        if (fl === null || (fl & ~0x03) !== 0) {
+          return fail("wasm-rodata-mem1-invalid-flags", sc.pos, "invalid or memory64 memory flags");
+        }
         const min = readU32Leb(sc);
         if (min === null) return fail("wasm-truncated", sc.pos, "truncated memory min");
         const hasMax = (fl & 0x01) !== 0;
@@ -455,6 +466,7 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
             const dataIdx = readU32Leb(bc);
             const memIdx = readU32Leb(bc);
             if (dataIdx === null || memIdx === null) return fail("wasm-truncated", opOff, "truncated memory.init");
+            if (memIdx > 1) return fail("wasm-rodata-mem-oob", opOff, "invalid memory.init memidx");
             if (memIdx === 1) {
               return fail(
                 "wasm-rodata-mem1-bulk-write",
@@ -534,7 +546,8 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
           return fail("wasm-rodata-unsupported-op", opOff, `unsupported 0xfd sub-opcode 0x${sub.toString(16)}`);
         }
 
-        // Atomics prefix 0xfe: refuse ANY atomic write/RMW targeting mem1.
+        // Atomics prefix 0xfe: allow only known atomic loads (0x10..0x16) on mem1;
+        // refuse notify/wait, atomic stores/RMWs (0x17..0x4e), and unknown sub-opcodes fail-closed.
         if (op === 0xfe) {
           const sub = readU32Leb(bc);
           if (sub === null) return fail("wasm-truncated", opOff, "truncated 0xfe sub-opcode");
@@ -542,13 +555,17 @@ export function verifyWasmReadOnlyMemory1(bytes: readonly number[]): WasmRoMem1P
             if (readByte(bc) === null) return fail("wasm-truncated", opOff, "truncated atomic.fence");
             continue;
           }
+          if (sub > 0x4e || (sub > 0x02 && sub < 0x10)) {
+            return fail("wasm-rodata-unsupported-op", opOff, `unsupported atomic sub-opcode 0xfe 0x${sub.toString(16)}`);
+          }
           const ma = readMemArg(bc);
           if (ma === null) return fail("wasm-truncated", opOff, "truncated atomic memarg");
-          if (ma.memIdx === 1 && sub >= 0x17 && sub <= 0x4e) {
+          if (ma.memIdx > 1) return fail("wasm-rodata-mem-oob", opOff, `invalid atomic memidx ${String(ma.memIdx)}`);
+          if (ma.memIdx === 1 && (sub <= 0x02 || (sub >= 0x17 && sub <= 0x4e))) {
             return fail(
               "wasm-rodata-mem1-atomic-write",
               opOff,
-              `atomic write/RMW 0xfe 0x${sub.toString(16)} at 0x${opOff.toString(16)} mutates read-only memory #1`,
+              `atomic op 0xfe 0x${sub.toString(16)} at 0x${opOff.toString(16)} is forbidden on read-only memory #1`,
             );
           }
           if (ma.memIdx === 1) mem1Loads += 1;

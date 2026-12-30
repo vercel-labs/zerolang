@@ -1,0 +1,234 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "abs_rejected",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2f612f62"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "single_dot",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one_seg",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "61"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "three_segs",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f622f63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "trailing_slash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f622f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "cancel_to_zero",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f2e2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "cancel_mid",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f622f2e2e2f63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "dots_and_slashes",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e2f612f2f2e2f622f2e2e2f632f2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:15"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "bare_dotdot_escape",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "mid_escape",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f2e2e2f2e2e2f622f63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:11"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "end_escape",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f622f2e2e2f2e2e2f2e2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:12"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "embedded_nul",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f0062"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

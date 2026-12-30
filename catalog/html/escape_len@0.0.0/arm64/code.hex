@@ -1,0 +1,28 @@
+; html-arm64/escape_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = exact HTML5 escaped byte length
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 7f 00 01 eb ; loop: cmp x3, x1
+000c: a2 02 00 54 ; b.hs done (0x60)
+0010: 04 68 63 38 ; ldrb w4, [x0, x3]
+0014: 9f 88 00 71 ; cmp w4, #34
+0018: 61 00 00 54 ; b.ne chk_amp (0x24)
+001c: 42 18 00 91 ; add x2, x2, #6
+0020: 0e 00 00 14 ; b next (0x58)
+0024: 9f 98 00 71 ; chk_amp: cmp w4, #38
+0028: 60 00 00 54 ; b.eq add5 (0x34)
+002c: 9f 9c 00 71 ; cmp w4, #39
+0030: 61 00 00 54 ; b.ne chk_lt (0x3c)
+0034: 42 14 00 91 ; add5: add x2, x2, #5
+0038: 08 00 00 14 ; b next (0x58)
+003c: 9f f0 00 71 ; chk_lt: cmp w4, #60
+0040: 60 00 00 54 ; b.eq add4 (0x4c)
+0044: 9f f8 00 71 ; cmp w4, #62
+0048: 61 00 00 54 ; b.ne add1 (0x54)
+004c: 42 10 00 91 ; add4: add x2, x2, #4
+0050: 02 00 00 14 ; b next (0x58)
+0054: 42 04 00 91 ; add1: add x2, x2, #1
+0058: 63 04 00 91 ; next: add x3, x3, #1
+005c: eb ff ff 17 ; b loop (0x08)
+0060: e0 03 02 aa ; done: mov x0, x2
+0064: c0 03 5f d6 ; ret

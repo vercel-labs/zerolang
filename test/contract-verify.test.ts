@@ -1001,6 +1001,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "regex/nfa_step", code: "capacity-overflow" },
   { id: "regex-arm64/nfa_step", code: "illegal-memory-access" },
   { id: "regex/quantifier_bounds", code: "capacity-overflow" },
+  // Stdlib HTML (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
+  { id: "html/tag_kind", code: "capacity-overflow" },
+  { id: "html/is_void_tag", code: "capacity-overflow" },
+  { id: "html/escape_text", code: "capacity-overflow" },
+  { id: "html/char_ref_decode", code: "capacity-overflow" },
   // Stdlib Area 16 (`json`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "json/compact", code: "capacity-overflow" },
   { id: "json/write_i64", code: "capacity-overflow" },

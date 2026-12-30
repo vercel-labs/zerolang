@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "space", "steps": [{ "args": ["i32:32"], "expected": "i32:1" }] },
+    { "name": "ff", "steps": [{ "args": ["i32:12"], "expected": "i32:1" }] },
+    { "name": "vt_excluded", "steps": [{ "args": ["i32:11"], "expected": "i32:0" }] }
+  ]
+}

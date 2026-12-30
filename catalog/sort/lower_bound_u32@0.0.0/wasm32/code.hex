@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                              ; (i32, i32, i32) -> i32
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; func 0 -> type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001c: 07 1c                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0028: 0f 6c 6f 77 65 72 5f 62 6f 75 6e 64 5f 75 33 32 00 00                ; export "lower_bound_u32" func 0
+003a: 0a 8a 01                                                             ; code section
+003d: 01                                                                   ; 1 body
+003e: 87 01                                                                ; body size
+0040: 01 05 7f                                                             ; locals: lo(3), hi(4), step(5), mid(6), addr(7):i32
+0043: 20 01 41 80 80 01 4b 04 40 41 00 0f 0b                               ; if count >u 16384 return 0
+0050: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b                               ; if ptr >u 65536 return 0
+005d: 20 01 41 02 74 41 80 80 04 20 00 6b 4b 04 40 41 00 0f 0b             ; if (count<<2) >u (65536-ptr) return 0
+0070: 20 01 21 04                                                          ; hi = count
+0074: 02 40 03 40                                                          ; block $done; loop $search
+0078: 20 05 41 11 4f 0d 01                                                 ; if step >=u 17 br $done
+007f: 20 03 20 04 4f 0d 01                                                 ; if lo >=u hi br $done
+0086: 20 03 20 04 20 03 6b 41 01 76 6a 22 06                               ; mid = lo + ((hi - lo) >>> 1)
+0093: 41 02 74 20 00 6a 22 07 41 fc ff 03 4b 0d 01                         ; addr = ptr + (mid<<2); if addr >u 65532 br $done
+00a2: 20 07 28 00 00 20 02 49 04 40 20 06 41 01 6a 21 03 05 20 06 21 04 0b ; if *(u32*)addr <u target lo=mid+1 else hi=mid
+00b9: 20 05 41 01 6a 21 05 0c 00 0b 0b                                     ; step += 1; br $search; end; end
+00c4: 20 03 0b                                                             ; return lo; end

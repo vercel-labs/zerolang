@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "slash_ok", "params": { "ch": 47 }, "returns": { "valid": 1 } },
+    { "name": "alpha", "params": { "ch": 97 }, "returns": { "valid": 1 } },
+    { "name": "backtick_forbid", "params": { "ch": 96 }, "returns": { "valid": 0 } },
+    { "name": "lt_forbid", "params": { "ch": 60 }, "returns": { "valid": 0 } },
+    { "name": "space_forbid", "params": { "ch": 32 }, "returns": { "valid": 0 } }
+  ]
+}

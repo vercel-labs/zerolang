@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "sched",
+      "kind": "ptr",
+      "access": "write",
+      "fixed_span": 40
+    }
+  ],
+  "returns": [
+    {
+      "name": "status",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "sched"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65496
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "status"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 0
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "sched",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x0fffffffffffffff"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "sched",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x00ffffff"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "sched",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0xfffffffe"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "sched",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 24
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x1ffe"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "sched",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 32
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x7f"
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "sched",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 40
+      }
+    }
+  ]
+}

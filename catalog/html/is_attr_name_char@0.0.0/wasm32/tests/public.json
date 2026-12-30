@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "hyphen", "steps": [{ "args": ["i32:45"], "expected": "i32:1" }] },
+    { "name": "equals_forbid", "steps": [{ "args": ["i32:61"], "expected": "i32:0" }] },
+    { "name": "slash_forbid", "steps": [{ "args": ["i32:47"], "expected": "i32:0" }] }
+  ]
+}

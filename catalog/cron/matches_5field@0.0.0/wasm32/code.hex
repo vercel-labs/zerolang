@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 0b                                              ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                   ; (i32, i32, i32, i32, i32, i32) -> i32
+0015: 03 02                                              ; function section
+0017: 01 00                                              ; func 0 -> type 0
+0019: 05 04                                              ; memory section
+001b: 01 01 01 01                                        ; 1 memory, min=1, max=1 page
+001f: 07 1b                                              ; export section
+0021: 02                                                 ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                         ; "memory" -> mem 0
+002b: 0e 6d 61 74 63 68 65 73 5f 35 66 69 65 6c 64 00 00 ; "matches_5field" -> func 0
+003c: 0a 46                                              ; code section
+003e: 01                                                 ; 1 body
+003f: 44                                                 ; body size
+0040: 00                                                 ; 0 locals
+0041: 20 00 41 d8 ff 03 4b 04 40 41 00 0f 0b             ; if sched >u 65496 return 0
+004e: 20 00 29 00 00 20 01 ad 88                         ; u64[sched+0] >>u minute
+0057: 20 00 29 00 08 20 02 ad 88 83                      ; & (u64[sched+8] >>u hour)
+0061: 20 00 29 00 10 20 03 ad 88 83                      ; & (u64[sched+16] >>u dom)
+006b: 20 00 29 00 18 20 04 ad 88 83                      ; & (u64[sched+24] >>u month)
+0075: 20 00 29 00 20 20 05 ad 88 83                      ; & (u64[sched+32] >>u dow)
+007f: a7 41 01 71 0b                                     ; i32(...) & 1, end
