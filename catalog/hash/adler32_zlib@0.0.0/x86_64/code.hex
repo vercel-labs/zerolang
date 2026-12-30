@@ -1,4 +1,4 @@
-; hash/adler32 (linux-x86_64, zerolang-leaf-v1)
+; hash/adler32_zlib (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = Adler-32 checksum ((s2 << 16) | s1)
 0000: b8 01 00 00 00    ; mov eax, 1 (s1 = 1)
 0005: 31 d2             ; xor edx, edx (s2 = 0)

@@ -7,7 +7,7 @@ import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
 import { resolveCatalogRef } from "./harness.ts";
 
 const HASH_STDLIB_BUNDLES = [
-  "hash/adler32@0.0.0",
+  "hash/adler32_zlib@0.0.0",
   "hash/crc32_ieee@0.0.0",
   "hash/crc32c@0.0.0",
   "hash/djb2_64@0.0.0",

@@ -1,4 +1,4 @@
-; hash-arm64/adler32 (linux-aarch64, zerolang-leaf-arm64-v1)
+; hash-arm64/adler32_zlib (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = buf, x1 = len -> x0 = Adler-32 checksum ((s2 << 16) | s1)
 0000: 22 00 80 52 ; movz w2, #1 (sum1 = 1)
 0004: 03 00 80 52 ; movz w3, #0 (sum2 = 0)
