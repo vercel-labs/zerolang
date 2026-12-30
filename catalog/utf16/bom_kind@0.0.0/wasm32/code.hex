@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 15                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 08 62 6f 6d 5f 6b 69 6e 64 00 00                               ; export "bom_kind" func 0
+0032: 0a a0 01                                                       ; code section (160 bytes)
+0035: 01                                                             ; 1 body
+0036: 9d 01                                                          ; body size (157 bytes)
+0038: 01 01 7f                                                       ; 1 i32 local: 2=w
+003b: 20 01 41 04 4f 04 40                                           ; if len >=u 4
+0042: 20 00 41 fc ff 03 4b 04 40 41 00 0f 0b                         ;   if buf >u 65532 return 0
+004f: 20 00 28 00 00 22 02 41 ff fd 03 46 04 40 41 04 0f 0b          ;   w = load32(buf); if w == 0x0000feff return 4
+0061: 20 02 41 80 80 78 46 04 40 41 05 0f 0b                         ;   if w == 0xfffe0000 return 5
+006e: 0b                                                             ; end if
+006f: 20 01 41 03 4f 04 40                                           ; if len >=u 3
+0076: 20 00 41 fd ff 03 4b 04 40 41 00 0f 0b                         ;   if buf >u 65533 return 0
+0083: 20 00 2f 00 00 41 ef f7 02 46 20 00 2d 00 02 41 bf 01 46 71 04 40 41 01 0f 0b ; ef bb bf -> 1
+009d: 0b                                                             ; end if
+009e: 20 01 41 02 4f 04 40                                           ; if len >=u 2
+00a5: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b                         ;   if buf >u 65534 return 0
+00b2: 20 00 2f 00 00 22 02 41 ff fd 03 46 04 40 41 02 0f 0b          ;   ff fe -> 2
+00c4: 20 02 41 fe ff 03 46 04 40 41 03 0f 0b                         ;   fe ff -> 3
+00d1: 0b                                                             ; end if
+00d2: 41 00                                                          ; i32.const 0
+00d4: 0b                                                             ; end

@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> i32
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0f 69 73 5f 6e 6f 6e 63 68 61 72 61 63 74 65 72 00 00 ; export "is_noncharacter" func 0
+0038: 0a 24                                                 ; code section (36 bytes)
+003a: 01                                                    ; 1 body
+003b: 22                                                    ; body size (34 bytes)
+003c: 00                                                    ; 0 locals
+003d: 20 00 41 ff ff c3 00 4d                               ; cp <=u 0x10ffff
+0045: 20 00 41 d0 fb 03 6b 41 1f 4d                         ; (cp - 0xfdd0) <=u 31
+004f: 20 00 41 fe ff 03 71 41 fe ff 03 46                   ; (cp & 0xfffe) == 0xfffe
+005b: 72                                                    ; i32.or
+005c: 71                                                    ; i32.and
+005d: 0b                                                    ; end
