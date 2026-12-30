@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 0b                                        ; type section
+000a: 01 60 06 7e 7e 7e 7e 7e 7e 01 7f             ; (i64, i64, i64, i64, i64, i64) -> i32
+0015: 03 02                                        ; function section
+0017: 01 00                                        ; 1 func: type 0
+0019: 05 04                                        ; memory section
+001b: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001f: 07 18                                        ; export section
+0021: 02                                           ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+002b: 0b 75 69 5f 68 69 74 5f 72 65 63 74 00 00    ; export "ui_hit_rect" func 0
+0039: 0a 2d                                        ; code section (45 bytes)
+003b: 01                                           ; 1 body
+003c: 2b                                           ; body size (43 bytes)
+003d: 00                                           ; 0 locals
+003e: 20 04 42 00 55                               ; rw >s 0
+0043: 20 05 42 00 55 71                            ; & (rh >s 0)
+0049: 20 00 20 02 59 71                            ; & (px >=s rx)
+004f: 20 00 20 02 7d 20 04 54 71                   ; & ((px - rx) <u rw)
+0058: 20 01 20 03 59 71                            ; & (py >=s ry)
+005e: 20 01 20 03 7d 20 05 54 71                   ; & ((py - ry) <u rh)
+0067: 0b                                           ; end
