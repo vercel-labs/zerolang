@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7e                                     ; (a: i32, b: i32) -> compatible: i64
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1a                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 0d 69 73 5f 63 6f 6d 70 61 74 69 62 6c 65 00 00          ; export "is_compatible" func 0
+0037: 0a 68                                                    ; code section (104 bytes)
+0039: 01 66                                                    ; 1 body (102 bytes)
+003b: 01 02 7f                                                 ; 2=maj, 3=min (3B)
+003e: 20 00 41 f4 ff 03 4b 04 40 42 00 0f 0b                   ; if a >u 65524 return 0 (13B)
+004b: 20 01 41 f4 ff 03 4b 04 40 42 00 0f 0b                   ; if b >u 65524 return 0 (13B)
+0058: 20 00 28 00 00 22 02 20 01 28 00 00 47 04 40 42 00 0f 0b ; if a.maj != b.maj return 0 (19B)
+006b: 20 02 41 00 47 04 40 42 01 0f 0b                         ; if a.maj != 0 return 1 (11B)
+0076: 20 00 28 00 04 22 03 20 01 28 00 04 47 04 40 42 00 0f 0b ; if a.min != b.min return 0 (19B)
+0089: 20 03 41 00 47 04 40 42 01 0f 0b                         ; if a.min != 0 return 1 (11B)
+0094: 20 00 28 00 08 20 01 28 00 08 46 ad 0b                   ; return zext(a.pat == b.pat) (13B)
