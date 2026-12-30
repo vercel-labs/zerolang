@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "loopback", "mem_writes": [{ "offset": 16, "hex": "5b3a3a315d" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:1" }] },
+    { "name": "unspecified_short", "mem_writes": [{ "offset": 16, "hex": "5b3a3a5d" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] },
+    { "name": "ipv4_mapped", "mem_writes": [{ "offset": 16, "hex": "5b3a3a666666663a3132372e302e302e315d" }], "steps": [{ "args": ["i32:16", "i32:18"], "expected": "i32:1" }] },
+    { "name": "no_colon_invalid", "mem_writes": [{ "offset": 16, "hex": "5b313233345d" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "illegal_char_g", "mem_writes": [{ "offset": 16, "hex": "5b3a3a675d" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:0" }] },
+    { "name": "too_short", "mem_writes": [{ "offset": 16, "hex": "5b3a5d" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] }
+  ]
+}

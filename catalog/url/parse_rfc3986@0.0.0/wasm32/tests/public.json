@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "full_https_uri",
+      "mem_writes": [{ "offset": 64, "hex": "68747470733a2f2f6578616d706c652e636f6d3a383038302f612f623f6b3d7623746f70" }, { "offset": 16, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" }],
+      "steps": [{ "args": ["i32:64", "i32:36", "i32:16"], "expected": "i32:15" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000005000000080000001000000018000000040000001d000000030000002100000003000000" }]
+    },
+    {
+      "name": "protocol_relative",
+      "mem_writes": [{ "offset": 64, "hex": "2f2f63646e2e6578616d706c652e636f6d2f6170702e6a73" }],
+      "steps": [{ "args": ["i32:64", "i32:24", "i32:16"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000000000020000000f000000110000000700000000000000000000000000000000000000" }]
+    },
+    {
+      "name": "mailto_opaque_path",
+      "mem_writes": [{ "offset": 64, "hex": "6d61696c746f3a7540652e63" }],
+      "steps": [{ "args": ["i32:64", "i32:12", "i32:16"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000060000000000000000000000070000000500000000000000000000000000000000000000" }]
+    },
+    {
+      "name": "file_triple_slash",
+      "mem_writes": [{ "offset": 64, "hex": "66696c653a2f2f2f657463" }],
+      "steps": [{ "args": ["i32:64", "i32:11", "i32:16"], "expected": "i32:3" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000040000000700000000000000070000000400000000000000000000000000000000000000" }]
+    },
+    {
+      "name": "empty_uri",
+      "mem_writes": [{ "offset": 16, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" }],
+      "steps": [{ "args": ["i32:64", "i32:0", "i32:16"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000" }]
+    }
+  ]
+}

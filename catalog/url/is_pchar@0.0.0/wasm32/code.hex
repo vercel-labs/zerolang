@@ -1,0 +1,28 @@
+; url-wasm/is_pchar (wasm32-core, zerolang-wasm32-leaf-v1)
+; (ch: i32) -> i32 (1 if RFC 3986 §3.3 unencoded pchar, else 0)
+0000: 00 61 73 6d                         ; magic \0asm
+0004: 01 00 00 00                         ; version 1
+0008: 01 06                               ; type section
+000a: 01 60 01 7f 01 7f                   ; (i32) -> i32
+0010: 03 02                               ; func section
+0012: 01 00                               ; func 0 -> type 0
+0014: 05 04                               ; memory section
+0016: 01 01 01 01                         ; 1 mem: min=1 max=1
+001a: 07 15                               ; export section
+001c: 02                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00          ; export "memory"
+0026: 08 69 73 5f 70 63 68 61 72 00 00    ; export "is_pchar"
+0031: 0a 49                               ; code section (73 bytes)
+0033: 01                                  ; 1 body
+0034: 47                                  ; body size (71 bytes)
+0035: 00                                  ; 0 extra locals
+0036: 20 00 41 26 6b 41 08 4d             ; (ch - 0x26) <=u 8
+003e: 20 00 41 30 6b 41 0b 4d 72          ; | ((ch - 0x30) <=u 11)
+0047: 20 00 41 c0 00 6b 41 1a 4d 72       ; | ((ch - 0x40) <=u 26)
+0051: 20 00 41 e1 00 6b 41 19 4d 72       ; | ((ch - 0x61) <=u 25)
+005b: 20 00 41 21 46 72                   ; | (ch == 0x21)
+0061: 20 00 41 24 46 72                   ; | (ch == 0x24)
+0067: 20 00 41 3d 46 72                   ; | (ch == 0x3d)
+006d: 20 00 41 df 00 46 72                ; | (ch == 0x5f)
+0074: 20 00 41 fe 00 46 72                ; | (ch == 0x7e)
+007b: 0b                                  ; end

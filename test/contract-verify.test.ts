@@ -946,6 +946,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/tonemap_filmic", code: "capacity-overflow" },
   { id: "img/denoise_bilateral", code: "capacity-overflow" },
   { id: "rast-arm64/zbuf_clear", code: "non-monotone-back-edge" },
+  // Stdlib URL (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
+  { id: "url/parse_rfc3986", code: "capacity-overflow" },
+  { id: "url/percent_encode", code: "capacity-overflow" },
+  { id: "url/query_encode", code: "capacity-overflow" },
+  { id: "url/scheme_is_special", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
