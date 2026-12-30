@@ -946,6 +946,15 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/tonemap_filmic", code: "capacity-overflow" },
   { id: "img/denoise_bilateral", code: "capacity-overflow" },
   { id: "rast-arm64/zbuf_clear", code: "non-monotone-back-edge" },
+  // Area 31 logging, telemetry & diagnostics (`zerolang-func-v2` / multi-buffer / full-u64 arithmetic);
+  // all verified under their own contracts by `zero catalog verify --dir`.
+  { id: "log/level_parse", code: "capacity-overflow" },
+  { id: "log/kv_pair_write", code: "capacity-overflow" },
+  { id: "log-arm64/kv_pair_write", code: "illegal-memory-access" },
+  { id: "log/secret_mask_span", code: "illegal-memory-access" },
+  { id: "log-arm64/secret_mask_span", code: "illegal-memory-access" },
+  { id: "log/token_bucket_step", code: "return-value" },
+  { id: "log-arm64/token_bucket_step", code: "return-value" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

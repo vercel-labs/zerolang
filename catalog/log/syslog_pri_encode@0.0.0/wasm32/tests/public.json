@@ -1,0 +1,21 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "kern_emerg",
+      "steps": [{ "args": ["i64:0", "i64:0"], "expected": "i64:0" }]
+    },
+    {
+      "name": "auth_crit",
+      "steps": [{ "args": ["i64:4", "i64:2"], "expected": "i64:34" }]
+    },
+    {
+      "name": "local4_notice",
+      "steps": [{ "args": ["i64:20", "i64:5"], "expected": "i64:165" }]
+    },
+    {
+      "name": "local7_debug",
+      "steps": [{ "args": ["i64:23", "i64:7"], "expected": "i64:191" }]
+    }
+  ]
+}

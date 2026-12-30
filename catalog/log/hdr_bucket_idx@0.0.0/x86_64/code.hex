@@ -1,0 +1,23 @@
+; log/hdr_bucket_idx (linux-x86_64, zerolang-leaf-v1)
+; rdi = value (u64), rsi = sig_bits (1..8) -> rax = HDR bucket index (0..14591) or -1
+0000: 48 8d 46 ff          ; lea rax, [rsi - 1]
+0004: 48 83 f8 07          ; cmp rax, 7
+0008: 77 30                ; ja fail (003a)
+000a: 48 89 f1             ; mov rcx, rsi
+000d: ba 02 00 00 00       ; mov edx, 2
+0012: 48 d3 e2             ; shl rdx, cl
+0015: 49 89 f8             ; mov r8, rdi
+0018: 31 c0                ; xor eax, eax
+001a: 48 83 f8 40          ; loop: cmp rax, 64
+001e: 73 0d                ; jae done (002d)
+0020: 49 39 d0             ; cmp r8, rdx
+0023: 72 08                ; jb done (002d)
+0025: 49 d1 e8             ; shr r8, 1
+0028: 48 ff c0             ; inc rax
+002b: eb ed                ; jmp loop (001a)
+002d: 48 d3 e0             ; done: shl rax, cl
+0030: 4c 01 c0             ; add rax, r8
+0033: 48 25 ff 3f 00 00    ; and rax, 0x3fff
+0039: c3                   ; ret
+003a: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0041: c3                   ; ret

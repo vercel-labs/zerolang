@@ -1,0 +1,16 @@
+; log/token_bucket_step (linux-x86_64, zerolang-leaf-v1)
+; rdi = tokens, rsi = capacity, rdx = refill, rcx = cost -> rax = remaining (0..INT64_MAX) or UINT64_MAX (-1)
+0000: 48 85 f6             ; test rsi, rsi
+0003: 78 19                ; js fail (001e)
+0005: 48 89 f8             ; mov rax, rdi
+0008: 48 01 d0             ; add rax, rdx
+000b: 72 05                ; jc clamp (0012)
+000d: 48 39 f0             ; cmp rax, rsi
+0010: 76 03                ; jbe have_avail (0015)
+0012: 48 89 f0             ; clamp: mov rax, rsi
+0015: 48 39 c8             ; have_avail: cmp rax, rcx
+0018: 72 04                ; jb fail (001e)
+001a: 48 29 c8             ; sub rax, rcx
+001d: c3                   ; ret
+001e: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0025: c3                   ; ret
