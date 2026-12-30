@@ -1,0 +1,10 @@
+; timer/heap_parent_idx (linux-x86_64, zerolang-leaf-v1)
+; rdi = idx (u32) -> rax = -1 if idx == 0, else (idx - 1) >> 1
+0000: 85 ff    ; test edi, edi
+0002: 75 06    ; jne ok
+0004: 31 c0    ; xor eax, eax
+0006: 48 ff c8 ; dec rax
+0009: c3       ; ret
+000a: 8d 47 ff ; ok: lea eax, [rdi - 1]
+000d: d1 e8    ; shr eax, 1
+000f: c3       ; ret

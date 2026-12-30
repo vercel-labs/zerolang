@@ -1,0 +1,19 @@
+; cbor-arm64/tag_is_standard (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tag (u64) -> x0 = 1 if RFC 8949 Table 3 standard tag, else 0
+0000: 1f 14 00 f1 ; cmp x0, #5
+0004: c9 01 00 54 ; b.ls ret1
+0008: 01 54 00 d1 ; sub x1, x0, #21
+000c: 3f 0c 00 f1 ; cmp x1, #3
+0010: 69 01 00 54 ; b.ls ret1
+0014: 01 80 00 d1 ; sub x1, x0, #32
+0018: 3f 08 00 f1 ; cmp x1, #2
+001c: 09 01 00 54 ; b.ls ret1
+0020: 1f 90 00 f1 ; cmp x0, #36
+0024: c0 00 00 54 ; b.eq ret1
+0028: e1 3e 9b d2 ; movz x1, #0xd9f7
+002c: 1f 00 01 eb ; cmp x0, x1
+0030: 60 00 00 54 ; b.eq ret1
+0034: 00 00 80 d2 ; mov x0, #0
+0038: c0 03 5f d6 ; ret
+003c: 20 00 80 d2 ; ret1: mov x0, #1
+0040: c0 03 5f d6 ; ret

@@ -2,10 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import type { DecodedInsn } from "../src/arch/insn.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
+import { verifySideChannelArm64 } from "../src/experimental/prove/side-channel/taint-arm64.ts";
+import type { RoutineSpec } from "../src/experimental/prove/types.ts";
 import {
   checkBytesArm64DitPreserved,
   checkDecodedArm64DitPreserved,
 } from "../src/verify/arm64-dit-check.ts";
+import type { FlowState } from "../src/verify/domain.ts";
+import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import { runCli } from "./harness.ts";
 
 test("checkBytesArm64DitPreserved admits closed AArch64 CT routines and rejects raw msr dit writes and unclosed CFG", () => {
   // Positive: `eor x0, x0, x1; ret` (`00 00 01 ca c0 03 5f d6`)
@@ -185,4 +191,60 @@ test("checkDecodedArm64DitPreserved rejects fallthrough gaps, invalid offsets/le
     0xc0, 0x03, 0x5f, 0xd6,
   ]);
   assert.equal(loopOk.ok, true, loopOk.ok ? "" : loopOk.message);
+});
+
+test("verifySideChannelArm64 enforces static PSTATE.DIT preservation fail-closed", () => {
+  // 1. Positive: real arm64 constant-time routine passes side-channel proof with static DIT preservation.
+  const cli = runCli([
+    "prove", "--target", "linux-aarch64", "--dir", "catalog/crypto/ct_is_zero@0.0.0/arm64", "--mode", "side-channel", "--solver", "z3",
+  ]);
+  assert.equal(cli.status, 0, cli.stdout + cli.stderr);
+  const parsed = JSON.parse(cli.stdout) as { ok: boolean; verdict?: string };
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.verdict, "SIDE_CHANNEL_PROVED");
+
+  // 2. Negative: decoded AArch64 stream writing PSTATE.DIT (`msr`) fails closed with ct-dit-not-preserved.
+  const mkStub = (offset: number, opName: string, opClass: string = "other"): DecodedInsn =>
+    ({
+      offset,
+      length: 4,
+      bytesHex: "1f4003d5",
+      opName,
+      opClass,
+      dstReg: null,
+      srcReg: opClass === "ret" ? "x30" : null,
+      writesRegs: [],
+      readsRegs: [],
+      memAccess: [],
+      immediate: null,
+      branchKind: opClass === "ret" ? "ret" : null,
+      branchTarget: null,
+      flagEffect: "none",
+      readsFlags: false,
+    }) as unknown as DecodedInsn;
+
+  const stubFlow = {} as unknown as FlowState;
+  const stubSpec = {
+    schema: "zerolang-spec-v1",
+    params: [],
+    stackBytes: 0,
+    secrets: { inputs: ["x"], declassified: [], eraseMemory: [] },
+  } as unknown as RoutineSpec;
+  const stubContract = {
+    abi: { params: [], returns: [], clobbers: [], preserves: [], stack_bytes: 0, stack_align: 16 },
+    memory: { side_effect_class: "none", disjoint_pairs: [], writes_only_declared_params: true },
+  } as unknown as RoutineContract;
+
+  const res = verifySideChannelArm64(
+    [mkStub(0, "msr"), mkStub(4, "ret", "ret")],
+    [stubFlow, stubFlow],
+    stubSpec,
+    stubContract,
+    null,
+    LEAF_PROFILE,
+  );
+  assert.equal(res.ok, false, "msr write to PSTATE.DIT must fail closed in verifySideChannelArm64");
+  if (!res.ok) {
+    assert.equal(res.code, "ct-dit-not-preserved");
+  }
 });

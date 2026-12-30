@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "allow_basic",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:5",
+            "i32:10",
+            "i32:3",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "clamped_cap",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8",
+            "i32:10",
+            "i32:5",
+            "i32:3"
+          ],
+          "expected": "i32:7"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "exact_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:10",
+            "i32:3",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "denied",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:10",
+            "i32:2",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "cap_limits_refill",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5",
+            "i32:100",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_bounds",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2147483647",
+            "i32:2147483647",
+            "i32:2147483647",
+            "i32:1"
+          ],
+          "expected": "i32:2147483646"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
