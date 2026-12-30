@@ -1,0 +1,58 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "pat",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "pat_len",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "peq_out",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "status",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "status"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "status"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 09                                                       ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                  ; (i32,i32,i32,i32)->i32
+0013: 03 02 01 00                                                 ; function section
+0017: 07 14                                                       ; export section
+0019: 01 10 73 74 72 65 61 6b 5f 73 61 6d 70 6c 65 5f 75 38 00 00 ; "streak_sample_u8"
+002d: 0a 29                                                       ; code section
+002f: 01 27                                                       ; 1 body
+0031: 01 01 7f                                                    ; 1 local: 4=sum
+0034: 20 01 41 80 02 20 03 6b 6c                                  ; head * (256 - t)
+003d: 20 02 20 03 6c 6a 41 08 76                                  ; (+ tail*t) >>> 8
+0046: 20 00 6a 21 04                                              ; sum = dst + sample
+004b: 41 ff 01 20 04 20 04 41 ff 01 4b 1b                         ; select(255, sum, sum >u 255)
+0057: 0b

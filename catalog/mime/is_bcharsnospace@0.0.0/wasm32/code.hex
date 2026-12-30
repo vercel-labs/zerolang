@@ -1,0 +1,25 @@
+; mime-wasm/is_bcharsnospace (wasm32-core, zerolang-wasm32-leaf-v1)
+; (ch: i32) -> i32
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 06                                                    ; type section
+000a: 01 60 01 7f 01 7f                                        ; (i32) -> i32
+0010: 03 02                                                    ; func section
+0012: 01 00                                                    ; func 0 -> type 0
+0014: 05 04                                                    ; memory section
+0016: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001a: 07 1d                                                    ; export section (29B)
+001c: 02                                                       ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory"
+0026: 10 69 73 5f 62 63 68 61 72 73 6e 6f 73 70 61 63 65 00 00 ; export "is_bcharsnospace"
+0039: 0a 35                                                    ; code section (53B)
+003b: 01                                                       ; 1 body
+003c: 33                                                       ; body size (51B)
+003d: 00                                                       ; 0 locals
+003e: 20 00 41 20 72 41 e1 00 6b 41 19 4d                      ; alpha
+004a: 20 00 41 2b 6b 41 0f 4d 72                               ; | +,-./0-9:
+0053: 20 00 41 27 6b 41 02 4d 72                               ; | '()
+005c: 20 00 41 3d 46 72                                        ; | '='
+0062: 20 00 41 3f 46 72                                        ; | '?'
+0068: 20 00 41 df 00 46 72                                     ; | '_'
+006f: 0b                                                       ; end

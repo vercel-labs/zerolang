@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "rects_in",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "pos_out",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "atlas_w",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "atlas_h",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "n_rects",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "status",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "or",
+        "args": [
+          {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "atlas_w"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "atlas_w"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 65536
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "atlas_h"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "atlas_h"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 65536
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "n_rects"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 256
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      },
+      "else": {
+        "op": "ule",
+        "a": {
+          "op": "result",
+          "name": "status"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 2
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "prog",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "n_states",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "cur_mask",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "ch",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "next_mask",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "sec",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "nsec",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "ns",
+      "sort": "u64"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "nsec"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 999999999
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ns"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "sec"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "18446744073"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "name": "sec"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1000000000
+                }
+              },
+              "b": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "nsec"
+                }
+              }
+            },
+            "b": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "name": "sec"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1000000000
+              }
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffff"
+          },
+          "else": {
+            "op": "add",
+            "a": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "name": "sec"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1000000000
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "param",
+                "name": "nsec"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}
