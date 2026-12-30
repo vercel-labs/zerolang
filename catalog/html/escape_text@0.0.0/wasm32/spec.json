@@ -1,0 +1,20 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "dst", "kind": "int", "sort": "u32" },
+    { "name": "src", "kind": "int", "sort": "u32" },
+    { "name": "buf_len", "kind": "int", "sort": "u32" },
+    { "name": "src_len", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "written", "sort": "u32" }],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        { "op": "eq", "a": { "op": "result", "name": "written" }, "b": { "op": "lit", "sort": "u32", "v": 4294967295 } },
+        { "op": "ule", "a": { "op": "result", "name": "written" }, "b": { "op": "param", "name": "buf_len" } }
+      ]
+    }
+  ]
+}

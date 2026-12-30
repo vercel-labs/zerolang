@@ -186,6 +186,55 @@
       },
       "bundle_digest": "sha256:231ca8529390b0832b57d5d459174e6f86de6c37e13433283eb6510e1cc72a8f",
       "tests_digest": "sha256:f4a1d42e49bb890768b0950ec3f4cebcb37e3c45355ce3b229db519798db4b2b"
+    },
+    "wasm32": {
+      "id": "cron-wasm/last_set",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cron-wasm/last_set",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1d6c11d40b1adf609a5bbf7e05e5fb1b8997da1f3b3a5c8fe2eda84806fe51e2",
+        "code_bytes": 104,
+        "export": "last_set",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "mask",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "last",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c1d54d908419f9332e577a28fc20313bc1aab816dda436ec6fdf7353f9286ef2",
+        "wasm32/code.hex": "sha256:c5c65acc064d937d208209292beabda21d36ee1da7268705726e8afbd4782e57",
+        "wasm32/proof.json": "sha256:a4850654e8ccadbd7c68edaf466ea960922e9e2042dc7c97a00020dec1bec6e7",
+        "wasm32/spec.json": "sha256:dd64dfb6dbf6b362db05b15a3b40ae69167b9926aca4041eba2fb0b8b5a649c4",
+        "wasm32/tests/public.json": "sha256:c48ad5099d076962ea7b555df795439687fb9def272b3a481420254082d45987"
+      },
+      "bundle_digest": "sha256:8bc291f48a8d6e5850694425268c921367211ce17f9d4608f4120279f3c211c6",
+      "tests_digest": "sha256:54376f7e02a835b1edc16b2ca663744d0f29c2ec5dcbdadd70ae7ea67cc72fad"
     }
   }
 }

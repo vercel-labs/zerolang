@@ -1,0 +1,140 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "eq_42",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3432"
+        },
+        {
+          "offset": 80,
+          "hex": "3432"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i32:80",
+            "i64:2"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "lt_9_vs_10",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "39"
+        },
+        {
+          "offset": 80,
+          "hex": "3130"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:1",
+            "i32:80",
+            "i64:2"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "gt_100_vs_42",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "313030"
+        },
+        {
+          "offset": 80,
+          "hex": "3432"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:3",
+            "i32:80",
+            "i64:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "lt_same_len_10_vs_42",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3130"
+        },
+        {
+          "offset": 80,
+          "hex": "3432"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i32:80",
+            "i64:2"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "gt_same_len_9_vs_2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "39"
+        },
+        {
+          "offset": 80,
+          "hex": "32"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:1",
+            "i32:80",
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_guard",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:61441",
+            "i64:1",
+            "i32:16",
+            "i64:1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "letter_A",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "letter_M",
+      "steps": [
+        {
+          "args": [
+            "i32:77"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "letter_Z",
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:25"
+        }
+      ]
+    },
+    {
+      "name": "digit_2",
+      "steps": [
+        {
+          "args": [
+            "i32:50"
+          ],
+          "expected": "i32:26"
+        }
+      ]
+    },
+    {
+      "name": "digit_5",
+      "steps": [
+        {
+          "args": [
+            "i32:53"
+          ],
+          "expected": "i32:29"
+        }
+      ]
+    },
+    {
+      "name": "digit_7",
+      "steps": [
+        {
+          "args": [
+            "i32:55"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    },
+    {
+      "name": "digit_0_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "digit_1_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:49"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "digit_8_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:56"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "lower_a_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "equals_pad_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:61"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "at_sign_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

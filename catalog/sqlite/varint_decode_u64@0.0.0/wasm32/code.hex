@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7e                                           ; (i32, i32) -> i64
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1e                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 11 76 61 72 69 6e 74 5f 64 65 63 6f 64 65 5f 75 36 34 00 00    ; export "varint_decode_u64" func 0
+003b: 0a 66                                                          ; code section (102 bytes)
+003d: 01                                                             ; 1 body
+003e: 64                                                             ; body size (100 bytes)
+003f: 02 02 7f 01 7e                                                 ; locals: i(2), b(3):i32; acc(4):i64
+0044: 02 40 03 40                                                    ; block $done; loop $loop
+0048: 20 02 41 08 4f 0d 01                                           ; if i >=u 8 br $done
+004f: 20 02 20 01 4f 04 40 42 00 0f 0b                               ; if i >=u len return 0
+005a: 20 00 20 02 6a 2d 00 00 21 03                                  ; b = buf[i]
+0064: 20 04 42 07 86 20 03 41 ff 00 71 ad 84 21 04                   ; acc = (acc << 7) | (b & 0x7f)
+0073: 20 03 41 80 01 71 45 04 40 20 04 0f 0b                         ; if (b & 0x80) == 0 return acc
+0080: 20 02 41 01 6a 21 02 0c 00 0b 0b                               ; i += 1; br $loop; end; end
+008b: 20 01 41 09 49 04 40 42 00 0f 0b                               ; if len <u 9 return 0
+0096: 20 04 42 08 86 20 00 2d 00 08 ad 84 0b                         ; return (acc << 8) | buf[8]; end

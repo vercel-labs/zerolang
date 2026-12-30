@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 08                                  ; type section
+000a: 01 60 03 7f 7f 7f 01 7e                ; (i32, i32, i32) -> i64
+0012: 03 02                                  ; function section
+0014: 01 00                                  ; func 0 -> type 0
+0016: 05 04                                  ; memory section
+0018: 01 01 01 01                            ; 1 memory, min=1, max=1 page
+001c: 07 17                                  ; export section
+001e: 02                                     ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00             ; "memory" -> mem 0
+0028: 0a 72 61 6e 67 65 5f 6d 61 73 6b 00 00 ; "range_mask" -> func 0
+0035: 0a 40                                  ; code section
+0037: 01                                     ; 1 body
+0038: 3e                                     ; body size
+0039: 02 01 7f 02 7e                         ; 1 i32 local (iters) + 2 i64 locals (acc, cur)
+003e: 20 00 ad 21 05                         ; cur = u64(lo)
+0043: 02 40                                  ; block $done
+0045: 03 40                                  ; loop $scan
+0047: 20 03 41 c0 00 4f 0d 01                ; if iters >=u 64 br $done
+004f: 20 05 20 01 ad 55 0d 01                ; if cur >u u64(hi) br $done
+0057: 20 04 42 01 20 05 86 84 21 04          ; acc |= 1ULL << cur
+0061: 20 05 20 02 ad 7c 21 05                ; cur += u64(step)
+0069: 20 03 41 01 6a 21 03 0c 00             ; iters += 1; br $scan
+0072: 0b 0b 20 04 0b                         ; end loop, end block, local.get acc, end

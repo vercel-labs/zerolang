@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 19                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0c 68 65 78 5f 69 73 5f 76 61 6c 69 64 00 00                   ; export "hex_is_valid" func 0
+0036: 0a 87 01                                                       ; code section
+0039: 01                                                             ; 1 body
+003a: 84 01                                                          ; body size
+003c: 01 03 7f                                                       ; 3 i32 locals: 2=i, 3=c, 4=addr
+003f: 20 01 41 01 71 04 40 41 00 0f 0b                               ; if (len & 1) != 0 return 0
+004a: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if len >u 65536 return 0
+0057: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if buf >u 65536 return 0
+0064: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if buf + len >u 65536 return 0
+0074: 02 40 03 40                                                    ; block $done; loop $L
+0078: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+007f: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 00 0f 0b          ; addr = buf + i; if addr >=u 65536 return 0
+0091: 20 04 2d 00 00 22 03                                           ; c = mem[addr]
+0098: 41 30 6b 41 09 4d                                              ; c-'0' <=u 9
+009e: 20 03 41 20 72 41 e1 00 6b 41 05 4d 72                         ; | (c|32)-'a' <=u 5
+00ab: 45 04 40 41 00 0f 0b                                           ; if not hex return 0
+00b2: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
+00bb: 0b 0b                                                          ; end loop; end block
+00bd: 41 01                                                          ; result 1
+00bf: 0b                                                             ; end

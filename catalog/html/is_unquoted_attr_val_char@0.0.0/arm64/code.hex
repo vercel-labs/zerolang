@@ -1,0 +1,17 @@
+; html-arm64/is_unquoted_attr_val_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if valid HTML5 unquoted attr value byte, else 0
+0000: 1f 80 01 f1 ; cmp x0, #96
+0004: 80 01 00 54 ; b.eq ret0 (0x34)
+0008: 1f fc 00 f1 ; cmp x0, #63
+000c: 08 01 00 54 ; b.hi ret1 (0x2c)
+0010: 21 c0 86 d2 ; movz x1, #0x3601
+0014: a1 10 c0 f2 ; movk x1, #0x0085, lsl #32
+0018: 01 00 ee f2 ; movk x1, #0x7000, lsl #48
+001c: 20 24 c0 9a ; lsr x0, x1, x0
+0020: 00 00 40 d2 ; eor x0, x0, #1
+0024: 00 00 40 92 ; and x0, x0, #1
+0028: c0 03 5f d6 ; ret
+002c: 20 00 80 d2 ; ret1: movz x0, #1
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 d2 ; ret0: movz x0, #0
+0038: c0 03 5f d6 ; ret

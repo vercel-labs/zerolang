@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 19                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0c 69 73 5f 72 6f 6f 74 5f 6f 6e 6c 79 00 00       ; export "is_root_only" func 0
+0036: 0a 4a                                              ; code section
+0038: 01                                                 ; 1 body
+0039: 48                                                 ; body size (72)
+003a: 01 01 7f                                           ; local 2: i32 i
+003d: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b             ; if path >u 61440: return 0
+004a: 20 01 41 80 20 4b 04 40 41 00 0f 0b                ; if len >u 4096: return 0
+0056: 20 01 45 04 40 41 00 0f 0b                         ; if len == 0: return 0
+005f: 03 40                                              ; loop (insn 21 = 0x15)
+0061: 20 00 20 02 6a 2d 00 00 41 2f 47 04 40 41 00 0f 0b ; if path[i] != '/': return 0
+0072: 20 02 41 01 6a 22 02 20 01 49 0d 00                ; i++; br_if 0 (i <u len)
+007e: 0b                                                 ; end loop
+007f: 41 01 0b                                           ; return 1; end

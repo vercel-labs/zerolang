@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 08                                                                   ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                 ; (i32, i32, i32) -> i32
+0012: 03 02                                                                   ; function section
+0014: 01 00                                                                   ; 1 func: type 0
+0016: 05 04                                                                   ; memory section
+0018: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001c: 07 1e                                                                   ; export section
+001e: 02                                                                      ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0028: 11 6e 6f 72 6d 61 6c 69 7a 65 5f 73 6c 61 73 68 65 73 00 00             ; export "normalize_slashes" func 0
+003c: 0a cc 01                                                                ; code section
+003f: 01                                                                      ; 1 body
+0040: c9 01                                                                   ; body size (201)
+0042: 01 05 7f                                                                ; 5 i32 locals: 3=i, 4=w, 5=pend, 6=seen, 7=b
+0045: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                  ; if dst >u 61440: return 0
+0052: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                                  ; if src >u 61440: return 0
+005f: 20 02 41 80 20 4b 04 40 41 00 0f 0b                                     ; if len >u 4096: return 0
+006b: 20 02 45 04 40 41 00 0f 0b                                              ; if len == 0: return 0
+0074: 03 40                                                                   ; loop (insn 28 = 0x1c)
+0076: 20 01 20 03 6a 2d 00 00 22 07 41 2f 46 04 40 41 01 21 05 41 01 21 06 05 ; b=src[i]; if b=='/': pend=1; seen=1; else
+008e: 20 05 04 40 20 04 20 02 4f 04 40 20 04 0f 0b 20 04 41 ff 1f 4b 04 40 20 04 0f 0b 20 00 20 04 6a 41 2f 3a 00 00 20 04 41 01 6a 21 04 41 00 21 05 0b ; if pend: guard w<len & w<=4095; dst[w++]='/'; pend=0
+00bf: 20 04 20 02 4f 04 40 20 04 0f 0b 20 04 41 ff 1f 4b 04 40 20 04 0f 0b 20 00 20 04 6a 20 07 3a 00 00 20 04 41 01 6a 21 04 0b ; guard w<len & w<=4095; dst[w++]=b
+00e8: 20 03 41 01 6a 22 03 20 02 49 0d 00                                     ; i++; br_if 0 (i <u len)
+00f4: 0b                                                                      ; end loop
+00f5: 20 04 45 20 06 71 04 40 20 00 41 2f 3a 00 00 41 01 0f 0b                ; if w==0 && seen: dst[0]='/'; return 1
+0108: 20 04 0b                                                                ; return w; end

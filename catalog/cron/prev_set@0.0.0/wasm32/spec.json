@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "mask",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "start",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "prev",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "prev"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 64
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "prev"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 64
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "ule",
+              "a": {
+                "op": "result",
+                "name": "prev"
+              },
+              "b": {
+                "op": "param",
+                "name": "start"
+              }
+            },
+            {
+              "op": "ult",
+              "a": {
+                "op": "result",
+                "name": "prev"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 64
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "param",
+                    "name": "mask"
+                  },
+                  "b": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "result",
+                      "name": "prev"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
