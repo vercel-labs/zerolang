@@ -28,10 +28,12 @@ import {
   NATIVE_PATCH_CHECK_SCHEMA,
   NATIVE_PATCH_MANIFEST_SCHEMA,
   bytesToHexLower,
+  computeArgContractSha256,
   computeExpectedOutputDigest,
   formatHexVa,
   hashBinaryBytes,
   inspectEhFrameFdeForTarget,
+  type NativePatchArgContract,
   type NativePatchManifest,
   type NativePatchSplice,
 } from "./native-patch-manifest.ts";
@@ -47,6 +49,7 @@ export type NativePatchCheckOptions = {
   expectedTarget?: ForeignTargetId | null;
   abi?: string | null;
   profile?: LeafProfile | null;
+  argContract?: NativePatchArgContract;
 };
 
 export type NativePatchCheckSuccess = {
@@ -75,6 +78,7 @@ export type NativePatchCheckSuccess = {
     instruction_count: number;
     profile: string;
     abi: string;
+    arg_contract: NativePatchArgContract;
     stack_bytes: 0;
     calls: 0;
   };
@@ -160,10 +164,104 @@ function modifiesStackPointer(arch: ArchDescriptor, insn: DecodedInsn): boolean 
   return false;
 }
 
+function readU32LE(bytes: readonly number[] | Uint8Array, off: number): number {
+  return (
+    ((bytes[off] as number) |
+      ((bytes[off + 1] as number) << 8) |
+      ((bytes[off + 2] as number) << 16) |
+      ((bytes[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function describeArm64LandingPad(word: number): string | null {
+  if (word === 0xd503241f) return "bti";
+  if (word === 0xd503245f) return "bti c";
+  if (word === 0xd503249f) return "bti j";
+  if (word === 0xd50324df) return "bti jc";
+  if (word === 0xd503233f) return "paciasp";
+  if (word === 0xd503237f) return "pacibsp";
+  return null;
+}
+
+function sliceFirstBytes(bytes: readonly number[] | Uint8Array, maxLen: number): number[] {
+  const n = Math.min(maxLen, bytes.length);
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) out.push(bytes[i] as number);
+  return out;
+}
+
+/**
+ * Enforces entry landing-pad preservation: if the original function begins with an x86-64
+ * Intel CET `endbr64` (`f3 0f 1e fa`) or an AArch64 BTI/PAC landing pad (`bti`, `bti c`,
+ * `bti j`, `bti jc`, `paciasp`, `pacibsp`), the replacement MUST begin with the exact same
+ * landing-pad instruction bytes.
+ *
+ * Called by both `checkNativePatch` and `applyNativePatch` so a hand-written manifest can
+ * never strip an indirect-branch landing pad.
+ */
+export function checkEntryLandingPad(
+  arch: ArchDescriptor,
+  originalCodeBytes: readonly number[] | Uint8Array,
+  replacementBytes: readonly number[],
+): { ok: true } | { ok: false; code: string; message: string; offset: number; bytes_hex: string } {
+  if (originalCodeBytes.length < 4) {
+    return { ok: true };
+  }
+  if (arch.id === "linux-x86_64") {
+    const origIsEndbr64 =
+      (originalCodeBytes[0] as number) === 0xf3 &&
+      (originalCodeBytes[1] as number) === 0x0f &&
+      (originalCodeBytes[2] as number) === 0x1e &&
+      (originalCodeBytes[3] as number) === 0xfa;
+    if (!origIsEndbr64) {
+      return { ok: true };
+    }
+    const repMatches =
+      replacementBytes.length >= 4 &&
+      (replacementBytes[0] as number) === 0xf3 &&
+      (replacementBytes[1] as number) === 0x0f &&
+      (replacementBytes[2] as number) === 0x1e &&
+      (replacementBytes[3] as number) === 0xfa;
+    if (!repMatches) {
+      return {
+        ok: false,
+        code: "missing-entry-landing-pad",
+        message: "original function begins with endbr64 (f3 0f 1e fa); replacement must preserve endbr64 at offset 0",
+        offset: 0,
+        bytes_hex: bytesToHexLower(sliceFirstBytes(replacementBytes, 4)),
+      };
+    }
+    return { ok: true };
+  }
+
+  // linux-aarch64
+  const origWord = readU32LE(originalCodeBytes, 0);
+  const padName = describeArm64LandingPad(origWord);
+  if (padName === null) {
+    return { ok: true };
+  }
+  const repMatches = replacementBytes.length >= 4 && readU32LE(replacementBytes, 0) === origWord;
+  if (!repMatches) {
+    return {
+      ok: false,
+      code: "missing-entry-landing-pad",
+      message: `original function begins with AArch64 landing pad "${padName}" (${bytesToHexLower(sliceFirstBytes(originalCodeBytes, 4))}); replacement must begin with the exact same instruction`,
+      offset: 0,
+      bytes_hex: bytesToHexLower(sliceFirstBytes(replacementBytes, 4)),
+    };
+  }
+  return { ok: true };
+}
+
 /**
  * Verifies that `replacementBytes` is a valid, dual-decoder-clean, strictly frameless leaf
  * function (zero `SP` modification, zero calls, zero syscalls, zero `cpuid`, zero indirect
- * jumps) under `profile` and `abi`.
+ * jumps) under `profile`, `abi`, and explicit `argContract`.
+ *
+ * Defaults to `argContract = { kind: "opaque-ints" }` (zero pointer facts: all argument
+ * registers are opaque integers and any dereference is rejected fail-closed). Buffer pointer
+ * assumptions require an explicit justified buffer contract.
  *
  * Shared by `checkNativePatch` and `applyNativePatch` so `apply` always re-verifies
  * author-committed code bytes fail-closed.
@@ -174,6 +272,7 @@ export function verifyFramelessLeafReplacement(
   slotSize: number,
   profile: LeafProfile,
   abiArg: string | null,
+  argContract: NativePatchArgContract = { kind: "opaque-ints" },
 ): FramelessLeafCheckResult {
   if (replacementBytes.length === 0) {
     return { ok: false, code: "empty-replacement", message: "replacement bytes must be non-empty" };
@@ -278,10 +377,14 @@ export function verifyFramelessLeafReplacement(
     ...profile,
     maxLeafBytes: Math.max(profile.maxLeafBytes, slotSize),
   };
+  // Default `opaque-ints` passes `"u64-to-u64"` so `resolveForeignAbiContext` emits zero
+  // pointer regions (every argument register is opaque `topVal()`). Buffer pointer facts are
+  // granted only when `argContract` explicitly names a justified buffer signature.
+  const signatureForAbi = argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind;
   const abiCtx = resolveForeignAbiContext({
     abi: abiArg ?? (arch.id === "linux-aarch64" ? "aapcs64" : "sysv"),
     target: arch.id,
-    signature: null,
+    signature: signatureForAbi,
     callerStackBytes: 0,
     profile: effectiveProfile,
     hasExplicitContract: false,
@@ -329,8 +432,10 @@ export function verifyFramelessLeafReplacement(
 /**
  * Checks whether any other symbol aliases `targetVa` (ICF) or overlaps `(targetVa, targetEnd)`
  * (tail-sharing / interior entry).
+ *
+ * Exported so both `checkNativePatch` and `applyNativePatch` run identical isolation checks.
  */
-function checkTargetSymbolIsolation(
+export function checkTargetSymbolIsolation(
   elfBytes: Uint8Array,
   parsed: ParsedForeignElf,
   arch: ArchDescriptor,
@@ -474,7 +579,17 @@ export function checkNativePatch(
     );
   }
 
+  // 5b. Entry landing-pad preservation (`endbr64` on x86-64; `bti*`/`pac*sp` on AArch64).
+  const padCheck = checkEntryLandingPad(arch, resolved.codeBytes, options.replacementBytes);
+  if (padCheck.ok === false) {
+    return failCheck(padCheck.code, padCheck.message, {
+      offset: padCheck.offset,
+      bytes_hex: padCheck.bytes_hex,
+    });
+  }
+
   // 6. Verify replacement bytes as a strictly frameless leaf fitting in the target slot.
+  const argContract: NativePatchArgContract = options.argContract ?? { kind: "opaque-ints" };
   const profile = options.profile ?? defaultProfileForArch(arch);
   const leafCheck = verifyFramelessLeafReplacement(
     arch,
@@ -482,6 +597,7 @@ export function checkNativePatch(
     resolved.size,
     profile,
     options.abi ?? null,
+    argContract,
   );
   if (leafCheck.ok === false) {
     return failCheck(leafCheck.code, leafCheck.message, {
@@ -543,6 +659,7 @@ export function checkNativePatch(
     target_vaddr: formatHexVa(resolved.vaddr),
     profile: leafCheck.profileId,
     abi: leafCheck.abiId,
+    arg_contract: argContract,
     assurance_tier: "safety-only",
     input_binary_sha256: inputSha,
     input_binary_bytes: elfBytes.length,
@@ -554,9 +671,9 @@ export function checkNativePatch(
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: leafCheck.profileId,
     abiId: leafCheck.abiId,
-    signatureId: null,
+    signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: null,
+    contractSha256: computeArgContractSha256(argContract),
     verifiedCallees: [],
   });
 
@@ -595,6 +712,7 @@ export function checkNativePatch(
       instruction_count: leafCheck.instructionCount,
       profile: leafCheck.profileId,
       abi: leafCheck.abiId,
+      arg_contract: argContract,
       stack_bytes: 0,
       calls: 0,
     },

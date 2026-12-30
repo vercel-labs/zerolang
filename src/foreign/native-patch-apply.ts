@@ -14,7 +14,7 @@
  * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/`.
  */
 import { randomBytes } from "node:crypto";
-import { chmodSync, closeSync, constants, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, fchmodSync, lstatSync, openSync, renameSync, unlinkSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
@@ -28,15 +28,22 @@ import {
   resolveElfSymbol,
 } from "./elf-symbols.ts";
 import { inspectForeignElf, type InspectElfHardeningFailure } from "./inspect-elf.ts";
-import { verifyFramelessLeafReplacement } from "./native-patch-check.ts";
+import {
+  checkEntryLandingPad,
+  checkTargetSymbolIsolation,
+  verifyFramelessLeafReplacement,
+} from "./native-patch-check.ts";
 import {
   NATIVE_PATCH_RECEIPT_SCHEMA,
+  computeArgContractSha256,
   computeManifestSha256,
   formatHexVa,
   hashBinaryBytes,
   hexToBytesStrict,
   inspectEhFrameFdeForTarget,
   parseHexVa,
+  validateArgContract,
+  type NativePatchArgContract,
   type NativePatchAssuranceTier,
   type NativePatchManifest,
   type NativePatchSplice,
@@ -55,6 +62,7 @@ export type NativePatchReceipt = {
   target_vaddr: string;
   profile: string;
   abi: string;
+  arg_contract: NativePatchArgContract;
   pre_hardening_ok: true;
   post_hardening_ok: true;
   input_binary_sha256: string;
@@ -219,6 +227,31 @@ export function applyNativePatch(
   }
   const resolved = resolvedRes.resolved;
 
+  // 2b. Re-run target isolation checks inside apply (ICF aliases, tail sharing, sibling interior
+  //     branches) so a hand-written manifest can never bypass check's isolation invariants.
+  const iso = checkTargetSymbolIsolation(
+    elfBytes,
+    parsed,
+    arch,
+    resolved.symbol,
+    resolved.vaddr,
+    resolved.size,
+  );
+  if (iso.ok === false) {
+    return { ok: false, code: iso.code, message: iso.message };
+  }
+
+  // 2c. Re-validate argument contract (defaults to opaque-ints; buffer contracts require justification).
+  const acRaw = manifest.arg_contract;
+  const acValidated = validateArgContract(
+    acRaw.kind,
+    acRaw.kind === "opaque-ints" ? null : acRaw.justification,
+  );
+  if (acValidated.ok === false) {
+    return { ok: false, code: acValidated.code, message: acValidated.message };
+  }
+  const argContract = acValidated.contract;
+
   const profile = resolveProfileForArch(arch, manifest.profile) ?? defaultProfileForArch(arch);
   if (profile.id !== manifest.profile) {
     return {
@@ -242,6 +275,7 @@ export function applyNativePatch(
   }
 
   const decodedSplices: { splice: NativePatchSplice; newBytes: number[] }[] = [];
+  let hasEhFrameCfaSplice = false;
   for (let i = 0; i < manifest.splices.length; i++) {
     const sp = manifest.splices[i] as NativePatchSplice;
     const expBytes = hexToBytesStrict(sp.expected_hex);
@@ -272,12 +306,24 @@ export function applyNativePatch(
         };
       }
       const stripped = stripTrailingTrapPadding(arch, newBytes);
+      // Enforce entry landing-pad preservation (endbr64 / bti* / pac*sp) inside apply too.
+      const padCheck = checkEntryLandingPad(arch, resolved.codeBytes, stripped);
+      if (padCheck.ok === false) {
+        return {
+          ok: false,
+          code: padCheck.code,
+          message: padCheck.message,
+          offset: padCheck.offset,
+          bytes_hex: padCheck.bytes_hex,
+        };
+      }
       const leafCheck = verifyFramelessLeafReplacement(
         arch,
         stripped,
         resolved.size,
         profile,
         manifest.abi,
+        argContract,
       );
       if (leafCheck.ok === false) {
         return {
@@ -289,6 +335,7 @@ export function applyNativePatch(
         };
       }
     } else {
+      hasEhFrameCfaSplice = true;
       // `eh_frame_cfa` splice: must match the exact FDE CFA range and write strictly DW_CFA_nop (0x00).
       if (!fde.found) {
         return {
@@ -323,6 +370,16 @@ export function applyNativePatch(
     }
 
     decodedSplices.push({ splice: sp, newBytes });
+  }
+
+  // Require an eh_frame_cfa splice whenever the target's FDE contains non-NOP DW_CFA instructions.
+  if (fde.found && !fde.allNop && fde.cfaLength > 0 && !hasEhFrameCfaSplice) {
+    return {
+      ok: false,
+      code: "eh-frame-cfa-splice-required",
+      message: `target "${resolved.symbol}" FDE has non-NOP DW_CFA instructions at offset ${String(fde.cfaFileOffset)}; manifest must include an eh_frame_cfa splice`,
+      offset: fde.cfaFileOffset,
+    };
   }
 
   // 4. Stamp ONLY the author-committed `new_hex` bytes (zero synthesis).
@@ -363,9 +420,9 @@ export function applyNativePatch(
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: profile.id,
     abiId: manifest.abi,
-    signatureId: null,
+    signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: null,
+    contractSha256: computeArgContractSha256(argContract),
     verifiedCallees: [],
   });
 
@@ -381,6 +438,7 @@ export function applyNativePatch(
     target_vaddr: manifest.target_vaddr,
     profile: manifest.profile,
     abi: manifest.abi,
+    arg_contract: argContract,
     pre_hardening_ok: true,
     post_hardening_ok: true,
     input_binary_sha256: actualInputSha,
@@ -468,35 +526,70 @@ export function revertNativePatch(
   };
 }
 
+const ATOMIC_WRITE_FLAGS: number =
+  constants.O_WRONLY |
+  constants.O_CREAT |
+  constants.O_EXCL |
+  (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+
+function inspectAtomicDest(destPath: string): { ok: true } | { ok: false; detail: string } {
+  try {
+    const st = lstatSync(destPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return { ok: false, detail: `refusing to overwrite symlink or non-regular file at ${destPath}` };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: true };
+  }
+}
+
 /**
- * Writes `bytes` atomically to `destPath` via an exclusive temporary sibling file (`O_EXCL`)
- * followed by `renameSync`, ensuring zero partial writes on failure.
+ * Writes `bytes` atomically to `destPath` via an exclusive temporary sibling file (`O_EXCL | O_NOFOLLOW`),
+ * applying permissions via `fchmodSync(fd, mode)` before closing to eliminate path-based TOCTOU,
+ * and refusing to overwrite an existing symlink or non-regular file at `destPath` (checked both
+ * before creating the temp file and immediately before `renameSync`).
  */
 export function writeBytesAtomic(
   destPath: string,
   bytes: Uint8Array,
   mode: number,
 ): { ok: true } | { ok: false; detail: string } {
+  const pre = inspectAtomicDest(destPath);
+  if (pre.ok === false) return pre;
+
   const dir = dirname(destPath);
   const tag = randomBytes(6).toString("hex");
   const tmpPath = join(dir, `.zero-native-patch-${String(process.pid)}-${tag}.tmp`);
   let fd = -1;
+  let created = false;
   try {
-    fd = openSync(tmpPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, mode);
+    fd = openSync(tmpPath, ATOMIC_WRITE_FLAGS, 0o600);
+    created = true;
+    const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let written = 0;
-    while (written < bytes.length) {
-      const n = writeSync(fd, bytes, written, bytes.length - written);
+    while (written < buf.length) {
+      const n = writeSync(fd, buf, written, buf.length - written);
       if (n <= 0) {
-        throw new Error("short write");
+        return { ok: false, detail: `short write to ${tmpPath}` };
       }
       written += n;
     }
+    if (process.platform !== "win32") {
+      fchmodSync(fd, mode);
+    }
     closeSync(fd);
     fd = -1;
-    chmodSync(tmpPath, mode);
+
+    const recheck = inspectAtomicDest(destPath);
+    if (recheck.ok === false) return recheck;
     renameSync(tmpPath, destPath);
+    created = false;
     return { ok: true };
   } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, detail: `cannot write ${destPath}: ${msg}` };
+  } finally {
     if (fd >= 0) {
       try {
         closeSync(fd);
@@ -504,12 +597,12 @@ export function writeBytesAtomic(
         // ignore close error
       }
     }
-    try {
-      unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup error
+    if (created) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore cleanup error
+      }
     }
-    const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, detail: `cannot write ${destPath}: ${msg}` };
   }
 }

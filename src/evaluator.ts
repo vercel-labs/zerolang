@@ -154,6 +154,8 @@ import {
   MAX_NATIVE_PATCH_SPLICE_BYTES,
   parseNativePatchManifestJson,
   readManifestFileBounded,
+  validateArgContract,
+  type NativePatchArgContract,
 } from "./foreign/native-patch-manifest.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { arm64ProfileById } from "./verify/isa-arm64.ts";
@@ -4004,6 +4006,8 @@ function nativePatchCheckCommand(args: readonly string[]): number {
   const targetArg = flagValue(args, "--target");
   const profileArg = flagValue(args, "--profile");
   const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const justificationArg = flagValue(args, "--contract-justification");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -4018,6 +4022,20 @@ function nativePatchCheckCommand(args: readonly string[]): number {
   }
   if ((replArg === null && hexArg === null) || (replArg !== null && hexArg !== null)) {
     return usageError("native-patch-check needs exactly one of --replacement <hex-file> or --hex \"<bytes>\"");
+  }
+  if (justificationArg !== null && signatureArg === null) {
+    return usageError("--contract-justification requires --signature <kind>");
+  }
+
+  let argContract: NativePatchArgContract = { kind: "opaque-ints" };
+  if (signatureArg !== null) {
+    const validated = validateArgContract(signatureArg, justificationArg);
+    if (validated.ok === false) {
+      const obj = { ok: false, code: validated.code, message: validated.message };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    argContract = validated.contract;
   }
 
   let expectedTarget: ForeignTargetId | null = null;
@@ -4091,6 +4109,7 @@ function nativePatchCheckCommand(args: readonly string[]): number {
     expectedTarget,
     profile,
     abi: abiArg,
+    argContract,
   });
   process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;

@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -26,8 +26,13 @@ import {
   NATIVE_PATCH_CHECK_SCHEMA,
   NATIVE_PATCH_MANIFEST_SCHEMA,
   NATIVE_PATCH_RECEIPT_SCHEMA,
+  bytesToHexLower,
+  computeExpectedOutputDigest,
+  formatHexVa,
+  hashBinaryBytes,
   parseNativePatchManifestJson,
   type NativePatchManifest,
+  type NativePatchSplice,
 } from "../../src/foreign/native-patch-manifest.ts";
 import { runCli } from "../harness.ts";
 
@@ -827,6 +832,417 @@ int main(void) {
     const runRev = spawnSync(revPath, [], { encoding: "utf8" });
     assert.equal(runRev.status, 0);
     assert.match(runRev.stdout, /^result=17 /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** Helper to craft a hand-written in-place manifest with accurate input/output SHA-256 pins. */
+function makeHandWrittenCodeOnlyManifest(opts: {
+  elfBytes: Uint8Array;
+  target: "linux-x86_64" | "linux-aarch64";
+  symbol: string;
+  vaddr: number;
+  fileOffset: number;
+  origBytes: readonly number[];
+  newBytesPadded: readonly number[];
+  argContract?: NativePatchManifest["arg_contract"];
+}): NativePatchManifest {
+  const splice: NativePatchSplice = {
+    label: "code",
+    kind: "code",
+    file_offset: opts.fileOffset,
+    vaddr: formatHexVa(opts.vaddr),
+    length: opts.origBytes.length,
+    expected_hex: bytesToHexLower(opts.origBytes),
+    new_hex: bytesToHexLower(opts.newBytesPadded),
+  };
+  const outRes = computeExpectedOutputDigest(opts.elfBytes, [splice]);
+  assert.equal(outRes.ok, true);
+  return {
+    schema: NATIVE_PATCH_MANIFEST_SCHEMA,
+    target: opts.target,
+    container: "elf64",
+    placement: "in-place",
+    target_symbol: opts.symbol,
+    target_vaddr: formatHexVa(opts.vaddr),
+    profile: opts.target === "linux-aarch64" ? "zerolang-leaf-arm64-v1" : "zerolang-leaf-v1",
+    abi: opts.target === "linux-aarch64" ? "aapcs64" : "sysv",
+    arg_contract: opts.argContract ?? { kind: "opaque-ints" },
+    assurance_tier: "safety-only",
+    input_binary_sha256: hashBinaryBytes(opts.elfBytes),
+    input_binary_bytes: opts.elfBytes.length,
+    expected_output_sha256: outRes.ok ? outRes.sha256 : "",
+    expected_output_bytes: opts.elfBytes.length,
+    splices: [splice],
+  };
+}
+
+test("Security finding 1: entry landing-pad preservation (x86-64 ENDBR64 and AArch64 BTI) in check & apply", () => {
+  const dir = fresh();
+  try {
+    // --- x86-64 ENDBR64 ---
+    const x64EndbrOrig = [0xf3, 0x0f, 0x1e, 0xfa, ...X64_ORIG]; // 15 B starting with endbr64
+    const x64EndbrElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [{ name: "ibt_fn", bytes: x64EndbrOrig }],
+    });
+    const x64Path = join(dir, "ibt.elf");
+    writeFileSync(x64Path, x64EndbrElf);
+    const noOut = join(dir, "ibt.no-out.elf");
+
+    // Reject in check when replacement omits endbr64
+    const chkNoPad = runCli(["native-patch-check", "--elf", x64Path, "--symbol", "ibt_fn", "--hex", X64_NEW_HEX]);
+    assert.equal(chkNoPad.status, 1);
+    assert.equal((JSON.parse(chkNoPad.stdout) as { code: string }).code, "missing-entry-landing-pad");
+
+    // Reject in apply with hand-written manifest overwriting endbr64
+    const badX64New = [0x48, 0x8d, 0x04, 0x77, 0xc3, ...new Array<number>(x64EndbrOrig.length - 5).fill(0xcc)];
+    const badX64Man = makeHandWrittenCodeOnlyManifest({
+      elfBytes: x64EndbrElf,
+      target: "linux-x86_64",
+      symbol: "ibt_fn",
+      vaddr: 0x1000,
+      fileOffset: 0x1000,
+      origBytes: x64EndbrOrig,
+      newBytesPadded: badX64New,
+    });
+    const badX64ManPath = join(dir, "ibt-bad.json");
+    writeFileSync(badX64ManPath, JSON.stringify(badX64Man));
+    const appNoPad = runCli(["native-patch-apply", "--elf", x64Path, "--manifest", badX64ManPath, "--out", noOut]);
+    assert.equal(appNoPad.status, 1);
+    assert.equal((JSON.parse(appNoPad.stdout) as { code: string }).code, "missing-entry-landing-pad");
+    assert.equal(existsSync(noOut), false);
+
+    // Positive: replacement preserving endbr64 passes check -> apply -> revert
+    const chkOkX64 = runCli([
+      "native-patch-check",
+      "--elf", x64Path,
+      "--symbol", "ibt_fn",
+      "--hex", "f3 0f 1e fa " + X64_NEW_HEX,
+    ]);
+    assert.equal(chkOkX64.status, 0, chkOkX64.stdout + chkOkX64.stderr);
+    const okX64ManPath = join(dir, "ibt-ok.json");
+    const okX64Out = join(dir, "ibt-ok.patched.elf");
+    writeFileSync(okX64ManPath, JSON.stringify((JSON.parse(chkOkX64.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const appOkX64 = runCli(["native-patch-apply", "--elf", x64Path, "--manifest", okX64ManPath, "--out", okX64Out]);
+    assert.equal(appOkX64.status, 0, appOkX64.stdout + appOkX64.stderr);
+
+    // --- AArch64 BTI c ---
+    const armBtiOrig = [0x5f, 0x24, 0x03, 0xd5, ...ARM64_ORIG]; // 16 B starting with `bti c`
+    const armBtiElf = buildSyntheticElf({
+      machine: 183,
+      symbols: [{ name: "bti_fn", bytes: armBtiOrig }],
+    });
+    const armPath = join(dir, "bti.elf");
+    writeFileSync(armPath, armBtiElf);
+
+    // Reject in check when replacement omits bti c
+    const chkArmNoPad = runCli(["native-patch-check", "--elf", armPath, "--symbol", "bti_fn", "--hex", ARM64_NEW_HEX]);
+    assert.equal(chkArmNoPad.status, 1);
+    assert.equal((JSON.parse(chkArmNoPad.stdout) as { code: string }).code, "missing-entry-landing-pad");
+
+    // Reject in check when replacement substitutes wrong bti j (9f 24 03 d5)
+    const chkArmWrongPad = runCli([
+      "native-patch-check",
+      "--elf", armPath,
+      "--symbol", "bti_fn",
+      "--hex", "9f 24 03 d5 " + ARM64_NEW_HEX,
+    ]);
+    assert.equal(chkArmWrongPad.status, 1);
+    assert.equal((JSON.parse(chkArmWrongPad.stdout) as { code: string }).code, "missing-entry-landing-pad");
+
+    // Reject in apply with hand-written manifest omitting bti c
+    const badArmNew = [0x40, 0x05, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x20, 0xd4, 0x00, 0x00, 0x20, 0xd4];
+    const badArmMan = makeHandWrittenCodeOnlyManifest({
+      elfBytes: armBtiElf,
+      target: "linux-aarch64",
+      symbol: "bti_fn",
+      vaddr: 0x1000,
+      fileOffset: 0x1000,
+      origBytes: armBtiOrig,
+      newBytesPadded: badArmNew,
+    });
+    const badArmManPath = join(dir, "bti-bad.json");
+    writeFileSync(badArmManPath, JSON.stringify(badArmMan));
+    const appArmNoPad = runCli(["native-patch-apply", "--elf", armPath, "--manifest", badArmManPath, "--out", noOut]);
+    assert.equal(appArmNoPad.status, 1);
+    assert.equal((JSON.parse(appArmNoPad.stdout) as { code: string }).code, "missing-entry-landing-pad");
+    assert.equal(existsSync(noOut), false);
+
+    // Positive: replacement preserving exact bti c passes check -> apply
+    const chkOkArm = runCli([
+      "native-patch-check",
+      "--elf", armPath,
+      "--symbol", "bti_fn",
+      "--hex", "5f 24 03 d5 " + ARM64_NEW_HEX,
+    ]);
+    assert.equal(chkOkArm.status, 0, chkOkArm.stdout + chkOkArm.stderr);
+    const okArmManPath = join(dir, "bti-ok.json");
+    const okArmOut = join(dir, "bti-ok.patched.elf");
+    writeFileSync(okArmManPath, JSON.stringify((JSON.parse(chkOkArm.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const appOkArm = runCli(["native-patch-apply", "--elf", armPath, "--manifest", okArmManPath, "--out", okArmOut]);
+    assert.equal(appOkArm.status, 0, appOkArm.stdout + appOkArm.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security finding 2: apply rejects code-only manifest when target FDE has non-NOP CFA instructions", () => {
+  const dir = fresh();
+  try {
+    const ehElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [{ name: "hot_eh", bytes: X64_ORIG }],
+      ehFrame: { cfaBytes: [0x41, 0x0e, 0x10, 0x86, 0x02, 0x00, 0x00, 0x00] },
+    });
+    const elfPath = join(dir, "eh-req.elf");
+    const manPath = join(dir, "code-only.manifest.json");
+    const noOut = join(dir, "must-not-exist.elf");
+    writeFileSync(elfPath, ehElf);
+
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    const codeOnlyMan = makeHandWrittenCodeOnlyManifest({
+      elfBytes: ehElf,
+      target: "linux-x86_64",
+      symbol: "hot_eh",
+      vaddr: 0x1000,
+      fileOffset: 0x1000,
+      origBytes: X64_ORIG,
+      newBytesPadded: newPadded,
+    });
+    writeFileSync(manPath, JSON.stringify(codeOnlyMan));
+
+    const res = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", manPath, "--out", noOut]);
+    assert.equal(res.status, 1);
+    assert.equal((JSON.parse(res.stdout) as { code: string }).code, "eh-frame-cfa-splice-required");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security finding 3: apply enforces target-isolation checks (ICF, tail sharing, sibling interior branch)", () => {
+  const dir = fresh();
+  try {
+    const newPadded = [0x48, 0x8d, 0x04, 0x77, 0xc3, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc];
+    const noOut = join(dir, "iso-no-out.elf");
+
+    // 3a. ICF alias bypassed via hand-written manifest
+    const icfElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "fn_a", bytes: X64_ORIG },
+        { name: "fn_b", bytes: X64_ORIG, vaddrOverride: 0x1000, sizeOverride: X64_ORIG.length },
+      ],
+    });
+    const icfPath = join(dir, "apply-icf.elf");
+    const icfManPath = join(dir, "apply-icf.json");
+    writeFileSync(icfPath, icfElf);
+    writeFileSync(
+      icfManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: icfElf,
+          target: "linux-x86_64",
+          symbol: "fn_a",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rIcf = runCli(["native-patch-apply", "--elf", icfPath, "--manifest", icfManPath, "--out", noOut]);
+    assert.equal(rIcf.status, 1);
+    assert.equal((JSON.parse(rIcf.stdout) as { code: string }).code, "target-icf-aliased");
+    assert.equal(existsSync(noOut), false);
+
+    // 3b. Tail-sharing overlapping symbol bypassed via hand-written manifest
+    const tailElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "outer", bytes: X64_ORIG },
+        { name: "inner_tail", bytes: [0xc3], vaddrOverride: 0x1006, sizeOverride: 5 },
+      ],
+    });
+    const tailPath = join(dir, "apply-tail.elf");
+    const tailManPath = join(dir, "apply-tail.json");
+    writeFileSync(tailPath, tailElf);
+    writeFileSync(
+      tailManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: tailElf,
+          target: "linux-x86_64",
+          symbol: "outer",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rTail = runCli(["native-patch-apply", "--elf", tailPath, "--manifest", tailManPath, "--out", noOut]);
+    assert.equal(rTail.status, 1);
+    assert.equal((JSON.parse(rTail.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+
+    // 3c. Sibling branch into target interior bypassed via hand-written manifest
+    const sibElf = buildSyntheticElf({
+      machine: 62,
+      symbols: [
+        { name: "outer", bytes: X64_ORIG },
+        { name: "sibling", bytes: [0xeb, 0xf4, 0xc3] },
+      ],
+    });
+    const sibPath = join(dir, "apply-sib.elf");
+    const sibManPath = join(dir, "apply-sib.json");
+    writeFileSync(sibPath, sibElf);
+    writeFileSync(
+      sibManPath,
+      JSON.stringify(
+        makeHandWrittenCodeOnlyManifest({
+          elfBytes: sibElf,
+          target: "linux-x86_64",
+          symbol: "outer",
+          vaddr: 0x1000,
+          fileOffset: 0x1000,
+          origBytes: X64_ORIG,
+          newBytesPadded: newPadded,
+        }),
+      ),
+    );
+    const rSib = runCli(["native-patch-apply", "--elf", sibPath, "--manifest", sibManPath, "--out", noOut]);
+    assert.equal(rSib.status, 1);
+    assert.equal((JSON.parse(rSib.stdout) as { code: string }).code, "target-tail-shared");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security finding 4: default opaque-ints rejects argument dereference; explicit justified buffer contract required", () => {
+  const dir = fresh();
+  try {
+    // Buffer-reading x86-64 leaf (11 B):
+    //   xor eax, eax (31 c0); test rsi, rsi (48 85 f6); jz +3 (74 03); movzx eax, byte ptr [rdi] (0f b6 07); ret (c3)
+    const bufReadHex = "31 c0 48 85 f6 74 03 0f b6 07 c3";
+    const bufReadBytes = [0x31, 0xc0, 0x48, 0x85, 0xf6, 0x74, 0x03, 0x0f, 0xb6, 0x07, 0xc3];
+
+    const elfBytes = buildSyntheticElf({
+      machine: 62,
+      symbols: [{ name: "read_first", bytes: X64_ORIG }],
+    });
+    const elfPath = join(dir, "buf.elf");
+    const noOut = join(dir, "buf-no-out.elf");
+    writeFileSync(elfPath, elfBytes);
+
+    // 4a. Default check (opaque-ints) REJECTS argument dereference `[rdi]`
+    const rDefaultCheck = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "read_first", "--hex", bufReadHex]);
+    assert.equal(rDefaultCheck.status, 1);
+    assert.equal((JSON.parse(rDefaultCheck.stdout) as { ok: boolean }).ok, false);
+
+    // 4b. Default apply (hand-written manifest with opaque-ints) ALSO REJECTS `[rdi]` dereference
+    const defaultMan = makeHandWrittenCodeOnlyManifest({
+      elfBytes,
+      target: "linux-x86_64",
+      symbol: "read_first",
+      vaddr: 0x1000,
+      fileOffset: 0x1000,
+      origBytes: X64_ORIG,
+      newBytesPadded: bufReadBytes,
+      argContract: { kind: "opaque-ints" },
+    });
+    const defaultManPath = join(dir, "default-man.json");
+    writeFileSync(defaultManPath, JSON.stringify(defaultMan));
+    const rDefaultApply = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", defaultManPath, "--out", noOut]);
+    assert.equal(rDefaultApply.status, 1);
+    assert.equal(existsSync(noOut), false);
+
+    // 4c. Buffer signature WITHOUT justification is rejected
+    const rNoJust = runCli([
+      "native-patch-check",
+      "--elf", elfPath,
+      "--symbol", "read_first",
+      "--hex", bufReadHex,
+      "--signature", "buf-len-to-u64",
+    ]);
+    assert.equal(rNoJust.status, 1);
+    assert.equal((JSON.parse(rNoJust.stdout) as { code: string }).code, "arg-contract-justification-required");
+
+    // 4d. Manifest declaring buf-len-to-u64 without justification is rejected by parser & apply
+    const unJustMan = JSON.parse(JSON.stringify(defaultMan)) as Record<string, unknown>;
+    unJustMan.arg_contract = { kind: "buf-len-to-u64", justification: "short" };
+    const unJustPath = join(dir, "unjust.json");
+    writeFileSync(unJustPath, JSON.stringify(unJustMan));
+    const rUnJust = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", unJustPath, "--out", noOut]);
+    assert.equal(rUnJust.status, 1);
+    assert.equal((JSON.parse(rUnJust.stdout) as { code: string }).code, "arg-contract-justification-required");
+    assert.equal(existsSync(noOut), false);
+
+    // 4e. Positive: explicit buffer contract + justification passes check -> apply and records contract in receipt
+    const justification = "C prototype verified: uint64_t read_first(const uint8_t *buf, size_t len)";
+    const rExplicitCheck = runCli([
+      "native-patch-check",
+      "--elf", elfPath,
+      "--symbol", "read_first",
+      "--hex", bufReadHex,
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", justification,
+    ]);
+    assert.equal(rExplicitCheck.status, 0, rExplicitCheck.stdout + rExplicitCheck.stderr);
+    const chkObj = JSON.parse(rExplicitCheck.stdout) as {
+      replacement: { arg_contract: { kind: string; justification?: string } };
+      proposed_manifest: NativePatchManifest;
+    };
+    assert.equal(chkObj.replacement.arg_contract.kind, "buf-len-to-u64");
+    assert.equal(chkObj.replacement.arg_contract.justification, justification);
+
+    const okManPath = join(dir, "explicit-ok.json");
+    const okOutPath = join(dir, "explicit-ok.elf");
+    writeFileSync(okManPath, JSON.stringify(chkObj.proposed_manifest, null, 2));
+    const rExplicitApply = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", okManPath, "--out", okOutPath]);
+    assert.equal(rExplicitApply.status, 0, rExplicitApply.stdout + rExplicitApply.stderr);
+    const appObj = JSON.parse(rExplicitApply.stdout) as {
+      receipt: { arg_contract: { kind: string; justification?: string } };
+    };
+    assert.equal(appObj.receipt.arg_contract.kind, "buf-len-to-u64");
+    assert.equal(appObj.receipt.arg_contract.justification, justification);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security hardening: refuses symlinked --manifest and symlinked --out without modifying target", () => {
+  if (process.platform === "win32") return;
+  const dir = fresh();
+  try {
+    const elfPath = join(dir, "sym.elf");
+    const realManPath = join(dir, "real.manifest.json");
+    const symManPath = join(dir, "link.manifest.json");
+    const victimPath = join(dir, "victim.txt");
+    const symOutPath = join(dir, "link.out.elf");
+
+    writeFileSync(elfPath, buildSyntheticElf({ machine: 62, symbols: [{ name: "fn", bytes: X64_ORIG }] }));
+    const chk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "fn", "--hex", X64_NEW_HEX]);
+    assert.equal(chk.status, 0);
+    writeFileSync(
+      realManPath,
+      JSON.stringify((JSON.parse(chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest),
+    );
+    symlinkSync(realManPath, symManPath);
+    writeFileSync(victimPath, "untouched-victim");
+    symlinkSync(victimPath, symOutPath);
+
+    // Symlinked --manifest refused
+    const rSymMan = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", symManPath, "--out", join(dir, "out1.elf")]);
+    assert.equal(rSymMan.status, 2);
+
+    // Symlinked --out refused and symlink target remains untouched
+    const rSymOut = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", realManPath, "--out", symOutPath]);
+    assert.equal(rSymOut.status, 2);
+    assert.equal(readFileSync(victimPath, "utf8"), "untouched-victim");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

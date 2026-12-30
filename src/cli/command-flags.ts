@@ -12,7 +12,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["symbols", ["elf", "wasm", "match", "extract", "symbol-va", "out", "raw", "wasm-features", "compact", "no-compact"]],
   ["syscalls-inventory", ["elf", "match", "compact", "no-compact"]],
   ["inspect-elf", ["elf", "target", "match", "symbol", "symbol-va", "abi", "profile", "caller-stack-bytes", "max-leaf-bytes", "max-symbols", "no-leaf-audit", "require-hardening", "compact", "no-compact"]],
-  ["native-patch-check", ["elf", "symbol", "symbol-va", "replacement", "hex", "target", "profile", "abi", "compact", "no-compact"]],
+  ["native-patch-check", ["elf", "symbol", "symbol-va", "replacement", "hex", "target", "profile", "abi", "signature", "contract-justification", "compact", "no-compact"]],
   ["native-patch-apply", ["elf", "manifest", "out", "receipt", "compact", "no-compact"]],
   ["native-patch-revert", ["elf", "manifest", "out", "compact", "no-compact"]],
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "allow-unbounded-memory", "max-func-bytes", "max-module-bytes", "host-imports-file", "wasm-features", "patch-mode", "allow-import", "struct-bounds", "struct-bounds-file", "full", "cache-dir", "scope"]],

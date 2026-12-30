@@ -35,6 +35,20 @@ export const MAX_EH_FRAME_SCAN_RECORDS = 262_144;
 export type NativePatchPlacement = "in-place";
 export type NativePatchAssuranceTier = "safety-only" | "differential-tested" | "proved-equivalent";
 export type NativePatchSpliceKind = "code" | "eh_frame_cfa";
+export type NativePatchBufferContractKind =
+  | "buf-len-to-u64"
+  | "bytes-slice-to-u64"
+  | "string-to-u64";
+
+export type NativePatchArgContract =
+  | { kind: "opaque-ints" }
+  | {
+      kind: NativePatchBufferContractKind;
+      justification: string;
+    };
+
+export const MIN_CONTRACT_JUSTIFICATION_CHARS = 8;
+export const MAX_CONTRACT_JUSTIFICATION_CHARS = 512;
 
 export type NativePatchSplice = {
   label: string;
@@ -55,6 +69,7 @@ export type NativePatchManifest = {
   target_vaddr: string;
   profile: string;
   abi: string;
+  arg_contract: NativePatchArgContract;
   assurance_tier: NativePatchAssuranceTier;
   input_binary_sha256: string;
   input_binary_bytes: number;
@@ -225,6 +240,7 @@ const MANIFEST_KEYS: readonly string[] = [
   "target_vaddr",
   "profile",
   "abi",
+  "arg_contract",
   "assurance_tier",
   "input_binary_sha256",
   "input_binary_bytes",
@@ -232,6 +248,50 @@ const MANIFEST_KEYS: readonly string[] = [
   "expected_output_bytes",
   "splices",
 ];
+
+const ARG_CONTRACT_KEYS: readonly string[] = ["kind", "justification"];
+
+export function isBufferContractKind(raw: string): raw is NativePatchBufferContractKind {
+  return raw === "buf-len-to-u64" || raw === "bytes-slice-to-u64" || raw === "string-to-u64";
+}
+
+/** Validates an explicit CLI or manifest argument contract; buffer contracts require justification. */
+export function validateArgContract(
+  kind: string,
+  justification: string | null,
+): { ok: true; contract: NativePatchArgContract } | { ok: false; code: string; message: string } {
+  if (kind === "opaque-ints") {
+    if (justification !== null && justification.trim().length > 0) {
+      return {
+        ok: false,
+        code: "manifest-invalid",
+        message: 'arg_contract kind "opaque-ints" does not take a justification',
+      };
+    }
+    return { ok: true, contract: { kind: "opaque-ints" } };
+  }
+  if (!isBufferContractKind(kind)) {
+    return {
+      ok: false,
+      code: "unsupported-arg-contract",
+      message: `unsupported arg_contract kind "${kind}" (expected "opaque-ints", "buf-len-to-u64", "bytes-slice-to-u64", or "string-to-u64")`,
+    };
+  }
+  const trimmed = justification === null ? "" : justification.trim();
+  if (trimmed.length < MIN_CONTRACT_JUSTIFICATION_CHARS || trimmed.length > MAX_CONTRACT_JUSTIFICATION_CHARS) {
+    return {
+      ok: false,
+      code: "arg-contract-justification-required",
+      message: `buffer arg_contract "${kind}" requires an explicit justification of ${String(MIN_CONTRACT_JUSTIFICATION_CHARS)}..${String(MAX_CONTRACT_JUSTIFICATION_CHARS)} characters`,
+    };
+  }
+  return { ok: true, contract: { kind, justification: trimmed } };
+}
+
+/** Computes a deterministic SHA-256 digest of a `NativePatchArgContract` for subject binding. */
+export function computeArgContractSha256(contract: NativePatchArgContract): string {
+  return sha256TextHex("zerolang-native-patch-arg-contract-v1\n" + JSON.stringify(contract));
+}
 
 const SPLICE_KEYS: readonly string[] = [
   "label",
@@ -306,6 +366,37 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
   const abi = asString(objGet(root, "abi"));
   if (abi === null || abi.length === 0) {
     return fail("manifest-invalid", "abi must be a non-empty string");
+  }
+
+  let argContract: NativePatchArgContract = { kind: "opaque-ints" };
+  const rawArgContract = objGet(root, "arg_contract");
+  if (rawArgContract !== null) {
+    const acObj = asObj(rawArgContract);
+    if (acObj === null) {
+      return fail("manifest-invalid", "arg_contract must be an object");
+    }
+    const acExtra = hasOnlyAllowedKeys(acObj, ARG_CONTRACT_KEYS);
+    if (acExtra !== null) {
+      return fail("manifest-invalid", `unexpected arg_contract field "${acExtra}"`);
+    }
+    const acKind = asString(objGet(acObj, "kind"));
+    if (acKind === null) {
+      return fail("manifest-invalid", "arg_contract.kind must be a string");
+    }
+    const rawJust = objGet(acObj, "justification");
+    let justStr: string | null = null;
+    if (rawJust !== null) {
+      const s = asString(rawJust);
+      if (s === null) {
+        return fail("manifest-invalid", "arg_contract.justification must be a string");
+      }
+      justStr = s;
+    }
+    const validated = validateArgContract(acKind, justStr);
+    if (validated.ok === false) {
+      return fail(validated.code, validated.message);
+    }
+    argContract = validated.contract;
   }
 
   const tierRaw = asString(objGet(root, "assurance_tier"));
@@ -470,6 +561,7 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
       target_vaddr: targetVaddr,
       profile,
       abi,
+      arg_contract: argContract,
       assurance_tier: assuranceTier,
       input_binary_sha256: inputSha,
       input_binary_bytes: inputBytes,
@@ -721,6 +813,41 @@ function findEhFrameSection(elfBytes: Uint8Array): { fileOffset: number; vaddr: 
       if (vaddr === null || foff === null || size === null || foff + size > elfBytes.length) {
         return null;
       }
+      // Verify `.eh_frame` is strictly mapped inside a read-only (`PF_R`, non-writable,
+      // non-executable) `PT_LOAD` segment so splices can never write outside mapped sections.
+      const phoff = readU64LE(elfBytes, 32);
+      const phentsize = readU16LE(elfBytes, 54);
+      const phnum = readU16LE(elfBytes, 56);
+      if (
+        phoff === null ||
+        phentsize !== 56 ||
+        phnum === 0 ||
+        phnum > 1024 ||
+        phoff + phnum * 56 > elfBytes.length
+      ) {
+        return null;
+      }
+      let mappedRo = false;
+      for (let p = 0; p < phnum; p++) {
+        const ph = phoff + p * 56;
+        const pType = readU32LE(elfBytes, ph);
+        const pFlags = readU32LE(elfBytes, ph + 4);
+        if (pType !== 1) continue; // PT_LOAD
+        if ((pFlags & 4) === 0 || (pFlags & 2) !== 0 || (pFlags & 1) !== 0) continue; // PF_R only
+        const pOff = readU64LE(elfBytes, ph + 8);
+        const pVa = readU64LE(elfBytes, ph + 16);
+        const pFsz = readU64LE(elfBytes, ph + 32);
+        if (pOff === null || pVa === null || pFsz === null) continue;
+        if (
+          foff >= pOff &&
+          foff + size <= pOff + pFsz &&
+          vaddr === pVa + (foff - pOff)
+        ) {
+          mappedRo = true;
+          break;
+        }
+      }
+      if (!mappedRo) return null;
       return { fileOffset: foff, vaddr, size };
     }
   }
@@ -858,7 +985,7 @@ export function inspectEhFrameFdeForTarget(
     } else {
       // FDE record: cieId is offset backwards from `bodyStart` to the CIE start.
       const cieOffset = bodyStart - cieId;
-      const cie = cieMap.get(cieOffset);
+      const cie = cieOffset >= secStart && cieOffset < recStart ? cieMap.get(cieOffset) : undefined;
       if (cie !== undefined) {
         let cur = bodyStart + 4;
         const locVa = sec.vaddr + (cur - secStart);

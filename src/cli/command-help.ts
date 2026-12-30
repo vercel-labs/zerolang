@@ -162,7 +162,7 @@ const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<stri
   [
     "native-patch-check",
     [
-      "  zero native-patch-check --elf <path> --symbol <name> (--replacement <hex-file> | --hex \"<bytes>\") [--symbol-va <va>] [--target <id>] [--profile <id>] [--abi <id>] [--compact | --no-compact] [--json]",
+      "  zero native-patch-check --elf <path> --symbol <name> (--replacement <hex-file> | --hex \"<bytes>\") [--symbol-va <va>] [--target <id>] [--profile <id>] [--abi <id>] [--signature <kind> --contract-justification \"<text>\"] [--compact | --no-compact] [--json]",
       "                                          read-only Phase 1 same-slot in-place ELF64 leaf check and manifest proposal",
     ],
   ],
