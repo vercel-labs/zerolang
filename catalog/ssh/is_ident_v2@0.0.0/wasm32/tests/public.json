@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "openssh_v2",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d322e302d4f70656e5353485f392e360d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:21"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "exact_prefix",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d322e302d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "compat_199_rejected",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d312e39392d4f70656e535348"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "http_rejected",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "485454502f312e3120323030204f4b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

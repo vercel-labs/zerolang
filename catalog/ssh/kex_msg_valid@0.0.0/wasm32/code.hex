@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7f                               ; (i32) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 07 11                                           ; export section
+0016: 01                                              ; 1 export
+0017: 0d 6b 65 78 5f 6d 73 67 5f 76 61 6c 69 64 00 00 ; export "kex_msg_valid" func 0
+0027: 0a 15                                           ; code section
+0029: 01                                              ; 1 body
+002a: 13                                              ; body size (19)
+002b: 00                                              ; 0 locals
+002c: 20 00 41 14 6b 41 01 4d                         ; (m - 20) <=u 1
+0034: 20 00 41 1e 6b 41 13 4d 72 0b                   ; | ((m - 30) <=u 19); end

@@ -1,0 +1,7 @@
+; ssh/chan_open_failure_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if RFC 4254 §5.1 SSH_OPEN_* reason code (1..4), else 0
+0000: 8d 4f ff ; lea ecx, [rdi - 1]
+0003: 31 c0    ; xor eax, eax
+0005: 83 f9 03 ; cmp ecx, 3
+0008: 0f 96 c0 ; setbe al
+000b: c3       ; ret

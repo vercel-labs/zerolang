@@ -1,0 +1,12 @@
+; ssh-arm64/kex_msg_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = m (0..255) -> x0 = 1 if m in {20, 21} or 30 <= m <= 49, else 0
+0000: 01 50 00 51 ; sub w1, w0, #20
+0004: 3f 04 00 71 ; cmp w1, #1
+0008: c9 00 00 54 ; b.ls ret1
+000c: 01 78 00 51 ; sub w1, w0, #30
+0010: 3f 4c 00 71 ; cmp w1, #19
+0014: 69 00 00 54 ; b.ls ret1
+0018: 00 00 80 d2 ; movz x0, #0
+001c: c0 03 5f d6 ; ret
+0020: 20 00 80 d2 ; ret1: movz x0, #1
+0024: c0 03 5f d6 ; ret
