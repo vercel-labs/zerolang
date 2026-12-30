@@ -292,6 +292,78 @@
       },
       "bundle_digest": "sha256:9dfaa51d345d9fb743101202652039f5c7278ef268bfc89c9b120da464772e5b",
       "tests_digest": "sha256:763e80251a346a3a54e71270a06d8eac61ac7196327e22a2e8e7ed4f2e763aaf"
+    },
+    "wasm32": {
+      "id": "cron-wasm/matches_5field",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cron-wasm/matches_5field",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:f21e7dd2aee348b8c19ecd894396bf71b66352149c32fa80725362a32aca1837",
+        "code_bytes": 132,
+        "export": "matches_5field",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "sched",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "minute",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "hour",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "dom",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "month",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "dow",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "matches",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:71d1126517aea79f0bad761e541efbbf811e26d9a251ed51aa8b50cab871bf93",
+        "wasm32/code.hex": "sha256:c6bab667b50889b5995837f96aa921733957c16a8e4e58e16fdc3a8ce96742c6",
+        "wasm32/spec.json": "sha256:be70da7e557d09fd3d8ef45dc104c8c33ccf6e005616486e8ab5897d4da4c6db",
+        "wasm32/tests/public.json": "sha256:ca0be366d87062be7dbdfae3b91569dbdb88d149648d801d8f0effd92e917aed"
+      },
+      "bundle_digest": "sha256:6634cd3576a4d4597b454d2cb3d51ac612a27b9cc738500ddaf668b3ce6831e0",
+      "tests_digest": "sha256:07f78666f955f0962135db9498509bec1ba75d8ee2c0e4305aa2d6fbb2ca3932"
     }
   }
 }

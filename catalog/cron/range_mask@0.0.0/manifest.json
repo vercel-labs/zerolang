@@ -222,6 +222,65 @@
       },
       "bundle_digest": "sha256:5381b14d9744b1b6ace7e53e433f494821f8edf72d0a2a51843d8a9c9633ff5f",
       "tests_digest": "sha256:25bb2ef2d01145974cc5749892ca68cc775cff421aa58dd58e14f672b41e2d19"
+    },
+    "wasm32": {
+      "id": "cron-wasm/range_mask",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cron-wasm/range_mask",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a53d77678d7c7ccf11789f41a324a546c5f226b5242983c951e38a9cbed8594b",
+        "code_bytes": 119,
+        "export": "range_mask",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "lo",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "hi",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "step",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "mask",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ab9d8b4bbdcdf7105a2dc6c2beb05343ccc9197cf5ed1b25ff98319b1e95a521",
+        "wasm32/code.hex": "sha256:6977100bc0f3735baa6290a4c5ce42813763bbe1a4c23400f117d71cc8c75eed",
+        "wasm32/proof.json": "sha256:860138d9a1e167de3170a82b2943e95f97a6caedd7496b0099957af20deffed9",
+        "wasm32/spec.json": "sha256:3778b8e24d732572f4910ff8804c0e8e9c1511ad2852110a8eff572324348701",
+        "wasm32/tests/public.json": "sha256:73c5bb3fcfc98e45a34ab8b0edf3226ca5eb7f4bb5ac2dd82a5579e45adcc73d"
+      },
+      "bundle_digest": "sha256:a809945cf92b9e75b87cf34f14332e8b833670ddc0f8cc5c3edc0c1abf1d14be",
+      "tests_digest": "sha256:83d2c289476520f92bd9c4198e03e461eed6a6a3089a9dd29047dce205f23dd4"
     }
   }
 }
