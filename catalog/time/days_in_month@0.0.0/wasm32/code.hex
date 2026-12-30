@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 07                                                                                  ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                   ; (i32, i32) -> i32
+0011: 03 02                                                                                  ; function section
+0013: 01 00                                                                                  ; 1 func: type 0
+0015: 05 04                                                                                  ; memory section
+0017: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001b: 07 1a                                                                                  ; export section
+001d: 02                                                                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0027: 0d 64 61 79 73 5f 69 6e 5f 6d 6f 6e 74 68 00 00                                        ; export "days_in_month" func 0
+0037: 0a 55                                                                                  ; code section
+0039: 01                                                                                     ; 1 body
+003a: 53                                                                                     ; body size
+003b: 00                                                                                     ; 0 locals
+003c: 20 01 41 01 6b 41 0b 4b 04 40 41 00 0f 0b                                              ; if (month - 1) >u 11 return 0
+004a: 20 01 41 02 46 04 40                                                                   ; if month == 2
+0051: 41 1c 20 00 41 03 71 45 20 00 41 e4 00 70 41 00 47 20 00 41 90 03 70 45 72 71 6a 0f 0b ; return 28 + is_leap
+006e: 20 01 41 04 46 20 01 41 06 46 72 20 01 41 09 46 72 20 01 41 0b 46 72 04 40 41 1e 0f 0b ; if m in {4,6,9,11} return 30
+008b: 41 1f                                                                                  ; result 31
+008d: 0b                                                                                     ; end

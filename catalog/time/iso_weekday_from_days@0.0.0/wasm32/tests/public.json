@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "epoch_thursday_1970_01_01",
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "friday_1970_01_02",
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "saturday_1970_01_03",
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "sunday_1970_01_04",
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "monday_1970_01_05",
+      "steps": [
+        {
+          "args": [
+            "i64:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "wednesday_1969_12_31",
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "monday_1969_12_29",
+      "steps": [
+        {
+          "args": [
+            "i64:-3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "thursday_2024_02_29",
+      "steps": [
+        {
+          "args": [
+            "i64:19782"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    }
+  ]
+}

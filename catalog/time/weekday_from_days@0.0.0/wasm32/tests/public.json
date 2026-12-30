@@ -1,0 +1,148 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "epoch_thursday",
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "epoch_plus_1_friday",
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "epoch_plus_2_saturday",
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "epoch_plus_3_sunday",
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "epoch_plus_4_monday",
+      "steps": [
+        {
+          "args": [
+            "i64:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "epoch_minus_1_wednesday",
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "epoch_minus_4_sunday",
+      "steps": [
+        {
+          "args": [
+            "i64:-4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "epoch_minus_5_saturday",
+      "steps": [
+        {
+          "args": [
+            "i64:-5"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "y2k_saturday",
+      "steps": [
+        {
+          "args": [
+            "i64:10957"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "leap_2024_feb29_thursday",
+      "steps": [
+        {
+          "args": [
+            "i64:19782"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "year_0_mar1_wednesday",
+      "steps": [
+        {
+          "args": [
+            "i64:-719468"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "min_bound_neg1505000000",
+      "steps": [
+        {
+          "args": [
+            "i64:-1505000000"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "max_bound_pos1505000000",
+      "steps": [
+        {
+          "args": [
+            "i64:1505000000"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    }
+  ]
+}
