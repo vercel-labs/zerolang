@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "midpoint_outside_along_x",
+      "mem_writes": [
+        { "offset": 0, "hex": "000040400000803f000000000000000000000000000000000000000000000040000000000000003f" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "00002040" }
+      ]
+    },
+    {
+      "name": "endpoint_inside_origin",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000000000000000000000000000000000000000000000000000000000008040000000000000803f" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "000080bf" }
+      ]
+    },
+    {
+      "name": "beyond_endpoint_b_345_triangle",
+      "mem_writes": [
+        { "offset": 0, "hex": "000040400000c040000000000000000000000000000000000000000000000040000000000000803f" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "00008040" }
+      ]
+    },
+    {
+      "name": "degenerate_zero_length_sphere",
+      "mem_writes": [
+        { "offset": 0, "hex": "00004040000080400000000000000000000000000000000000000000000000000000000000000040" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "00004040" }
+      ]
+    },
+    {
+      "name": "oob_ptr_rejected",
+      "steps": [
+        { "args": ["i32:65500", "i32:64"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:65534"], "expected": "i32:1" }
+      ]
+    }
+  ]
+}

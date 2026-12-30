@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "positive_unit_tet",
+      "buffers": { "pts_in": "0000803f0000000000000000000000000000803f0000000000000000000000000000803f000000000000000000000000" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 48 } },
+      "returns": { "sign": 1 }
+    },
+    {
+      "name": "negative_swapped_tet",
+      "buffers": { "pts_in": "000000000000803f000000000000803f000000000000000000000000000000000000803f000000000000000000000000" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 48 } },
+      "returns": { "sign": 2 }
+    },
+    {
+      "name": "coplanar_xy_plane",
+      "buffers": { "pts_in": "0000000000000000000000000000803f0000000000000000000000000000803f000000000000803f0000803f00000000" },
+      "params": { "pts_in": { "buffer": "pts_in", "offset": 0, "len": 48 } },
+      "returns": { "sign": 0 }
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_amp_y_scale_half_flattens_exact",
+      "buffers": {
+        "verts_in": "0000803f000000400000000000000000000080c000004040",
+        "verts_out": "000000000000000000000000000000000000000000000000",
+        "params_in": "0000803f000000000000003f0000803f0700000002000000"
+      },
+      "params": {
+        "verts_in": { "buffer": "verts_in", "offset": 0, "len": 24 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 24 },
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 24 },
+        "n_verts": 2
+      },
+      "returns": { "status": 0 },
+      "post": { "verts_out": "0000803f0000803f0000000000000000000000c000004040" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "ridged_rock_displaces_unit_vertices",
+      "buffers": {
+        "verts_in": "0000803f0000000000000000000000000000803f00000000",
+        "verts_out": "000000000000000000000000000000000000000000000000",
+        "params_in": "0000803f0000003f0000403f0000803f0700000002000000"
+      },
+      "params": {
+        "verts_in": { "buffer": "verts_in", "offset": 0, "len": 24 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 24 },
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 24 },
+        "n_verts": 2
+      },
+      "returns": { "status": 0 }
+    },
+    {
+      "name": "non_positive_freq_refused",
+      "buffers": {
+        "verts_in": "0000803f0000000000000000",
+        "verts_out": "000000000000000000000000",
+        "params_in": "000000000000003f0000803f0000803f0700000002000000"
+      },
+      "params": {
+        "verts_in": { "buffer": "verts_in", "offset": 0, "len": 12 },
+        "verts_out": { "buffer": "verts_out", "offset": 0, "len": 12 },
+        "params_in": { "buffer": "params_in", "offset": 0, "len": 24 },
+        "n_verts": 1
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+0000: 48 83 fe 02                      ; cmp rsi, 2
+0004: 72 23                            ; jb +35
+0006: 48 83 fe 40                      ; cmp rsi, 64
+000a: 77 1d                            ; ja +29
+000c: 48 83 fa 03                      ; cmp rdx, 3
+0010: 72 17                            ; jb +23
+0012: 48 83 fa 40                      ; cmp rdx, 64
+0016: 77 11                            ; ja +17
+0018: 44 8d 46 ff                      ; lea r8d, [rsi-1]
+001c: 44 0f af c2                      ; imul r8d, edx
+0020: 41 c1 e0 01                      ; shl r8d, 1
+0024: 49 39 c8                         ; cmp r8, rcx
+0027: 76 06                            ; jbe +6
+0029: b8 01 00 00 00                   ; mov eax, 1
+002e: c3                               ; ret
+002f: 49 89 f9                         ; mov r9, rdi
+0032: 45 31 d2                         ; xor r10d, r10d
+0035: 45 31 db                         ; xor r11d, r11d
+0038: 31 f6                            ; xor esi, esi
+003a: 4c 39 c6                         ; cmp rsi, r8
+003d: 73 55                            ; jae +85
+003f: 48 39 ce                         ; cmp rsi, rcx
+0042: 73 50                            ; jae +80
+0044: 44 89 d0                         ; mov eax, r10d
+0047: 0f af c2                         ; imul eax, edx
+004a: 44 01 d8                         ; add eax, r11d
+004d: 41 89 01                         ; mov [r9], eax
+0050: 41 8d 7b 01                      ; lea edi, [r11+1]
+0054: 39 d7                            ; cmp edi, edx
+0056: 72 02                            ; jb +2
+0058: 31 ff                            ; xor edi, edi
+005a: 44 29 df                         ; sub edi, r11d
+005d: 01 c7                            ; add edi, eax
+005f: 40 f6 c6 01                      ; test sil, 1
+0063: 75 0c                            ; jnz +12
+0065: 41 89 79 04                      ; mov [r9+4], edi
+0069: 01 d7                            ; add edi, edx
+006b: 41 89 79 08                      ; mov [r9+8], edi
+006f: eb 1a                            ; jmp +26
+0071: 01 d7                            ; add edi, edx
+0073: 41 89 79 04                      ; mov [r9+4], edi
+0077: 01 d0                            ; add eax, edx
+0079: 41 89 41 08                      ; mov [r9+8], eax
+007d: 49 ff c3                         ; inc r11
+0080: 41 39 d3                         ; cmp r11d, edx
+0083: 72 06                            ; jb +6
+0085: 45 31 db                         ; xor r11d, r11d
+0088: 49 ff c2                         ; inc r10
+008b: 49 83 c1 0c                      ; add r9, 12
+008f: 48 ff c6                         ; inc rsi
+0092: eb a6                            ; jmp -90
+0094: 31 c0                            ; xor eax, eax
+0096: c3                               ; ret

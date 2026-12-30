@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "interior_even_valence3",
+      "buffers": {
+        "v_in": "00000000000000000000803f",
+        "nbrs_in": "0000803f0000000000000000000000000000803f00000000000080bf000080bf00000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_in": { "buffer": "v_in", "offset": 0, "len": 12 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 36 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 3,
+        "mode": 0
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00000000000000000000e03e" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "interior_even_regular_valence6",
+      "buffers": {
+        "v_in": "000000000000000000000040",
+        "nbrs_in": "0000803f0000000000000000000000000000803f00000000000080bf000000000000000000000000000080bf00000000000000400000000000000000000000c00000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_in": { "buffer": "v_in", "offset": 0, "len": 12 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 72 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 6,
+        "mode": 0
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00000000000000000000a03f" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "interior_odd_edge_stencil",
+      "buffers": {
+        "v_in": "000000000000000000000000",
+        "nbrs_in": "0000004000000000000000000000803f00000040000000000000803f000000c000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_in": { "buffer": "v_in", "offset": 0, "len": 12 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 36 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 3,
+        "mode": 2
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "0000803f0000000000000000" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "boundary_even_and_invalid_mode",
+      "buffers": {
+        "v_in": "000000000000803f00000000",
+        "nbrs_in": "000080bf00000000000000000000803f0000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_in": { "buffer": "v_in", "offset": 0, "len": 12 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 24 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 2,
+        "mode": 1
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "000000000000403f00000000" },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "invalid_mode_refused",
+      "buffers": {
+        "v_in": "000000000000000000000000",
+        "nbrs_in": "000000000000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "v_in": { "buffer": "v_in", "offset": 0, "len": 12 },
+        "nbrs_in": { "buffer": "nbrs_in", "offset": 0, "len": 12 },
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "k": 1,
+        "mode": 4
+      },
+      "returns": { "status": 1 }
+    }
+  ]
+}

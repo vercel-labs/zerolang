@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_amplitude_flat_2x2",
+      "mem_writes": [
+        { "offset": 0, "hex": "00000000000000000000003f000000002a00000002000000" },
+        { "offset": 256, "hex": "0000803f0000803f0000803f0000803f" }
+      ],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:2", "i32:2", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "00000000000000000000000000000000" }]
+    },
+    {
+      "name": "zero_octaves_refused",
+      "mem_writes": [{ "offset": 0, "hex": "00000000000000000000003f0000803f2a00000000000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:2", "i32:2", "i32:4"], "expected": "i32:1" }]
+    }
+  ]
+}
