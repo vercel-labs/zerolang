@@ -1,0 +1,227 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_cap",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "cap_1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cap_2_splits_2b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cap_3_exact",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:3"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "cap_4_splits_3b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:4"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "cap_5_splits_3b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:5"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "cap_6_exact",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:6"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "cap_7_splits_4b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:7"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "cap_9_splits_4b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:9"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "cap_10_full",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:10"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "cap_100_over",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41c3a9e282acf09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:100"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

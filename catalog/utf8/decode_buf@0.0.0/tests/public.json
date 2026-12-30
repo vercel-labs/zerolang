@@ -119,6 +119,38 @@
         "len": 2
       },
       "returns": { "count": -1 }
+    },
+    {
+      "name": "multibyte_then_ed",
+      "buffers": {
+        "dst": "0000000000000000000000000000000000000000",
+        "src": "c3a9ed9fbf"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 20 },
+        "src": { "buffer": "src", "offset": 0, "len": 5 },
+        "len": 5
+      },
+      "returns": { "count": 2 },
+      "post": {
+        "dst": "e9000000ffd70000000000000000000000000000"
+      }
+    },
+    {
+      "name": "multibyte_then_f4",
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000000000",
+        "src": "e282acf48fbfbf"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 28 },
+        "src": { "buffer": "src", "offset": 0, "len": 7 },
+        "len": 7
+      },
+      "returns": { "count": 2 },
+      "post": {
+        "dst": "ac200000ffff10000000000000000000000000000000000000000000"
+      }
     }
   ]
 }

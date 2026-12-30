@@ -1,0 +1,2077 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": [
+    {
+      "label": "outer",
+      "offset": "0x11",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 9
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4096
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "crc16",
+              "index": {
+                "op": "reg",
+                "name": "r8",
+                "sort": "u64"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "reg",
+                "name": "rax",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 65535
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rsp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r13",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r13",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r14",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r14",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r15",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r15",
+              "sort": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "inner",
+      "offset": "0x23",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "sub",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          },
+          "b": {
+            "op": "reg",
+            "name": "r9",
+            "sort": "u64"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4096
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "reg",
+                "name": "rax",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 65535
+              }
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "reg",
+                "name": "r9",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "bitxor",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "shl",
+                        "a": {
+                          "op": "reg",
+                          "name": "rax",
+                          "sort": "u64"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 8
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 65535
+                      }
+                    },
+                    "b": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 15
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 33539
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 14
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 33155
+                      }
+                    },
+                    "b": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 13
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 32963
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 12
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 32867
+                      }
+                    },
+                    "b": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 11
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 32819
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "lshr",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 10
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 32795
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 9
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32783
+                        }
+                      },
+                      "b": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 8
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32773
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "b": {
+                "op": "fold_at",
+                "name": "crc16",
+                "index": {
+                  "op": "add",
+                  "a": {
+                    "op": "reg",
+                    "name": "r8",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              }
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "r9",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "then": {
+                "op": "eq",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "shl",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 7
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 65535
+                        }
+                      },
+                      "b": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 15
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 33155
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 14
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32963
+                        }
+                      },
+                      "b": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 13
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32867
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 12
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32819
+                        }
+                      },
+                      "b": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 11
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32795
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 10
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32783
+                        }
+                      },
+                      "b": {
+                        "op": "mul",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 9
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 32773
+                        }
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "fold_at",
+                  "name": "crc16",
+                  "index": {
+                    "op": "add",
+                    "a": {
+                      "op": "reg",
+                      "name": "r8",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 1
+                    }
+                  }
+                }
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 2
+                  }
+                },
+                "then": {
+                  "op": "eq",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "shl",
+                          "a": {
+                            "op": "reg",
+                            "name": "rax",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 6
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 65535
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 15
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32963
+                          }
+                        },
+                        "b": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 14
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32867
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 13
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32819
+                          }
+                        },
+                        "b": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 12
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32795
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 11
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32783
+                          }
+                        },
+                        "b": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 10
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32773
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "fold_at",
+                    "name": "crc16",
+                    "index": {
+                      "op": "add",
+                      "a": {
+                        "op": "reg",
+                        "name": "r8",
+                        "sort": "u64"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 1
+                      }
+                    }
+                  }
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "r9",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 3
+                    }
+                  },
+                  "then": {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "shl",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 5
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 65535
+                          }
+                        },
+                        "b": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "mul",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 15
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 32867
+                            }
+                          },
+                          "b": {
+                            "op": "mul",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 14
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 32819
+                            }
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 13
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 32795
+                          }
+                        },
+                        "b": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "mul",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 12
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 32783
+                            }
+                          },
+                          "b": {
+                            "op": "mul",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 11
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 32773
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "fold_at",
+                      "name": "crc16",
+                      "index": {
+                        "op": "add",
+                        "a": {
+                          "op": "reg",
+                          "name": "r8",
+                          "sort": "u64"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "eq",
+                      "a": {
+                        "op": "reg",
+                        "name": "r9",
+                        "sort": "u64"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 4
+                      }
+                    },
+                    "then": {
+                      "op": "eq",
+                      "a": {
+                        "op": "bitxor",
+                        "a": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "shl",
+                              "a": {
+                                "op": "reg",
+                                "name": "rax",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 4
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 65535
+                            }
+                          },
+                          "b": {
+                            "op": "mul",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 15
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 32819
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "mul",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 14
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 32795
+                            }
+                          },
+                          "b": {
+                            "op": "bitxor",
+                            "a": {
+                              "op": "mul",
+                              "a": {
+                                "op": "bitand",
+                                "a": {
+                                  "op": "lshr",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "rax",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 13
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 32783
+                              }
+                            },
+                            "b": {
+                              "op": "mul",
+                              "a": {
+                                "op": "bitand",
+                                "a": {
+                                  "op": "lshr",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "rax",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 12
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 32773
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "fold_at",
+                        "name": "crc16",
+                        "index": {
+                          "op": "add",
+                          "a": {
+                            "op": "reg",
+                            "name": "r8",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 1
+                          }
+                        }
+                      }
+                    },
+                    "else": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "eq",
+                        "a": {
+                          "op": "reg",
+                          "name": "r9",
+                          "sort": "u64"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 5
+                        }
+                      },
+                      "then": {
+                        "op": "eq",
+                        "a": {
+                          "op": "bitxor",
+                          "a": {
+                            "op": "bitxor",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "shl",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 3
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 65535
+                              }
+                            },
+                            "b": {
+                              "op": "mul",
+                              "a": {
+                                "op": "bitand",
+                                "a": {
+                                  "op": "lshr",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "rax",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 15
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 32795
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "bitxor",
+                            "a": {
+                              "op": "mul",
+                              "a": {
+                                "op": "bitand",
+                                "a": {
+                                  "op": "lshr",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "rax",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 14
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 32783
+                              }
+                            },
+                            "b": {
+                              "op": "mul",
+                              "a": {
+                                "op": "bitand",
+                                "a": {
+                                  "op": "lshr",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "rax",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 13
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 32773
+                              }
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "fold_at",
+                          "name": "crc16",
+                          "index": {
+                            "op": "add",
+                            "a": {
+                              "op": "reg",
+                              "name": "r8",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "reg",
+                            "name": "r9",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 6
+                          }
+                        },
+                        "then": {
+                          "op": "eq",
+                          "a": {
+                            "op": "bitxor",
+                            "a": {
+                              "op": "bitand",
+                              "a": {
+                                "op": "shl",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "rax",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 2
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 65535
+                              }
+                            },
+                            "b": {
+                              "op": "bitxor",
+                              "a": {
+                                "op": "mul",
+                                "a": {
+                                  "op": "bitand",
+                                  "a": {
+                                    "op": "lshr",
+                                    "a": {
+                                      "op": "reg",
+                                      "name": "rax",
+                                      "sort": "u64"
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 15
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 1
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 32783
+                                }
+                              },
+                              "b": {
+                                "op": "mul",
+                                "a": {
+                                  "op": "bitand",
+                                  "a": {
+                                    "op": "lshr",
+                                    "a": {
+                                      "op": "reg",
+                                      "name": "rax",
+                                      "sort": "u64"
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 14
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 1
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 32773
+                                }
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "fold_at",
+                            "name": "crc16",
+                            "index": {
+                              "op": "add",
+                              "a": {
+                                "op": "reg",
+                                "name": "r8",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "reg",
+                              "name": "r9",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 7
+                            }
+                          },
+                          "then": {
+                            "op": "eq",
+                            "a": {
+                              "op": "bitxor",
+                              "a": {
+                                "op": "bitand",
+                                "a": {
+                                  "op": "shl",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "rax",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 1
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 65535
+                                }
+                              },
+                              "b": {
+                                "op": "mul",
+                                "a": {
+                                  "op": "bitand",
+                                  "a": {
+                                    "op": "lshr",
+                                    "a": {
+                                      "op": "reg",
+                                      "name": "rax",
+                                      "sort": "u64"
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 15
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 1
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 32773
+                                }
+                              }
+                            },
+                            "b": {
+                              "op": "fold_at",
+                              "name": "crc16",
+                              "index": {
+                                "op": "add",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "r8",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              }
+                            }
+                          },
+                          "else": {
+                            "op": "eq",
+                            "a": {
+                              "op": "reg",
+                              "name": "rax",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "fold_at",
+                              "name": "crc16",
+                              "index": {
+                                "op": "add",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "r8",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 1
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rsp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r13",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r13",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r14",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r14",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r15",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r15",
+              "sort": "u64"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

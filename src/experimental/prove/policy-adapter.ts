@@ -22,6 +22,7 @@
  * Plain erasable TypeScript for `scriptc --strict`.
  */
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "../../catalog/json.ts";
+import type { SignedCiAttestation } from "../../receipt/ed25519.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
   evaluateAssurancePolicy,
@@ -36,6 +37,7 @@ import {
   type ProofSealPayload,
   type SolverProvenance,
 } from "./attestation.ts";
+import { computeStatementId } from "./statement.ts";
 import {
   checkCompleteVcs,
   extractPathCoverage,
@@ -45,6 +47,8 @@ import {
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
+import type { CertificateReplayer, EvidenceCacheBundle } from "./evidence-cache.ts";
+import { graduateCiAttestationAfterReplay } from "./evidence-cache-store.ts";
 import { validateProveReportV2 } from "./schema.ts";
 import {
   computeQuerySetDigest,
@@ -58,6 +62,16 @@ import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
 const MAX_RECEIPT_JSON_BYTES = 16 * 1024 * 1024;
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 
+export type CiAttestationReplayInput = {
+  readonly attestation: SignedCiAttestation;
+  readonly publicKeyPem: string;
+  readonly bundle: EvidenceCacheBundle;
+  readonly expected_verifier_build_fingerprint: string;
+  readonly expected_tools_lock_sha256: string;
+  readonly expected_vc_digests: readonly string[];
+  readonly replayer: CertificateReplayer;
+};
+
 export type ReceiptPolicyOptions = {
   readonly requireFunctional?: boolean;
   readonly requireConstantTime?: boolean;
@@ -68,6 +82,8 @@ export type ReceiptPolicyOptions = {
   readonly compiledSolverPinVerified?: boolean;
   /** True only when an independent proof checker replayed the proof artifact. */
   readonly proofReplayed?: boolean;
+  /** Optional Ed25519 CI attestation + evidence bundle replayed live via `graduateCiAttestationAfterReplay`. */
+  readonly ciAttestationReplay?: CiAttestationReplayInput | null;
   /** True only when runtime hardware timing mode (DOITM / FEAT_DIT) was independently attested. */
   readonly hardwareTimingModeAttested?: boolean;
 };
@@ -596,6 +612,66 @@ export function receiptToAssuranceInput(
     addUniquePremise(premises, "local_self_signed");
   }
 
+  // When a caller provides a signed CI attestation + evidence bundle, verify its Ed25519 signature
+  // against the receipt's exact `image_sha256` and `statement_id` AND replay the certificate live
+  // before awarding `proof_replayed` (`P2.2` / `A2-14`, `FB2-09`). Fails closed on any mismatch.
+  let ciReplayGraduated = false;
+  if (opts.ciAttestationReplay !== undefined && opts.ciAttestationReplay !== null) {
+    if (subject === null) {
+      return {
+        ok: false,
+        code: "receipt-ci-attestation-replay-failed",
+        message: "receipt is missing subject binding required for CI attestation graduation",
+      };
+    }
+    const receiptStatementId = computeStatementId({
+      target,
+      profile,
+      proof_mode: proofMode,
+      code_sha256: asString(objGet(root, "code_sha256")) ?? "",
+      rodata_sha256: asString(objGet(root, "rodata_sha256")),
+      contract_sha256: asString(objGet(root, "contract_sha256")),
+      spec_sha256: asString(objGet(root, "spec_sha256")) ?? "",
+      hints_sha256: asString(objGet(root, "hints_sha256")),
+      wasm_func_index: subject.wasm_func_index,
+      fragment_exits: subject.fragment_exits,
+      image_sha256: subject.image_sha256,
+      slice_offset: subject.slice_offset,
+      slice_length: subject.slice_length,
+      side_channel_model: sc !== null && sc.checked ? (sc.model ?? null) : null,
+      concurrency_model: threadsSeal !== null ? threadsSeal.concurrency_model : null,
+      blocking_context: threadsSeal !== null ? threadsSeal.blocking_context : null,
+      ownership_partition_sha256: threadsSeal !== null ? threadsSeal.ownership_partition_sha256 : null,
+      rely_guarantee_sha256: threadsSeal !== null ? threadsSeal.rely_guarantee_sha256 : null,
+      assumed_callees: assumedCalleesRes.callees,
+    });
+    const receiptStmtHex = receiptStatementId.startsWith("sha256:")
+      ? receiptStatementId.slice("sha256:".length)
+      : receiptStatementId;
+    const ciInput = opts.ciAttestationReplay;
+    const grad = graduateCiAttestationAfterReplay({
+      attestation: ciInput.attestation,
+      publicKeyPem: ciInput.publicKeyPem,
+      expectedImageSha256: subject.image_sha256,
+      bundle: ciInput.bundle,
+      request: {
+        expected_statement_id: receiptStmtHex,
+        expected_verifier_build_fingerprint: ciInput.expected_verifier_build_fingerprint,
+        expected_tools_lock_sha256: ciInput.expected_tools_lock_sha256,
+        expected_vc_digests: ciInput.expected_vc_digests,
+      },
+      replayer: ciInput.replayer,
+    });
+    if (!grad.ok) {
+      return {
+        ok: false,
+        code: "receipt-ci-attestation-replay-failed",
+        message: `${grad.code}: ${grad.message}`,
+      };
+    }
+    ciReplayGraduated = true;
+  }
+
   const ccObj = asObj(objGet(root, "crosscheck"));
   const ccEnabled = ccObj !== null && asBool(objGet(ccObj, "enabled")) === true;
   const ccAgreed = ccObj !== null ? (asSafeInt(objGet(ccObj, "agreed")) ?? 0) : 0;
@@ -636,7 +712,7 @@ export function receiptToAssuranceInput(
         ) {
           functional.push("solver_crosschecked");
         }
-        if (opts.proofReplayed === true) {
+        if (opts.proofReplayed === true || ciReplayGraduated) {
           functional.push("proof_replayed");
         }
       }

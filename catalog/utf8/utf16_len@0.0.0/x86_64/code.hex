@@ -1,0 +1,108 @@
+; utf8/utf16_len (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = UTF-16 code-unit count (0..len) or -1
+; rcx=i, rax=units, r8d=c, r9d=st (0..7), r10d=tmp
+0000: 31 c0                ; xor eax, eax
+0002: 31 c9                ; xor ecx, ecx
+0004: 45 31 c9             ; xor r9d, r9d
+0007: 48 39 f1             ; loop: cmp rcx, rsi
+000a: 0f 83 75 01 00 00    ; jae eof
+0010: 44 0f b6 04 0f       ; movzx r8d, byte ptr [rdi + rcx]
+0015: 45 85 c9             ; test r9d, r9d
+0018: 0f 85 ab 00 00 00    ; jne cont_st
+001e: 41 83 f8 7f          ; cmp r8d, 0x7f
+0022: 77 08                ; ja not_ascii
+0024: 48 ff c0             ; inc rax
+0027: e9 51 01 00 00       ; jmp next
+002c: 41 81 f8 c2 00 00 00 ; not_ascii: cmp r8d, 0xc2
+0033: 0f 82 52 01 00 00    ; jb fail
+0039: 41 81 f8 df 00 00 00 ; cmp r8d, 0xdf
+0040: 77 0b                ; ja chk_e0
+0042: 48 ff c0             ; inc rax
+0045: 41 b1 01             ; mov r9b, 1
+0048: e9 30 01 00 00       ; jmp next
+004d: 41 81 f8 e0 00 00 00 ; chk_e0: cmp r8d, 0xe0
+0054: 75 0b                ; jne chk_ed
+0056: 48 ff c0             ; inc rax
+0059: 41 b1 03             ; mov r9b, 3
+005c: e9 1c 01 00 00       ; jmp next
+0061: 41 81 f8 ed 00 00 00 ; chk_ed: cmp r8d, 0xed
+0068: 75 0b                ; jne chk_ef
+006a: 48 ff c0             ; inc rax
+006d: 41 b1 04             ; mov r9b, 4
+0070: e9 08 01 00 00       ; jmp next
+0075: 41 81 f8 ef 00 00 00 ; chk_ef: cmp r8d, 0xef
+007c: 77 0b                ; ja chk_f0
+007e: 48 ff c0             ; inc rax
+0081: 41 b1 02             ; mov r9b, 2
+0084: e9 f4 00 00 00       ; jmp next
+0089: 41 81 f8 f0 00 00 00 ; chk_f0: cmp r8d, 0xf0
+0090: 75 0b                ; jne chk_f3
+0092: 48 ff c0             ; inc rax
+0095: 41 b1 05             ; mov r9b, 5
+0098: e9 e0 00 00 00       ; jmp next
+009d: 41 81 f8 f3 00 00 00 ; chk_f3: cmp r8d, 0xf3
+00a4: 77 0b                ; ja chk_f4
+00a6: 48 ff c0             ; inc rax
+00a9: 41 b1 06             ; mov r9b, 6
+00ac: e9 cc 00 00 00       ; jmp next
+00b1: 41 81 f8 f4 00 00 00 ; chk_f4: cmp r8d, 0xf4
+00b8: 0f 85 cd 00 00 00    ; jne fail
+00be: 48 ff c0             ; inc rax
+00c1: 41 b1 07             ; mov r9b, 7
+00c4: e9 b4 00 00 00       ; jmp next
+00c9: 41 83 f9 01          ; cont_st: cmp r9d, 1
+00cd: 75 19                ; jne st2
+00cf: 45 8d 90 80 ff ff ff ; lea r10d, [r8 - 0x80]
+00d6: 41 83 fa 3f          ; cmp r10d, 0x3f
+00da: 0f 87 ab 00 00 00    ; ja fail
+00e0: 45 31 c9             ; xor r9d, r9d
+00e3: e9 95 00 00 00       ; jmp next
+00e8: 41 83 f9 02          ; st2: cmp r9d, 2
+00ec: 75 16                ; jne st3
+00ee: 45 8d 90 80 ff ff ff ; lea r10d, [r8 - 0x80]
+00f5: 41 83 fa 3f          ; cmp r10d, 0x3f
+00f9: 0f 87 8c 00 00 00    ; ja fail
+00ff: 41 b1 01             ; mov r9b, 1
+0102: eb 79                ; jmp next
+0104: 41 83 f9 03          ; st3: cmp r9d, 3
+0108: 75 12                ; jne st4
+010a: 45 8d 90 60 ff ff ff ; lea r10d, [r8 - 0xa0]
+0111: 41 83 fa 1f          ; cmp r10d, 0x1f
+0115: 77 74                ; ja fail
+0117: 41 b1 01             ; mov r9b, 1
+011a: eb 61                ; jmp next
+011c: 41 83 f9 04          ; st4: cmp r9d, 4
+0120: 75 12                ; jne st5
+0122: 45 8d 90 80 ff ff ff ; lea r10d, [r8 - 0x80]
+0129: 41 83 fa 1f          ; cmp r10d, 0x1f
+012d: 77 5c                ; ja fail
+012f: 41 b1 01             ; mov r9b, 1
+0132: eb 49                ; jmp next
+0134: 41 83 f9 05          ; st5: cmp r9d, 5
+0138: 75 15                ; jne st6
+013a: 45 8d 90 70 ff ff ff ; lea r10d, [r8 - 0x90]
+0141: 41 83 fa 2f          ; cmp r10d, 0x2f
+0145: 77 44                ; ja fail
+0147: 48 ff c0             ; inc rax
+014a: 41 b1 02             ; mov r9b, 2
+014d: eb 2e                ; jmp next
+014f: 41 83 f9 06          ; st6: cmp r9d, 6
+0153: 75 15                ; jne st7
+0155: 45 8d 90 80 ff ff ff ; lea r10d, [r8 - 0x80]
+015c: 41 83 fa 3f          ; cmp r10d, 0x3f
+0160: 77 29                ; ja fail
+0162: 48 ff c0             ; inc rax
+0165: 41 b1 02             ; mov r9b, 2
+0168: eb 13                ; jmp next
+016a: 45 8d 90 80 ff ff ff ; st7: lea r10d, [r8 - 0x80]
+0171: 41 83 fa 0f          ; cmp r10d, 0x0f
+0175: 77 14                ; ja fail
+0177: 48 ff c0             ; inc rax
+017a: 41 b1 02             ; mov r9b, 2
+017d: 48 ff c1             ; next: inc rcx
+0180: e9 82 fe ff ff       ; jmp loop
+0185: 45 85 c9             ; eof: test r9d, r9d
+0188: 75 01                ; jne fail
+018a: c3                   ; ret
+018b: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0192: c3                   ; ret

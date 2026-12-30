@@ -622,6 +622,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 multi-length logfmt writer contract (key_len, val_len, and out_cap drivers) proven via catalog per-param ltParam",
   },
+  {
+    id: "utf8/lossy_copy",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length drivers (`dst_cap` and `src_len`)",
+  },
+  {
+    id: "utf8-arm64/lossy_copy",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 dual dynamic length drivers (`dst_cap` and `src_len`)",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(

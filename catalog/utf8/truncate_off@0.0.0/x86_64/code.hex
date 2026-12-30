@@ -1,0 +1,29 @@
+; utf8/truncate_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len, rdx = max_bytes -> rax = boundary offset (0..min(len, max_bytes))
+; rcx=i, rax=last, r8d=c
+0000: 48 39 f2             ; cmp rdx, rsi
+0003: 72 04                ; jb lt_len
+0005: 48 89 f0             ; mov rax, rsi
+0008: c3                   ; ret
+0009: 48 85 d2             ; lt_len: test rdx, rdx
+000c: 75 03                ; jne chk_at
+000e: 31 c0                ; xor eax, eax
+0010: c3                   ; ret
+0011: 44 0f b6 04 17       ; chk_at: movzx r8d, byte ptr [rdi + rdx]
+0016: 41 83 e0 c0          ; and r8d, 0xc0
+001a: 41 81 f8 80 00 00 00 ; cmp r8d, 0x80
+0021: 74 04                ; je scan
+0023: 48 89 d0             ; mov rax, rdx
+0026: c3                   ; ret
+0027: 31 c0                ; scan: xor eax, eax
+0029: 31 c9                ; xor ecx, ecx
+002b: 48 39 d1             ; loop: cmp rcx, rdx
+002e: 73 1a                ; jae done
+0030: 44 0f b6 04 0f       ; movzx r8d, byte ptr [rdi + rcx]
+0035: 41 83 e0 c0          ; and r8d, 0xc0
+0039: 41 81 f8 80 00 00 00 ; cmp r8d, 0x80
+0040: 74 03                ; je next
+0042: 48 89 c8             ; mov rax, rcx
+0045: 48 ff c1             ; next: inc rcx
+0048: eb e1                ; jmp loop
+004a: c3                   ; done: ret

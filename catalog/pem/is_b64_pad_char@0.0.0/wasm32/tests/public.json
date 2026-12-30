@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "eq_61", "steps": [{ "args": ["i32:61"], "expected": "i32:1" }] },
+    { "name": "letter_A", "steps": [{ "args": ["i32:65"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "dst": "rdi",
+    "row0": "rsi",
+    "row1": "rdx",
+    "out_samples": "rcx"
+  },
+  "ret_bindings": {
+    "rc": "rax"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x3",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "out_samples"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r9",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "param",
+              "name": "out_samples"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out_samples"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out_samples"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "dst"
+              },
+              "b": {
+                "op": "reg",
+                "name": "r9",
+                "sort": "u64"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

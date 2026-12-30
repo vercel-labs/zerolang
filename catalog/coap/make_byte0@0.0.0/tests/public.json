@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "con_tkl0",
+      "params": {
+        "mtype": 0,
+        "tkl": 0
+      },
+      "returns": {
+        "b0": 64
+      }
+    },
+    {
+      "name": "non_tkl4",
+      "params": {
+        "mtype": 1,
+        "tkl": 4
+      },
+      "returns": {
+        "b0": 84
+      }
+    },
+    {
+      "name": "ack_tkl8",
+      "params": {
+        "mtype": 2,
+        "tkl": 8
+      },
+      "returns": {
+        "b0": 104
+      }
+    },
+    {
+      "name": "rst_tkl0",
+      "params": {
+        "mtype": 3,
+        "tkl": 0
+      },
+      "returns": {
+        "b0": 112
+      }
+    },
+    {
+      "name": "bad_mtype",
+      "params": {
+        "mtype": 4,
+        "tkl": 0
+      },
+      "returns": {
+        "b0": -1
+      }
+    },
+    {
+      "name": "bad_tkl9",
+      "params": {
+        "mtype": 0,
+        "tkl": 9
+      },
+      "returns": {
+        "b0": -1
+      }
+    }
+  ]
+}

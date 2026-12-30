@@ -1,0 +1,31 @@
+; utf8-arm64/is_whitespace (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cp (u32) -> x0 = 1 if Unicode White_Space, else 0
+0000: 01 24 00 51 ; sub w1, w0, #9
+0004: 3f 10 00 71 ; cmp w1, #4
+0008: 29 03 00 54 ; b.ls ret1
+000c: 1f 80 00 71 ; cmp w0, #0x20
+0010: e0 02 00 54 ; b.eq ret1
+0014: 1f 14 02 71 ; cmp w0, #0x85
+0018: a0 02 00 54 ; b.eq ret1
+001c: 1f 80 02 71 ; cmp w0, #0xa0
+0020: 60 02 00 54 ; b.eq ret1
+0024: 01 d0 82 52 ; movz w1, #0x1680
+0028: 1f 00 01 6b ; cmp w0, w1
+002c: 00 02 00 54 ; b.eq ret1
+0030: 01 08 40 51 ; sub w1, w0, #0x2000
+0034: 3f 28 00 71 ; cmp w1, #10
+0038: a9 01 00 54 ; b.ls ret1
+003c: 21 a0 00 51 ; sub w1, w1, #0x28
+0040: 3f 04 00 71 ; cmp w1, #1
+0044: 49 01 00 54 ; b.ls ret1
+0048: 3f 1c 00 71 ; cmp w1, #7
+004c: 00 01 00 54 ; b.eq ret1
+0050: 3f dc 00 71 ; cmp w1, #0x37
+0054: c0 00 00 54 ; b.eq ret1
+0058: 01 00 86 52 ; movz w1, #0x3000
+005c: 1f 00 01 6b ; cmp w0, w1
+0060: 60 00 00 54 ; b.eq ret1
+0064: 00 00 80 d2 ; movz x0, #0
+0068: c0 03 5f d6 ; ret
+006c: 20 00 80 d2 ; ret1: movz x0, #1
+0070: c0 03 5f d6 ; ret

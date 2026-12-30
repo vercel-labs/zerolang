@@ -1,0 +1,29 @@
+; utf8-arm64/truncate_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len, x2 = max_bytes -> x0 = boundary offset (0..min(len, max_bytes))
+; x3=i, x4=last, w5=c
+0000: 5f 00 01 eb ; cmp x2, x1
+0004: 63 00 00 54 ; b.lo lt_len
+0008: e0 03 01 aa ; mov x0, x1
+000c: c0 03 5f d6 ; ret
+0010: 62 00 00 b5 ; lt_len: cbnz x2, chk_at
+0014: 00 00 80 d2 ; movz x0, #0
+0018: c0 03 5f d6 ; ret
+001c: 05 68 62 38 ; chk_at: ldrb w5, [x0, x2]
+0020: a5 04 1a 12 ; and w5, w5, #0xc0
+0024: bf 00 02 71 ; cmp w5, #0x80
+0028: 60 00 00 54 ; b.eq scan
+002c: e0 03 02 aa ; mov x0, x2
+0030: c0 03 5f d6 ; ret
+0034: 03 00 80 d2 ; scan: movz x3, #0
+0038: 04 00 80 d2 ; movz x4, #0
+003c: 7f 00 02 eb ; loop: cmp x3, x2
+0040: 02 01 00 54 ; b.hs done
+0044: 05 68 63 38 ; ldrb w5, [x0, x3]
+0048: a5 04 1a 12 ; and w5, w5, #0xc0
+004c: bf 00 02 71 ; cmp w5, #0x80
+0050: 40 00 00 54 ; b.eq next
+0054: e4 03 03 aa ; mov x4, x3
+0058: 63 04 00 91 ; next: add x3, x3, #1
+005c: f8 ff ff 17 ; b loop
+0060: e0 03 04 aa ; done: mov x0, x4
+0064: c0 03 5f d6 ; ret

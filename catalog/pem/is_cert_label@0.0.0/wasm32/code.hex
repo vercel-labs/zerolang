@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1a                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0d 69 73 5f 63 65 72 74 5f 6c 61 62 65 6c 00 00                ; export "is_cert_label" func 0
+0037: 0a 3a                                                          ; code section
+0039: 01                                                             ; 1 body
+003a: 38                                                             ; body size
+003b: 00                                                             ; 0 locals
+003c: 20 01 41 0b 47 04 40 41 00 0f 0b                               ; if len != 11 return 0
+0047: 20 00 41 f5 ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65525 return 0
+0054: 20 00 29 00 00 42 c3 8a c9 a2 95 c9 d1 a4 c3 00 51             ; u64[buf] == "CERTIFIC"
+0065: 20 00 28 00 07 41 c3 82 d1 aa 04 46 71 0b                      ; && u32[buf+7] == "CATE"; end

@@ -1,51 +1,97 @@
-; utf8/encode_buf (linux-x86_64, zerolang-leaf-v1)
+; utf8/encode_buf (linux-x86_64, zerolang-func-v2)
 ; rdi = dst (write span = rdx), rsi = src (read span = rdx, align 4), rdx = src_bytes -> rax = bytes written or -1
-0000: 53                   ; push rbx
-0001: 55                   ; push rbp
-0002: 31 db                ; xor ebx, ebx
-0004: 31 ed                ; xor ebp, ebp
-0006: 49 89 d1             ; mov r9, rdx
-0009: 49 83 e1 fc          ; and r9, -4
-000d: 4c 39 cb             ; cmp rbx, r9
-0010: 73 68                ; jae 0x7a
-0012: 44 8b 04 1e          ; mov r8d, dword ptr [rsi + rbx]
-0016: 48 83 c3 04          ; add rbx, 4
-001a: 31 c9                ; xor ecx, ecx
-001c: 45 31 d2             ; xor r10d, r10d
-001f: 41 b3 7f             ; mov r11b, 0x7f
-0022: 41 83 f8 7f          ; cmp r8d, 0x7f
-0026: 76 2c                ; jbe 0x54
-0028: 41 81 f8 ff ff 10 00 ; cmp r8d, 0x10ffff
-002f: 77 45                ; ja 0x76
-0031: 44 89 c0             ; mov eax, r8d
-0034: c1 e8 0b             ; shr eax, 0xb
-0037: 83 f8 1b             ; cmp eax, 0x1b
-003a: 74 3a                ; je 0x76
-003c: b1 06                ; mov cl, 6
-003e: 41 b2 c0             ; mov r10b, 0xc0
-0041: 85 c0                ; test eax, eax
-0043: 74 0f                ; je 0x54
-0045: b1 0c                ; mov cl, 0xc
-0047: 41 b2 e0             ; mov r10b, 0xe0
-004a: 83 f8 20             ; cmp eax, 0x20
-004d: 72 05                ; jb 0x54
-004f: b1 12                ; mov cl, 0x12
-0051: 41 b2 f0             ; mov r10b, 0xf0
-0054: 44 89 c0             ; mov eax, r8d
-0057: d3 e8                ; shr eax, cl
-0059: 44 20 d8             ; and al, r11b
-005c: 44 08 d0             ; or al, r10b
-005f: 48 39 d5             ; cmp rbp, rdx
-0062: 73 12                ; jae 0x76
-0064: 88 04 2f             ; mov byte ptr [rdi + rbp], al
-0067: ff c5                ; inc ebp
-0069: 41 b2 80             ; mov r10b, 0x80
-006c: 41 b3 3f             ; mov r11b, 0x3f
-006f: 83 e9 06             ; sub ecx, 6
-0072: 79 e0                ; jns 0x54
-0074: eb 97                ; jmp 0x0d
-0076: 48 83 cd ff          ; or rbp, -1
-007a: 48 89 e8             ; mov rax, rbp
-007d: 5d                   ; pop rbp
-007e: 5b                   ; pop rbx
-007f: c3                   ; ret
+; rcx=i, rax=j, r8d=cp, r9=lim, r10d=tmp
+0000: 31 c0                ; xor eax, eax
+0002: 31 c9                ; xor ecx, ecx
+0004: 49 89 d1             ; mov r9, rdx
+0007: 49 83 e1 fc          ; and r9, -4
+000b: 4c 39 c9             ; loop: cmp rcx, r9
+000e: 0f 83 3e 01 00 00    ; jae done
+0014: 44 8b 04 0e          ; mov r8d, dword ptr [rsi + rcx]
+0018: 48 83 c1 04          ; add rcx, 4
+001c: 41 83 f8 7f          ; cmp r8d, 0x7f
+0020: 77 12                ; ja try2
+0022: 48 39 d0             ; cmp rax, rdx
+0025: 0f 83 28 01 00 00    ; jae fail
+002b: 44 88 04 07          ; mov byte ptr [rdi + rax], r8b
+002f: 48 ff c0             ; inc rax
+0032: eb d7                ; jmp loop
+0034: 41 81 f8 ff 07 00 00 ; try2: cmp r8d, 0x7ff
+003b: 77 35                ; ja try3
+003d: 48 39 d0             ; cmp rax, rdx
+0040: 0f 83 0d 01 00 00    ; jae fail
+0046: 45 89 c2             ; mov r10d, r8d
+0049: 41 c1 ea 06          ; shr r10d, 6
+004d: 41 80 ca c0          ; or r10b, 0xc0
+0051: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+0055: 48 ff c0             ; inc rax
+0058: 48 39 d0             ; cmp rax, rdx
+005b: 0f 83 f2 00 00 00    ; jae fail
+0061: 41 83 e0 3f          ; and r8d, 0x3f
+0065: 41 80 c8 80          ; or r8b, 0x80
+0069: 44 88 04 07          ; mov byte ptr [rdi + rax], r8b
+006d: 48 ff c0             ; inc rax
+0070: eb 99                ; jmp loop
+0072: 45 89 c2             ; try3: mov r10d, r8d
+0075: 41 c1 ea 0b          ; shr r10d, 11
+0079: 41 83 fa 1b          ; cmp r10d, 0x1b
+007d: 0f 84 d0 00 00 00    ; je fail
+0083: 41 81 f8 ff ff 00 00 ; cmp r8d, 0xffff
+008a: 77 57                ; ja try4
+008c: 48 39 d0             ; cmp rax, rdx
+008f: 0f 83 be 00 00 00    ; jae fail
+0095: 45 89 c2             ; mov r10d, r8d
+0098: 41 c1 ea 0c          ; shr r10d, 12
+009c: 41 80 ca e0          ; or r10b, 0xe0
+00a0: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+00a4: 48 ff c0             ; inc rax
+00a7: 48 39 d0             ; cmp rax, rdx
+00aa: 0f 83 a3 00 00 00    ; jae fail
+00b0: 45 89 c2             ; mov r10d, r8d
+00b3: 41 c1 ea 06          ; shr r10d, 6
+00b7: 41 83 e2 3f          ; and r10d, 0x3f
+00bb: 41 80 ca 80          ; or r10b, 0x80
+00bf: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+00c3: 48 ff c0             ; inc rax
+00c6: 48 39 d0             ; cmp rax, rdx
+00c9: 0f 83 84 00 00 00    ; jae fail
+00cf: 41 83 e0 3f          ; and r8d, 0x3f
+00d3: 41 80 c8 80          ; or r8b, 0x80
+00d7: 44 88 04 07          ; mov byte ptr [rdi + rax], r8b
+00db: 48 ff c0             ; inc rax
+00de: e9 28 ff ff ff       ; jmp loop
+00e3: 41 81 f8 ff ff 10 00 ; try4: cmp r8d, 0x10ffff
+00ea: 77 67                ; ja fail
+00ec: 48 39 d0             ; cmp rax, rdx
+00ef: 73 62                ; jae fail
+00f1: 45 89 c2             ; mov r10d, r8d
+00f4: 41 c1 ea 12          ; shr r10d, 18
+00f8: 41 80 ca f0          ; or r10b, 0xf0
+00fc: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+0100: 48 ff c0             ; inc rax
+0103: 48 39 d0             ; cmp rax, rdx
+0106: 73 4b                ; jae fail
+0108: 45 89 c2             ; mov r10d, r8d
+010b: 41 c1 ea 0c          ; shr r10d, 12
+010f: 41 83 e2 3f          ; and r10d, 0x3f
+0113: 41 80 ca 80          ; or r10b, 0x80
+0117: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+011b: 48 ff c0             ; inc rax
+011e: 48 39 d0             ; cmp rax, rdx
+0121: 73 30                ; jae fail
+0123: 45 89 c2             ; mov r10d, r8d
+0126: 41 c1 ea 06          ; shr r10d, 6
+012a: 41 83 e2 3f          ; and r10d, 0x3f
+012e: 41 80 ca 80          ; or r10b, 0x80
+0132: 44 88 14 07          ; mov byte ptr [rdi + rax], r10b
+0136: 48 ff c0             ; inc rax
+0139: 48 39 d0             ; cmp rax, rdx
+013c: 73 15                ; jae fail
+013e: 41 83 e0 3f          ; and r8d, 0x3f
+0142: 41 80 c8 80          ; or r8b, 0x80
+0146: 44 88 04 07          ; mov byte ptr [rdi + rax], r8b
+014a: 48 ff c0             ; inc rax
+014d: e9 b9 fe ff ff       ; jmp loop
+0152: c3                   ; done: ret
+0153: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+015a: c3                   ; ret

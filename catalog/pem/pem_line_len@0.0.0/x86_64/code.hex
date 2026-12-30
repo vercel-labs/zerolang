@@ -1,0 +1,13 @@
+; pem/pem_line_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = index of first CR (0x0d) or LF (0x0a) in [buf, buf + len), else len
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f0    ; loop: cmp rax, rsi
+0005: 73 13       ; jae done (001a)
+0007: 0f b6 0c 07 ; movzx ecx, byte ptr [rdi + rax]
+000b: 80 f9 0a    ; cmp cl, 0x0a
+000e: 74 0a       ; je done (001a)
+0010: 80 f9 0d    ; cmp cl, 0x0d
+0013: 74 05       ; je done (001a)
+0015: 48 ff c0    ; inc rax
+0018: eb e8       ; jmp loop (0002)
+001a: c3          ; done: ret

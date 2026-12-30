@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "sp", "params": { "ch": 32 }, "returns": { "is_ws": 1 } },
+    { "name": "ht", "params": { "ch": 9 }, "returns": { "is_ws": 1 } },
+    { "name": "lf", "params": { "ch": 10 }, "returns": { "is_ws": 1 } },
+    { "name": "cr", "params": { "ch": 13 }, "returns": { "is_ws": 1 } },
+    { "name": "letter_A", "params": { "ch": 65 }, "returns": { "is_ws": 0 } }
+  ]
+}
