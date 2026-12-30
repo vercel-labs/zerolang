@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero_cols", "buffers": { "buf": "44000000060000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "ncols": 0 } },
+    { "name": "three_cols", "buffers": { "buf": "44000000120003" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "ncols": 3 } },
+    { "name": "bad_mlen_5", "buffers": { "buf": "44000000050001" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "ncols": -1 } },
+    { "name": "wrong_tag_T", "buffers": { "buf": "54000000060001" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "ncols": -1 } },
+    { "name": "short_6", "buffers": { "buf": "440000000600" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "ncols": -1 } }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "valid_gssenc", "mem_writes": [{ "offset": 16, "hex": "0000000804d21630" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:1" }] },
+    { "name": "ssl_not_gssenc", "mem_writes": [{ "offset": 16, "hex": "0000000804d2162f" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] },
+    { "name": "high_offset_65528", "mem_writes": [{ "offset": 65528, "hex": "0000000804d21630" }], "steps": [{ "args": ["i32:65528", "i32:8"], "expected": "i32:1" }] }
+  ]
+}

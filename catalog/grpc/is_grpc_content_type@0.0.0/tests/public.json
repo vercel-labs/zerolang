@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "exact_16", "buffers": { "buf": "6170706c69636174696f6e2f67727063" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "is_grpc": 1 } },
+    { "name": "proto_suffix", "buffers": { "buf": "6170706c69636174696f6e2f677270632b70726f746f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 22 }, "len": 22 }, "returns": { "is_grpc": 1 } },
+    { "name": "param_semicolon", "buffers": { "buf": "6170706c69636174696f6e2f677270633b" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 17 }, "len": 17 }, "returns": { "is_grpc": 1 } },
+    { "name": "grpc_web_dash_rejected", "buffers": { "buf": "6170706c69636174696f6e2f677270632d776562" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "len": 20 }, "returns": { "is_grpc": 0 } },
+    { "name": "json_rejected", "buffers": { "buf": "6170706c69636174696f6e2f6a736f6e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "is_grpc": 0 } }
+  ]
+}

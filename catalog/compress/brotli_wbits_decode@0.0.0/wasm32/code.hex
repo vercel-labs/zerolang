@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 06                                                             ; type section
+000a: 01 60 01 7f 01 7f                                                 ; (i32) -> i32
+0010: 03 02                                                             ; function section
+0012: 01 00                                                             ; 1 func: type 0
+0014: 07 17                                                             ; export section
+0016: 01                                                                ; 1 export
+0017: 13 62 72 6f 74 6c 69 5f 77 62 69 74 73 5f 64 65 63 6f 64 65 00 00 ; export "brotli_wbits_decode" func 0
+002d: 0a 4a                                                             ; code section
+002f: 01                                                                ; 1 body
+0030: 48                                                                ; body size
+0031: 01 01 7f                                                          ; 1 i32 local (1=n)
+0034: 20 00 41 01 71 45 04 40 41 90 02 0f 0b                            ; if (b0 & 1) == 0 return 0x110 (272)
+0041: 20 00 41 01 76 41 07 71 22 01 04 40 20 01 41 91 08 6a 0f 0b       ; n=(b0>>1)&7; if n!=0 return n+0x411
+0055: 20 00 41 04 76 41 07 71 22 01 45 04 40 41 91 0e 0f 0b             ; n=(b0>>4)&7; if n==0 return 0x711
+0067: 20 01 41 01 46 04 40 41 7f 0f 0b                                  ; if n==1 return -1 (reserved)
+0072: 20 01 41 88 0e 6a                                                 ; result n + 0x708
+0078: 0b                                                                ; end

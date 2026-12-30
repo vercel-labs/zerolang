@@ -1,0 +1,25 @@
+; pgwire/ready_for_query_tx (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1=Idle('I'), 2=InTx('T'), 3=Failed('E') for valid 6-byte ReadyForQuery ('Z' 00 00 00 05 s), else 0
+0000: 48 83 fe 06    ; cmp rsi, 6
+0004: 72 21          ; jb ret0 (0027)
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 3c 5a          ; cmp al, 0x5a
+000b: 75 1a          ; jne ret0 (0027)
+000d: 8b 47 01       ; mov eax, dword ptr [rdi + 1]
+0010: 3d 00 00 00 05 ; cmp eax, 0x05000000
+0015: 75 10          ; jne ret0 (0027)
+0017: 0f b6 47 05    ; movzx eax, byte ptr [rdi + 5]
+001b: 3c 49          ; cmp al, 0x49
+001d: 74 0b          ; je ret1 (002a)
+001f: 3c 54          ; cmp al, 0x54
+0021: 74 0d          ; je ret2 (0030)
+0023: 3c 45          ; cmp al, 0x45
+0025: 74 0f          ; je ret3 (0036)
+0027: 31 c0          ; ret0: xor eax, eax
+0029: c3             ; ret
+002a: b8 01 00 00 00 ; ret1: mov eax, 1
+002f: c3             ; ret
+0030: b8 02 00 00 00 ; ret2: mov eax, 2
+0035: c3             ; ret
+0036: b8 03 00 00 00 ; ret3: mov eax, 3
+003b: c3             ; ret

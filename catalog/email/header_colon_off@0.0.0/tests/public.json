@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "from_hdr", "buffers": { "b": "46726f6d3a20614062" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "colon_off": 4 } },
+    { "name": "x_custom", "buffers": { "b": "582d4d61696c3a" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "colon_off": 6 } },
+    { "name": "empty_name", "buffers": { "b": "3a2076616c" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "colon_off": -1 } },
+    { "name": "space_in_name", "buffers": { "b": "4672206f6d3a" }, "params": { "line": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "colon_off": -1 } }
+  ]
+}

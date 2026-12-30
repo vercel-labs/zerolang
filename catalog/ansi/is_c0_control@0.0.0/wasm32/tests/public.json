@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nul",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bel",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:7"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "esc",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:27"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "us",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:31"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "space",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "tilde",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:126"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "del",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:127"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "high",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:128"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

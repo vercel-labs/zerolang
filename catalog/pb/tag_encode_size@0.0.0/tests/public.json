@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_bad",
+      "params": {
+        "field_num": 0
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "f1",
+      "params": {
+        "field_num": 1
+      },
+      "returns": {
+        "nbytes": 1
+      }
+    },
+    {
+      "name": "f15",
+      "params": {
+        "field_num": 15
+      },
+      "returns": {
+        "nbytes": 1
+      }
+    },
+    {
+      "name": "f16",
+      "params": {
+        "field_num": 16
+      },
+      "returns": {
+        "nbytes": 2
+      }
+    },
+    {
+      "name": "f2047",
+      "params": {
+        "field_num": 2047
+      },
+      "returns": {
+        "nbytes": 2
+      }
+    },
+    {
+      "name": "f2048",
+      "params": {
+        "field_num": 2048
+      },
+      "returns": {
+        "nbytes": 3
+      }
+    },
+    {
+      "name": "rsv_19000",
+      "params": {
+        "field_num": 19000
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "f20000",
+      "params": {
+        "field_num": 20000
+      },
+      "returns": {
+        "nbytes": 3
+      }
+    },
+    {
+      "name": "f262144",
+      "params": {
+        "field_num": 262144
+      },
+      "returns": {
+        "nbytes": 4
+      }
+    },
+    {
+      "name": "fmax",
+      "params": {
+        "field_num": 536870911
+      },
+      "returns": {
+        "nbytes": 5
+      }
+    },
+    {
+      "name": "over_max",
+      "params": {
+        "field_num": 536870912
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    }
+  ]
+}

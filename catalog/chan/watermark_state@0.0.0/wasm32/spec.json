@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "used",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "low_wm",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "high_wm",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "state",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "state"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "low_wm"
+          },
+          "b": {
+            "op": "param",
+            "name": "high_wm"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 3
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "used"
+            },
+            "b": {
+              "op": "param",
+              "name": "high_wm"
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 2
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "used"
+              },
+              "b": {
+                "op": "param",
+                "name": "low_wm"
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            },
+            "else": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          }
+        }
+      }
+    }
+  ]
+}

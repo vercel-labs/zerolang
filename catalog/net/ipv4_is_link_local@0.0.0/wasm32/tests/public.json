@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_boundary",
+      "steps": [
+        {
+          "args": [
+            "i32:2851995647"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "start",
+      "steps": [
+        {
+          "args": [
+            "i32:2851995648"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cloud_imds",
+      "steps": [
+        {
+          "args": [
+            "i32:2852039166"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "end",
+      "steps": [
+        {
+          "args": [
+            "i32:2852061183"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_boundary",
+      "steps": [
+        {
+          "args": [
+            "i32:2852061184"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "public_dns",
+      "steps": [
+        {
+          "args": [
+            "i32:16843009"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

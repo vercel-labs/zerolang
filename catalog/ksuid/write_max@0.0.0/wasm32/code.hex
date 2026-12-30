@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 06                                                                   ; type section
+000a: 01 60 01 7f 01 7e                                                       ; (buf: i32) -> status: i64
+0010: 03 02                                                                   ; function section
+0012: 01 00                                                                   ; 1 func: type 0
+0014: 05 04                                                                   ; memory section
+0016: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001a: 07 16                                                                   ; export section
+001c: 02                                                                      ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0026: 09 77 72 69 74 65 5f 6d 61 78 00 00                                     ; export "write_max" func 0
+0032: 0a 28                                                                   ; code section (40 bytes)
+0034: 01 26                                                                   ; 1 body (38 bytes)
+0036: 00                                                                      ; 0 locals (1B)
+0037: 20 00 41 ec ff 03 4b 04 40 42 00 0f 0b                                  ; if buf >u 65516 return 0 (13B)
+0044: 20 00 42 7f 37 00 00 20 00 42 7f 37 00 08 20 00 41 7f 36 00 10 42 00 0b ; fill 0xff 20B; return 0 (24B)

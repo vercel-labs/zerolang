@@ -6,6 +6,7 @@ import {
   type DecoderAcceptanceBaseline,
   type DecoderAcceptanceSnapshot,
 } from "../src/verify/decoder-acceptance-gate.ts";
+import { runDecoderAcceptanceCiGate } from "../scripts/check-decoder-acceptance.ts";
 
 const BASELINE: DecoderAcceptanceBaseline = {
   arch: "aarch64",
@@ -83,4 +84,13 @@ test("evaluateDecoderAcceptanceGate negative controls reject drift, zero class n
   );
   assert.equal(survDual.ok, false);
   assert.ok(survDual.violations.some((v) => v.code === "decoder-gate-dual-mutant-survived"));
+});
+
+test("runDecoderAcceptanceCiGate executes live x86-64 and AArch64 dual-decoder probes with zero disagreements", () => {
+  const report = runDecoderAcceptanceCiGate();
+  assert.equal(report.ok, true, JSON.stringify(report.violations));
+  assert.equal(report.disagreements, 0);
+  assert.equal(report.x86_64.ok, true);
+  assert.equal(report.aarch64.ok, true);
+  assert.equal(report.arm64_three_part.ok, true);
 });

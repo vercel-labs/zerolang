@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "dcid_8_ok", "mem_writes": [{ "offset": 16, "hex": "c000000001080102030405060708" }], "steps": [{ "args": ["i32:16", "i32:14"], "expected": "i32:8" }] },
+    { "name": "dcid_0_high_offset", "mem_writes": [{ "offset": 65530, "hex": "c00000000100" }], "steps": [{ "args": ["i32:65530", "i32:6"], "expected": "i32:0" }] },
+    { "name": "dcid_21_invalid", "mem_writes": [{ "offset": 16, "hex": "c00000000115" }], "steps": [{ "args": ["i32:16", "i32:30"], "expected": "i32:-1" }] },
+    { "name": "dcid_8_truncated", "mem_writes": [{ "offset": 16, "hex": "c00000000108010203" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:-1" }] }
+  ]
+}

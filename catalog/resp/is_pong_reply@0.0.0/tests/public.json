@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "pong_exact", "buffers": { "buf": "2b504f4e470d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_pong": 1 } },
+    { "name": "short_6", "buffers": { "buf": "2b504f4e470d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "is_pong": 0 } },
+    { "name": "ok_not_pong", "buffers": { "buf": "2b4f4b0d0a0000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_pong": 0 } }
+  ]
+}

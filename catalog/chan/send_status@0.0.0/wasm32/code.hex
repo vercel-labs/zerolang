@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 09                                     ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                     ; function section
+0015: 01 00                                     ; 1 func: type 0
+0017: 05 04                                     ; memory section
+0019: 01 01 01 01                               ; 1 mem: min=1 max=1
+001d: 07 18                                     ; export section
+001f: 02                                        ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0029: 0b 73 65 6e 64 5f 73 74 61 74 75 73 00 00 ; export "send_status" func 0
+0037: 0a 2f                                     ; code section (47 bytes)
+0039: 01                                        ; 1 body
+003a: 2d                                        ; body size (45 bytes)
+003b: 01 01 7f                                  ; 1 i32 local: 4=u
+003e: 20 02 45 04 40 41 03 0f 0b                ; if cap == 0 return 3
+0047: 20 01 20 00 6b 22 04                      ; u = tail - head
+004e: 20 02 4b 04 40 41 03 0f 0b                ; if u >u cap return 3
+0057: 20 03 41 00 47 04 40 41 02 0f 0b          ; if closed != 0 return 2
+0062: 20 04 20 02 46                            ; u == cap (1=full, 0=ready)
+0067: 0b                                        ; end

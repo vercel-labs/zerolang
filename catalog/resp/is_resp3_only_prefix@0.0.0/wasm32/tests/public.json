@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "null_underscore", "steps": [{ "args": ["i32:95"], "expected": "i32:1" }] },
+    { "name": "bool_hash", "steps": [{ "args": ["i32:35"], "expected": "i32:1" }] },
+    { "name": "double_comma", "steps": [{ "args": ["i32:44"], "expected": "i32:1" }] },
+    { "name": "bignum_lparen", "steps": [{ "args": ["i32:40"], "expected": "i32:1" }] },
+    { "name": "attr_pipe", "steps": [{ "args": ["i32:124"], "expected": "i32:1" }] },
+    { "name": "push_gt", "steps": [{ "args": ["i32:62"], "expected": "i32:1" }] },
+    { "name": "resp2_dollar_false", "steps": [{ "args": ["i32:36"], "expected": "i32:0" }] },
+    { "name": "resp2_plus_false", "steps": [{ "args": ["i32:43"], "expected": "i32:0" }] }
+  ]
+}

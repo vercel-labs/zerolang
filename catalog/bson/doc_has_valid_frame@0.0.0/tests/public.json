@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_doc_ok",
+      "buffers": {
+        "buf": "0500000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "doc_with_trailing",
+      "buffers": {
+        "buf": "0500000000ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "doc_8b_ok",
+      "buffers": {
+        "buf": "080000000a610000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "missing_eoo",
+      "buffers": {
+        "buf": "0500000001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "truncated",
+      "buffers": {
+        "buf": "080000000a6100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "len_4_bad",
+      "buffers": {
+        "buf": "0400000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "neg_len",
+      "buffers": {
+        "buf": "ffffff8f00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "short_buf",
+      "buffers": {
+        "buf": "05000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

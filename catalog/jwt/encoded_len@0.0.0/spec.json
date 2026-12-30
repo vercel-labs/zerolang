@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "enc_len" },
+      "b": {
+        "op": "udiv",
+        "a": { "op": "add", "a": { "op": "mul", "a": { "op": "param", "name": "raw_len" }, "b": { "op": "lit", "sort": "u64", "v": 4 } }, "b": { "op": "lit", "sort": "u64", "v": 2 } },
+        "b": { "op": "lit", "sort": "u64", "v": 3 }
+      }
+    }
+  ]
+}

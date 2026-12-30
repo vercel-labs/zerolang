@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fg_30",
+      "params": {
+        "code": 30
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "below_39",
+      "params": {
+        "code": 39
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bg_black_40",
+      "params": {
+        "code": 40
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bg_white_47",
+      "params": {
+        "code": 47
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ext_48",
+      "params": {
+        "code": 48
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "below_99",
+      "params": {
+        "code": 99
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bright_bg_100",
+      "params": {
+        "code": 100
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bright_bg_107",
+      "params": {
+        "code": 107
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "above_108",
+      "params": {
+        "code": 108
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+; pb-arm64/bool_varint_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 0|1 if len >= 1 and buf[0] <= 1, else -1
+0000: c1 00 00 b4 ; cbz x1, fail
+0004: 02 00 40 39 ; ldrb w2, [x0]
+0008: 5f 04 00 71 ; cmp w2, #1
+000c: 68 00 00 54 ; b.hi fail
+0010: e0 03 02 2a ; mov w0, w2
+0014: c0 03 5f d6 ; ret
+0018: 00 00 80 92 ; fail: movn x0, #0
+001c: c0 03 5f d6 ; ret

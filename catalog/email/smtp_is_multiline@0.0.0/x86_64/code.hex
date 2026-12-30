@@ -1,0 +1,22 @@
+; email/smtp_is_multiline (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 if valid 200..599 SMTP multiline continuation ('-'), else 0
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 2f          ; jb ret0 (0x35)
+0006: 80 7f 03 2d    ; cmp byte ptr [rdi + 3], 0x2d
+000a: 75 29          ; jne ret0 (0x35)
+000c: 0f b6 07       ; movzx eax, byte ptr [rdi]
+000f: 83 e8 32       ; sub eax, 0x32
+0012: 83 f8 03       ; cmp eax, 3
+0015: 77 1e          ; ja ret0 (0x35)
+0017: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+001b: 83 e8 30       ; sub eax, 0x30
+001e: 83 f8 09       ; cmp eax, 9
+0021: 77 12          ; ja ret0 (0x35)
+0023: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0027: 83 e8 30       ; sub eax, 0x30
+002a: 83 f8 09       ; cmp eax, 9
+002d: 77 06          ; ja ret0 (0x35)
+002f: b8 01 00 00 00 ; mov eax, 1
+0034: c3             ; ret
+0035: 31 c0          ; ret0: xor eax, eax
+0037: c3             ; ret

@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "x": 0
+      },
+      "returns": {
+        "encoded": 0
+      }
+    },
+    {
+      "name": "neg1",
+      "params": {
+        "x": 4294967295
+      },
+      "returns": {
+        "encoded": 1
+      }
+    },
+    {
+      "name": "pos1",
+      "params": {
+        "x": 1
+      },
+      "returns": {
+        "encoded": 2
+      }
+    },
+    {
+      "name": "neg2",
+      "params": {
+        "x": 4294967294
+      },
+      "returns": {
+        "encoded": 3
+      }
+    },
+    {
+      "name": "max_i32",
+      "params": {
+        "x": 2147483647
+      },
+      "returns": {
+        "encoded": 4294967294
+      }
+    },
+    {
+      "name": "min_i32",
+      "params": {
+        "x": 2147483648
+      },
+      "returns": {
+        "encoded": 4294967295
+      }
+    }
+  ]
+}

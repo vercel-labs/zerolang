@@ -1,0 +1,26 @@
+; ulid/cmp_str (linux-x86_64, zerolang-leaf-v1)
+; rdi = a (26B), rsi = b (26B) -> rax = -1 (a < b), 0 (a == b), 1 (a > b)
+0000: 31 c9          ; xor ecx, ecx
+0002: 0f b6 04 0f    ; loop: movzx eax, byte ptr [rdi + rcx]
+0006: 44 8d 40 9f    ; lea r8d, [rax - 0x61]
+000a: 41 83 f8 19    ; cmp r8d, 25
+000e: 77 03          ; ja a_ok
+0010: 83 e8 20       ; sub eax, 0x20
+0013: 0f b6 14 0e    ; a_ok: movzx edx, byte ptr [rsi + rcx]
+0017: 44 8d 42 9f    ; lea r8d, [rdx - 0x61]
+001b: 41 83 f8 19    ; cmp r8d, 25
+001f: 77 03          ; ja b_ok
+0021: 83 ea 20       ; sub edx, 0x20
+0024: 39 d0          ; b_ok: cmp eax, edx
+0026: 72 0e          ; jb ret_lt
+0028: 77 12          ; ja ret_gt
+002a: 48 ff c1       ; inc rcx
+002d: 48 83 f9 1a    ; cmp rcx, 26
+0031: 72 cf          ; jb loop
+0033: 31 c0          ; xor eax, eax
+0035: c3             ; ret
+0036: 31 c0          ; ret_lt: xor eax, eax
+0038: 48 ff c8       ; dec rax
+003b: c3             ; ret
+003c: b8 01 00 00 00 ; ret_gt: mov eax, 1
+0041: c3             ; ret

@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ok_0", "params": { "code": 0 }, "returns": { "is_client": 0 } },
+    { "name": "invalid_arg_3", "params": { "code": 3 }, "returns": { "is_client": 1 } },
+    { "name": "not_found_5", "params": { "code": 5 }, "returns": { "is_client": 1 } },
+    { "name": "unauth_16", "params": { "code": 16 }, "returns": { "is_client": 1 } },
+    { "name": "internal_13", "params": { "code": 13 }, "returns": { "is_client": 0 } },
+    { "name": "unavail_14", "params": { "code": 14 }, "returns": { "is_client": 0 } },
+    { "name": "oob_17", "params": { "code": 17 }, "returns": { "is_client": 0 } }
+  ]
+}

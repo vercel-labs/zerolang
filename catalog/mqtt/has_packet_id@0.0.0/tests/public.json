@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "connect",
+      "params": {
+        "b0": 16
+      },
+      "returns": {
+        "has_id": 0
+      }
+    },
+    {
+      "name": "pub_qos0",
+      "params": {
+        "b0": 48
+      },
+      "returns": {
+        "has_id": 0
+      }
+    },
+    {
+      "name": "pub_qos1",
+      "params": {
+        "b0": 50
+      },
+      "returns": {
+        "has_id": 1
+      }
+    },
+    {
+      "name": "pub_qos2",
+      "params": {
+        "b0": 52
+      },
+      "returns": {
+        "has_id": 1
+      }
+    },
+    {
+      "name": "pub_qos3",
+      "params": {
+        "b0": 54
+      },
+      "returns": {
+        "has_id": 0
+      }
+    },
+    {
+      "name": "puback",
+      "params": {
+        "b0": 64
+      },
+      "returns": {
+        "has_id": 1
+      }
+    },
+    {
+      "name": "subscribe",
+      "params": {
+        "b0": 130
+      },
+      "returns": {
+        "has_id": 1
+      }
+    },
+    {
+      "name": "unsuback",
+      "params": {
+        "b0": 176
+      },
+      "returns": {
+        "has_id": 1
+      }
+    },
+    {
+      "name": "pingreq",
+      "params": {
+        "b0": 192
+      },
+      "returns": {
+        "has_id": 0
+      }
+    },
+    {
+      "name": "disconnect",
+      "params": {
+        "b0": 224
+      },
+      "returns": {
+        "has_id": 0
+      }
+    }
+  ]
+}

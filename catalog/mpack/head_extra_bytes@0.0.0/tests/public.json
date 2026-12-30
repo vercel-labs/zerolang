@@ -1,0 +1,230 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fixint_0",
+      "params": {
+        "b": 0
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "nil_c0",
+      "params": {
+        "b": 192
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "never_c1",
+      "params": {
+        "b": 193
+      },
+      "returns": {
+        "extra": -1
+      }
+    },
+    {
+      "name": "true_c3",
+      "params": {
+        "b": 195
+      },
+      "returns": {
+        "extra": 0
+      }
+    },
+    {
+      "name": "bin8_c4",
+      "params": {
+        "b": 196
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "bin16_c5",
+      "params": {
+        "b": 197
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "bin32_c6",
+      "params": {
+        "b": 198
+      },
+      "returns": {
+        "extra": 4
+      }
+    },
+    {
+      "name": "ext8_c7",
+      "params": {
+        "b": 199
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "ext16_c8",
+      "params": {
+        "b": 200
+      },
+      "returns": {
+        "extra": 3
+      }
+    },
+    {
+      "name": "ext32_c9",
+      "params": {
+        "b": 201
+      },
+      "returns": {
+        "extra": 5
+      }
+    },
+    {
+      "name": "f32_ca",
+      "params": {
+        "b": 202
+      },
+      "returns": {
+        "extra": 4
+      }
+    },
+    {
+      "name": "f64_cb",
+      "params": {
+        "b": 203
+      },
+      "returns": {
+        "extra": 8
+      }
+    },
+    {
+      "name": "u8_cc",
+      "params": {
+        "b": 204
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "u16_cd",
+      "params": {
+        "b": 205
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "u32_ce",
+      "params": {
+        "b": 206
+      },
+      "returns": {
+        "extra": 4
+      }
+    },
+    {
+      "name": "u64_cf",
+      "params": {
+        "b": 207
+      },
+      "returns": {
+        "extra": 8
+      }
+    },
+    {
+      "name": "i8_d0",
+      "params": {
+        "b": 208
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "i64_d3",
+      "params": {
+        "b": 211
+      },
+      "returns": {
+        "extra": 8
+      }
+    },
+    {
+      "name": "fixext1_d4",
+      "params": {
+        "b": 212
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "str8_d9",
+      "params": {
+        "b": 217
+      },
+      "returns": {
+        "extra": 1
+      }
+    },
+    {
+      "name": "str16_da",
+      "params": {
+        "b": 218
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "str32_db",
+      "params": {
+        "b": 219
+      },
+      "returns": {
+        "extra": 4
+      }
+    },
+    {
+      "name": "arr16_dc",
+      "params": {
+        "b": 220
+      },
+      "returns": {
+        "extra": 2
+      }
+    },
+    {
+      "name": "map32_df",
+      "params": {
+        "b": 223
+      },
+      "returns": {
+        "extra": 4
+      }
+    },
+    {
+      "name": "negfix_ff",
+      "params": {
+        "b": 255
+      },
+      "returns": {
+        "extra": 0
+      }
+    }
+  ]
+}

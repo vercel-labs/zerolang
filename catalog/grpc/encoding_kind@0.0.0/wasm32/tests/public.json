@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "identity", "mem_writes": [{ "offset": 16, "hex": "6964656e74697479" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:1" }] },
+    { "name": "gzip_high_offset", "mem_writes": [{ "offset": 65532, "hex": "677a6970" }], "steps": [{ "args": ["i32:65532", "i32:4"], "expected": "i32:2" }] },
+    { "name": "deflate", "mem_writes": [{ "offset": 16, "hex": "6465666c617465" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:3" }] },
+    { "name": "snappy", "mem_writes": [{ "offset": 16, "hex": "736e61707079" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:4" }] },
+    { "name": "zstd_unknown", "mem_writes": [{ "offset": 16, "hex": "7a737464" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] }
+  ]
+}

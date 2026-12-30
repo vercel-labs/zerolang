@@ -1,0 +1,197 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "one_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:49"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "nine_8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:57"
+          ],
+          "expected": "i64:8"
+        }
+      ]
+    },
+    {
+      "name": "A_9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65"
+          ],
+          "expected": "i64:9"
+        }
+      ]
+    },
+    {
+      "name": "H_16",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:72"
+          ],
+          "expected": "i64:16"
+        }
+      ]
+    },
+    {
+      "name": "I_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:73"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "J_17",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:74"
+          ],
+          "expected": "i64:17"
+        }
+      ]
+    },
+    {
+      "name": "N_21",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:78"
+          ],
+          "expected": "i64:21"
+        }
+      ]
+    },
+    {
+      "name": "O_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:79"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "P_22",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:80"
+          ],
+          "expected": "i64:22"
+        }
+      ]
+    },
+    {
+      "name": "Z_32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:90"
+          ],
+          "expected": "i64:32"
+        }
+      ]
+    },
+    {
+      "name": "a_33",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:97"
+          ],
+          "expected": "i64:33"
+        }
+      ]
+    },
+    {
+      "name": "k_43",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:107"
+          ],
+          "expected": "i64:43"
+        }
+      ]
+    },
+    {
+      "name": "l_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:108"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "m_44",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:109"
+          ],
+          "expected": "i64:44"
+        }
+      ]
+    },
+    {
+      "name": "z_57",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:122"
+          ],
+          "expected": "i64:57"
+        }
+      ]
+    },
+    {
+      "name": "zero_invalid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

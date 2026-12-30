@@ -1,0 +1,5 @@
+; mqtt-arm64/connack_rc_is_error (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = rc (0..255) -> x0 = 1 if MQTT v5.0 §2.4 error Reason Code (rc >= 0x80), else 0
+0000: 00 fc 47 d3 ; lsr x0, x0, #7
+0004: 00 00 40 92 ; and x0, x0, #1
+0008: c0 03 5f d6 ; ret

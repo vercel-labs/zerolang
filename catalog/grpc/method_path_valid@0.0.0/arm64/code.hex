@@ -1,0 +1,32 @@
+; grpc-arm64/method_path_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if "/<service>/<method>" with non-empty visible ASCII segments, else 0
+0000: 3f 10 00 f1 ; cmp x1, #4
+0004: 63 03 00 54 ; b.lo ret0 (0070)
+0008: 02 00 40 39 ; ldrb w2, [x0]
+000c: 5f bc 00 71 ; cmp w2, #0x2f
+0010: 01 03 00 54 ; b.ne ret0 (0070)
+0014: 02 00 80 d2 ; movz x2, #0
+0018: 23 00 80 d2 ; movz x3, #1
+001c: 24 04 00 d1 ; sub x4, x1, #1
+0020: 7f 00 01 eb ; loop: cmp x3, x1
+0024: 22 02 00 54 ; b.hs done (0068)
+0028: 05 68 63 38 ; ldrb w5, [x0, x3]
+002c: bf bc 00 71 ; cmp w5, #0x2f
+0030: 41 01 00 54 ; b.ne not_slash (0058)
+0034: 7f 04 00 f1 ; cmp x3, #1
+0038: c0 01 00 54 ; b.eq ret0 (0070)
+003c: 7f 00 04 eb ; cmp x3, x4
+0040: 80 01 00 54 ; b.eq ret0 (0070)
+0044: 5f 00 00 f1 ; cmp x2, #0
+0048: 41 01 00 54 ; b.ne ret0 (0070)
+004c: 22 00 80 d2 ; movz x2, #1
+0050: 63 04 00 91 ; next: add x3, x3, #1
+0054: f3 ff ff 17 ; b loop (0020)
+0058: a5 84 00 51 ; not_slash: sub w5, w5, #0x21
+005c: bf 74 01 71 ; cmp w5, #0x5d
+0060: 88 00 00 54 ; b.hi ret0 (0070)
+0064: fb ff ff 17 ; b next (0050)
+0068: e0 03 02 aa ; done: mov x0, x2
+006c: c0 03 5f d6 ; ret
+0070: 00 00 80 d2 ; ret0: movz x0, #0
+0074: c0 03 5f d6 ; ret

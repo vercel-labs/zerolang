@@ -1,0 +1,275 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "resp",
+  "name": "is_pong_reply",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "resp/is_pong_reply",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "resp/is_pong_reply",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:dd83fd41f1d7273a6b24dc91b683a98f265c0482138d4a9e2a00f28aefeee2f7",
+        "code_bytes": 34,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "buf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "is_pong",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1f3ca97beb560d92a6037dc75fc81209f9fbb8d88b3c3e45fe6513c5e336ffd1",
+        "tests/public.json": "sha256:92462ab90fb7b3e6b452ec215dd593343cca0c86c11818c7a73142bda83e0ec0",
+        "x86_64/code.hex": "sha256:c1236822c6355d82eedf6af2e723753716b952389be6feea94077c23356eab43"
+      },
+      "bundle_digest": "sha256:ea459096f871fbe208841b218d58c611e36069d57c99c16549aab0227f6c2942",
+      "tests_digest": "sha256:d3fcb6b014efee18f5fd2a4735ec1411e6bc21c23a81bf6ef02255b3f59900c1"
+    },
+    "arm64": {
+      "id": "resp-arm64/is_pong_reply",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "resp-arm64/is_pong_reply",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:32cc8e7e66ba78b2eedc0015cefa15262a75171d599caac91ec11353be725a9f",
+        "code_bytes": 108,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "buf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "is_pong",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x2",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1f3ca97beb560d92a6037dc75fc81209f9fbb8d88b3c3e45fe6513c5e336ffd1",
+        "tests/public.json": "sha256:92462ab90fb7b3e6b452ec215dd593343cca0c86c11818c7a73142bda83e0ec0",
+        "arm64/code.hex": "sha256:8b16517043cdc8dd8b6f71bf62effb744783a4d64d8fc5e6b4dbea778f9ccceb"
+      },
+      "bundle_digest": "sha256:0c88d30b446de09b99954abbc02bd5609008d2ed27a9a1f896bbee7d53c51530",
+      "tests_digest": "sha256:d3fcb6b014efee18f5fd2a4735ec1411e6bc21c23a81bf6ef02255b3f59900c1"
+    },
+    "wasm32": {
+      "id": "resp-wasm/is_pong_reply",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "resp-wasm/is_pong_reply",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:987c88744b309c63a0cc3e20bd3a61e81b71818f45bb84ca20ec276b7af3a20f",
+        "code_bytes": 151,
+        "export": "is_pong_reply",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "is_pong",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1f3ca97beb560d92a6037dc75fc81209f9fbb8d88b3c3e45fe6513c5e336ffd1",
+        "wasm32/code.hex": "sha256:377ec7e9ff6bd4cd707ffb95c25bef6d934d1d476f0f79e9118d1eba9e14c14b",
+        "wasm32/tests/public.json": "sha256:8a8c18750d2cd87606bdf69d09a784cb7af759c0d928a7e3d0e004fb5a5e3431"
+      },
+      "bundle_digest": "sha256:3b84b61ac02e960f36e267a034263c73ac9f6612ba445146d48042f7f905a5b4",
+      "tests_digest": "sha256:272b5681880782cdab4135ee2a13310a985e9d30dc8decee781a74d64ac0affa"
+    }
+  }
+}

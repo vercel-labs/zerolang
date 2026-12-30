@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {},
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "argb" },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "bitor",
+          "a": { "op": "shl", "a": { "op": "param", "name": "a" }, "b": { "op": "lit", "sort": "u64", "v": 24 } },
+          "b": { "op": "shl", "a": { "op": "param", "name": "r" }, "b": { "op": "lit", "sort": "u64", "v": 16 } }
+        },
+        "b": {
+          "op": "bitor",
+          "a": { "op": "shl", "a": { "op": "param", "name": "g" }, "b": { "op": "lit", "sort": "u64", "v": 8 } },
+          "b": { "op": "param", "name": "b" }
+        }
+      }
+    }
+  ]
+}

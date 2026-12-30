@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ok_200", "steps": [{ "args": ["i32:200"], "expected": "i32:0" }] },
+    { "name": "bad_req_400", "steps": [{ "args": ["i32:400"], "expected": "i32:13" }] },
+    { "name": "unauth_401", "steps": [{ "args": ["i32:401"], "expected": "i32:16" }] },
+    { "name": "forbid_403", "steps": [{ "args": ["i32:403"], "expected": "i32:7" }] },
+    { "name": "not_found_404", "steps": [{ "args": ["i32:404"], "expected": "i32:12" }] },
+    { "name": "rate_limit_429", "steps": [{ "args": ["i32:429"], "expected": "i32:14" }] },
+    { "name": "unavail_503", "steps": [{ "args": ["i32:503"], "expected": "i32:14" }] },
+    { "name": "other_500", "steps": [{ "args": ["i32:500"], "expected": "i32:2" }] }
+  ]
+}

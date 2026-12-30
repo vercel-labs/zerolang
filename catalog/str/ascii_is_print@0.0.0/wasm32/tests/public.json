@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "space",
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde",
+      "steps": [
+        {
+          "args": [
+            "i32:126"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "letter_A",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "unit_sep",
+      "steps": [
+        {
+          "args": [
+            "i32:31"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "del",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lf",
+      "steps": [
+        {
+          "args": [
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "nul",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "high_byte",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

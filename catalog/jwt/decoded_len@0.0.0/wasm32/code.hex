@@ -1,0 +1,22 @@
+; jwt-wasm/decoded_len (wasm32-core, zerolang-wasm32-leaf-v1)
+; (b64url_len: i32) -> i32 (decoded byte length, or -1 if b64url_len % 4 == 1)
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7f                               ; (i32) -> i32
+0010: 03 02                                           ; func section
+0012: 01 00                                           ; func 0 -> type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 18                                           ; export section (24B)
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory"
+0026: 0b 64 65 63 6f 64 65 64 5f 6c 65 6e 00 00       ; export "decoded_len"
+0034: 0a 2c                                           ; code section (44B)
+0036: 01                                              ; 1 body
+0037: 2a                                              ; body size (42B)
+0038: 01 01 7f                                        ; 1 local: 1=rem
+003b: 20 00 41 03 71 22 01 41 01 46 04 40 41 7f 0f 0b ; if ((rem = len & 3) == 1) return -1
+004b: 20 00 41 02 76 41 03 6c                         ; (len >>u 2) * 3
+0053: 20 01 04 7f 20 01 41 01 6b 05 41 00 0b          ; + (rem ? rem - 1 : 0)
+0060: 6a 0b                                           ; add; end

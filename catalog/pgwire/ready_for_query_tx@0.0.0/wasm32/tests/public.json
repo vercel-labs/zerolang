@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "idle_I", "mem_writes": [{ "offset": 16, "hex": "5a0000000549" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:1" }] },
+    { "name": "in_tx_T", "mem_writes": [{ "offset": 16, "hex": "5a0000000554" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:2" }] },
+    { "name": "failed_E", "mem_writes": [{ "offset": 16, "hex": "5a0000000545" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:3" }] },
+    { "name": "high_offset_65530", "mem_writes": [{ "offset": 65530, "hex": "5a0000000549" }], "steps": [{ "args": ["i32:65530", "i32:6"], "expected": "i32:1" }] }
+  ]
+}

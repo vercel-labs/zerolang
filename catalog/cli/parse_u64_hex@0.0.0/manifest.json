@@ -244,6 +244,63 @@
       },
       "bundle_digest": "sha256:6ad6fb4f04b349582daeef3674e6170f21bff946eba50ccb769ab72b12f5f871",
       "tests_digest": "sha256:8d430b6fd48eb1df1ea3020d831be4b4db3143dcf7e011c2cb68183886b6f721"
+    },
+    "wasm32": {
+      "id": "cli-wasm/parse_u64_hex",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cli-wasm/parse_u64_hex",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:a6e9ed9c4d9e58edf2b6eaa577d51e5c388c7c22a5c7854d5920bc9f9eae917f",
+        "code_bytes": 320,
+        "export": "parse_u64_hex",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "arg",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "out_val",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": "len"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:bef2e22ecd8607df43e0af5c4bc26c7ff25854123245cb38ca114e1a7b8a6c55",
+        "wasm32/code.hex": "sha256:db87d927448578691b52836379ddd69ec21218473cc15d464b557c34705646c0",
+        "wasm32/tests/public.json": "sha256:452bbdbaecaf22cba9aaf5486a73a8afb2893ed7f16d690af1a110d56abd9f5a"
+      },
+      "bundle_digest": "sha256:247c2ce93474f724b8e41938356ad570b6c4a177b1f310fb70e63556bcd6a441",
+      "tests_digest": "sha256:df280db21f5c052ce1e734f1b29130823d0fb4d26a0563f2f74cd0aae7584d8a"
     }
   }
 }

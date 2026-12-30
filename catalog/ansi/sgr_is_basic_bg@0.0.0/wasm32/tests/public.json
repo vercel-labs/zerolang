@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "fg_30",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:30"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "below_39",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:39"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bg_black_40",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:40"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bg_white_47",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "ext_48",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "below_99",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:99"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bright_bg_100",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bright_bg_107",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:107"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "above_108",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:108"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

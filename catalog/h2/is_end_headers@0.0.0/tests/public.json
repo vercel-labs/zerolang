@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "short_8", "buffers": { "hdr": "0000000104000000" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "end_headers": 0 } },
+    { "name": "headers_end_headers", "buffers": { "hdr": "000010010400000001" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "end_headers": 1 } },
+    { "name": "push_promise_end_headers", "buffers": { "hdr": "000010050400000001" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "end_headers": 1 } },
+    { "name": "continuation_end_headers", "buffers": { "hdr": "000010090400000001" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "end_headers": 1 } },
+    { "name": "data_ignores_bit2", "buffers": { "hdr": "000010000400000001" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "end_headers": 0 } }
+  ]
+}

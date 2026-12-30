@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ok_0", "buffers": { "buf": "30" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "code": 0 } },
+    { "name": "failed_precond_9", "buffers": { "buf": "39" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "code": 9 } },
+    { "name": "unavail_14", "buffers": { "buf": "3134" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "code": 14 } },
+    { "name": "unauth_16", "buffers": { "buf": "3136" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "code": 16 } },
+    { "name": "oob_17", "buffers": { "buf": "3137" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "code": -1 } },
+    { "name": "leading_zero_04", "buffers": { "buf": "3034" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "code": -1 } }
+  ]
+}
