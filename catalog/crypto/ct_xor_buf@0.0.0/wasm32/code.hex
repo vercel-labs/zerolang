@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; 1 func: type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001c: 07 17                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0028: 0a 63 74 5f 78 6f 72 5f 62 75 66 00 00                                     ; export "ct_xor_buf" func 0
+0035: 0a 5f                                                                      ; code section
+0037: 01                                                                         ; 1 body
+0038: 5d                                                                         ; body size (93)
+0039: 01 01 7f                                                                   ; local 3: i32 i
+003c: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                     ; if dst >u 61440: return 0
+0049: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                                     ; if mask >u 61440: return 0
+0056: 20 02 41 80 20 4b 04 40 41 00 0f 0b                                        ; if len >u 4096: return 0
+0062: 20 02 45 04 40 41 00 0f 0b                                                 ; if len == 0: return 0
+006b: 03 40                                                                      ; loop (insn 28 = 0x1c)
+006d: 20 00 20 03 6a 20 00 20 03 6a 2d 00 00 20 01 20 03 6a 2d 00 00 73 3a 00 00 ; dst[i] = dst[i] ^ mask[i]
+0086: 20 03 41 01 6a 22 03 20 02 49 0d 00                                        ; i++; br_if 0 (i <u len)
+0092: 0b                                                                         ; end loop
+0093: 20 02 0b                                                                   ; return len; end
