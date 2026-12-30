@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "id",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "seq",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "seq"
+      },
+      "b": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "bitand",
+          "a": {
+            "op": "param",
+            "name": "id"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xfff"
+          }
+        }
+      }
+    }
+  ]
+}
