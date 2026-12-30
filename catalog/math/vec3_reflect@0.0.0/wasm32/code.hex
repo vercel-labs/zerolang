@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 08                                                    ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                  ; (i32 dst, i32 inc, i32 n) -> i32
+0012: 03 02                                                    ; function section
+0014: 01 00                                                    ; 1 func: type 0
+0016: 05 04                                                    ; memory section
+0018: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001c: 07 19                                                    ; export section
+001e: 02                                                       ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0028: 0c 76 65 63 33 5f 72 65 66 6c 65 63 74 00 00             ; export "vec3_reflect"
+0037: 0a a6 01                                                 ; code section
+003a: 01                                                       ; 1 body
+003b: a3 01                                                    ; body size
+003d: 01 01 7d                                                 ; locals: 1 f32 (3=d2)
+0040: 20 00 41 f0 ff 03 4b 04 40 41 00 0f 0b                   ; guard dst
+004d: 20 01 41 f0 ff 03 4b 04 40 41 00 0f 0b                   ; guard inc
+005a: 20 02 41 f0 ff 03 4b 04 40 41 00 0f 0b                   ; guard n
+0067: 20 01 2a 02 00 20 02 2a 02 00 94 20 01 2a 02 04 20 02 2a 02 04 94 92 20 01 2a 02 08 20 02 2a 02 08 94 92 22 03 20 03 92 21 03 ; d2 = 2*dot(inc,n)
+0091: 20 00 20 01 2a 02 00 20 03 20 02 2a 02 00 94 93 38 02 00 ; x
+00a4: 20 00 20 01 2a 02 04 20 03 20 02 2a 02 04 94 93 38 02 04 ; y
+00b7: 20 00 20 01 2a 02 08 20 03 20 02 2a 02 08 94 93 38 02 08 ; z
+00ca: 20 00 20 01 2a 02 0c 20 03 20 02 2a 02 0c 94 93 38 02 0c ; w
+00dd: 20 00 0b                                                 ; return dst

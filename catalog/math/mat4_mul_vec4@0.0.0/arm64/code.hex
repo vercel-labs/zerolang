@@ -1,0 +1,16 @@
+0000: 03 00 c0 3d          ; ldr q3,[x0]
+0004: 01 04 04 4e          ; dup v1.4s,v0.s[0]
+0008: 21 dc 23 6e          ; fmul v1.4s,v1.4s,v3.4s
+000c: 03 04 c0 3d          ; ldr q3,[x0,#16]
+0010: 02 04 0c 4e          ; dup v2.4s,v0.s[1]
+0014: 42 dc 23 6e          ; fmul v2.4s,v2.4s,v3.4s
+0018: 21 d4 22 4e          ; fadd v1.4s,v1.4s,v2.4s
+001c: 03 08 c0 3d          ; ldr q3,[x0,#32]
+0020: 02 04 14 4e          ; dup v2.4s,v0.s[2]
+0024: 42 dc 23 6e          ; fmul v2.4s,v2.4s,v3.4s
+0028: 21 d4 22 4e          ; fadd v1.4s,v1.4s,v2.4s
+002c: 03 0c c0 3d          ; ldr q3,[x0,#48]
+0030: 00 04 1c 4e          ; dup v0.4s,v0.s[3]
+0034: 00 dc 23 6e          ; fmul v0.4s,v0.4s,v3.4s
+0038: 00 d4 21 4e          ; fadd v0.4s,v0.4s,v1.4s
+003c: c0 03 5f d6          ; ret

@@ -123,6 +123,220 @@
       },
       "bundle_digest": "sha256:b0fb8acc3790eb714031453f4e93c191d9e71a6603827e52fd4c01bbcebdf096",
       "tests_digest": "sha256:23b7b1e5f07e4698f28872876a0a2741dc3d403dcccd2e8d708149912ac55fb0"
+    },
+    "arm64": {
+      "id": "math-arm64/mat4_lookat",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math-arm64/mat4_lookat",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c8110f73c57e4ced89d1ceeaa1d397349f7f132205dd7f2272e8e0bee25340d2",
+        "code_bytes": 336,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 64
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "v0",
+              "name": "eye",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "target",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v2",
+              "name": "up",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "dst_out",
+              "kind": "ptr_alias",
+              "same_as_param": "x0"
+            }
+          ],
+          "clobbers": [
+            "x1",
+            "v1",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24"
+          ],
+          "preserves": [
+            "x0",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags",
+            "v0",
+            "v2",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:a99e97b098b6da27ddf2a64a934dbcaf8e8df9e78e71b8f379fbf85a99baca61",
+        "intent.md": "sha256:8dc2aae52a2ff276dfda24a7bc8b428a89769726001c6e007079d13734747f23",
+        "tests/public.json": "sha256:72bd44c0768342bba15f0cf100caacfa0b80e035e5e5d7d092ea7836ca19e13d"
+      },
+      "bundle_digest": "sha256:bae43e7188c83d76758e9a439c26fcc927b8b231fb59da416e6ca87a4a3595f7",
+      "tests_digest": "sha256:23b7b1e5f07e4698f28872876a0a2741dc3d403dcccd2e8d708149912ac55fb0"
+    },
+    "wasm32": {
+      "id": "math-wasm/mat4_lookat",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/mat4_lookat",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:5cd6b33e69f3ce42698f3192ccaf450495588f558a22d2156730782c343396a6",
+        "code_bytes": 525,
+        "export": "mat4_lookat",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "eye",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "target",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "up",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8dc2aae52a2ff276dfda24a7bc8b428a89769726001c6e007079d13734747f23",
+        "wasm32/code.hex": "sha256:04dbcc65e3b9aaade9c1ad239e2fc3cb880b51c28ed25bca11df2feea24eadee",
+        "wasm32/tests/public.json": "sha256:23467fc3975badfed2715d644fb3f0d183f6c34dcf8bdd484dc5f43c0a727f03"
+      },
+      "bundle_digest": "sha256:0bcd007f223d9f016e2a17b9724bfab81872411b0b089ea6321e7fc9c2a4e9bc",
+      "tests_digest": "sha256:d4ca00a3d54041a4d2a0dd16ac5eb943f41b206809f908c47bbec5880aa4a0ca"
     }
   }
 }

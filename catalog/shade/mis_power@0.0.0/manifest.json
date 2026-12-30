@@ -100,6 +100,186 @@
       },
       "bundle_digest": "sha256:fa053332c2374ff8e77ba3186b79e647b97508550c052dfa5f19ba3a7b604c9b",
       "tests_digest": "sha256:5a874f32195c9e4a4a3fbdac9e0dd20c9edac935672d28eae6585a0ca8722d50"
+    },
+    "arm64": {
+      "id": "shade-arm64/mis_power",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/mis_power",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e015f5494f8a12871053945363dfa2b5881a31dfca36759f7bb085c30b373e48",
+        "code_bytes": 44,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "pdf_a",
+              "kind": "f32",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "pdf_b",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "weight",
+              "kind": "f32"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "flags",
+            "v0",
+            "v1",
+            "v2"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:4e653263023a1a895bfb12c8755ad1e0492b4e08487777c9c9f5e14670b3a124",
+        "intent.md": "sha256:af994bac2ac0b4ba836481eed64c510a4a9c7ae5a2570716723f43c1062db40a",
+        "tests/public.json": "sha256:6f21363261e9f08f3458bd56e5640f802338066ef9a034c490e13ec02aa2d11c"
+      },
+      "bundle_digest": "sha256:f687589702d8ecd4e942dd3b36a9a956d2128cc20b3bdf5b1a9efa04638af029",
+      "tests_digest": "sha256:5a874f32195c9e4a4a3fbdac9e0dd20c9edac935672d28eae6585a0ca8722d50"
+    },
+    "wasm32": {
+      "id": "shade-wasm/mis_power",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/mis_power",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:bb540f4dc46fedaf9c90b4472d181d5da25843872a914d3a50836e3f1b0164ce",
+        "code_bytes": 94,
+        "export": "mis_power",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pdf_a",
+              "type": "f32"
+            },
+            {
+              "index": 1,
+              "name": "pdf_b",
+              "type": "f32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "weight",
+              "type": "f32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:af994bac2ac0b4ba836481eed64c510a4a9c7ae5a2570716723f43c1062db40a",
+        "wasm32/code.hex": "sha256:c32a58b8f6ad943bf6078f81602959e1dc87663951a2f71b6c282482a9b7d5d6",
+        "wasm32/tests/public.json": "sha256:1c97fab4216acf0fabab55b1d3a05951cfa33e28847b3c28d098c0a0f44b7077"
+      },
+      "bundle_digest": "sha256:9408d86436ce109eec11ceae3ac4524bfe855f4983d83bf6689fb9fcb4deb00b",
+      "tests_digest": "sha256:68bc050caf786abc3be9b16585ea7cd574fa11ab5fb059f579630c0a674fa53d"
     }
   }
 }

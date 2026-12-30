@@ -1,0 +1,19 @@
+0000: 01 04 00 4f          ; movi v1.4s,#0x0
+0004: 00 f4 21 4e          ; fmax v0.4s,v0.4s,v1.4s
+0008: 04 00 c0 3d          ; ldr q4,[x0]
+000c: 02 dc 24 6e          ; fmul v2.4s,v0.4s,v4.4s
+0010: 04 04 c0 3d          ; ldr q4,[x0,#16]
+0014: 42 d4 24 4e          ; fadd v2.4s,v2.4s,v4.4s
+0018: 42 dc 20 6e          ; fmul v2.4s,v2.4s,v0.4s
+001c: 04 08 c0 3d          ; ldr q4,[x0,#32]
+0020: 03 dc 24 6e          ; fmul v3.4s,v0.4s,v4.4s
+0024: 04 0c c0 3d          ; ldr q4,[x0,#48]
+0028: 63 d4 24 4e          ; fadd v3.4s,v3.4s,v4.4s
+002c: 63 dc 20 6e          ; fmul v3.4s,v3.4s,v0.4s
+0030: 04 10 c0 3d          ; ldr q4,[x0,#64]
+0034: 63 d4 24 4e          ; fadd v3.4s,v3.4s,v4.4s
+0038: 42 fc 23 6e          ; fdiv v2.4s,v2.4s,v3.4s
+003c: 42 f4 21 4e          ; fmax v2.4s,v2.4s,v1.4s
+0040: 04 14 c0 3d          ; ldr q4,[x0,#80]
+0044: 40 f4 a4 4e          ; fmin v0.4s,v2.4s,v4.4s
+0048: c0 03 5f d6          ; ret

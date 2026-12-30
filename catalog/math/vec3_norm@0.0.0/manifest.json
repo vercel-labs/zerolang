@@ -94,6 +94,181 @@
       },
       "bundle_digest": "sha256:4df989fa8877817cc99e1ba0ab46a449de560dc8a36030f13618431fd69d8c9a",
       "tests_digest": "sha256:b8eaa2294ac6d5bcefa5d8b7aea355a0b1f5a79035746bf42189305bb80cf758"
+    },
+    "arm64": {
+      "id": "math-arm64/vec3_norm",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "math-arm64/vec3_norm",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d3e21184d4c88dc1012891c7e3c9936cd4d64d0feb124773b0a76ccd85a2849b",
+        "code_bytes": 64,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "v",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "unit",
+              "kind": "vec4f",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "flags",
+            "v0",
+            "v1",
+            "v2",
+            "v3"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:30aed48c6fee9f788ea8b7635949845e2854e0f0fa6f3a81e02145e561fa399e",
+        "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
+        "tests/public.json": "sha256:d2b95b4241523f231285468435536391756218a7ca54b9a8e1ad2ebd1354f79c"
+      },
+      "bundle_digest": "sha256:627e219a434c4780f875296a758bd189c1da504e1699899de7c38dc883994d97",
+      "tests_digest": "sha256:b8eaa2294ac6d5bcefa5d8b7aea355a0b1f5a79035746bf42189305bb80cf758"
+    },
+    "wasm32": {
+      "id": "math-wasm/vec3_norm",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/vec3_norm",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:9be7ae02efc68ec48328f6422e070b60498bbbe133e2aebc56ef52f8eb0855c5",
+        "code_bytes": 229,
+        "export": "vec3_norm",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "v",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:29c463be23ae128e0824813f88d3a66a9d50720256d3e8af8dcbb40969a57cb4",
+        "wasm32/code.hex": "sha256:23db8c22fdf1420baabbbadc34f3a802ef3666ca3d144ce2b2f9cf33b5edf582",
+        "wasm32/tests/public.json": "sha256:fa1cc3d68fa3ba75c843270e5c8b19ebb52388ff3e8f190f88ed8b0ed798ee0a"
+      },
+      "bundle_digest": "sha256:5de967696cd27bfe786ba42b90fc9d11f7dd0e3383e66ae2865d640b6e9acfac",
+      "tests_digest": "sha256:96d2672b7d3febd7616de6d22c232a8c94164f0e3eac0f7f39d69be8ca4d3b5b"
     }
   }
 }

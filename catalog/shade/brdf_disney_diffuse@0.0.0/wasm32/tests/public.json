@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "normal_incidence_lambert_limit",
+      "mem_writes": [{ "offset": 0, "hex": "0000803f0000003f0000803e0000003f0000803f0000803f0000803f00000000" }],
+      "steps": [{ "args": ["i32:32", "i32:0"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "83f9a23e83f9223e83f9a23d83f9a23e" }]
+    },
+    {
+      "name": "grazing_retroreflection",
+      "mem_writes": [{ "offset": 0, "hex": "0000803f0000803f0000803f0000803f00000000000000000000803f00000000" }],
+      "steps": [{ "args": ["i32:32", "i32:0"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "dda5fe3fdda5fe3fdda5fe3fdda5fe3f" }]
+    },
+    {
+      "name": "grazing_smooth",
+      "mem_writes": [{ "offset": 0, "hex": "0000803f0000803f0000803f0000000000000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:32", "i32:0"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "83f9a23d83f9a23d83f9a23d83f9a23d" }]
+    }
+  ]
+}

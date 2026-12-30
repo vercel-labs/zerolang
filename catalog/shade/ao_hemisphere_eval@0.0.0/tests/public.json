@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "unoccluded_all_zero",
+      "buffers": {
+        "dst": "00000000",
+        "samples": "00000000000000400000000000000000000000000000803f0000000000000000",
+        "cfg": "000000000000803f0000000000008040000000000000803f0000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "samples": { "buffer": "samples", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "nsamples": 2
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803f" }
+    },
+    {
+      "name": "half_occluded_hemisphere",
+      "buffers": {
+        "dst": "00000000",
+        "samples": "0000000000000040000000000000803f000000000000803f0000000000000000",
+        "cfg": "000000000000803f0000000000008040000000000000803f0000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "samples": { "buffer": "samples", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "nsamples": 2
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000403f" }
+    },
+    {
+      "name": "bias_and_intensity",
+      "buffers": {
+        "dst": "00000000",
+        "samples": "0000000000000040000000000000803f0000000000000040000000000000803f",
+        "cfg": "000000000000803f00000000000080400000803e000000400000000000000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "samples": { "buffer": "samples", "offset": 0, "len": 32 },
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "nsamples": 2
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803e" }
+    }
+  ]
+}

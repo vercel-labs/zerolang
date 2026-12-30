@@ -1,0 +1,69 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "fully_lit",
+      "buffers": {
+        "dst": "00000000",
+        "smap": "0000003f0000003f0000803e0000403f",
+        "query": "0000003f0000003f0000803e00000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "smap": { "buffer": "smap", "offset": 0, "len": 16 },
+        "query": { "buffer": "query", "offset": 0, "len": 16 },
+        "width": 2, "height": 2, "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803f" }
+    },
+    {
+      "name": "quarter_shadow_edge",
+      "buffers": {
+        "dst": "00000000",
+        "smap": "0000003f0000003f0000803e0000403f",
+        "query": "0000003f0000003f0000203f00000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "smap": { "buffer": "smap", "offset": 0, "len": 16 },
+        "query": { "buffer": "query", "offset": 0, "len": 16 },
+        "width": 2, "height": 2, "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803e" }
+    },
+    {
+      "name": "bias_prevents_acne",
+      "buffers": {
+        "dst": "00000000",
+        "smap": "0000003f0000003f0000803e0000403f",
+        "query": "00000000000000000000103f0000003e"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "smap": { "buffer": "smap", "offset": 0, "len": 16 },
+        "query": { "buffer": "query", "offset": 0, "len": 16 },
+        "width": 2, "height": 2, "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803f" }
+    },
+    {
+      "name": "fully_occluded",
+      "buffers": {
+        "dst": "00000000",
+        "smap": "0000003f0000003f0000803e0000403f",
+        "query": "0000003f0000003f0000603f00000000"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 4 },
+        "smap": { "buffer": "smap", "offset": 0, "len": 16 },
+        "query": { "buffer": "query", "offset": 0, "len": 16 },
+        "width": 2, "height": 2, "npixels": 4
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "00000000" }
+    }
+  ]
+}

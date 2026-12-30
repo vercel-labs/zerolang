@@ -1,0 +1,344 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "shade",
+  "name": "brdf_disney_diffuse",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "shade/brdf_disney_diffuse",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade/brdf_disney_diffuse",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d12e10f48a2eaf877aa8128fc8da40d4afe14e2c7df28f606806c3ad3bb54943",
+        "code_bytes": 218,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "dst_out",
+              "kind": "ptr_alias",
+              "same_as_param": "rdi"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rbx",
+            "rsp",
+            "rbp",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "flags",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
+        "tests/public.json": "sha256:1473db49e371f42f3b3a1718860e7e4d3ff8710da6bbd4789e048cd9f72911a5",
+        "x86_64/code.hex": "sha256:aa9d82e5bd84714244e07b9b29bd3ac2ff2422b9d320df80814b204185a4f209"
+      },
+      "bundle_digest": "sha256:20ee3d4c9d77a52338f51a7dc8a01221ad3d1f7cdeb9226be62a5d65b78baeef",
+      "tests_digest": "sha256:ffd91daa3a01c87cb4e502d41c63d1e57d4474223930756043779da3d88933b4"
+    },
+    "arm64": {
+      "id": "shade-arm64/brdf_disney_diffuse",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "shade-arm64/brdf_disney_diffuse",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:91c05d8a70f0d822dad6ce054cc078d4b00be488e18d7965ef018f9d433b4c69",
+        "code_bytes": 172,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "dst",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "params",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "dst_out",
+              "kind": "ptr_alias",
+              "same_as_param": "x0"
+            }
+          ],
+          "clobbers": [
+            "x2",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18"
+          ],
+          "preserves": [
+            "x0",
+            "x1",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:144614dd3fc8b30d8ecedb494ccabf2c4336ac339a832d617cf464befe7d7202",
+        "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
+        "tests/public.json": "sha256:1473db49e371f42f3b3a1718860e7e4d3ff8710da6bbd4789e048cd9f72911a5"
+      },
+      "bundle_digest": "sha256:d83b49f2534a92104e298217aecbbc9a8be1a0471d152655293aaa19776dd588",
+      "tests_digest": "sha256:ffd91daa3a01c87cb4e502d41c63d1e57d4474223930756043779da3d88933b4"
+    },
+    "wasm32": {
+      "id": "shade-wasm/brdf_disney_diffuse",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/brdf_disney_diffuse",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:6f5118f42db2ea262bfc128888cfbe1376e230654fb1bb36cf3149059090060b",
+        "code_bytes": 264,
+        "export": "brdf_disney_diffuse",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "params",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:f77be72f4d7dda89c6a2c489d104788da41f26f2155a9cb1480a80e8c95efdfe",
+        "wasm32/code.hex": "sha256:2f7a698b1002247c2cbaecbd4e35bacd4d2ae3485eb0749736369375a77f8305",
+        "wasm32/tests/public.json": "sha256:dae5977044d1d6732e7c1d66319b823998aed08459dd592828f42c081b2e8fac"
+      },
+      "bundle_digest": "sha256:be879ab43b046f78e0b8e767c843aa07f518d535f2d936bf59c0632c2b05f321",
+      "tests_digest": "sha256:baba30b8e4418b78d78581411e459fbb692189d628be1010b21879ba3ff5308c"
+    }
+  }
+}

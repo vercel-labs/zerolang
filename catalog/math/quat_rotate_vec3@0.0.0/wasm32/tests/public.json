@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "identity_leaves_vec_unchanged",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000000000000000000000000000803f" },
+        { "offset": 16, "hex": "0000803f0000004000004040" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "0000803f0000004000004040" }]
+    },
+    {
+      "name": "rot180_around_z",
+      "mem_writes": [
+        { "offset": 0, "hex": "00000000000000000000803f00000000" },
+        { "offset": 16, "hex": "0000803f0000004000004040" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "000080bf000000c000004040" }]
+    },
+    {
+      "name": "rot120_around_diag_cyclic",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000003f0000003f0000003f0000003f" },
+        { "offset": 16, "hex": "0000803f0000004000004040" }
+      ],
+      "steps": [{ "args": ["i32:32", "i32:0", "i32:16"], "expected": "i32:32" }],
+      "mem_checks": [{ "offset": 32, "hex": "000040400000803f00000040" }]
+    },
+    {
+      "name": "rejects_oob_ptr",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65528", "i32:0", "i32:16"], "expected": "i32:0" }]
+    }
+  ]
+}

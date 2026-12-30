@@ -751,13 +751,20 @@ export function shouldUseArm64LeafEmu(
   archId: string,
   nativeArm64Linux: boolean,
   hasBinary: boolean,
-  req: Pick<GuestRequest, "regs" | "rwInput" | "dumpInput">,
+  req: Pick<GuestRequest, "regs" | "vecs" | "readVecs" | "rwInput" | "dumpInput">,
 ): boolean {
   if (archId !== AARCH64_ARCH.id) return false;
   if (!nativeArm64Linux || !hasBinary) return true;
-  // The native Linux arm64 C helper explicitly refuses `--regs`; route single-call v2 case
-  // requests to the built-in AArch64 emulator even when native `guest-exec` is installed.
-  return req.regs !== undefined || req.rwInput === true || req.dumpInput === true;
+  // The native Linux arm64 C helper explicitly refuses `--regs`, `--vec`, and `--read-vecs`;
+  // route single-call v2 case requests to the built-in AArch64 emulator even when native
+  // `guest-exec` is installed.
+  return (
+    req.regs !== undefined ||
+    (req.vecs !== undefined && Object.keys(req.vecs).length > 0) ||
+    req.readVecs === true ||
+    req.rwInput === true ||
+    req.dumpInput === true
+  );
 }
 
 export function runGuest(req: GuestRequest): RunReply {
@@ -905,13 +912,11 @@ export function runGuest(req: GuestRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (shouldUseArm64LeafEmu(archId, isNativeArm64Linux(), binary !== "", req)) {
-    /* The emulator runs single-call leaves with optional entry registers and writable/dumped
-     * input buffers, while multi-call, syscall, pipe, vector, and fixed-address modes stay
+    /* The emulator runs single-call leaves with optional entry registers, vector registers,
+     * and writable/dumped input buffers, while multi-call, pipe, and fixed-address modes stay
      * refused fail-closed instead of being silently dropped. */
     if (
       (req.calls !== undefined && req.calls.length > 0) ||
-      (req.vecs !== undefined && Object.keys(req.vecs).length > 0) ||
-      req.readVecs === true ||
       req.pipeIn !== undefined ||
       req.pipeOut === true ||
       req.inputAddr !== undefined
@@ -919,7 +924,7 @@ export function runGuest(req: GuestRequest): RunReply {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no multi-call, pipe, vector, or fixed-address mode",
+        detail: "the built-in AArch64 emulator has no multi-call, pipe, or fixed-address mode",
         verified: false,
         verification: null,
       };
@@ -954,6 +959,8 @@ export function runGuest(req: GuestRequest): RunReply {
       coverage: req.coverage ?? null,
       foreign: emuForeign,
       regs: req.regs,
+      vecs: req.vecs,
+      readVecs: req.readVecs,
       rwInput: req.rwInput,
       dumpInput: req.dumpInput,
       maxInput: req.maxInput,

@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lit_half_shadow",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "params": "000000000000803f0000000000000000000000000000803f000000000000003f00000040000080400000c0400000803f"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "params": { "buffer": "params", "offset": 0, "len": 48 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "0000803f00000040000040400000803f" }
+    },
+    {
+      "name": "backfacing_clamped_zero",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "params": "000000000000803f000000000000000000000000000080bf000000000000803f00000040000080400000c04000000040"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "params": { "buffer": "params", "offset": 0, "len": 48 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "00000000000000000000000000000000" }
+    },
+    {
+      "name": "oblique_half_dot",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "params": "0000803f0000000000000000000000000000003f0000003f000000000000803f00008040000000400000803f00000040"
+      },
+      "params": {
+        "dst": { "buffer": "dst", "offset": 0, "len": 16 },
+        "params": { "buffer": "params", "offset": 0, "len": 48 }
+      },
+      "returns": { "dst_out": { "param": "dst" } },
+      "post": { "dst": "00008040000000400000803f0000003f" }
+    }
+  ]
+}
