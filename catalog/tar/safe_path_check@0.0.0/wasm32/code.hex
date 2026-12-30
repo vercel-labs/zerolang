@@ -1,36 +1,36 @@
-0000: 00 61 73 6d                                           ; magic \0asm
-0004: 01 00 00 00                                           ; version 1
-0008: 01 07                                                 ; type section
-000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
-0011: 03 02                                                 ; function section
-0013: 01 00                                                 ; 1 func: type 0
-0015: 05 04                                                 ; memory section
-0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
-001b: 07 1c                                                 ; export section
-001d: 02                                                    ; 2 exports
-001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
-0027: 0f 73 61 66 65 5f 70 61 74 68 5f 63 68 65 63 6b 00 00 ; export "safe_path_check" func 0
-0039: 0a 9e 01                                              ; code section
-003c: 01                                                    ; 1 body
-003d: 9b 01                                                 ; body size (155)
-003f: 01 03 7f                                              ; 3 i32 locals: 2=i, 3=st, 4=b
-0042: 20 01 45 04 40 41 00 0f 0b                            ; if len == 0: return 0
-004b: 20 00 2d 00 00 41 2f 46 04 40 41 00 0f 0b             ; if path[0] == '/': return 0
-0059: 20 01 41 02 4f 04 40                                  ; if len >=u 2
-0060: 20 00 2d 00 01 41 3a 46 04 40 41 00 0f 0b             ; if path[1] == ':': return 0
-006e: 0b                                                    ; end if len >= 2
-006f: 03 40                                                 ; loop
-0071: 20 00 20 02 6a 2d 00 00 22 04                         ; b = path[i]
-007b: 45 04 40 41 00 0f 0b                                  ; if b == 0: return 0
-0082: 20 04 41 dc 00 46 04 40 41 00 0f 0b                   ; if b == '\\': return 0
-008e: 20 04 41 2f 46 04 40                                  ; if b == '/'
-0095: 20 03 41 02 46 04 40 41 00 0f 0b                      ; if st == 2: return 0
-00a0: 41 00 21 03                                           ; st = 0
-00a4: 05                                                    ; else
-00a5: 20 04 41 2e 46 04 40                                  ; if b == '.'
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1c                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 0f 73 61 66 65 5f 70 61 74 68 5f 63 68 65 63 6b 00 00       ; export "safe_path_check" func 0
+0039: 0a 9e 01                                                    ; code section
+003c: 01                                                          ; 1 body
+003d: 9b 01                                                       ; body size (155)
+003f: 01 03 7f                                                    ; 3 i32 locals: 2=i, 3=st, 4=b
+0042: 20 01 45 04 40 41 00 0f 0b                                  ; if len == 0: return 0
+004b: 20 00 2d 00 00 41 2f 46 04 40 41 00 0f 0b                   ; if path[0] == '/': return 0
+0059: 20 01 41 02 4f 04 40                                        ; if len >=u 2
+0060: 20 00 2d 00 01 41 3a 46 04 40 41 00 0f 0b                   ; if path[1] == ':': return 0
+006e: 0b                                                          ; end if len >= 2
+006f: 03 40                                                       ; loop
+0071: 20 00 20 02 6a 2d 00 00 22 04                               ; b = path[i]
+007b: 45 04 40 41 00 0f 0b                                        ; if b == 0: return 0
+0082: 20 04 41 dc 00 46 04 40 41 00 0f 0b                         ; if b == '\\': return 0
+008e: 20 04 41 2f 46 04 40                                        ; if b == '/'
+0095: 20 03 41 02 46 04 40 41 00 0f 0b                            ; if st == 2: return 0
+00a0: 41 00 21 03                                                 ; st = 0
+00a4: 05                                                          ; else
+00a5: 20 04 41 2e 46 04 40                                        ; if b == '.'
 00ac: 20 03 41 02 49 04 40 20 03 41 01 6a 21 03 05 41 03 21 03 0b ; st = st < 2 ? st+1 : 3
-00c0: 05 41 03 21 03 0b                                     ; else st = 3; end if '.'
-00c6: 0b                                                    ; end if '/'
-00c7: 20 02 41 01 6a 22 02 20 01 49 0d 00                   ; i += 1; br_if (i <u len)
-00d3: 0b                                                    ; end loop
-00d4: 20 03 41 02 47 0b                                     ; return st != 2; end
+00c0: 05 41 03 21 03 0b                                           ; else st = 3; end if '.'
+00c6: 0b                                                          ; end if '/'
+00c7: 20 02 41 01 6a 22 02 20 01 49 0d 00                         ; i += 1; br_if (i <u len)
+00d3: 0b                                                          ; end loop
+00d4: 20 03 41 02 47 0b                                           ; return st != 2; end

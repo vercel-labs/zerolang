@@ -1,23 +1,23 @@
-0000: 00 61 73 6d                                                    ; magic \0asm
-0004: 01 00 00 00                                                    ; version 1
-0008: 01 07                                                          ; type section
-000a: 01 60 02 7f 7f 01 7e                                           ; (i32, i32) -> i64
-0011: 03 02                                                          ; function section
-0013: 01 00                                                          ; 1 func: type 0
-0015: 05 04                                                          ; memory section
-0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
-001b: 07 21                                                          ; export section
-001d: 02                                                             ; 2 exports
-001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7e                                                 ; (i32, i32) -> i64
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; 1 func: type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 21                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
 0027: 14 7a 69 70 36 34 5f 65 6f 63 64 5f 6c 6f 63 5f 70 61 72 73 65 00 00 ; export "zip64_eocd_loc_parse" func 0
-003e: 0a 5d                                                          ; code section
-0040: 01                                                             ; 1 body
-0041: 5b                                                             ; body size (91)
-0042: 00                                                             ; 0 locals
-0043: 20 01 41 14 49 04 40 42 7f 0f 0b                               ; if len <u 20: return -1
-004e: 20 00 2d 00 00 41 d0 00 47 04 40 42 7f 0f 0b                   ; if buf[0] != 0x50: return -1
-005d: 20 00 2d 00 01 41 cb 00 47 04 40 42 7f 0f 0b                   ; if buf[1] != 0x4b: return -1
-006c: 20 00 2d 00 02 41 06 47 04 40 42 7f 0f 0b                      ; if buf[2] != 0x06: return -1
-007a: 20 00 2d 00 03 41 07 47 04 40 42 7f 0f 0b                      ; if buf[3] != 0x07: return -1
-0088: 20 00 2d 00 0f 41 80 01 4f 04 40 42 7f 0f 0b                   ; if buf[15] >=u 128: return -1
-0097: 20 00 29 00 08 0b                                              ; i64.load align=0 offset=8; end
+003e: 0a 5d                                                                ; code section
+0040: 01                                                                   ; 1 body
+0041: 5b                                                                   ; body size (91)
+0042: 00                                                                   ; 0 locals
+0043: 20 01 41 14 49 04 40 42 7f 0f 0b                                     ; if len <u 20: return -1
+004e: 20 00 2d 00 00 41 d0 00 47 04 40 42 7f 0f 0b                         ; if buf[0] != 0x50: return -1
+005d: 20 00 2d 00 01 41 cb 00 47 04 40 42 7f 0f 0b                         ; if buf[1] != 0x4b: return -1
+006c: 20 00 2d 00 02 41 06 47 04 40 42 7f 0f 0b                            ; if buf[2] != 0x06: return -1
+007a: 20 00 2d 00 03 41 07 47 04 40 42 7f 0f 0b                            ; if buf[3] != 0x07: return -1
+0088: 20 00 2d 00 0f 41 80 01 4f 04 40 42 7f 0f 0b                         ; if buf[15] >=u 128: return -1
+0097: 20 00 29 00 08 0b                                                    ; i64.load align=0 offset=8; end
