@@ -6,16 +6,37 @@
 
 ### Catalog
 
-- New verified media routines on x86-64, arm64 and wasm32: audio containers, 3D math and meshes, physics, and image effects
-- New std lib routines for byte order, varints, random numbers, big numbers, URLs and logging
-- Every new routine ships with Z3 proofs on all 3 architectures
+- The catalog is grouped by area, with shared intent and per-architecture `x86_64`, `arm64` and `wasm32` subfolders
+- New media routines: audio formats, containers, DSP, mixing and spatial audio, MIDI and captions, video, image effects and color, PNG, JPEG, GIF, WebP, OpenEXR, QOI and BMP/TGA, 2D vector graphics, typography, 3D assets, rendering and lighting, modeling and geometry, and physics
+- New archive and compression routines: tar, zip, DEFLATE inflate, LZ4, Zstandard, Brotli, 7-Zip, RAR5 and RPM headers
+- New protocol and format routines: IPv4/IPv6, TCP/UDP, QUIC, STUN, WireGuard, BGP-4, DHCPv4, SOCKS5, PostgreSQL wire, IMAP, POP3, FTP, IRC, Telnet, RTP/RTCP, EBML, FLV, COSE, OpenPGP, age, BSON, Avro, Cap'n Proto, FlatBuffers, Parquet, Arrow, Git objects and WebAssembly binaries
+- New std lib routines: LEB128 and ZigZag varints, rational and decimal math, IEEE 754 classification, integer and float formatting, timer wheels, deadlines and backoff, bounded channels, and test assertions
+- Cross-architecture parity tests for the media routines
+
+### Portable targets and apps
+
+- New `linux-aarch64` and `darwin-x86_64` portable targets
+- Interactive GUI runtimes for app host ABI v1 on Linux, macOS and Windows, with a GPU runtime and native GPU host ABI in the app templates
+- Reproducible app host template builder
 
 ### Verify and prove more code
 
-- Verifier and prover hardening from the assurance work, with fixes for defects found in review
-- Security fixes across the CLI and verifier
+- `zero prove` graduates from experimental, and adds `mechanized_certified` proof checking, an independent second spec checker, and a disk-backed evidence cache
+- `verify-receipt` applies an assurance policy arbiter
+- Verified scalar leaf fragments for arm64, wasm32 and wasm64, and a per-architecture executable-byte coverage census
+- The verifier statically checks native clone and worker entry targets and stack bounds, the bounds of arbitrary loads in app code, pinned ELF startup envelopes and arm64 DIT preservation
+- The decoders add AArch64 SVE `rdvl`, `blr`, and scalar SIMD conversions, and complete the x86-64 SSE2 opcode list
+- Catalog loading enforces compiled-in audited syscall catalog pins, and xplat enforces host shim digest pins
 
-<!-- release:end -->
+### Run, fuzz and trace other binaries
+
+- `zero fuzz --guided` adds coverage-guided fuzzing with scratch canaries
+- New `zero inspect-elf` for foreign ELF64 files, with `--require-hardening`
+- Opt-in WebAssembly wide arithmetic, runtime WASI imports in `zero fuzz --wasm` and `zero trace --wasm`, and size-limit flags for wasm modules and leaves
+
+### Contributors
+
+- @ctate
 
 ## 0.20.0
 
