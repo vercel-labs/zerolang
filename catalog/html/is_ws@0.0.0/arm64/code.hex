@@ -1,0 +1,11 @@
+; html-arm64/is_ws (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if ch in {9, 10, 12, 13, 32}, else 0
+0000: 1f 80 00 f1 ; cmp x0, #32
+0004: c8 00 00 54 ; b.hi ret0 (0x1c)
+0008: 01 c0 86 d2 ; movz x1, #0x3600
+000c: 21 00 c0 f2 ; movk x1, #1, lsl #32
+0010: 20 24 c0 9a ; lsr x0, x1, x0
+0014: 00 00 40 92 ; and x0, x0, #1
+0018: c0 03 5f d6 ; ret
+001c: 00 00 80 d2 ; ret0: movz x0, #0
+0020: c0 03 5f d6 ; ret

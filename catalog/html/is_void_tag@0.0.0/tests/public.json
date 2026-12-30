@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "br_upper", "buffers": { "b": "4252" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "is_void": 1 } },
+    { "name": "img", "buffers": { "b": "696d67" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_void": 1 } },
+    { "name": "meta_mixed", "buffers": { "b": "4d655461" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "is_void": 1 } },
+    { "name": "input", "buffers": { "b": "696e707574" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "is_void": 1 } },
+    { "name": "source", "buffers": { "b": "536f75726365" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "is_void": 1 } },
+    { "name": "div_not_void", "buffers": { "b": "646976" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_void": 0 } },
+    { "name": "span_not_void", "buffers": { "b": "7370616e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "is_void": 0 } }
+  ]
+}

@@ -1,0 +1,105 @@
+; html/char_ref_decode (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len, rdx = out (8B, align 4) -> rax = 1 if valid char ref, else 0
+0000: 48 83 fe 04          ; cmp rsi, 4
+0004: 0f 82 92 01 00 00    ; jb fail (0x19c)
+000a: 0f b6 07             ; movzx eax, byte ptr [rdi]
+000d: 83 f8 26             ; cmp eax, 38
+0010: 0f 85 86 01 00 00    ; jne fail (0x19c)
+0016: 0f b6 47 01          ; movzx eax, byte ptr [rdi + 1]
+001a: 83 f8 23             ; cmp eax, 35
+001d: 0f 84 d7 00 00 00    ; je numeric (0xfa)
+0023: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi + 2]
+0027: c1 e1 08             ; shl ecx, 8
+002a: 09 c8                ; or eax, ecx
+002c: 0f b6 4f 03          ; movzx ecx, byte ptr [rdi + 3]
+0030: c1 e1 10             ; shl ecx, 16
+0033: 09 c8                ; or eax, ecx
+0035: 3d 6c 74 3b 00       ; cmp eax, 0x003b746c
+003a: 75 11                ; jne chk_gt (0x4d)
+003c: 41 b9 3c 00 00 00    ; mov r9d, 60
+0042: 41 ba 04 00 00 00    ; mov r10d, 4
+0048: e9 42 01 00 00       ; jmp ok (0x18f)
+004d: 3d 67 74 3b 00       ; chk_gt: cmp eax, 0x003b7467
+0052: 75 11                ; jne chk_amp (0x65)
+0054: 41 b9 3e 00 00 00    ; mov r9d, 62
+005a: 41 ba 04 00 00 00    ; mov r10d, 4
+0060: e9 2a 01 00 00       ; jmp ok (0x18f)
+0065: 48 83 fe 05          ; chk_amp: cmp rsi, 5
+0069: 0f 82 2d 01 00 00    ; jb fail (0x19c)
+006f: 3d 61 6d 70 00       ; cmp eax, 0x00706d61
+0074: 75 1e                ; jne chk_6 (0x94)
+0076: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
+007a: 83 f9 3b             ; cmp ecx, 59
+007d: 0f 85 19 01 00 00    ; jne fail (0x19c)
+0083: 41 b9 26 00 00 00    ; mov r9d, 38
+0089: 41 ba 05 00 00 00    ; mov r10d, 5
+008f: e9 fb 00 00 00       ; jmp ok (0x18f)
+0094: 48 83 fe 06          ; chk_6: cmp rsi, 6
+0098: 0f 82 fe 00 00 00    ; jb fail (0x19c)
+009e: 0f b6 4f 04          ; movzx ecx, byte ptr [rdi + 4]
+00a2: 44 0f b6 5f 05       ; movzx r11d, byte ptr [rdi + 5]
+00a7: 41 c1 e3 08          ; shl r11d, 8
+00ab: 44 09 d9             ; or ecx, r11d
+00ae: 3d 71 75 6f 00       ; cmp eax, 0x006f7571
+00b3: 75 1d                ; jne chk_apos (0xd2)
+00b5: 81 f9 74 3b 00 00    ; cmp ecx, 0x3b74
+00bb: 0f 85 db 00 00 00    ; jne fail (0x19c)
+00c1: 41 b9 22 00 00 00    ; mov r9d, 34
+00c7: 41 ba 06 00 00 00    ; mov r10d, 6
+00cd: e9 bd 00 00 00       ; jmp ok (0x18f)
+00d2: 3d 61 70 6f 00       ; chk_apos: cmp eax, 0x006f7061
+00d7: 0f 85 bf 00 00 00    ; jne fail (0x19c)
+00dd: 81 f9 73 3b 00 00    ; cmp ecx, 0x3b73
+00e3: 0f 85 b3 00 00 00    ; jne fail (0x19c)
+00e9: 41 b9 27 00 00 00    ; mov r9d, 39
+00ef: 41 ba 06 00 00 00    ; mov r10d, 6
+00f5: e9 95 00 00 00       ; jmp ok (0x18f)
+00fa: b9 02 00 00 00       ; numeric: mov ecx, 2
+00ff: 41 b8 0a 00 00 00    ; mov r8d, 10
+0105: 0f b6 47 02          ; movzx eax, byte ptr [rdi + 2]
+0109: 83 c8 20             ; or eax, 0x20
+010c: 83 f8 78             ; cmp eax, 120
+010f: 75 0b                ; jne start_num (0x11c)
+0111: b9 03 00 00 00       ; mov ecx, 3
+0116: 41 b8 10 00 00 00    ; mov r8d, 16
+011c: 45 31 c9             ; start_num: xor r9d, r9d
+011f: 45 31 d2             ; xor r10d, r10d
+0122: 48 39 f1             ; nloop: cmp rcx, rsi
+0125: 73 75                ; jae fail (0x19c)
+0127: 44 0f b6 1c 0f       ; movzx r11d, byte ptr [rdi + rcx]
+012c: 41 83 fb 3b          ; cmp r11d, 59
+0130: 74 38                ; je end_num (0x16a)
+0132: 41 8d 43 d0          ; lea eax, [r11 - 48]
+0136: 83 f8 09             ; cmp eax, 9
+0139: 76 17                ; jbe have_d (0x152)
+013b: 41 83 f8 10          ; cmp r8d, 16
+013f: 75 5b                ; jne fail (0x19c)
+0141: 44 89 d8             ; mov eax, r11d
+0144: 83 c8 20             ; or eax, 0x20
+0147: 83 e8 61             ; sub eax, 97
+014a: 83 f8 05             ; cmp eax, 5
+014d: 77 4d                ; ja fail (0x19c)
+014f: 83 c0 0a             ; add eax, 10
+0152: 41 81 f9 ff ff 10 00 ; have_d: cmp r9d, 0x10ffff
+0159: 77 41                ; ja fail (0x19c)
+015b: 45 0f af c8          ; imul r9d, r8d
+015f: 41 01 c1             ; add r9d, eax
+0162: 41 ff c2             ; inc r10d
+0165: 48 ff c1             ; inc rcx
+0168: eb b8                ; jmp nloop (0x122)
+016a: 45 85 d2             ; end_num: test r10d, r10d
+016d: 74 2d                ; je fail (0x19c)
+016f: 45 85 c9             ; test r9d, r9d
+0172: 74 28                ; je fail (0x19c)
+0174: 41 81 f9 ff ff 10 00 ; cmp r9d, 0x10ffff
+017b: 77 1f                ; ja fail (0x19c)
+017d: 41 8d 81 00 28 ff ff ; lea eax, [r9 - 0xd800]
+0184: 3d ff 07 00 00       ; cmp eax, 0x7ff
+0189: 76 11                ; jbe fail (0x19c)
+018b: 44 8d 51 01          ; lea r10d, [rcx + 1]
+018f: 44 89 0a             ; ok: mov dword ptr [rdx], r9d
+0192: 44 89 52 04          ; mov dword ptr [rdx + 4], r10d
+0196: b8 01 00 00 00       ; mov eax, 1
+019b: c3                   ; ret
+019c: 31 c0                ; fail: xor eax, eax
+019e: c3                   ; ret
