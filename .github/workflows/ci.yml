@@ -161,6 +161,30 @@ jobs:
       - name: Check strong-spec executable-byte coverage census
         run: pnpm run check:strong-spec-census
 
+      - name: Check catalog spec-strength and no-new-safety-only ratchet
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          LIVE_BASE_SHA=""
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            mapfile -t MERGE_PARENTS < <(git cat-file -p HEAD | awk '/^parent /{print $2}')
+            if [ "${#MERGE_PARENTS[@]}" -ge 2 ] && [[ "${MERGE_PARENTS[0]}" =~ ^[0-9a-f]{40}$ ]]; then
+              LIVE_BASE_SHA="${MERGE_PARENTS[0]}"
+            elif [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              LIVE_BASE_SHA="$BASE_SHA"
+            fi
+          fi
+          if [[ "$LIVE_BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            if ! git rev-parse --verify --end-of-options "${LIVE_BASE_SHA}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags --depth=1 origin -- "$LIVE_BASE_SHA"
+            fi
+            node scripts/check-spec-strength.ts --base-ref "$LIVE_BASE_SHA"
+          else
+            pnpm run check:spec-strength
+          fi
+
       - name: Check soundness mutation ratchet (alloc-liveness)
         run: pnpm run check:mutation-ratchet
 
