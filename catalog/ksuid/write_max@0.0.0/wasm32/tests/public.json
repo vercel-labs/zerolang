@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "overwrite_aa",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffffffffffffffffffffffffffffffff"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5adeadbeefdeadbeefdeadbeefdeadbeefdeadbeefa5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "5affffffffffffffffffffffffffffffffffffffffa5"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_noop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65517"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

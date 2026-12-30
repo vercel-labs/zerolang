@@ -1,0 +1,28 @@
+; bson-arm64/capnp_list_elem_bits (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (0..7) -> x0 = Cap'n Proto list element bit width (0, 1, 8, 16, 32, 64, 64, -1 for composite)
+0000: 1f 00 00 f1 ; cmp x0, #0
+0004: a0 01 00 54 ; b.eq ret0
+0008: 1f 04 00 f1 ; cmp x0, #1
+000c: a0 01 00 54 ; b.eq ret1
+0010: 1f 08 00 f1 ; cmp x0, #2
+0014: a0 01 00 54 ; b.eq ret8
+0018: 1f 0c 00 f1 ; cmp x0, #3
+001c: a0 01 00 54 ; b.eq ret16
+0020: 1f 10 00 f1 ; cmp x0, #4
+0024: a0 01 00 54 ; b.eq ret32
+0028: 1f 18 00 f1 ; cmp x0, #6
+002c: a9 01 00 54 ; b.ls ret64
+0030: 00 00 80 92 ; movn x0, #0
+0034: c0 03 5f d6 ; ret
+0038: 00 00 80 d2 ; ret0: mov x0, #0
+003c: c0 03 5f d6 ; ret
+0040: 20 00 80 d2 ; ret1: mov x0, #1
+0044: c0 03 5f d6 ; ret
+0048: 00 01 80 d2 ; ret8: mov x0, #8
+004c: c0 03 5f d6 ; ret
+0050: 00 02 80 d2 ; ret16: mov x0, #16
+0054: c0 03 5f d6 ; ret
+0058: 00 04 80 d2 ; ret32: mov x0, #32
+005c: c0 03 5f d6 ; ret
+0060: 00 08 80 d2 ; ret64: mov x0, #64
+0064: c0 03 5f d6 ; ret

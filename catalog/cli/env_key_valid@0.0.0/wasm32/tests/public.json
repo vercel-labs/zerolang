@@ -1,0 +1,269 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "single_upper",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "41"
+        }
+      ]
+    },
+    {
+      "name": "single_lower",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "7a"
+        }
+      ]
+    },
+    {
+      "name": "single_underscore",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5f"
+        }
+      ]
+    },
+    {
+      "name": "typical_upper",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "484f4d455f4449525f32"
+        }
+      ]
+    },
+    {
+      "name": "mixed_case_digits",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5f6d795661723039"
+        }
+      ]
+    },
+    {
+      "name": "leading_digit",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "30564152"
+        }
+      ]
+    },
+    {
+      "name": "contains_eq",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "464f4f3d626172"
+        }
+      ]
+    },
+    {
+      "name": "contains_dash",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "464f4f2d424152"
+        }
+      ]
+    },
+    {
+      "name": "contains_space",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "464f4f20424152"
+        }
+      ]
+    },
+    {
+      "name": "ascii_bracket_91",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5b41"
+        }
+      ]
+    },
+    {
+      "name": "ascii_backtick_96",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6061"
+        }
+      ]
+    },
+    {
+      "name": "ascii_at_64",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "4041"
+        }
+      ]
+    },
+    {
+      "name": "ascii_brace_123",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "417b"
+        }
+      ]
+    },
+    {
+      "name": "high_byte",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "41c3"
+        }
+      ]
+    }
+  ]
+}

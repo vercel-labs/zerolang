@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "data_0", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "settings_4", "steps": [{ "args": ["i32:4"], "expected": "i32:1" }] },
+    { "name": "continuation_9", "steps": [{ "args": ["i32:9"], "expected": "i32:1" }] },
+    { "name": "unknown_10", "steps": [{ "args": ["i32:10"], "expected": "i32:0" }] },
+    { "name": "unknown_255", "steps": [{ "args": ["i32:255"], "expected": "i32:0" }] }
+  ]
+}

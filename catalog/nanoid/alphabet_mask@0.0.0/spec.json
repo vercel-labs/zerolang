@@ -1,0 +1,189 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "mask"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "param",
+              "name": "alpha_len"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "param",
+                "name": "alpha_len"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 3
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "alpha_len"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 7
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "param",
+                    "name": "alpha_len"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 16
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 15
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "ule",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "alpha_len"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 32
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 31
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "ule",
+                    "a": {
+                      "op": "zext",
+                      "target": "u64",
+                      "x": {
+                        "op": "param",
+                        "name": "alpha_len"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 64
+                    }
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 63
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "ule",
+                      "a": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "alpha_len"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 128
+                      }
+                    },
+                    "then": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 127
+                    },
+                    "else": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 255
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

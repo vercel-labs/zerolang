@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "auth_ok_0", "mem_writes": [{ "offset": 16, "hex": "520000000800000000" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i64:0" }] },
+    { "name": "auth_md5_5", "mem_writes": [{ "offset": 16, "hex": "520000000c0000000511223344" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i64:5" }] },
+    { "name": "too_small_mlen_7", "mem_writes": [{ "offset": 16, "hex": "520000000700000000" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i64:-1" }] },
+    { "name": "high_offset_65527", "mem_writes": [{ "offset": 65527, "hex": "52000000080000000a" }], "steps": [{ "args": ["i32:65527", "i32:9"], "expected": "i64:10" }] }
+  ]
+}

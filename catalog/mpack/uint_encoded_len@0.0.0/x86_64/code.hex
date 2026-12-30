@@ -1,0 +1,18 @@
+; mpack/uint_encoded_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = val (u64) -> rax = minimal MessagePack unsigned integer encoded length (1, 2, 3, 5, or 9)
+0000: b8 01 00 00 00       ; mov eax, 1
+0005: 48 81 ff 80 00 00 00 ; cmp rdi, 128
+000c: 72 32                ; jb done
+000e: b8 02 00 00 00       ; mov eax, 2
+0013: 48 81 ff 00 01 00 00 ; cmp rdi, 256
+001a: 72 24                ; jb done
+001c: b8 03 00 00 00       ; mov eax, 3
+0021: 48 81 ff 00 00 01 00 ; cmp rdi, 65536
+0028: 72 16                ; jb done
+002a: b8 05 00 00 00       ; mov eax, 5
+002f: 48 89 f9             ; mov rcx, rdi
+0032: 48 c1 e9 20          ; shr rcx, 32
+0036: 48 85 c9             ; test rcx, rcx
+0039: 74 05                ; jz done
+003b: b8 09 00 00 00       ; mov eax, 9
+0040: c3                   ; done: ret

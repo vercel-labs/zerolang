@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "r", "kind": "int", "sort": "u32" },
+    { "name": "g", "kind": "int", "sort": "u32" },
+    { "name": "b", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [
+    { "name": "luma", "sort": "u32" }
+  ],
+  "lets": {
+    "y": {
+      "op": "add",
+      "a": {
+        "op": "add",
+        "a": { "op": "mul", "a": { "op": "param", "name": "r" }, "b": { "op": "lit", "sort": "u32", "v": 54 } },
+        "b": { "op": "mul", "a": { "op": "param", "name": "g" }, "b": { "op": "lit", "sort": "u32", "v": 183 } }
+      },
+      "b": { "op": "mul", "a": { "op": "param", "name": "b" }, "b": { "op": "lit", "sort": "u32", "v": 19 } }
+    }
+  },
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "r" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "g" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "b" }, "b": { "op": "lit", "sort": "u32", "v": 255 } }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "luma" },
+      "b": { "op": "lshr", "a": { "op": "let", "name": "y" }, "b": { "op": "lit", "sort": "u32", "v": 8 } }
+    }
+  ]
+}

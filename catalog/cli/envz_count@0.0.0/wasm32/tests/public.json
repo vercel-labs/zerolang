@@ -1,0 +1,143 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "only_nuls",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    },
+    {
+      "name": "single_unterminated",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "504154483d2f62696e"
+        }
+      ]
+    },
+    {
+      "name": "single_terminated",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "413d3100"
+        }
+      ]
+    },
+    {
+      "name": "two_terminated",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:8"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "413d3100423d3200"
+        }
+      ]
+    },
+    {
+      "name": "three_with_empty_gaps",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:13"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00413d310000423d3200433d33"
+        }
+      ]
+    },
+    {
+      "name": "single_byte",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "58"
+        }
+      ]
+    },
+    {
+      "name": "leading_and_trailing_nuls",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "00583d310000"
+        }
+      ]
+    }
+  ]
+}

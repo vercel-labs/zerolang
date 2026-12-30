@@ -1,0 +1,87 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "wire_type"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 7
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "bytes"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "wire_type"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 1
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 8
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "wire_type"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 5
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "wire_type",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "bytes",
+      "sort": "u32"
+    }
+  ]
+}

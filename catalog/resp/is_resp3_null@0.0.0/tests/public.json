@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "resp3_null", "buffers": { "buf": "5f0d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_null": 1 } },
+    { "name": "short_2", "buffers": { "buf": "5f0d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "is_null": 0 } },
+    { "name": "lf_only", "buffers": { "buf": "5f0a00" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_null": 0 } }
+  ]
+}

@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7e                                     ; (i32, i32) -> i64
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 6f 69 64 5f 74 69 6d 65 73 74 61 6d 70 5f 62 65 00 00 ; export "oid_timestamp_be" func 0
+003a: 0a 3d                                                    ; code section (61 bytes)
+003c: 01                                                       ; 1 body
+003d: 3b                                                       ; body size (59 bytes)
+003e: 00                                                       ; 0 locals
+003f: 20 01 41 0c 49 04 40 42 7f 0f 0b                         ; if len <u 12 return -1
+004a: 20 00 41 80 e0 03 4b 04 40 42 7f 0f 0b                   ; if buf >u 61440 return -1
+0057: 20 00 2d 00 00 41 18 74                                  ; b0 << 24
+005f: 20 00 2d 00 01 41 10 74 72                               ; | (b1 << 16)
+0068: 20 00 2d 00 02 41 08 74 72                               ; | (b2 << 8)
+0071: 20 00 2d 00 03 72                                        ; | b3
+0077: ad                                                       ; i64.extend_i32_u
+0078: 0b                                                       ; end

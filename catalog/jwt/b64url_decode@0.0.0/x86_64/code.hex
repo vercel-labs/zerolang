@@ -1,0 +1,80 @@
+; jwt/b64url_decode (linux-x86_64, zerolang-func-v2)
+; rdi = dst (span len), rsi = src (span len), rdx = len -> rax = decoded bytes (0..len) or -1
+0000: 89 d0                ; mov eax, edx
+0002: 83 e0 03             ; and eax, 3
+0005: 83 f8 01             ; cmp eax, 1
+0008: 0f 84 fb 00 00 00    ; je fail (0x109)
+000e: 31 c0                ; xor eax, eax
+0010: 31 c9                ; xor ecx, ecx
+0012: 45 31 c0             ; xor r8d, r8d
+0015: 45 31 c9             ; xor r9d, r9d
+0018: 48 39 d1             ; loop: cmp rcx, rdx
+001b: 0f 83 e2 00 00 00    ; jae done (0x103)
+0021: 44 0f b6 1c 0e       ; movzx r11d, byte ptr [rsi + rcx]
+0026: 41 83 fb 41          ; cmp r11d, 65
+002a: 72 22                ; jb chk_digit (0x4e)
+002c: 41 83 fb 5a          ; cmp r11d, 90
+0030: 77 06                ; ja chk_lower (0x38)
+0032: 41 83 eb 41          ; sub r11d, 65
+0036: eb 4e                ; jmp have_v (0x86)
+0038: 41 83 fb 61          ; chk_lower: cmp r11d, 97
+003c: 72 38                ; jb chk_us (0x76)
+003e: 41 83 fb 7a          ; cmp r11d, 122
+0042: 0f 87 c1 00 00 00    ; ja fail (0x109)
+0048: 41 83 eb 47          ; sub r11d, 71
+004c: eb 38                ; jmp have_v (0x86)
+004e: 41 83 fb 30          ; chk_digit: cmp r11d, 48
+0052: 72 10                ; jb chk_dash (0x64)
+0054: 41 83 fb 39          ; cmp r11d, 57
+0058: 0f 87 ab 00 00 00    ; ja fail (0x109)
+005e: 41 83 c3 04          ; add r11d, 4
+0062: eb 22                ; jmp have_v (0x86)
+0064: 41 83 fb 2d          ; chk_dash: cmp r11d, 45
+0068: 0f 85 9b 00 00 00    ; jne fail (0x109)
+006e: 41 bb 3e 00 00 00    ; mov r11d, 62
+0074: eb 10                ; jmp have_v (0x86)
+0076: 41 83 fb 5f          ; chk_us: cmp r11d, 95
+007a: 0f 85 89 00 00 00    ; jne fail (0x109)
+0080: 41 bb 3f 00 00 00    ; mov r11d, 63
+0086: 45 85 c9             ; have_v: test r9d, r9d
+0089: 75 0b                ; jne q_nz (0x96)
+008b: 45 89 d8             ; mov r8d, r11d
+008e: 41 b9 01 00 00 00    ; mov r9d, 1
+0094: eb 65                ; jmp next (0xfb)
+0096: 41 83 f9 01          ; q_nz: cmp r9d, 1
+009a: 75 20                ; jne q_23 (0xbc)
+009c: 41 c1 e0 02          ; shl r8d, 2
+00a0: 45 89 d9             ; mov r9d, r11d
+00a3: 41 c1 e9 04          ; shr r9d, 4
+00a7: 45 09 c1             ; or r9d, r8d
+00aa: 45 89 d8             ; mov r8d, r11d
+00ad: 41 83 e0 0f          ; and r8d, 0x0f
+00b1: 45 89 cb             ; mov r11d, r9d
+00b4: 41 b9 02 00 00 00    ; mov r9d, 2
+00ba: eb 33                ; jmp emit_b (0xef)
+00bc: 41 83 f9 02          ; q_23: cmp r9d, 2
+00c0: 75 20                ; jne q_3 (0xe2)
+00c2: 41 c1 e0 04          ; shl r8d, 4
+00c6: 45 89 d9             ; mov r9d, r11d
+00c9: 41 c1 e9 02          ; shr r9d, 2
+00cd: 45 09 c1             ; or r9d, r8d
+00d0: 45 89 d8             ; mov r8d, r11d
+00d3: 41 83 e0 03          ; and r8d, 0x03
+00d7: 45 89 cb             ; mov r11d, r9d
+00da: 41 b9 03 00 00 00    ; mov r9d, 3
+00e0: eb 0d                ; jmp emit_b (0xef)
+00e2: 41 c1 e0 06          ; q_3: shl r8d, 6
+00e6: 45 09 c3             ; or r11d, r8d
+00e9: 45 31 c0             ; xor r8d, r8d
+00ec: 45 31 c9             ; xor r9d, r9d
+00ef: 48 39 d0             ; emit_b: cmp rax, rdx
+00f2: 73 15                ; jae fail (0x109)
+00f4: 44 88 1c 07          ; mov byte ptr [rdi + rax], r11b
+00f8: 48 ff c0             ; inc rax
+00fb: 48 ff c1             ; next: inc rcx
+00fe: e9 15 ff ff ff       ; jmp loop (0x18)
+0103: 45 85 c0             ; done: test r8d, r8d
+0106: 75 01                ; jne fail (0x109)
+0108: c3                   ; ret
+0109: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0110: c3                   ; ret

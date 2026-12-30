@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bin_0x05",
+      "params": {
+        "t": 5
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "undef_0x06",
+      "params": {
+        "t": 6
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "oid_0x07",
+      "params": {
+        "t": 7
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "dbptr_0x0c",
+      "params": {
+        "t": 12
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "code_0x0d",
+      "params": {
+        "t": 13
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "sym_0x0e",
+      "params": {
+        "t": 14
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "cws_0x0f",
+      "params": {
+        "t": 15
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "i32_0x10",
+      "params": {
+        "t": 16
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

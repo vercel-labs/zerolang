@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "addr_25b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:25"
+          ],
+          "expected": "i64:35"
+        }
+      ]
+    },
+    {
+      "name": "sha256_32b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:45"
+        }
+      ]
+    },
+    {
+      "name": "key_64b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:64"
+          ],
+          "expected": "i64:89"
+        }
+      ]
+    },
+    {
+      "name": "max_65536",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65536"
+          ],
+          "expected": "i64:90369"
+        }
+      ]
+    },
+    {
+      "name": "overflow_65537",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:65537"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

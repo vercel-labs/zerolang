@@ -1,0 +1,8 @@
+; chan-arm64/is_empty (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = head (u32), x1 = tail (u32) -> x0 = 1 if head == tail, else 0
+0000: 1f 00 01 eb ; cmp x0, x1
+0004: 60 00 00 54 ; b.eq ret1
+0008: 00 00 80 d2 ; mov x0, #0
+000c: c0 03 5f d6 ; ret
+0010: 20 00 80 d2 ; ret1: mov x0, #1
+0014: c0 03 5f d6 ; ret

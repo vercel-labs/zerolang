@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "connect",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pub_qos0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pub_qos1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:50"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pub_qos2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:52"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pub_qos3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:54"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "puback",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "subscribe",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:130"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "unsuback",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:176"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pingreq",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:192"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "disconnect",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:224"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

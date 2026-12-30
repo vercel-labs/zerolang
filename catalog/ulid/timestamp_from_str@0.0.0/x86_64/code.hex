@@ -1,0 +1,43 @@
+; ulid/timestamp_from_str (linux-x86_64, zerolang-leaf-v1)
+; rdi = src (10B) -> rax = 48-bit timestamp_ms (0..0xffffffffffff), or -1 on invalid Crockford char / overflow
+; rdx=acc, rcx=i, eax=v
+0000: 31 c9          ; xor ecx, ecx
+0002: 31 d2          ; xor edx, edx
+0004: 0f b6 04 0f    ; loop: movzx eax, byte ptr [rdi + rcx]
+0008: 2c 30          ; sub al, 0x30
+000a: 3c 09          ; cmp al, 9
+000c: 76 2a          ; jbe chk_first
+000e: 2c 11          ; sub al, 0x11
+0010: 24 df          ; and al, 0xdf
+0012: 3c 19          ; cmp al, 25
+0014: 77 3e          ; ja bad
+0016: 3c 08          ; cmp al, 8
+0018: 74 3a          ; je bad
+001a: 72 1a          ; jb add10
+001c: fe c8          ; dec al
+001e: 3c 0a          ; cmp al, 10
+0020: 74 32          ; je bad
+0022: 72 12          ; jb add10
+0024: fe c8          ; dec al
+0026: 3c 0c          ; cmp al, 12
+0028: 74 2a          ; je bad
+002a: 72 0a          ; jb add10
+002c: fe c8          ; dec al
+002e: 3c 11          ; cmp al, 17
+0030: 74 22          ; je bad
+0032: 72 02          ; jb add10
+0034: fe c8          ; dec al
+0036: 04 0a          ; add10: add al, 10
+0038: 85 c9          ; chk_first: test ecx, ecx
+003a: 75 04          ; jnz shift_in
+003c: 3c 07          ; cmp al, 7
+003e: 77 14          ; ja bad
+0040: 48 c1 e2 05    ; shift_in: shl rdx, 5
+0044: 48 09 c2       ; or rdx, rax
+0047: 48 ff c1       ; inc rcx
+004a: 48 83 f9 0a    ; cmp rcx, 10
+004e: 72 b4          ; jb loop
+0050: 48 89 d0       ; mov rax, rdx
+0053: c3             ; ret
+0054: 48 83 c8 ff    ; bad: or rax, -1
+0058: c3             ; ret

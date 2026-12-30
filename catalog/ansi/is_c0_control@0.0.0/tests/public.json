@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "nul",
+      "params": {
+        "ch": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bel",
+      "params": {
+        "ch": 7
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "esc",
+      "params": {
+        "ch": 27
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "us",
+      "params": {
+        "ch": 31
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "space",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "tilde",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "del",
+      "params": {
+        "ch": 127
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "high",
+      "params": {
+        "ch": 128
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

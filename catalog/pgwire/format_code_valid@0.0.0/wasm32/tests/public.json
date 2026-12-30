@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "text_0", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "binary_1", "steps": [{ "args": ["i32:1"], "expected": "i32:1" }] },
+    { "name": "invalid_2", "steps": [{ "args": ["i32:2"], "expected": "i32:0" }] },
+    { "name": "max_u16", "steps": [{ "args": ["i32:65535"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "default_21_valid",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "56315374475852385f5a356a64486936422d6d7954"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:21"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "short_12_valid",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "415a617a30392d5f415f2d5f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:12"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "plus_slash_invalid",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "56315374475852382b5a356a64486936422f6d7954"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:21"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "high_offset_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65530,
+          "hex": "417a30392d5f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65530",
+            "i64:6"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_guard",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65531",
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

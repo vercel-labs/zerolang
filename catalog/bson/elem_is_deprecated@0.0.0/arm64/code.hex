@@ -1,0 +1,14 @@
+; bson-arm64/elem_is_deprecated (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = t (0..255) -> x0 = 1 if deprecated BSON v1.1 type (0x06, 0x0c, 0x0e, 0x0f), else 0
+0000: 1f 18 00 f1 ; cmp x0, #6
+0004: 20 01 00 54 ; b.eq ret1
+0008: 1f 30 00 f1 ; cmp x0, #12
+000c: e0 00 00 54 ; b.eq ret1
+0010: 1f 38 00 f1 ; cmp x0, #14
+0014: a0 00 00 54 ; b.eq ret1
+0018: 1f 3c 00 f1 ; cmp x0, #15
+001c: 60 00 00 54 ; b.eq ret1
+0020: 00 00 80 d2 ; mov x0, #0
+0024: c0 03 5f d6 ; ret
+0028: 20 00 80 d2 ; ret1: mov x0, #1
+002c: c0 03 5f d6 ; ret

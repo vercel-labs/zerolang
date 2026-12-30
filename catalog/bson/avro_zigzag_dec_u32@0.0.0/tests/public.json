@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "z": 0
+      },
+      "returns": {
+        "n": 0
+      }
+    },
+    {
+      "name": "one_neg1",
+      "params": {
+        "z": 1
+      },
+      "returns": {
+        "n": 4294967295
+      }
+    },
+    {
+      "name": "two_pos1",
+      "params": {
+        "z": 2
+      },
+      "returns": {
+        "n": 1
+      }
+    },
+    {
+      "name": "three_neg2",
+      "params": {
+        "z": 3
+      },
+      "returns": {
+        "n": 4294967294
+      }
+    },
+    {
+      "name": "max_pos",
+      "params": {
+        "z": 4294967294
+      },
+      "returns": {
+        "n": 2147483647
+      }
+    },
+    {
+      "name": "min_neg",
+      "params": {
+        "z": 4294967295
+      },
+      "returns": {
+        "n": 2147483648
+      }
+    }
+  ]
+}

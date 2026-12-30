@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "data_uncomp_0", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] },
+    { "name": "trailers_uncomp_0x80", "steps": [{ "args": ["i32:128"], "expected": "i32:1" }] },
+    { "name": "trailers_comp_0x81", "steps": [{ "args": ["i32:129"], "expected": "i32:1" }] },
+    { "name": "reserved_0x82", "steps": [{ "args": ["i32:130"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7e 01 7e                                     ; (buf: i32, len: i64) -> valid: i64
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 69 73 5f 76 61 6c 69 64 5f 64 65 66 61 75 6c 74 00 00 ; export "is_valid_default" func 0
+003a: 0a 67                                                    ; code section (103 bytes)
+003c: 01 65                                                    ; 1 body (101 bytes)
+003e: 01 02 7f                                                 ; 2=i, 3=c (3B)
+0041: 20 01 42 15 52 04 40 42 00 0f 0b                         ; if len != 21 return 0 (11B)
+004c: 20 00 41 eb ff 03 4b 04 40 42 00 0f 0b                   ; if buf >u 65515 return 0 (13B)
+0059: 02 40 03 40 20 02 41 15 4f 0d 01                         ; block; loop; if i >=u 21 br 1 (11B)
+0064: 20 00 20 02 6a 2d 00 00 22 03 41 30 6b 41 09 4d 20 03 41 2d 46 72 20 03 41 df 00 46 72 20 03 41 20 72 41 e1 00 6b 41 19 4d 72 45 04 40 42 00 0f 0b ; if !is_url_char(c) return 0 (49B)
+0095: 20 02 41 01 6a 21 02 0c 00 0b 0b 42 01 0b                ; i+=1; br 0; return 1 (14B)

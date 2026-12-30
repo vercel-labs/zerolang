@@ -1,0 +1,29 @@
+; ulid-arm64/fmt_timestamp (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (10B), x1 = ts_ms (u64, low 48b) -> x0 = 0
+0000: 21 bc 70 d3 ; lsl x1, x1, #16
+0004: 21 fc 50 d3 ; lsr x1, x1, #16
+0008: 42 01 80 d2 ; movz x2, #10
+000c: 42 04 00 d1 ; loop: sub x2, x2, #1
+0010: 23 10 00 12 ; and w3, w1, #31
+0014: 21 fc 45 d3 ; lsr x1, x1, #5
+0018: 7f 28 00 71 ; cmp w3, #10
+001c: 62 00 00 54 ; b.hs is_alpha
+0020: 63 c0 00 11 ; add w3, w3, #0x30
+0024: 0e 00 00 14 ; b store
+0028: 63 dc 00 11 ; is_alpha: add w3, w3, #0x37
+002c: 7f 24 01 71 ; cmp w3, #0x49
+0030: 63 01 00 54 ; b.lo store
+0034: 63 04 00 11 ; add w3, w3, #1
+0038: 7f 30 01 71 ; cmp w3, #0x4c
+003c: 03 01 00 54 ; b.lo store
+0040: 63 04 00 11 ; add w3, w3, #1
+0044: 7f 3c 01 71 ; cmp w3, #0x4f
+0048: a3 00 00 54 ; b.lo store
+004c: 63 04 00 11 ; add w3, w3, #1
+0050: 7f 54 01 71 ; cmp w3, #0x55
+0054: 43 00 00 54 ; b.lo store
+0058: 63 04 00 11 ; add w3, w3, #1
+005c: 03 68 22 38 ; store: strb w3, [x0, x2]
+0060: 62 fd ff b5 ; cbnz x2, loop
+0064: 00 00 80 d2 ; movz x0, #0
+0068: c0 03 5f d6 ; ret

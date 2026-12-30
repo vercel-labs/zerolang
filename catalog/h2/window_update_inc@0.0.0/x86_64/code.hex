@@ -1,0 +1,22 @@
+; h2/window_update_inc (linux-x86_64, zerolang-leaf-v1)
+; rdi = payload, rsi = len -> rax = non-zero 31-bit RFC 9113 §6.9 WINDOW_UPDATE increment (1..2147483647), or -1
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 75 2b          ; jne fail (0031)
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 83 e0 7f       ; and eax, 0x7f
+000c: c1 e0 18       ; shl eax, 24
+000f: 0f b6 4f 01    ; movzx ecx, byte ptr [rdi + 1]
+0013: c1 e1 10       ; shl ecx, 16
+0016: 09 c8          ; or eax, ecx
+0018: 0f b6 4f 02    ; movzx ecx, byte ptr [rdi + 2]
+001c: c1 e1 08       ; shl ecx, 8
+001f: 09 c8          ; or eax, ecx
+0021: 0f b6 4f 03    ; movzx ecx, byte ptr [rdi + 3]
+0025: 09 c8          ; or eax, ecx
+0027: 25 ff ff ff 7f ; and eax, 0x7fffffff
+002c: 85 c0          ; test eax, eax
+002e: 74 01          ; je fail (0031)
+0030: c3             ; ret
+0031: 31 c0          ; fail: xor eax, eax
+0033: 48 ff c8       ; dec rax
+0036: c3             ; ret

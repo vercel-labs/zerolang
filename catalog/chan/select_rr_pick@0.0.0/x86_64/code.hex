@@ -1,0 +1,44 @@
+; chan/select_rr_pick (linux-x86_64, zerolang-leaf-v1)
+; rdi = ready_mask (0..255), rsi = start (0..7) -> rax = first set arm (start + k) & 7, or -1 if mask == 0
+0000: 85 ff    ; test edi, edi
+0002: 75 06    ; jne ok
+0004: 31 c0    ; xor eax, eax
+0006: 48 ff c8 ; dec rax
+0009: c3       ; ret
+000a: 89 f8    ; ok: mov eax, edi
+000c: c1 e0 08 ; shl eax, 8
+000f: 09 f8    ; or eax, edi
+0011: 89 f1    ; mov ecx, esi
+0013: d3 e8    ; shr eax, cl
+0015: 31 d2    ; xor edx, edx
+0017: a8 01    ; test al, 1
+0019: 75 34    ; jnz done
+001b: d1 e8    ; shr eax, 1
+001d: ff c2    ; inc edx
+001f: a8 01    ; test al, 1
+0021: 75 2c    ; jnz done
+0023: d1 e8    ; shr eax, 1
+0025: ff c2    ; inc edx
+0027: a8 01    ; test al, 1
+0029: 75 24    ; jnz done
+002b: d1 e8    ; shr eax, 1
+002d: ff c2    ; inc edx
+002f: a8 01    ; test al, 1
+0031: 75 1c    ; jnz done
+0033: d1 e8    ; shr eax, 1
+0035: ff c2    ; inc edx
+0037: a8 01    ; test al, 1
+0039: 75 14    ; jnz done
+003b: d1 e8    ; shr eax, 1
+003d: ff c2    ; inc edx
+003f: a8 01    ; test al, 1
+0041: 75 0c    ; jnz done
+0043: d1 e8    ; shr eax, 1
+0045: ff c2    ; inc edx
+0047: a8 01    ; test al, 1
+0049: 75 04    ; jnz done
+004b: d1 e8    ; shr eax, 1
+004d: ff c2    ; inc edx
+004f: 8d 04 32 ; done: lea eax, [rdx + rsi]
+0052: 83 e0 07 ; and eax, 7
+0055: c3       ; ret

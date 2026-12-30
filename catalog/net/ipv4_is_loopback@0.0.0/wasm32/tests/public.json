@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_0_0_0_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "below_127_slash_8",
+      "steps": [
+        {
+          "args": [
+            "i32:2130706431"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "start_127_0_0_0",
+      "steps": [
+        {
+          "args": [
+            "i32:2130706432"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "localhost_127_0_0_1",
+      "steps": [
+        {
+          "args": [
+            "i32:2130706433"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mid_127_1_2_3",
+      "steps": [
+        {
+          "args": [
+            "i32:2130772483"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "end_127_255_255_255",
+      "steps": [
+        {
+          "args": [
+            "i32:2147483647"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_127_slash_8",
+      "steps": [
+        {
+          "args": [
+            "i32:2147483648"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "private_10_0_0_1",
+      "steps": [
+        {
+          "args": [
+            "i32:167772161"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "private_192_168_1_1",
+      "steps": [
+        {
+          "args": [
+            "i32:3232235777"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "broadcast_255_255_255_255",
+      "steps": [
+        {
+          "args": [
+            "i32:4294967295"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

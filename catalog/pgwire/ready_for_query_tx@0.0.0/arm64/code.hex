@@ -1,0 +1,31 @@
+; pgwire-arm64/ready_for_query_tx (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1=Idle('I'), 2=InTx('T'), 3=Failed('E') for valid 6-byte ReadyForQuery, else 0
+0000: 3f 18 00 f1 ; cmp x1, #6
+0004: 83 02 00 54 ; b.lo ret0 (0054)
+0008: 02 00 40 39 ; ldrb w2, [x0]
+000c: 5f 68 01 71 ; cmp w2, #0x5a
+0010: 21 02 00 54 ; b.ne ret0 (0054)
+0014: 02 04 40 39 ; ldrb w2, [x0, #1]
+0018: e2 01 00 35 ; cbnz w2, ret0 (0054)
+001c: 02 08 40 39 ; ldrb w2, [x0, #2]
+0020: a2 01 00 35 ; cbnz w2, ret0 (0054)
+0024: 02 0c 40 39 ; ldrb w2, [x0, #3]
+0028: 62 01 00 35 ; cbnz w2, ret0 (0054)
+002c: 02 10 40 39 ; ldrb w2, [x0, #4]
+0030: 5f 14 00 71 ; cmp w2, #5
+0034: 01 01 00 54 ; b.ne ret0 (0054)
+0038: 02 14 40 39 ; ldrb w2, [x0, #5]
+003c: 5f 24 01 71 ; cmp w2, #0x49
+0040: e0 00 00 54 ; b.eq ret1 (005c)
+0044: 5f 50 01 71 ; cmp w2, #0x54
+0048: e0 00 00 54 ; b.eq ret2 (0064)
+004c: 5f 14 01 71 ; cmp w2, #0x45
+0050: e0 00 00 54 ; b.eq ret3 (006c)
+0054: 00 00 80 d2 ; ret0: movz x0, #0
+0058: c0 03 5f d6 ; ret
+005c: 20 00 80 d2 ; ret1: movz x0, #1
+0060: c0 03 5f d6 ; ret
+0064: 40 00 80 d2 ; ret2: movz x0, #2
+0068: c0 03 5f d6 ; ret
+006c: 60 00 80 d2 ; ret3: movz x0, #3
+0070: c0 03 5f d6 ; ret

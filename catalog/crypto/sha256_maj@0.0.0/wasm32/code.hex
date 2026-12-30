@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 08                                     ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                   ; (i32, i32, i32) -> i32
+0012: 03 02                                     ; function section
+0014: 01 00                                     ; 1 func: type 0
+0016: 07 0e                                     ; export section
+0018: 01                                        ; 1 export
+0019: 0a 73 68 61 32 35 36 5f 6d 61 6a 00 00    ; export "sha256_maj" func 0
+0026: 0a 15                                     ; code section
+0028: 01                                        ; 1 body
+0029: 13                                        ; body size (19)
+002a: 00                                        ; 0 locals
+002b: 20 00 20 01 71                            ; a & b
+0030: 20 00 20 02 71 73                         ; ^ (a & c)
+0036: 20 01 20 02 71 73 0b                      ; ^ (b & c); end

@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ok_0", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "cleartext_3", "steps": [{ "args": ["i32:3"], "expected": "i32:2" }] },
+    { "name": "md5_5", "steps": [{ "args": ["i32:5"], "expected": "i32:3" }] },
+    { "name": "sasl_10", "steps": [{ "args": ["i32:10"], "expected": "i32:4" }] },
+    { "name": "sasl_cont_11", "steps": [{ "args": ["i32:11"], "expected": "i32:5" }] },
+    { "name": "sasl_final_12", "steps": [{ "args": ["i32:12"], "expected": "i32:6" }] },
+    { "name": "unknown_99", "steps": [{ "args": ["i32:99"], "expected": "i32:0" }] }
+  ]
+}

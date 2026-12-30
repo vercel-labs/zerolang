@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pos_inf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2139095040"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_inf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-8388608"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "flt_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2139095039"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "snan_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2139095041"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qnan",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2143289344"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
