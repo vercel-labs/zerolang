@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { evaluateWasmLifecycleGate } from "../src/wasm/lifecycle-gate.ts";
+import { verifyWasmReadOnlyMemory1 } from "../src/wasm/rodata-memory.ts";
 import { WASM32_LEAF_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
 
@@ -223,4 +224,101 @@ test("verifyWasmModuleLeaf wires lifecyclePolicy and requireReadOnlyMemory1 fail
     `expected allowUnboundedMemory + lifecyclePolicy to succeed: ${unboundedOk.message}`,
   );
   assert.equal(unboundedOk.lifecycle_gate?.memory_count, 1);
+
+  // 7. Negative: lifecyclePolicy with partial funcSelector (verifying only 1 of 2 functions) MUST fail closed.
+  const TWO_FUNC_NO_START: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x03, 0x02, 0x00, 0x00,
+    0x07, 0x09, 0x02, 0x01, 0x61, 0x00, 0x00, 0x01, 0x62, 0x00, 0x01,
+    0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b,
+  ];
+  const partialRes = verifyWasmModuleLeaf(TWO_FUNC_NO_START, {
+    profile: WASM32_LEAF_PROFILE,
+    funcSelector: "a",
+    lifecyclePolicy: {},
+  });
+  assert.equal(partialRes.ok, false, "partial funcSelector with lifecyclePolicy must fail closed");
+  assert.equal(partialRes.code, "wasm-lifecycle-partial-verification");
+
+  // 8. Negative: start targeting an imported host function MUST fail closed even with verified_start_func_index: 0.
+  const IMPORTED_START_MODULE: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x02, 0x0a, 0x01, 0x03, 0x65, 0x6e, 0x76, 0x02, 0x63, 0x62, 0x00, 0x00,
+    0x08, 0x01, 0x00, // start -> imported func 0
+  ];
+  const importedStartRes = evaluateWasmLifecycleGate(IMPORTED_START_MODULE, {
+    verified_start_func_index: 0,
+    non_reentrant_imports: [{ module: "env", name: "cb" }],
+  });
+  assert.equal(importedStartRes.ok, false, "imported host function as start must fail closed");
+  assert.ok(importedStartRes.violations.some((v) => v.code === "wasm-unverified-start-function"));
+
+  // 9. Negative: verifyWasmReadOnlyMemory1 refuses duplicate code sections and unknown 0xfe atomic sub-opcodes.
+  const dupCodeModule: number[] = [...TWO_MEM_RODATA_MODULE, 0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b];
+  const dupCodeRes = verifyWasmReadOnlyMemory1(dupCodeModule);
+  assert.equal(dupCodeRes.ok, false, "duplicate code section must fail closed");
+  if (!dupCodeRes.ok) assert.equal(dupCodeRes.code, "wasm-duplicate-section");
+
+  const unknownAtomicModule: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x02, 0x01, 0x00,
+    0x05, 0x07, 0x02, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01,
+    // Code: 0xfe 0x50 (unknown atomic sub-opcode)
+    0x0a, 0x07, 0x01, 0x05, 0x00, 0xfe, 0x50, 0x00, 0x0b,
+  ];
+  const unknownAtomicRes = verifyWasmReadOnlyMemory1(unknownAtomicModule);
+  assert.equal(unknownAtomicRes.ok, false, "unknown 0xfe atomic sub-opcode must fail closed");
+  if (!unknownAtomicRes.ok) assert.equal(unknownAtomicRes.code, "wasm-rodata-unsupported-op");
+
+  // 10. Negative & positive (patchMode security regression): patchMode MUST run BOTH whole-module
+  //     lifecyclePolicy and requireReadOnlyMemory1 gates on its success path instead of returning early!
+  const patchBadStart = verifyWasmModuleLeaf(TWO_FUNC_START_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    patchMode: true,
+    funcSelector: "f",
+    lifecyclePolicy: {},
+  });
+  assert.equal(patchBadStart.ok, false, "patchMode with lifecyclePolicy must refuse unverified start function");
+  assert.equal(patchBadStart.code, "wasm-unverified-start-function");
+
+  const patchSkippedStart = verifyWasmModuleLeaf(TWO_FUNC_START_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    patchMode: true,
+    funcSelector: "f",
+    lifecyclePolicy: { verified_start_func_index: 0 },
+  });
+  assert.equal(patchSkippedStart.ok, false, "patchMode verifying only func 1 must refuse unchecked start func 0");
+  assert.equal(patchSkippedStart.code, "wasm-unverified-start-function");
+
+  const patchBadGlobal = verifyWasmModuleLeaf(MODULE_WITH_MUTABLE_GLOBAL, {
+    profile: WASM32_LEAF_PROFILE,
+    patchMode: true,
+    funcSelector: "f",
+    lifecyclePolicy: { multi_call_required: true },
+  });
+  assert.equal(patchBadGlobal.ok, false, "patchMode with lifecyclePolicy must refuse unwitnessed mutable global");
+  assert.equal(patchBadGlobal.code, "wasm-multicall-store-invariant-unproved");
+
+  const patchNoMem1 = verifyWasmModuleLeaf(PURE_LEAF_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    patchMode: true,
+    funcSelector: "id",
+    requireReadOnlyMemory1: true,
+  });
+  assert.equal(patchNoMem1.ok, false, "patchMode with requireReadOnlyMemory1 must refuse module lacking memory #1");
+  assert.equal(patchNoMem1.code, "wasm-rodata-mem1-missing");
+
+  const patchBothOk = verifyWasmModuleLeaf(TWO_MEM_RODATA_MODULE, {
+    profile: twoMemProfile,
+    patchMode: true,
+    funcSelector: "id",
+    lifecyclePolicy: { multi_call_required: true, store_invariant_witnessed: true },
+    requireReadOnlyMemory1: true,
+  });
+  assert.equal(patchBothOk.ok, true, `patchMode with valid lifecycle + rodata mem1 must pass: ${patchBothOk.message}`);
+  assert.equal(patchBothOk.lifecycle_gate?.memory_count, 2);
+  assert.equal(patchBothOk.rodata_memory1?.mem1MaxPages, 1);
 });

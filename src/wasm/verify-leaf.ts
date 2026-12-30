@@ -8592,6 +8592,68 @@ export function verifyWasmModuleLeaf(
         assumptions: patchAssumptions,
       };
     }
+    let patchLifecycleField: WasmLifecycleGateReport | undefined = undefined;
+    if (options.lifecyclePolicy !== undefined && options.lifecyclePolicy !== null) {
+      const lcReport = evaluateWasmLifecycleGate(moduleBytes, options.lifecyclePolicy, {
+        simd: profile.simd,
+        memory64: isMemory64,
+        threads: isThreads,
+        features,
+        profile,
+        allowBoundedMemoryGrow: options.allowBoundedMemoryGrow,
+        allowUnboundedMemory: options.allowUnboundedMemory,
+        hostImports: options.hostImports,
+        skipOracle,
+      });
+      if (!lcReport.ok) {
+        const first = lcReport.violations[0];
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: resolved },
+          code: first !== undefined ? first.code : "wasm-lifecycle-gate-failed",
+          message: lcReport.violations.map((v) => `${v.code}: ${v.message}`).join("; "),
+          violatedInvariant: "wasm-lifecycle",
+          oracle: oracleInfo,
+          waived: waivedSites.length > 0 ? waivedSites : undefined,
+          assumptions: patchAssumptions,
+          lifecycle_gate: lcReport,
+        };
+      }
+      if (mod.start !== null && mod.start !== resolved) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: resolved },
+          code: "wasm-unverified-start-function",
+          message: `start function ${String(mod.start)} was not statically verified in patchMode (only function ${String(resolved)} was checked)`,
+          violatedInvariant: "wasm-lifecycle",
+          oracle: oracleInfo,
+          waived: waivedSites.length > 0 ? waivedSites : undefined,
+          assumptions: patchAssumptions,
+          lifecycle_gate: lcReport,
+        };
+      }
+      patchLifecycleField = lcReport;
+    }
+
+    let patchRoMem1Field: WasmRoMem1ProofOk | undefined = undefined;
+    if (options.requireReadOnlyMemory1 === true) {
+      const roRes = verifyWasmReadOnlyMemory1(moduleBytes);
+      if (!roRes.ok) {
+        return {
+          ...base,
+          leaf: { ...base.leaf, funcIndex: resolved },
+          code: roRes.code,
+          message: roRes.message,
+          offset: roRes.offset,
+          violatedInvariant: "rodata-memory1",
+          oracle: oracleInfo,
+          waived: waivedSites.length > 0 ? waivedSites : undefined,
+          assumptions: patchAssumptions,
+        };
+      }
+      patchRoMem1Field = roRes;
+    }
+
     return {
       ...base,
       ok: true,
@@ -8602,6 +8664,8 @@ export function verifyWasmModuleLeaf(
       oracle: oracleInfo,
       waived: waivedSites.length > 0 ? waivedSites : undefined,
       assumptions: patchAssumptions,
+      lifecycle_gate: patchLifecycleField,
+      rodata_memory1: patchRoMem1Field,
     };
   }
 
@@ -9560,8 +9624,18 @@ export function verifyWasmModuleLeaf(
 
   let lifecycleGateField: WasmLifecycleGateReport | undefined = undefined;
   if (options.lifecyclePolicy !== undefined && options.lifecyclePolicy !== null) {
+    if (patchMode || orderedCodeIndices.length !== mod.codes.length) {
+      return {
+        ...base,
+        code: "wasm-lifecycle-partial-verification",
+        message: "lifecyclePolicy requires whole-module verification of every defined function (incompatible with patchMode or partial funcSelector scope)",
+        violatedInvariant: "wasm-lifecycle",
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+      };
+    }
     const lcReport = evaluateWasmLifecycleGate(moduleBytes, options.lifecyclePolicy, {
-      simd: true,
+      simd: profile.simd,
       memory64: isMemory64,
       threads: isThreads,
       features,
