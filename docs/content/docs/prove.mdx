@@ -124,15 +124,22 @@ concrete machine locations and supplies loop cutpoints:
 
 ## Workflow: intent to spec to proof
 
-1. **Author `intent.md`.** Write plain-language behavior, resource limits, and edge-case rulings in
-   `intent.md`. `zero` never parses `intent.md`. Compare the spec with this description.
-2. **Write and audit `spec.json`.** Formalize one routine's inputs, outputs, preconditions, and
-   postconditions in `zerolang-spec-v1`. Run `spec-check` to validate syntax and static sorts, run
-   `spec-fmt` to read the infix rendering against `intent.md`, and run `spec-eval` against a JSON
-   fixture of concrete known-answer cases (`--max-iters` defaults to `65536`, capped at `1000000`).
-3. **Write per-architecture proof hints.** Bind each parameter and return in
-   `proof/<arch>/<name>.proof.json` and add loop invariants plus ranking measures for any loop.
-4. **Run `zero prove`.** The command executes these stages in order:
+Developers work with agents by chatting, and every artifact comes out of those conversations.
+Developers review `intent.md` and do not review `spec.json` manually.
+
+1. **Author and review `intent.md`.** From the conversation, an agent writes plain-language
+   behavior, resource limits, and edge-case rulings into `intent.md` for developers to read and
+   review.
+2. **Author `spec.json`.** An agent formalizes one routine's inputs, outputs, preconditions, and
+   postconditions from `intent.md` in `zerolang-spec-v1`. The agent runs `spec-check` to validate
+   syntax and static sorts, `spec-fmt` to produce the deterministic infix rendering, and
+   `spec-eval` against a JSON fixture of concrete known-answer cases (`--max-iters` defaults to
+   `65536`, capped at `1000000`).
+3. **Author machine code and per-architecture proof hints.** An agent writes the routine bytes,
+   binds each parameter and return in `proof/<arch>/<name>.proof.json`, and supplies loop
+   invariants and ranking measures for any loop.
+4. **Run `zero prove` and `zero test`.** `zero test` runs the test cases against the routine.
+   `zero prove` checks the machine-code bytes against `spec.json` in these stages:
    - On native targets without `--smt-only`, `verifyLeafWithStates` verifies the routine under
      `--profile`. Any failure stops with `VERIFY_FAILED`.
    - On any target, when `spec.json` declares `secrets` and `--mode` is not `functional`, the
@@ -152,12 +159,15 @@ concrete machine locations and supplies loop cutpoints:
      condition on `REFUTED`, `null` otherwise), and `side_channel` (which binds `model`,
      `assumed_cpu_feature`, `doitm_list_revision` under `x86_64-doitm-v1`,
      `cpu_timing_mode_attested: false`, `latency_table_sha256`, and `transfer_tables_sha256`).
+5. **Adversarial review and cadence audit.** Other agents review every pull request adversarially
+   and audit all artifacts on a regular cadence. They check that the machine code, `spec.json`,
+   proof hints, and tests match `intent.md` and raise any flags to the developers.
 
 ## Check an exit status
 
 The [routine's intent.md](https://github.com/vercel-labs/zerolang/blob/main/catalog/cli/exit_status_from_err@0.0.0/intent.md)
 maps a library result to a process exit status. For example, a missing file returns `2` and
-permission denied returns `126`. Read the complete mapping before checking its formal spec.
+permission denied returns `126`.
 
 From the repository root with Z3 on `PATH`:
 
@@ -171,9 +181,9 @@ zero prove --dir "$routine" --solver z3
 {"ok":true,"verdict":"PROVED","target":"linux-x86_64","code":"ok","code_bytes":59,"insn_count":22}
 ```
 
-The verdict applies to those 59 bytes and the conditions in `spec.json`. Check the formatted
-conditions against the mapping in `intent.md`. Swapping the two error codes in both the routine
-and the spec could still produce a proof of the wrong behavior.
+`zero spec-fmt` prints the infix rendering of `spec.json` used during agent review and audit
+against `intent.md`. `zero prove` checks the 59 authored bytes against `spec.json` and emits
+`PROVED` when every verification condition discharges.
 
 ## Deprecated `--smt-only` mode
 
