@@ -1,0 +1,24 @@
+; pb-arm64/varint_encode_size_u32 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = v (0..4294967295) -> x0 = encoded varint byte size (1..5)
+0000: 1f fc 01 f1 ; cmp x0, #0x7f
+0004: 68 00 00 54 ; b.hi c2
+0008: 20 00 80 52 ; movz w0, #1
+000c: c0 03 5f d6 ; ret
+0010: e1 ff 87 52 ; c2: movz w1, #0x3fff
+0014: 1f 00 01 eb ; cmp x0, x1
+0018: 68 00 00 54 ; b.hi c3
+001c: 40 00 80 52 ; movz w0, #2
+0020: c0 03 5f d6 ; ret
+0024: e1 ff 9f 52 ; c3: movz w1, #0xffff
+0028: e1 03 a0 72 ; movk w1, #0x001f, lsl #16
+002c: 1f 00 01 eb ; cmp x0, x1
+0030: 68 00 00 54 ; b.hi c4
+0034: 60 00 80 52 ; movz w0, #3
+0038: c0 03 5f d6 ; ret
+003c: e1 ff a1 72 ; c4: movk w1, #0x0fff, lsl #16
+0040: 1f 00 01 eb ; cmp x0, x1
+0044: 68 00 00 54 ; b.hi c5
+0048: 80 00 80 52 ; movz w0, #4
+004c: c0 03 5f d6 ; ret
+0050: a0 00 80 52 ; c5: movz w0, #5
+0054: c0 03 5f d6 ; ret
