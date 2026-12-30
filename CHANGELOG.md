@@ -38,6 +38,8 @@
 
 - @ctate
 
+<!-- release:end -->
+
 ## 0.20.0
 
 <!-- release:start -->
