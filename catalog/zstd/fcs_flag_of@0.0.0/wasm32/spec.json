@@ -1,0 +1,62 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "fhd",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "result",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "fhd"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "result"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "param",
+            "name": "fhd"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 6
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      }
+    }
+  ]
+}

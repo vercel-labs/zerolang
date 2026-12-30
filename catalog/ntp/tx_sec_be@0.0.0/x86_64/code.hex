@@ -1,0 +1,18 @@
+; ntp/tx_sec_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = big-endian u32 Transmit Timestamp seconds at buf[40..44] if len >= 48, else -1
+0000: 48 83 fe 30 ; cmp rsi, 48
+0004: 72 20       ; jb fail
+0006: 0f b6 47 28 ; movzx eax, byte ptr [rdi + 40]
+000a: c1 e0 18    ; shl eax, 24
+000d: 0f b6 4f 29 ; movzx ecx, byte ptr [rdi + 41]
+0011: c1 e1 10    ; shl ecx, 16
+0014: 09 c8       ; or eax, ecx
+0016: 0f b6 4f 2a ; movzx ecx, byte ptr [rdi + 42]
+001a: c1 e1 08    ; shl ecx, 8
+001d: 09 c8       ; or eax, ecx
+001f: 0f b6 4f 2b ; movzx ecx, byte ptr [rdi + 43]
+0023: 09 c8       ; or eax, ecx
+0025: c3          ; ret
+0026: 31 c0       ; fail: xor eax, eax
+0028: 48 ff c8    ; dec rax
+002b: c3          ; ret

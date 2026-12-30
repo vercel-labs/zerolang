@@ -1,8 +1,9 @@
 ; gzip-arm64/flags_valid (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = flg (0..255) -> x0 = 1 if RFC 1952 §2.3.1 FLG byte has reserved bits 5..7 clear (flg <= 0x1f), else 0
-0000: 1f 7c 00 71  ; cmp w0, #0x1f
-0004: 68 00 00 54  ; b.hi ret0
-0008: 20 00 80 d2  ; movz x0, #1
-000c: c0 03 5f d6  ; ret
-0010: 00 00 80 d2  ; ret0: movz x0, #0
-0014: c0 03 5f d6  ; ret
+0000: 00 1c 00 12 ; and w0, w0, #0xff
+0004: 1f 7c 00 71 ; cmp w0, #0x1f
+0008: 68 00 00 54 ; b.hi ret0
+000c: 20 00 80 d2 ; movz x0, #1
+0010: c0 03 5f d6 ; ret
+0014: 00 00 80 d2 ; ret0: movz x0, #0
+0018: c0 03 5f d6 ; ret

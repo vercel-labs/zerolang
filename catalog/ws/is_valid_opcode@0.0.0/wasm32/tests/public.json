@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "cont_0", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "bin_2", "steps": [{ "args": ["i32:2"], "expected": "i32:1" }] },
+    { "name": "res_3", "steps": [{ "args": ["i32:3"], "expected": "i32:0" }] },
+    { "name": "close_8", "steps": [{ "args": ["i32:8"], "expected": "i32:1" }] },
+    { "name": "pong_10", "steps": [{ "args": ["i32:10"], "expected": "i32:1" }] },
+    { "name": "res_11", "steps": [{ "args": ["i32:11"], "expected": "i32:0" }] }
+  ]
+}

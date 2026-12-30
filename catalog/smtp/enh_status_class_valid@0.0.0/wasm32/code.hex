@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 06                                                                      ; type section
+000a: 01 60 01 7f 01 7f                                                          ; (i32) -> i32
+0010: 03 02                                                                      ; function section
+0012: 01 00                                                                      ; 1 func: type 0
+0014: 07 1a                                                                      ; export section
+0016: 01                                                                         ; 1 export
+0017: 16 65 6e 68 5f 73 74 61 74 75 73 5f 63 6c 61 73 73 5f 76 61 6c 69 64 00 00 ; export "enh_status_class_valid" func 0
+0030: 0a 12                                                                      ; code section
+0032: 01                                                                         ; 1 body
+0033: 10                                                                         ; body size (16)
+0034: 00                                                                         ; 0 locals
+0035: 20 00 41 02 46                                                             ; cls == 2
+003a: 20 00 41 04 6b 41 01 4d 72 0b                                              ; | ((cls - 4) <=u 1); end

@@ -162,6 +162,68 @@
       },
       "bundle_digest": "sha256:7fb98a059671d6a767d4d551db2c60eb4491935c40d1d07ee4b210ee98a0e863",
       "tests_digest": "sha256:d1f2a422785faacb8fa27c7a5b4abd9d9ac6036043d41a76d51fa3d4ce6e6c69"
+    },
+    "wasm32": {
+      "id": "shade-wasm/brdf_ggx_sample",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "shade-wasm/brdf_ggx_sample",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2c77475f29a95295db12e6efc35c1e1e5b527633183de80eaa1bd5e7643e7529",
+        "code_bytes": 1300,
+        "export": "brdf_ggx_sample",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "hit_mat",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "ray_inout",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "throughput_inout",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "u",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "pdf",
+              "type": "f32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:e9e020ba980f0deb3d4832b36a7dd325eab41444f9626ad6c152cf78e754c905",
+        "wasm32/code.hex": "sha256:9e68990a268cf920bb3843a151c28993bf274dae2c3955aaf46c036bbcde6be8",
+        "wasm32/tests/public.json": "sha256:2fe727664a3d2edb81819146f95f31e45fef721b1d5a0d85b1a84e63d8fb2602"
+      },
+      "bundle_digest": "sha256:b84cc17a736163baf9a62ba112968d47de10c9acd0dd85d65eec18bfd9428dae",
+      "tests_digest": "sha256:f84204c6e49ed6467fda28d042d39b0a20f10ddb74539c8952bbfee7dfd64ab9"
     }
   }
 }

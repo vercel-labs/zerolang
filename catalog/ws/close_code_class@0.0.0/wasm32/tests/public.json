@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "invalid_999", "steps": [{ "args": ["i32:999"], "expected": "i32:0" }] },
+    { "name": "proto_1000", "steps": [{ "args": ["i32:1000"], "expected": "i32:1" }] },
+    { "name": "iana_2000", "steps": [{ "args": ["i32:2000"], "expected": "i32:2" }] },
+    { "name": "lib_3000", "steps": [{ "args": ["i32:3000"], "expected": "i32:3" }] },
+    { "name": "app_4500", "steps": [{ "args": ["i32:4500"], "expected": "i32:4" }] },
+    { "name": "invalid_5000", "steps": [{ "args": ["i32:5000"], "expected": "i32:0" }] }
+  ]
+}

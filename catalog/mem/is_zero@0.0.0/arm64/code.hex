@@ -1,0 +1,13 @@
+; mem-arm64/is_zero (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1), x1 = len -> x0 = 1 if all bytes are 0, else 0
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: a2 00 00 54 ; b.hs ret_one
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: a3 00 00 35 ; cbnz w3, ret_zero
+0014: 42 04 00 91 ; add x2, x2, #1
+0018: fb ff ff 17 ; b loop
+001c: 20 00 80 d2 ; ret_one: movz x0, #1
+0020: c0 03 5f d6 ; ret
+0024: 00 00 80 d2 ; ret_zero: movz x0, #0
+0028: c0 03 5f d6 ; ret

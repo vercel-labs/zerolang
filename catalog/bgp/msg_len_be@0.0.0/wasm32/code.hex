@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 17                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0a 6d 73 67 5f 6c 65 6e 5f 62 65 00 00          ; export "msg_len_be" func 0
+0034: 0a 3d                                           ; code section (61 bytes)
+0036: 01                                              ; 1 body
+0037: 3b                                              ; body size (59 bytes)
+0038: 01 01 7f                                        ; 1 i32 local: 2=m
+003b: 20 01 41 13 49 04 40 41 00 0f 0b                ; if len <u 19 -> 0
+0046: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b          ; if buf >u 61440 -> 0
+0053: 20 00 2d 00 10 41 08 74 20 00 2d 00 11 72 22 02 ; m = (buf[16] << 8) | buf[17]
+0063: 41 00 20 02 41 13 4f 20 02 41 80 20 4d 71 1b    ; select(m, 0, 19 <= m <= 4096)
+0072: 0b                                              ; end

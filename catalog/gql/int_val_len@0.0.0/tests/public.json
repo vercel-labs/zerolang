@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "buffers": { "b": "3020" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "ilen": 1 } },
+    { "name": "neg_42", "buffers": { "b": "2d34322c" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "ilen": 3 } },
+    { "name": "leading_zero_err", "buffers": { "b": "3031" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "ilen": 0 } },
+    { "name": "bare_minus", "buffers": { "b": "2d" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "ilen": 0 } },
+    { "name": "neg_zero", "buffers": { "b": "2d30" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "ilen": 2 } }
+  ]
+}

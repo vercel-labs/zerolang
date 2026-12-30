@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:6568dbc09ab013c1a171d56f5955a7a4df9a3eecfc1df02c9875cafbea904909",
       "tests_digest": "sha256:0ad1a35ed41bfdbdc96c98cd9a6df35c2f3be9ac1f3c7966a00b71d192672f83"
+    },
+    "wasm32": {
+      "id": "macho-wasm/ncmds_le64",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "macho-wasm/ncmds_le64",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ff5c7a2b4cbc7f6a4039baab29cd2f704315712fe7304f795699c39edfad2891",
+        "code_bytes": 105,
+        "export": "ncmds_le64",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "ncmds",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c54c520ad5c34f05c5381f314af65057c05d22e62dca583b4d027ee3e29c0f9e",
+        "wasm32/code.hex": "sha256:086b780c9a44be0333af892f49b1f8240019564e523c6395889eba89ab9854a5",
+        "wasm32/spec.json": "sha256:83be5317da47f93a09a39535ceb396c594f63d2218cbb89c1ab8c5d213858b5f",
+        "wasm32/tests/public.json": "sha256:e2d39c3fea5ceaac691d5a6fe989a66c3bbbc547b619ba8ae488c35e4fb8bb45"
+      },
+      "bundle_digest": "sha256:1e828c6443456f205c0449ae9d5fec15e84c7d9dcdd44d49aedb141f7eebe43e",
+      "tests_digest": "sha256:fb25aa500a67dc06ef96067b32f3b4fef02c0587f8799615c3b5c4eab81afb73"
     }
   }
 }

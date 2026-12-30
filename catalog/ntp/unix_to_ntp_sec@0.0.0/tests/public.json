@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "unix_0",
+      "params": {
+        "unix_sec": 0
+      },
+      "returns": {
+        "ntp_sec": 2208988800
+      }
+    },
+    {
+      "name": "y2000",
+      "params": {
+        "unix_sec": 946684800
+      },
+      "returns": {
+        "ntp_sec": 3155673600
+      }
+    },
+    {
+      "name": "y2024",
+      "params": {
+        "unix_sec": 1704067200
+      },
+      "returns": {
+        "ntp_sec": 3913056000
+      }
+    },
+    {
+      "name": "era1",
+      "params": {
+        "unix_sec": 2085978496
+      },
+      "returns": {
+        "ntp_sec": 4294967296
+      }
+    }
+  ]
+}

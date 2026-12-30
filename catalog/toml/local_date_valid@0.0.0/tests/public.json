@@ -1,0 +1,175 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_1",
+      "buffers": {
+        "buf": "323032362d31322d3330"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "valid_min",
+      "buffers": {
+        "buf": "303030302d30312d3031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "valid_max",
+      "buffers": {
+        "buf": "393939392d31322d3331"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "month_00",
+      "buffers": {
+        "buf": "323032362d30302d3130"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "month_13",
+      "buffers": {
+        "buf": "323032362d31332d3130"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "day_00",
+      "buffers": {
+        "buf": "323032362d30312d3030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "day_32",
+      "buffers": {
+        "buf": "323032362d30312d3332"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_sep",
+      "buffers": {
+        "buf": "323032362f31322f3330"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "buf": "323032362d312d31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "non_digit",
+      "buffers": {
+        "buf": "323032612d30312d3031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

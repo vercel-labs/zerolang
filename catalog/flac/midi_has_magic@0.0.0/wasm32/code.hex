@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; func 0 -> type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 page min=1 max=1
+001b: 07 1b                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 0e 6d 69 64 69 5f 68 61 73 5f 6d 61 67 69 63 00 00                         ; export "midi_has_magic" func 0
+0038: 0a 27                                                                      ; code section
+003a: 01 25                                                                      ; 1 body
+003c: 00                                                                         ; 0 locals
+003d: 20 01 41 0e 49 04 40 41 00 0f 0b                                           ; if len <u 14 return 0
+0048: 20 00 28 00 00 41 cd a8 a1 a3 06 46 20 00 28 00 04 41 80 80 80 30 46 71 0b ; "MThd" && len==6; end

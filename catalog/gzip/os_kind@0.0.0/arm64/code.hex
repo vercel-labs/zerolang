@@ -1,24 +1,25 @@
 ; gzip-arm64/os_kind (linux-aarch64, zerolang-leaf-arm64-v1)
 ; x0 = os (0..255) -> x0 = RFC 1952 §2.3.1 OS class: 1=FAT/NTFS(0,11), 2=Unix(3), 3=Mac(7,19), 4=Unknown(255), else 0
-0000: 1f 00 00 71  ; cmp w0, #0
-0004: a0 01 00 54  ; b.eq ret1
-0008: 1f 2c 00 71  ; cmp w0, #11
-000c: 60 01 00 54  ; b.eq ret1
-0010: 1f 0c 00 71  ; cmp w0, #3
-0014: 60 01 00 54  ; b.eq ret2
-0018: 1f 1c 00 71  ; cmp w0, #7
-001c: 60 01 00 54  ; b.eq ret3
-0020: 1f 4c 00 71  ; cmp w0, #19
-0024: 20 01 00 54  ; b.eq ret3
-0028: 1f fc 03 71  ; cmp w0, #255
-002c: 20 01 00 54  ; b.eq ret4
-0030: 00 00 80 d2  ; ret0: movz x0, #0
-0034: c0 03 5f d6  ; ret
-0038: 20 00 80 d2  ; ret1: movz x0, #1
-003c: c0 03 5f d6  ; ret
-0040: 40 00 80 d2  ; ret2: movz x0, #2
-0044: c0 03 5f d6  ; ret
-0048: 60 00 80 d2  ; ret3: movz x0, #3
-004c: c0 03 5f d6  ; ret
-0050: 80 00 80 d2  ; ret4: movz x0, #4
-0054: c0 03 5f d6  ; ret
+0000: 00 1c 00 12 ; and w0, w0, #0xff
+0004: 1f 00 00 71 ; cmp w0, #0
+0008: a0 01 00 54 ; b.eq ret1
+000c: 1f 2c 00 71 ; cmp w0, #11
+0010: 60 01 00 54 ; b.eq ret1
+0014: 1f 0c 00 71 ; cmp w0, #3
+0018: 60 01 00 54 ; b.eq ret2
+001c: 1f 1c 00 71 ; cmp w0, #7
+0020: 60 01 00 54 ; b.eq ret3
+0024: 1f 4c 00 71 ; cmp w0, #19
+0028: 20 01 00 54 ; b.eq ret3
+002c: 1f fc 03 71 ; cmp w0, #255
+0030: 20 01 00 54 ; b.eq ret4
+0034: 00 00 80 d2 ; ret0: movz x0, #0
+0038: c0 03 5f d6 ; ret
+003c: 20 00 80 d2 ; ret1: movz x0, #1
+0040: c0 03 5f d6 ; ret
+0044: 40 00 80 d2 ; ret2: movz x0, #2
+0048: c0 03 5f d6 ; ret
+004c: 60 00 80 d2 ; ret3: movz x0, #3
+0050: c0 03 5f d6 ; ret
+0054: 80 00 80 d2 ; ret4: movz x0, #4
+0058: c0 03 5f d6 ; ret

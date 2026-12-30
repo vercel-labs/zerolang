@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 08                                                                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                                 ; function section
+0014: 01 00                                                                                                 ; func 0 -> type 0
+0016: 05 04                                                                                                 ; memory section
+0018: 01 01 01 01                                                                                           ; 1 page min=1 max=1
+001c: 07 1d                                                                                                 ; export section
+001e: 02                                                                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+0028: 10 62 67 72 61 33 32 5f 74 6f 5f 72 67 62 61 33 32 00 00                                              ; export "bgra32_to_rgba32" func 0
+003b: 0a 97 01                                                                                              ; code section
+003e: 01 94 01                                                                                              ; 1 body
+0041: 01 04 7f                                                                                              ; 4 i32 locals: 3=i, 4=sp, 5=dp, 6=lim
+0044: 20 02 41 80 80 01 4b 04 40 41 7f 0f 0b                                                                ; if npixels >u 16384 return -1
+0051: 41 80 80 04 20 02 41 02 74 6b 21 06                                                                   ; lim = 65536 - (npixels<<2)
+005d: 20 00 20 06 4b 20 01 20 06 4b 72 04 40 41 7f 0f 0b                                                    ; guard dst, src
+006e: 41 00 21 03                                                                                           ; i = 0
+0072: 02 40 03 40                                                                                           ; block; loop
+0076: 20 03 20 02 4f 0d 01                                                                                  ; if i >=u npixels break
+007d: 20 01 20 03 41 02 74 6a 22 04 41 fc ff 03 4b 0d 01 20 00 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 0d 01 ; sp, dp <= 65532
+009f: 20 05 20 04 2d 00 02 3a 00 00 20 05 20 04 2d 00 01 3a 00 01 20 05 20 04 2d 00 00 3a 00 02 20 05 20 04 2d 00 03 3a 00 03 ; swap B/R keep G,A
+00c7: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                      ; i++; continue
+00d2: 41 00 0b                                                                                              ; return 0; end

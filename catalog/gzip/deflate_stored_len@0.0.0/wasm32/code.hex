@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; func 0 -> type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 page min=1 max=1
+001b: 07 1f                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 12 64 65 66 6c 61 74 65 5f 73 74 6f 72 65 64 5f 6c 65 6e 00 00          ; export "deflate_stored_len" func 0
+003c: 0a 47                                                                   ; code section
+003e: 01 45                                                                   ; 1 body
+0040: 01 01 7f                                                                ; 1 i32 local: 2=slen
+0043: 20 01 41 05 49 04 40 41 7f 0f 0b                                        ; if len <u 5 return -1
+004e: 20 00 2d 00 00 41 06 71 04 40 41 7f 0f 0b                               ; if (buf[0]&6) != 0 return -1
+005c: 20 00 2f 00 01 22 02 20 00 2f 00 03 73 41 ff ff 03 47 04 40 41 7f 0f 0b ; if (slen^nlen) != 0xffff return -1
+0074: 20 02 41 05 6a 20 01 4b 04 40 41 7f 0f 0b                               ; if slen+5 >u len return -1
+0082: 20 02 0b                                                                ; return slen; end

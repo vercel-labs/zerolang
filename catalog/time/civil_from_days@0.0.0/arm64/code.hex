@@ -1,0 +1,73 @@
+; time-arm64/civil_from_days (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = days (i64), x1 = out_civil (12 B, align 4) -> x0 = 0 | -1
+; preserve x1; clobber x0, x2..x11, flags
+; min days = -719528 = 0xfffffffffff50538; max days = 1460250406 = 0x5709c1c6
+0000: e2 54 9f 92 ; movn x2, #0xfaa7     ; 0xffffffffffff0558
+0004: a2 fe bf f2 ; movk x2, #0xfff5, lsl #16
+0008: 1f 00 02 eb ; cmp x0, x2
+000c: 0b 07 00 54 ; b.lt fail
+; max = 1460250406 = 0x5709a726
+0010: c2 e4 94 d2 ; movz x2, #0xa726
+0014: 22 e1 aa f2 ; movk x2, #0x5709, lsl #16
+0018: 1f 00 02 eb ; cmp x0, x2
+001c: 8c 06 00 54 ; b.gt fail
+; z = days + 865565 (0x000d351d)
+0020: a2 a3 86 d2 ; movz x2, #0x351d
+0024: a2 01 a0 f2 ; movk x2, #0x000d, lsl #16
+0028: 03 00 02 8b ; add x3, x0, x2       ; z (146037 .. 1461115971)
+; era = z / 146097 (0x00023ab1)
+002c: 24 56 87 d2 ; movz x4, #0x3ab1
+0030: 44 00 a0 f2 ; movk x4, #0x0002, lsl #16
+0034: 65 08 c4 9a ; udiv x5, x3, x4      ; era
+0038: a6 8c 04 9b ; msub x6, x5, x4, x3  ; doe = z - era * 146097 (0..146096)
+003c: a5 04 00 d1 ; sub x5, x5, #1       ; era - 1
+0040: 04 32 80 d2 ; movz x4, #400
+0044: a5 7c 04 9b ; mul x5, x5, x4       ; base_y = (era - 1) * 400
+; yoe = (doe - doe/1460 + doe/36524 - doe/146096) / 365
+0048: 87 b6 80 d2 ; movz x7, #1460
+004c: c8 08 c7 9a ; udiv x8, x6, x7      ; doe / 1460
+0050: c9 00 08 cb ; sub x9, x6, x8
+0054: 87 d5 91 d2 ; movz x7, #36524      ; 0x8eac << 5 = 0x11d580 -> 0xd291d587
+0058: c8 08 c7 9a ; udiv x8, x6, x7      ; doe / 36524
+005c: 29 01 08 8b ; add x9, x9, x8
+0060: 07 56 87 d2 ; movz x7, #0x3ab0     ; 146096 = 0x00023ab0
+0064: 47 00 a0 f2 ; movk x7, #0x0002, lsl #16
+0068: c8 08 c7 9a ; udiv x8, x6, x7      ; doe / 146096
+006c: 29 01 08 cb ; sub x9, x9, x8
+0070: a7 2d 80 d2 ; movz x7, #365
+0074: 2a 09 c7 9a ; udiv x10, x9, x7     ; yoe (0..399)
+0078: a5 00 0a 8b ; add x5, x5, x10      ; y = base_y + yoe
+; doy = doe - (365*yoe + yoe/4 - yoe/100)
+007c: 48 7d 07 9b ; mul x8, x10, x7      ; 365*yoe
+0080: 49 fd 42 d3 ; lsr x9, x10, #2      ; yoe/4
+0084: 08 01 09 8b ; add x8, x8, x9
+0088: 87 0c 80 d2 ; movz x7, #100
+008c: 49 09 c7 9a ; udiv x9, x10, x7     ; yoe/100
+0090: 08 01 09 cb ; sub x8, x8, x9
+0094: c6 00 08 cb ; sub x6, x6, x8       ; doy (0..365)
+; mp = (5*doy + 2) / 153
+0098: a7 00 80 d2 ; movz x7, #5
+009c: c8 7c 07 9b ; mul x8, x6, x7
+00a0: 08 09 00 91 ; add x8, x8, #2
+00a4: 29 13 80 d2 ; movz x9, #153
+00a8: 0a 09 c9 9a ; udiv x10, x8, x9     ; mp (0..11)
+; d = doy - (153*mp + 2) / 5 + 1
+00ac: 48 7d 09 9b ; mul x8, x10, x9
+00b0: 08 09 00 91 ; add x8, x8, #2
+00b4: 08 09 c7 9a ; udiv x8, x8, x7
+00b8: c6 00 08 cb ; sub x6, x6, x8
+00bc: c6 04 00 91 ; add x6, x6, #1       ; day (1..31)
+; m = mp + (mp < 10 ? 3 : -9); if mp >= 10: y += 1
+00c0: 5f 29 00 f1 ; cmp x10, #10
+00c4: 62 00 00 54 ; b.hs mp_ge_10
+00c8: 4a 0d 00 91 ; add x10, x10, #3
+00cc: 03 00 00 14 ; b store_res
+00d0: 4a 25 00 d1 ; mp_ge_10: sub x10, x10, #9
+00d4: a5 04 00 91 ; add x5, x5, #1
+00d8: 25 00 00 b9 ; store_res: str w5, [x1]
+00dc: 2a 04 00 b9 ; str w10, [x1, #4]
+00e0: 26 08 00 b9 ; str w6, [x1, #8]
+00e4: 00 00 80 d2 ; mov x0, #0
+00e8: c0 03 5f d6 ; ret
+00ec: 00 00 80 92 ; fail: mov x0, #-1
+00f0: c0 03 5f d6 ; ret

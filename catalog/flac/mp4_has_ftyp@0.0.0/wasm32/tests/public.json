@@ -1,0 +1,108 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mp4_isom",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000186674797069736f6d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "heic_ftyp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0000001c667479706865696300000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "moov_not_ftyp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000186d6f6f7669736f6d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "too_short_11b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000186674797069736f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "too_short_8b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0000001866747970"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

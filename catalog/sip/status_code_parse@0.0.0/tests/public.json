@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_2",
+      "buffers": {
+        "buf": "3230"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "code": -1
+      }
+    },
+    {
+      "name": "trying_100",
+      "buffers": {
+        "buf": "31303020547279696e67"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "code": 100
+      }
+    },
+    {
+      "name": "ok_200",
+      "buffers": {
+        "buf": "323030204f4b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "code": 200
+      }
+    },
+    {
+      "name": "busy_486",
+      "buffers": {
+        "buf": "343836"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "code": 486
+      }
+    },
+    {
+      "name": "decline_603",
+      "buffers": {
+        "buf": "363033204465636c696e65"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "code": 603
+      }
+    },
+    {
+      "name": "max_699",
+      "buffers": {
+        "buf": "363939"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "code": 699
+      }
+    },
+    {
+      "name": "zero_099_err",
+      "buffers": {
+        "buf": "303939"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "code": -1
+      }
+    },
+    {
+      "name": "seven_700_err",
+      "buffers": {
+        "buf": "373030"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "code": -1
+      }
+    },
+    {
+      "name": "alpha_err",
+      "buffers": {
+        "buf": "323041"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "code": -1
+      }
+    }
+  ]
+}

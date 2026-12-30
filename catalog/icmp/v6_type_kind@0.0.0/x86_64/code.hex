@@ -1,0 +1,22 @@
+; icmp/v6_type_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = RFC 4443/4861 ICMPv6 class: 1..4->1..4, 128->5, 129->6, 133..137->7, else 0
+0000: 8d 47 ff          ; lea eax, [rdi - 1]
+0003: 83 f8 03          ; cmp eax, 3
+0006: 77 04             ; ja chk_echo
+0008: 83 c0 01          ; add eax, 1
+000b: c3                ; ret
+000c: 81 ff 80 00 00 00 ; chk_echo: cmp edi, 128
+0012: 74 16             ; je ret5
+0014: 81 ff 81 00 00 00 ; cmp edi, 129
+001a: 74 14             ; je ret6
+001c: 8d 87 7b ff ff ff ; lea eax, [rdi - 133]
+0022: 83 f8 04          ; cmp eax, 4
+0025: 76 0f             ; jbe ret7
+0027: 31 c0             ; xor eax, eax
+0029: c3                ; ret
+002a: b8 05 00 00 00    ; ret5: mov eax, 5
+002f: c3                ; ret
+0030: b8 06 00 00 00    ; ret6: mov eax, 6
+0035: c3                ; ret
+0036: b8 07 00 00 00    ; ret7: mov eax, 7
+003b: c3                ; ret

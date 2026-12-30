@@ -1,0 +1,19 @@
+; smtp/reply_category (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = RFC 5321 §4.2.1 second-digit category (0..5) for 200..259/300..359/400..459/500..559, else -1
+0000: 8d 8f 38 ff ff ff    ; lea ecx, [rdi - 200]
+0006: 83 f9 3b             ; cmp ecx, 59
+0009: 76 29                ; jbe cat
+000b: 8d 8f d4 fe ff ff    ; lea ecx, [rdi - 300]
+0011: 83 f9 3b             ; cmp ecx, 59
+0014: 76 1e                ; jbe cat
+0016: 8d 8f 70 fe ff ff    ; lea ecx, [rdi - 400]
+001c: 83 f9 3b             ; cmp ecx, 59
+001f: 76 13                ; jbe cat
+0021: 8d 8f 0c fe ff ff    ; lea ecx, [rdi - 500]
+0027: 83 f9 3b             ; cmp ecx, 59
+002a: 76 08                ; jbe cat
+002c: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0033: c3                   ; ret
+0034: 69 c1 cd 00 00 00    ; cat: imul eax, ecx, 205
+003a: c1 e8 0b             ; shr eax, 11
+003d: c3                   ; ret

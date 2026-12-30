@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "v4_req",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "cap": 8,
+        "type": 8,
+        "id_seq": 305397761
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "0800000012340001"
+      }
+    },
+    {
+      "name": "v6_rep",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 9
+        },
+        "cap": 9,
+        "type": 129,
+        "id_seq": 2882404351
+      },
+      "returns": {
+        "written": 8
+      },
+      "post": {
+        "dst": "81000000abcdffffaa"
+      }
+    },
+    {
+      "name": "bad_type",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "cap": 8,
+        "type": 3,
+        "id_seq": 305397761
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "short_7",
+      "buffers": {
+        "dst": "aaaaaaaaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 7
+        },
+        "cap": 7,
+        "type": 8,
+        "id_seq": 305397761
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+; csv-arm64/is_tsv_escape_char (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if TSV backslash escape target ('t', 'n', 'r', '\\', '0'), else 0
+0000: 1f d0 01 71 ; cmp w0, #0x74
+0004: 60 01 00 54 ; b.eq ret1 (0030)
+0008: 1f b8 01 71 ; cmp w0, #0x6e
+000c: 20 01 00 54 ; b.eq ret1 (0030)
+0010: 1f c8 01 71 ; cmp w0, #0x72
+0014: e0 00 00 54 ; b.eq ret1 (0030)
+0018: 1f 70 01 71 ; cmp w0, #0x5c
+001c: a0 00 00 54 ; b.eq ret1 (0030)
+0020: 1f c0 00 71 ; cmp w0, #0x30
+0024: 60 00 00 54 ; b.eq ret1 (0030)
+0028: 00 00 80 d2 ; movz x0, #0
+002c: c0 03 5f d6 ; ret
+0030: 20 00 80 d2 ; ret1: movz x0, #1
+0034: c0 03 5f d6 ; ret

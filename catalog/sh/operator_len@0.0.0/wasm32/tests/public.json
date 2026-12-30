@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "and_and", "mem_writes": [{ "offset": 16, "hex": "262620" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:2" }] },
+    { "name": "single_pipe", "mem_writes": [{ "offset": 16, "hex": "7c20" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:1" }] },
+    { "name": "word_zero", "mem_writes": [{ "offset": 16, "hex": "6563686f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "quoted_high_offset", "mem_writes": [{ "offset": 65535, "hex": "22" }], "steps": [{ "args": ["i32:65535", "i32:1"], "expected": "i32:1" }] },
+    { "name": "unquoted", "mem_writes": [{ "offset": 16, "hex": "612c62" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] }
+  ]
+}

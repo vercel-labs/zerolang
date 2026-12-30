@@ -1,0 +1,197 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "month_zero",
+      "steps": [
+        {
+          "args": [
+            "i32:2024",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "month_13",
+      "steps": [
+        {
+          "args": [
+            "i32:2024",
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "jan_31",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:1"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    },
+    {
+      "name": "feb_common_2023",
+      "steps": [
+        {
+          "args": [
+            "i32:2023",
+            "i32:2"
+          ],
+          "expected": "i32:28"
+        }
+      ]
+    },
+    {
+      "name": "feb_leap_2024",
+      "steps": [
+        {
+          "args": [
+            "i32:2024",
+            "i32:2"
+          ],
+          "expected": "i32:29"
+        }
+      ]
+    },
+    {
+      "name": "feb_century_1900",
+      "steps": [
+        {
+          "args": [
+            "i32:1900",
+            "i32:2"
+          ],
+          "expected": "i32:28"
+        }
+      ]
+    },
+    {
+      "name": "feb_400_2000",
+      "steps": [
+        {
+          "args": [
+            "i32:2000",
+            "i32:2"
+          ],
+          "expected": "i32:29"
+        }
+      ]
+    },
+    {
+      "name": "feb_year_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:29"
+        }
+      ]
+    },
+    {
+      "name": "mar_31",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:3"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    },
+    {
+      "name": "apr_30",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:4"
+          ],
+          "expected": "i32:30"
+        }
+      ]
+    },
+    {
+      "name": "jun_30",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:6"
+          ],
+          "expected": "i32:30"
+        }
+      ]
+    },
+    {
+      "name": "jul_31",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:7"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    },
+    {
+      "name": "aug_31",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:8"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    },
+    {
+      "name": "sep_30",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:9"
+          ],
+          "expected": "i32:30"
+        }
+      ]
+    },
+    {
+      "name": "nov_30",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:11"
+          ],
+          "expected": "i32:30"
+        }
+      ]
+    },
+    {
+      "name": "dec_31",
+      "steps": [
+        {
+          "args": [
+            "i32:2025",
+            "i32:12"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    }
+  ]
+}

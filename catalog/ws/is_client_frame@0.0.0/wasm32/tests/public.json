@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "masked_small_high_offset", "mem_writes": [{ "offset": 65530, "hex": "818501020304" }], "steps": [{ "args": ["i32:65530", "i32:6"], "expected": "i32:1" }] },
+    { "name": "unmasked_rejected", "mem_writes": [{ "offset": 16, "hex": "810501020304" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "masked_16bit_8", "mem_writes": [{ "offset": 16, "hex": "82fe010001020304" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:1" }] }
+  ]
+}

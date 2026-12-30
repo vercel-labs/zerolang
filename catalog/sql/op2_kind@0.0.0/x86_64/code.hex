@@ -1,0 +1,28 @@
+; sql/op2_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1..7 for <> != <= >= || :: :=, else 0
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 72 5e             ; jb ret0
+0006: 0f b7 0f          ; movzx ecx, word ptr [rdi]
+0009: b8 01 00 00 00    ; mov eax, 1
+000e: 81 f9 3c 3e 00 00 ; cmp ecx, 0x3e3c
+0014: 74 50             ; je done
+0016: b8 02 00 00 00    ; mov eax, 2
+001b: 81 f9 21 3d 00 00 ; cmp ecx, 0x3d21
+0021: 74 43             ; je done
+0023: b8 03 00 00 00    ; mov eax, 3
+0028: 81 f9 3c 3d 00 00 ; cmp ecx, 0x3d3c
+002e: 74 36             ; je done
+0030: b8 04 00 00 00    ; mov eax, 4
+0035: 81 f9 3e 3d 00 00 ; cmp ecx, 0x3d3e
+003b: 74 29             ; je done
+003d: b8 05 00 00 00    ; mov eax, 5
+0042: 81 f9 7c 7c 00 00 ; cmp ecx, 0x7c7c
+0048: 74 1c             ; je done
+004a: b8 06 00 00 00    ; mov eax, 6
+004f: 81 f9 3a 3a 00 00 ; cmp ecx, 0x3a3a
+0055: 74 0f             ; je done
+0057: b8 07 00 00 00    ; mov eax, 7
+005c: 81 f9 3a 3d 00 00 ; cmp ecx, 0x3d3a
+0062: 74 02             ; je done
+0064: 31 c0             ; ret0: xor eax, eax
+0066: c3                ; done: ret

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "bom_present", "buffers": { "buf": "efbbbf612c62" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "has_bom": 1 } },
+    { "name": "short_2", "buffers": { "buf": "efbb" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "has_bom": 0 } },
+    { "name": "plain_ascii", "buffers": { "buf": "612c622c63" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "has_bom": 0 } }
+  ]
+}

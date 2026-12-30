@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 07                                                                                        ; type section
+000a: 01 60 02 7f 7f 01 7e                                                                         ; (i32, i32) -> i64
+0011: 03 02                                                                                        ; function section
+0013: 01 00                                                                                        ; func 0 -> type 0
+0015: 05 04                                                                                        ; memory section
+0017: 01 01 01 01                                                                                  ; 1 page min=1 max=1
+001b: 07 1c                                                                                        ; export section
+001d: 02                                                                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0027: 0f 77 65 62 70 5f 76 70 38 78 5f 70 61 72 73 65 00 00                                        ; export "webp_vp8x_parse" func 0
+0039: 0a a6 01                                                                                     ; code section
+003c: 01 a3 01                                                                                     ; 1 body
+003f: 01 03 7f                                                                                     ; 3 i32 locals: 2=flags, 3=w, 4=h
+0042: 20 01 41 1e 49 04 40 42 7f 0f 0b                                                             ; if len <u 30 return -1
+004d: 20 00 28 00 00 41 d2 92 99 b2 04 47 20 00 28 00 08 41 d7 8a 89 82 05 47 72 20 00 28 00 0c 41 d6 a0 e1 c1 05 47 72 20 00 28 00 10 41 0a 47 72 04 40 42 7f 0f 0b ; RIFF, WEBP, VP8X, len==10
+0082: 20 00 2d 00 14 22 02 41 c1 01 71 20 00 2d 00 15 72 20 00 2f 00 16 72 20 00 2d 00 1a 72 20 00 2d 00 1d 72 04 40 42 7f 0f 0b ; reserved bits/bytes == 0
+00ab: 20 00 2f 00 18 22 03 41 fe ff 03 4b 20 00 2f 00 1b 22 04 41 fe ff 03 4b 72 04 40 42 7f 0f 0b ; w-1, h-1 <= 65534
+00ca: 20 02 ad 42 20 86 20 04 41 01 6a ad 42 10 86 84 20 03 41 01 6a ad 84 0b                      ; pack u64; end

@@ -1,0 +1,61 @@
+0000: 00 61 73 6d                                                                                                    ; magic \0asm
+0004: 01 00 00 00                                                                                                    ; version 1
+0008: 01 09                                                                                                          ; type section
+000a: 01 60 04 7f 7f 7e 7f 01 7f                                                                                     ; (i32, i32, i64, i32) -> i32
+0013: 03 02                                                                                                          ; function section
+0015: 01 00                                                                                                          ; 1 func: type 0
+0017: 05 04                                                                                                          ; memory section
+0019: 01 01 01 01                                                                                                    ; 1 mem: min=1 max=1
+001d: 07 23                                                                                                          ; export section
+001f: 02                                                                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                                     ; export "memory" mem 0
+0029: 16 74 7a 69 66 5f 6c 6f 6f 6b 75 70 5f 75 74 63 5f 6f 66 66 73 65 74 00 00                                     ; export "tzif_lookup_utc_offset" func 0
+0042: 0a b5 06                                                                                                       ; code section
+0045: 01                                                                                                             ; 1 body
+0046: b2 06                                                                                                          ; body size
+0048: 02 0d 7f 01 7e                                                                                                 ; 13 i32 locals (4=vb,5=isut,6=isstd,7=timec,8=typec,9=charc,10=lo,11=hi,12=mid,13=step,14=off,15=ttype,16=isdst) + 1 i64 (17=tval)
+004d: 20 01 41 2c 49 04 40 41 7f 0f 0b                                                                               ; if len <u 44 return -1
+0058: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                                                         ; if len >u 65536 return -1
+0065: 20 00 41 d4 ff 03 4b 04 40 41 7f 0f 0b                                                                         ; if buf >u 65492 return -1
+0072: 20 03 41 f4 ff 03 4b 04 40 41 7f 0f 0b                                                                         ; if out_info >u 65524 return -1
+007f: 20 00 28 00 00 41 d4 b4 a5 b3 06 47 04 40 41 7f 0f 0b                                                          ; if u32(buf[0..4]) != "TZif" return -1
+0091: 20 00 2d 00 04 22 04 41 32 47 20 04 41 33 47 71 04 40 41 7f 0f 0b                                              ; if vb != '2' && vb != '3' return -1
+00a7: 20 00 2d 00 14 41 18 74 20 00 2d 00 15 41 10 74 72 20 00 2d 00 16 41 08 74 72 20 00 2d 00 17 72 21 05          ; isut
+00c9: 20 00 2d 00 18 41 18 74 20 00 2d 00 19 41 10 74 72 20 00 2d 00 1a 41 08 74 72 20 00 2d 00 1b 72 21 06          ; isstd
+00eb: 20 00 2d 00 20 41 18 74 20 00 2d 00 21 41 10 74 72 20 00 2d 00 22 41 08 74 72 20 00 2d 00 23 72 21 07          ; timec
+010d: 20 00 2d 00 24 41 18 74 20 00 2d 00 25 41 10 74 72 20 00 2d 00 26 41 08 74 72 20 00 2d 00 27 72 21 08          ; typec
+012f: 20 00 2d 00 28 41 18 74 20 00 2d 00 29 41 10 74 72 20 00 2d 00 2a 41 08 74 72 20 00 2d 00 2b 72 21 09          ; charc
+0151: 20 08 45 04 40 41 7f 0f 0b                                                                                     ; if typec == 0 return -1
+015a: 20 09 45 04 40 41 7f 0f 0b                                                                                     ; if charc == 0 return -1
+0163: 20 07 41 ff ff 03 4b 04 40 41 7f 0f 0b                                                                         ; if timec >u 65535 return -1
+0170: 20 08 41 ff ff 03 4b 04 40 41 7f 0f 0b                                                                         ; if typec >u 65535 return -1
+017d: 20 05 04 40 20 05 20 08 47 04 40 41 7f 0f 0b 0b                                                                ; if isut != 0 && isut != typec return -1
+018d: 20 06 04 40 20 06 20 08 47 04 40 41 7f 0f 0b 0b                                                                ; if isstd != 0 && isstd != typec return -1
+019d: 41 2c 20 07 41 09 6c 6a 20 08 41 06 6c 6a 20 01 4b 04 40 41 7f 0f 0b                                           ; if 44 + timec*9 + typec*6 >u len return -1
+01b4: 20 07 04 40                                                                                                    ; if timec != 0
+01b8: 20 01 41 34 49 04 40 41 7f 0f 0b                                                                               ; if len <u 52 return -1
+01c3: 20 00 41 2c 6a 22 0e 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                                          ; off = buf + 44; if off >u 65528 return -1
+01d5: 20 0e 2d 00 00 ad 42 38 86 20 0e 2d 00 01 ad 42 30 86 84 20 0e 2d 00 02 ad 42 28 86 84 20 0e 2d 00 03 ad 42 20 86 84 20 0e 2d 00 04 ad 42 18 86 84 20 0e 2d 00 05 ad 42 10 86 84 20 0e 2d 00 06 ad 42 08 86 84 20 0e 2d 00 07 ad 84 21 11 ; t0 = be64(off)
+0223: 20 02 20 11 59 04 40                                                                                           ; if unix_sec >=s t0
+022a: 41 00 21 0a 20 07 21 0b 41 00 21 0d                                                                            ; lo=0, hi=timec, step=0
+0236: 02 40 03 40                                                                                                    ; block $bs_done; loop $bs_loop
+023a: 20 0d 41 10 4f 0d 01                                                                                           ; br_if $bs_done (step >=u 16)
+0241: 20 0a 41 01 6a 20 0b 4f 0d 01                                                                                  ; br_if $bs_done (lo + 1 >=u hi)
+024b: 20 0a 20 0b 6a 41 01 76 22 0c                                                                                  ; mid = (lo + hi) >>u 1
+0255: 20 00 41 2c 6a 20 0c 41 03 74 6a 22 0e 41 f8 ff 03 4b 04 40 41 7f 0f 0b                                        ; off = buf + 44 + mid*8; if off >u 65528 return -1
+026d: 20 0e 2d 00 00 ad 42 38 86 20 0e 2d 00 01 ad 42 30 86 84 20 0e 2d 00 02 ad 42 28 86 84 20 0e 2d 00 03 ad 42 20 86 84 20 0e 2d 00 04 ad 42 18 86 84 20 0e 2d 00 05 ad 42 10 86 84 20 0e 2d 00 06 ad 42 08 86 84 20 0e 2d 00 07 ad 84 21 11 ; t_mid = be64(off)
+02bb: 20 11 20 02 55 04 40 20 0c 21 0b 05 20 0c 21 0a 0b                                                             ; if t_mid >s unix_sec hi=mid else lo=mid
+02cc: 20 0d 41 01 6a 21 0d 0c 00                                                                                     ; step++; br $bs_loop
+02d5: 0b 0b                                                                                                          ; end loop; end block
+02d7: 20 00 41 2c 6a 20 07 41 03 74 6a 20 0a 6a 22 0e 41 ff ff 03 4b 04 40 41 7f 0f 0b                               ; off = buf + 44 + timec*8 + lo; if off >u 65535 return -1
+02f2: 20 0e 2d 00 00 21 0f                                                                                           ; ttype = mem[off]
+02f9: 0b 0b                                                                                                          ; end if unix_sec>=t0; end if timec!=0
+02fb: 20 0f 20 08 4f 04 40 41 7f 0f 0b                                                                               ; if ttype >=u typec return -1
+0306: 20 00 41 2c 6a 20 07 41 09 6c 6a 20 0f 41 06 6c 6a 22 0e 41 fa ff 03 4b 04 40 41 7f 0f 0b                      ; off = buf + 44 + timec*9 + ttype*6; if off >u 65530 return -1
+0324: 20 0e 2d 00 04 22 10 41 01 4b 04 40 41 7f 0f 0b                                                                ; isdst = mem[off+4]; if isdst >u 1 return -1
+0334: 20 0e 2d 00 05 22 0c 20 09 4f 04 40 41 7f 0f 0b                                                                ; abbr = mem[off+5]; if abbr >=u charc return -1
+0344: 20 03 20 0e 2d 00 00 41 18 74 20 0e 2d 00 01 41 10 74 72 20 0e 2d 00 02 41 08 74 72 20 0e 2d 00 03 72 36 02 00 ; out[0] = utoff
+0369: 20 03 20 10 36 02 04                                                                                           ; out[4] = isdst
+0370: 20 03 20 0c 36 02 08                                                                                           ; out[8] = abbr
+0377: 41 00                                                                                                          ; result 0
+0379: 0b                                                                                                             ; end

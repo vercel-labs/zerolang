@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_0", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "code": 0 } },
+    { "name": "normal_1000_with_reason", "buffers": { "buf": "03e8627965" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "code": 1000 } },
+    { "name": "app_4001", "buffers": { "buf": "0fa1" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "code": 4001 } },
+    { "name": "bad_1005", "buffers": { "buf": "03ed" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "code": -1 } },
+    { "name": "len_1_invalid", "buffers": { "buf": "03" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "code": -1 } }
+  ]
+}

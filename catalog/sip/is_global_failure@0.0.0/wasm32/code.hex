@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 07 15                                                          ; export section
+0016: 01                                                             ; 1 export
+0017: 11 69 73 5f 67 6c 6f 62 61 6c 5f 66 61 69 6c 75 72 65 00 00    ; export "is_global_failure" func 0
+002b: 0a 0e                                                          ; code section
+002d: 01                                                             ; 1 body
+002e: 0c                                                             ; body size
+002f: 00                                                             ; 0 locals
+0030: 20 00 41 d8 04 6b 41 e3 00 4d                                  ; (code - 600) <=u 99
+003a: 0b                                                             ; end

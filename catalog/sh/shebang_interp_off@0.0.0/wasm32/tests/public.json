@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "bin_sh", "mem_writes": [{ "offset": 16, "hex": "23212f62696e2f73680a" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:2" }] },
+    { "name": "tab_sp_env", "mem_writes": [{ "offset": 16, "hex": "232109202f62696e2f7368" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:4" }] },
+    { "name": "empty_lf", "mem_writes": [{ "offset": 16, "hex": "2321200a" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] }
+  ]
+}

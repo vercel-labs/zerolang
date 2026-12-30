@@ -1,0 +1,14 @@
+; ntp-arm64/make_li_vn_mode (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = li, x1 = vn, x2 = mode (0..255) -> x0 = (li<<6)|(vn<<3)|mode if li<=3, vn<=7, mode<=7, else -1
+0000: 1f 0c 00 f1 ; cmp x0, #3
+0004: 28 01 00 54 ; b.hi fail
+0008: 3f 1c 00 f1 ; cmp x1, #7
+000c: e8 00 00 54 ; b.hi fail
+0010: 5f 1c 00 f1 ; cmp x2, #7
+0014: a8 00 00 54 ; b.hi fail
+0018: 43 0c 01 aa ; orr x3, x2, x1, lsl #3
+001c: 60 18 00 aa ; orr x0, x3, x0, lsl #6
+0020: 00 1c 40 92 ; and x0, x0, #0xff
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 92 ; fail: movn x0, #0
+002c: c0 03 5f d6 ; ret

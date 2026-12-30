@@ -1,0 +1,9 @@
+; sip/is_success (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (u32) -> rax = 1 if RFC 3261 §21.2 2xx Successful response code (200..299), else 0
+0000: 8d 87 38 ff ff ff ; lea eax, [rdi - 200]
+0006: 83 f8 63          ; cmp eax, 99
+0009: 77 06             ; ja ret0
+000b: b8 01 00 00 00    ; mov eax, 1
+0010: c3                ; ret
+0011: 31 c0             ; ret0: xor eax, eax
+0013: c3                ; ret

@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7e                            ; (i32, i32) -> i64
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0d 76 36 5f 70 74 62 5f 6d 74 75 5f 62 65 00 00 ; export "v6_ptb_mtu_be" func 0
+0037: 0a 51                                           ; code section (81 bytes)
+0039: 01                                              ; 1 body
+003a: 4f                                              ; body size (79 bytes)
+003b: 00                                              ; 0 locals
+003c: 20 01 41 08 49 04 40 42 7f 0f 0b                ; if len <u 8 -> -1
+0047: 20 00 41 80 e0 03 4b 04 40 42 7f 0f 0b          ; if buf >u 61440 -> -1
+0054: 20 00 2d 00 00 41 02 47 20 00 2d 00 01 72       ; type != 2 || code != 0
+0062: 04 40 42 7f 0f 0b                               ; if so -> -1
+0068: 20 00 2d 00 04 41 18 74                         ; buf[4] << 24
+0070: 20 00 2d 00 05 41 10 74 72                      ; | (buf[5] << 16)
+0079: 20 00 2d 00 06 41 08 74 72                      ; | (buf[6] << 8)
+0082: 20 00 2d 00 07 72                               ; | buf[7]
+0088: ad                                              ; i64.extend_i32_u
+0089: 0b                                              ; end

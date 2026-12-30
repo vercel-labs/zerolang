@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_320x240_3comp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc000110800f0014003000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:19"
+          ],
+          "expected": "i64:12900630848"
+        }
+      ]
+    },
+    {
+      "name": "valid_64x48_1comp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc0000b080030004001000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13"
+          ],
+          "expected": "i64:4298113088"
+        }
+      ]
+    },
+    {
+      "name": "reject_sof2_marker",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc20011080030004003000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:19"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_12bit_prec",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc000110c0030004003000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:19"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_4comp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc00014080030004004000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:22"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_truncated_3comp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc000110800300040030000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:18"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_zero_height",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffc0000b080000004001000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

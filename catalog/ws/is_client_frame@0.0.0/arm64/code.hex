@@ -1,0 +1,22 @@
+; ws-arm64/is_client_frame (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if complete masked client-to-server RFC 6455 frame header, else 0
+0000: 3f 18 00 f1 ; cmp x1, #6
+0004: 23 02 00 54 ; b.lo ret0 (0048)
+0008: 02 04 40 39 ; ldrb w2, [x0, #1]
+000c: 5f 00 19 72 ; tst w2, #0x80
+0010: c0 01 00 54 ; b.eq ret0 (0048)
+0014: 42 18 00 12 ; and w2, w2, #0x7f
+0018: c3 00 80 d2 ; movz x3, #6
+001c: 5f f8 01 71 ; cmp w2, #126
+0020: 61 00 00 54 ; b.ne chk127 (002c)
+0024: 63 08 00 91 ; add x3, x3, #2
+0028: 04 00 00 14 ; b chk_len (0038)
+002c: 5f fc 01 71 ; chk127: cmp w2, #127
+0030: 41 00 00 54 ; b.ne chk_len (0038)
+0034: 63 20 00 91 ; add x3, x3, #8
+0038: 7f 00 01 eb ; chk_len: cmp x3, x1
+003c: 68 00 00 54 ; b.hi ret0 (0048)
+0040: 20 00 80 d2 ; movz x0, #1
+0044: c0 03 5f d6 ; ret
+0048: 00 00 80 d2 ; ret0: movz x0, #0
+004c: c0 03 5f d6 ; ret

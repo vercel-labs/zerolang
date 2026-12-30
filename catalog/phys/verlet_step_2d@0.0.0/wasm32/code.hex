@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 09                                                                      ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                 ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                      ; function section
+0015: 01 00                                                                      ; 1 func: type 0
+0017: 05 04                                                                      ; memory section
+0019: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001d: 07 1b                                                                      ; export section
+001f: 02                                                                         ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0029: 0e 76 65 72 6c 65 74 5f 73 74 65 70 5f 32 64 00 00                         ; export "verlet_step_2d" func 0
+003a: 0a 83 01                                                                   ; code section (131 bytes)
+003d: 01                                                                         ; 1 body
+003e: 80 01                                                                      ; body size (128 bytes)
+0040: 01 03 7d                                                                   ; 3 f32 locals: 4=dt2, 5=p0, 6=p1
+0043: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                     ; if pos >u 61440 -> 0
+0050: 20 01 41 80 e0 03 4b 04 40 41 00 0f 0b                                     ; if prev >u 61440 -> 0
+005d: 20 02 41 80 e0 03 4b 04 40 41 00 0f 0b                                     ; if acc >u 61440 -> 0
+006a: 20 03 be 21 04                                                             ; dt2 = f32.reinterpret_i32(dt2_bits)
+006f: 20 00 2a 00 00 21 05                                                       ; p0 = pos[0]
+0076: 20 00 2a 00 04 21 06                                                       ; p1 = pos[4]
+007d: 20 00 20 05 20 05 92 20 01 2a 00 00 93 20 02 2a 00 00 20 04 94 92 38 00 00 ; pos[0] = (p0+p0 - prev[0]) + acc[0]*dt2
+0096: 20 01 20 05 38 00 00                                                       ; prev[0] = p0
+009d: 20 00 20 06 20 06 92 20 01 2a 00 04 93 20 02 2a 00 04 20 04 94 92 38 00 04 ; pos[4] = (p1+p1 - prev[4]) + acc[4]*dt2
+00b6: 20 01 20 06 38 00 04                                                       ; prev[4] = p1
+00bd: 41 00                                                                      ; i32.const 0
+00bf: 0b                                                                         ; end

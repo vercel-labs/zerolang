@@ -1,0 +1,33 @@
+; sh-wasm/operator_len (wasm32-core, zerolang-wasm32-simd-v1)
+; (buf: i32, len: i32) -> i32 (0 | 1 | 2)
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; func section
+0013: 01 00                                                                ; func 0 -> type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 19                                                                ; export section (25B)
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory"
+0027: 0c 6f 70 65 72 61 74 6f 72 5f 6c 65 6e 00 00                         ; export "operator_len"
+0036: 0a b5 01                                                             ; code section (181B)
+0039: 01                                                                   ; 1 body
+003a: b2 01                                                                ; body size (178B)
+003c: 01 02 7f                                                             ; 2 locals: 2=c0, 3=c1
+003f: 20 01 45 04 40 41 00 0f 0b                                           ; if (len == 0) return 0
+0048: 20 00 2d 00 00 22 02                                                 ; c0 = buf[0]
+004f: 41 28 46 20 02 41 29 46 72 04 40 41 01 0f 0b                         ; if (c0 == '(' || c0 == ')') return 1
+005e: 20 02 41 fc 00 46 20 02 41 26 46 72 20 02 41 3b 46 72 04 40          ; if (c0 in {'|','&',';'})
+0072: 20 01 41 02 4f 04 40 20 00 2d 00 01 20 02 46 04 40 41 02 0f 0b 0b    ; if (len>=2 && buf[1]==c0) return 2
+0088: 41 01 0f 0b                                                          ; return 1; end
+008c: 20 02 41 3c 46 04 40                                                 ; if (c0 == '<')
+0093: 20 01 41 02 4f 04 40 20 00 2d 00 01 22 03                            ; if (len >= 2) { c1 = buf[1]
+00a1: 41 3c 46 20 03 41 26 46 72 20 03 41 3e 46 72 04 40 41 02 0f 0b 0b    ; if (c1 in {'<','&','>'}) return 2 }
+00b7: 41 01 0f 0b                                                          ; return 1; end
+00bb: 20 02 41 3e 46 04 40                                                 ; if (c0 == '>')
+00c2: 20 01 41 02 4f 04 40 20 00 2d 00 01 22 03                            ; if (len >= 2) { c1 = buf[1]
+00d0: 41 3e 46 20 03 41 26 46 72 20 03 41 fc 00 46 72 04 40 41 02 0f 0b 0b ; if (c1 in {'>','&','|'}) return 2 }
+00e7: 41 01 0f 0b                                                          ; return 1; end
+00eb: 41 00 0b                                                             ; return 0; end
