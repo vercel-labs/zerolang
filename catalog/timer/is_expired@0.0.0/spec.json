@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "expired"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "param",
+            "name": "now"
+          },
+          "b": {
+            "op": "param",
+            "name": "deadline"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

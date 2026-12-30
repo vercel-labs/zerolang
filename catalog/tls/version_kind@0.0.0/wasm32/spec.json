@@ -1,0 +1,91 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "ver"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 65535
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "kind"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "ver"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 768
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "ver"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 772
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "param",
+            "name": "ver"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 767
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "ver",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "kind",
+      "sort": "u32"
+    }
+  ]
+}

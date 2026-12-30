@@ -1,0 +1,258 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "timer",
+  "name": "jitter_full_mix",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "timer/jitter_full_mix",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "timer/jitter_full_mix",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d9be20908939524bbb52dafdb27d69fcd460b4b5b72919fa4156dc9858c8e591",
+        "code_bytes": 21,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "delay",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "rsi",
+              "name": "mix",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "jittered",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "flags"
+          ],
+          "preserves": [
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:79098dd74ca40adc7b49fe1b41b61390c4a3c8efc7e0e9e0da961cdf24650527",
+        "spec.json": "sha256:a40fe89e372bec6d2a1be66c97f48fd4d88ec0f66eab3ad3ab8a70e28be44a8d",
+        "tests/public.json": "sha256:b198d59d81ebf7587ac756e06ab38968242f0012b601b58938cd770121bb5c23",
+        "x86_64/code.hex": "sha256:3db26042d4fef6c07c54a2156413312f12bc9eafd18f558ccae00e07d041eea3"
+      },
+      "bundle_digest": "sha256:8850d3622d1e79753b7224edbc5e066aa9764787de5d9fece91d588132018b05",
+      "tests_digest": "sha256:0c510150685a194aa0d8a882a6f6aef60b8b0b84532fcaf6f96f26dea61c48df"
+    },
+    "arm64": {
+      "id": "timer-arm64/jitter_full_mix",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "timer-arm64/jitter_full_mix",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:982ca94c542a658fa5556f80847e54bfe1fa2bad8fadd13a50d0eb5def8d94b2",
+        "code_bytes": 20,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "delay",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            },
+            {
+              "reg": "x1",
+              "name": "mix",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "jittered",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "flags"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:08eaaea7a6a2292cfbf6ad348c0b08bcdb2631ef07dc8ae9b53d3431e977b863",
+        "intent.md": "sha256:79098dd74ca40adc7b49fe1b41b61390c4a3c8efc7e0e9e0da961cdf24650527",
+        "spec.json": "sha256:a40fe89e372bec6d2a1be66c97f48fd4d88ec0f66eab3ad3ab8a70e28be44a8d",
+        "tests/public.json": "sha256:b198d59d81ebf7587ac756e06ab38968242f0012b601b58938cd770121bb5c23"
+      },
+      "bundle_digest": "sha256:e42bd9aa5385992ea0219d3d9d069f4a5e6398095b96ab9406f5b8a7dfb44c74",
+      "tests_digest": "sha256:0c510150685a194aa0d8a882a6f6aef60b8b0b84532fcaf6f96f26dea61c48df"
+    },
+    "wasm32": {
+      "id": "timer-wasm/jitter_full_mix",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "timer-wasm/jitter_full_mix",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:11d0e17d54d86ebd85fa1f91f5fb60161ffa12356e12fb98851de343d9082603",
+        "code_bytes": 79,
+        "export": "jitter_full_mix",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "delay",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "mix",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "jittered",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:79098dd74ca40adc7b49fe1b41b61390c4a3c8efc7e0e9e0da961cdf24650527",
+        "wasm32/code.hex": "sha256:431325c73b74eeec2da7c6841887841c6b38708a1f576da264f17a95411824b8",
+        "wasm32/spec.json": "sha256:1d8520fe0a95e7c24e48f2251b37b1d75804c91bfd95066b8a03fb37410bdfd5",
+        "wasm32/tests/public.json": "sha256:96c61728e12ca8e1a7dddcbbb8049253ac6fac19b0df2a4deddae79043a42032"
+      },
+      "bundle_digest": "sha256:c72dd53879a2dd19ab8e2131dd8a83969835f308b361c4d639449c46590854e4",
+      "tests_digest": "sha256:f1c1441d4a3764a7cde78c7c4cc3386c60719b304a3bf74e6fa3b350e9d40f64"
+    }
+  }
+}

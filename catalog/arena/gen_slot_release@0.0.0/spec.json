@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "idx": { "op": "bitand", "a": { "op": "param", "name": "handle" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffff" } },
+    "gen": { "op": "lshr", "a": { "op": "param", "name": "handle" }, "b": { "op": "lit", "sort": "u64", "v": 32 } },
+    "off": { "op": "shl", "a": { "op": "let", "name": "idx" }, "b": { "op": "lit", "sort": "u64", "v": 2 } }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        { "op": "and", "args": [
+          { "op": "eq", "a": { "op": "result", "name": "status" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffea" } },
+          { "op": "mem_unchanged_all" }
+        ] },
+        {
+          "op": "and",
+          "args": [
+            { "op": "eq", "a": { "op": "result", "name": "status" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+            { "op": "uge", "a": { "op": "param", "name": "cap" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+            { "op": "ule", "a": { "op": "param", "name": "cap" }, "b": { "op": "lit", "sort": "u64", "v": 4096 } },
+            { "op": "ult", "a": { "op": "let", "name": "idx" }, "b": { "op": "param", "name": "cap" } },
+            { "op": "uge", "a": { "op": "let", "name": "gen" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+            { "op": "ule", "a": { "op": "let", "name": "gen" }, "b": { "op": "lit", "sort": "u64", "v": "0x7fffffff" } },
+            { "op": "eq", "a": { "op": "bitand", "a": { "op": "load_u8", "mem": "pre", "ptr": "slots", "off": { "op": "let", "name": "off" } }, "b": { "op": "lit", "sort": "u8", "v": 1 } }, "b": { "op": "lit", "sort": "u8", "v": 1 } },
+            { "op": "eq", "a": { "op": "bitand", "a": { "op": "load_u8", "mem": "post", "ptr": "slots", "off": { "op": "let", "name": "off" } }, "b": { "op": "lit", "sort": "u8", "v": 1 } }, "b": { "op": "lit", "sort": "u8", "v": 0 } }
+          ]
+        }
+      ]
+    }
+  ]
+}

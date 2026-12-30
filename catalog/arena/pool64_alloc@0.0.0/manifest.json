@@ -206,6 +206,54 @@
       },
       "bundle_digest": "sha256:f12d464953551e53d243b1af4551b9ad6d47ca97770bb6fe8034cd9651575779",
       "tests_digest": "sha256:71d3db7a4b37cfe9b6ea69d36c589dac214d222a4965f5fb4f7d183ca80ac5ff"
+    },
+    "wasm32": {
+      "id": "arena-wasm/pool64_alloc",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arena-wasm/pool64_alloc",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:121fa69c4ae73df4d3745c6ae7b359c505f3ee7d2ad079916ea2900762b52871",
+        "code_bytes": 167,
+        "export": "pool64_alloc",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "hdr",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "slot_or_err",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "stateful_arena"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d1de3de48fcadbb9df4bd5b5bdad3d41a800426ae02a4b276298270c6b9b13b5",
+        "wasm32/code.hex": "sha256:358b32d4b16cd5a05acf338a9a87448499bdab2465714c95729c7322de26f90d",
+        "wasm32/spec.json": "sha256:9a4a50a88b009d9c7179f7287dbcb4536e9ef3d56a2d7f02acacf54f64e773b8",
+        "wasm32/tests/public.json": "sha256:563d0cac9b02638ea0c14999e55ef6979b2cb9f107a2db30f38a7e7c003fb3ac"
+      },
+      "bundle_digest": "sha256:626a010f12f1d3ec8ea3bde6769d074847ba522edb9cdc3a7b12425d6f5a849c",
+      "tests_digest": "sha256:f6cbab14d82359264b01a61fbfe444c8a72adcf9182340a2ce6dc057ec27f12a"
     }
   }
 }

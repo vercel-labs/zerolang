@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "short_1",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rsa_840",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8648"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "3byte",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "818001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "5byte",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8180808001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "nonmin_80",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "truncated",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "86"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "too_long_6",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "818080808001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

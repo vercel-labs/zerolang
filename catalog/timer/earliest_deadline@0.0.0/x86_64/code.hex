@@ -1,0 +1,6 @@
+; timer/earliest_deadline (linux-x86_64, zerolang-leaf-v1)
+; rdi = a (u64), rsi = b (u64) -> rax = min(a, b)
+0000: 48 89 f8    ; mov rax, rdi
+0003: 48 39 f7    ; cmp rdi, rsi
+0006: 48 0f 47 c6 ; cmova rax, rsi
+000a: c3          ; ret

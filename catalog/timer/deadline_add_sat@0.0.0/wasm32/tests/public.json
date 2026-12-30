@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "basic",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1000",
+            "i64:500"
+          ],
+          "expected": "i64:1500"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_sat",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:18446744073709551610",
+            "i64:100"
+          ],
+          "expected": "i64:18446744073709551615"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_plus_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:18446744073709551615",
+            "i64:18446744073709551615"
+          ],
+          "expected": "i64:18446744073709551615"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+; utf16-arm64/punycode_digit_encode (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = d (0..255), x1 = upper -> x0 = RFC 3492 ASCII char or -1
+0000: 1f 8c 00 f1 ; cmp x0, #35
+0004: 48 01 00 54 ; b.hi fail
+0008: 1f 64 00 f1 ; cmp x0, #25
+000c: c8 00 00 54 ; b.hi dig
+0010: 61 00 00 b5 ; cbnz x1, up
+0014: 00 84 01 91 ; add x0, x0, #0x61
+0018: c0 03 5f d6 ; ret
+001c: 00 04 01 91 ; up: add x0, x0, #0x41
+0020: c0 03 5f d6 ; ret
+0024: 00 58 00 91 ; dig: add x0, x0, #22
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 92 ; fail: movn x0, #0
+0030: c0 03 5f d6 ; ret

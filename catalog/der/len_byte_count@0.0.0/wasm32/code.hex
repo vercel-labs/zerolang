@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1b                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0e 6c 65 6e 5f 62 79 74 65 5f 63 6f 75 6e 74 00 00    ; export "len_byte_count" func 0
+0038: 0a 70                                                 ; code section
+003a: 01                                                    ; 1 body
+003b: 6e                                                    ; body size (110)
+003c: 01 02 7f                                              ; 2 i32 locals: 2=n, 3=b1
+003f: 20 01 45 04 40 41 00 0f 0b                            ; if len == 0: return 0
+0048: 20 00 41 fe ff 03 4b 04 40 41 00 0f 0b                ; if buf >u 65534: return 0
+0055: 20 00 2d 00 00 22 02 41 ff 00 4d 04 40 41 01 0f 0b    ; b0 = buf[0]; if b0 <=u 0x7f: return 1
+0066: 20 02 41 81 01 6b 22 02 41 03 4b 04 40 41 00 0f 0b    ; k = b0 - 0x81; if k >u 3: return 0
+0077: 20 02 41 02 6a 22 02 20 01 4b 04 40 41 00 0f 0b       ; n = k + 2; if n >u len: return 0
+0087: 20 00 2d 00 01 22 03 45 04 40 41 00 0f 0b             ; b1 = buf[1]; if b1 == 0: return 0
+0095: 20 02 41 02 46 20 03 41 ff 00 4d 71 04 40 41 00 0f 0b ; if n == 2 && b1 <=u 0x7f: return 0
+00a7: 20 02 0b                                              ; return n; end

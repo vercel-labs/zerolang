@@ -1597,6 +1597,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
 }
 
 const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32", "wasm64"];
+const ANATOMY_SPECS_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "arm64", "wasm32", "wasm64"];
 const ANATOMY_FILE_RE = /^[a-z0-9][a-z0-9._-]*$/;
 
 function isSafeAnatomySegment(seg: string): boolean {
@@ -1606,7 +1607,7 @@ function isSafeAnatomySegment(seg: string): boolean {
 /**
  * Approved relative paths for `zerolang-manifest-v2` catalog items and whole programs:
  *   - `intent.md`, `spec.json`, `contract.json`
- *   - `specs/<name>.spec.json`
+ *   - `specs/<name>.spec.json` or `specs/(x86_64|aarch64|arm64|wasm32|wasm64)/<name>.spec.json`
  *   - `contracts/<name>.json`
  *   - `src/(x86_64|aarch64|wasm32)/<name>.(hex|bin|rodata.bin)`
  *   - `proof/(x86_64|aarch64|wasm32)/<name>.proof.json` or `proof/<arch>/proof.json`
@@ -1662,7 +1663,11 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
     const dir = parts[0] as string;
     const sub = parts[1] as string;
     const file = parts[2] as string;
-    if (ANATOMY_ARCH_DIRS.indexOf(sub) < 0 || !isSafeAnatomySegment(file)) return false;
+    if (!isSafeAnatomySegment(file)) return false;
+    if (dir === "specs" && ANATOMY_SPECS_ARCH_DIRS.indexOf(sub) >= 0 && file.endsWith(".spec.json") && file.length > ".spec.json".length) {
+      return true;
+    }
+    if (ANATOMY_ARCH_DIRS.indexOf(sub) < 0) return false;
     if (dir === "src" && (file.endsWith(".hex") || file.endsWith(".bin") || file.endsWith(".wasm") || file.endsWith(".spec.json"))) {
       return true;
     }

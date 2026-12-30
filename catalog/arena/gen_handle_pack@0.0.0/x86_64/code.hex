@@ -1,0 +1,16 @@
+0000: 48 89 f8             ; mov rax, rdi
+0003: 48 c1 e8 20          ; shr rax, 32
+0007: 48 85 c0             ; test rax, rax
+000a: 75 1c                ; jnz bad (-> 0028)
+000c: 48 85 f6             ; test rsi, rsi
+000f: 74 17                ; jz bad (-> 0028)
+0011: 48 89 f0             ; mov rax, rsi
+0014: 48 c1 e8 1f          ; shr rax, 31
+0018: 48 85 c0             ; test rax, rax
+001b: 75 0b                ; jnz bad (-> 0028)
+001d: 48 89 f0             ; mov rax, rsi
+0020: 48 c1 e0 20          ; shl rax, 32
+0024: 48 09 f8             ; or rax, rdi
+0027: c3                   ; ret
+0028: 31 c0                ; bad: xor eax, eax
+002a: c3                   ; ret

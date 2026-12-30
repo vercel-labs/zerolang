@@ -18,6 +18,7 @@
  */
 import type { DecodedInsn, MemAccess } from "../../../arch/insn.ts";
 import type { RoutineContract } from "../../../catalog/schema.ts";
+import { checkDecodedArm64DitPreserved } from "../../../verify/arm64-dit-check.ts";
 import { buildCfg } from "../../../verify/cfg.ts";
 import {
   frameAccessRange,
@@ -1032,6 +1033,13 @@ export function verifySideChannelArm64(
   }
   if (insns.length === 0 || flowStates.length !== insns.length) {
     return fail("ct-unmodeled-insn", null, "decode", "empty", "missing AArch64 instructions or FlowStates");
+  }
+
+  // Statically discharge PSTATE.DIT preservation and CFG closure before taint fixpoint (`P3.2`).
+  const ditCheck = checkDecodedArm64DitPreserved(insns);
+  if (!ditCheck.ok) {
+    const badInsn = insns.find((ins) => ins.offset === ditCheck.offset) ?? insns[0] ?? null;
+    return fail("ct-dit-not-preserved", badInsn, ditCheck.code, "dit", ditCheck.message);
   }
 
   // Cross-check hints.reg_bindings against contract.abi.params

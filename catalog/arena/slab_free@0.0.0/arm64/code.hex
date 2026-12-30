@@ -1,0 +1,31 @@
+0000: a2 03 00 b4          ; cbz x2, einval (-> 0074)
+0004: 5f 04 40 f1          ; cmp x2, #4096
+0008: 68 03 00 54          ; b.hi einval (-> 0074)
+000c: 7f 04 40 f1          ; cmp x3, #4096            ; bound idx < 4096
+0010: 22 03 00 54          ; b.hs einval (-> 0074)
+0014: 04 00 40 b9          ; ldr w4, [x0]             ; hdr_cap
+0018: 9f 00 02 eb          ; cmp x4, x2
+001c: c1 02 00 54          ; b.ne einval (-> 0074)
+0020: 04 04 40 b9          ; ldr w4, [x0, #4]         ; used
+0024: 84 02 00 b4          ; cbz x4, einval (-> 0074)
+0028: 9f 00 02 eb          ; cmp x4, x2
+002c: 48 02 00 54          ; b.hi einval (-> 0074)
+0030: 05 08 40 b9          ; ldr w5, [x0, #8]         ; bump
+0034: bf 00 02 eb          ; cmp x5, x2
+0038: e8 01 00 54          ; b.hi einval (-> 0074)
+003c: 7f 00 05 eb          ; cmp x3, x5               ; idx vs bump
+0040: a2 01 00 54          ; b.hs einval (-> 0074)
+0044: 7f 00 02 eb          ; cmp x3, x2               ; idx vs cap
+0048: 62 01 00 54          ; b.hs einval (-> 0074)
+004c: 26 78 63 b8          ; ldr w6, [x1, x3, lsl #2] ; cur
+0050: df 08 00 31          ; cmn w6, #2               ; LIVE sentinel
+0054: 01 01 00 54          ; b.ne einval (-> 0074)
+0058: 07 0c 40 b9          ; ldr w7, [x0, #12]        ; head
+005c: 27 78 23 b8          ; str w7, [x1, x3, lsl #2]
+0060: 03 0c 00 b9          ; str w3, [x0, #12]
+0064: 84 04 00 51          ; sub w4, w4, #1
+0068: 04 04 00 b9          ; str w4, [x0, #4]
+006c: 00 00 80 d2          ; movz x0, #0
+0070: c0 03 5f d6          ; ret
+0074: a0 02 80 92          ; einval: movn x0, #21 (-22)
+0078: c0 03 5f d6          ; ret

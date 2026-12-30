@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "minus", "params": { "ch": 45 }, "returns": { "mask": 1 } },
+    { "name": "plus", "params": { "ch": 43 }, "returns": { "mask": 2 } },
+    { "name": "space", "params": { "ch": 32 }, "returns": { "mask": 4 } },
+    { "name": "hash", "params": { "ch": 35 }, "returns": { "mask": 8 } },
+    { "name": "zero", "params": { "ch": 48 }, "returns": { "mask": 16 } },
+    { "name": "digit_one", "params": { "ch": 49 }, "returns": { "mask": 0 } },
+    { "name": "letter_d", "params": { "ch": 100 }, "returns": { "mask": 0 } },
+    { "name": "nul", "params": { "ch": 0 }, "returns": { "mask": 0 } }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below",
+      "steps": [
+        {
+          "args": [
+            "i32:19"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ccs",
+      "steps": [
+        {
+          "args": [
+            "i32:20"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "handshake",
+      "steps": [
+        {
+          "args": [
+            "i32:22"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "heartbeat",
+      "steps": [
+        {
+          "args": [
+            "i32:24"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "above",
+      "steps": [
+        {
+          "args": [
+            "i32:25"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

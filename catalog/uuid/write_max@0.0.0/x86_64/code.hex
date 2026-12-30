@@ -1,0 +1,5 @@
+0000: 48 c7 c1 ff ff ff ff ; mov rcx, -1
+0007: 48 89 0f             ; mov [rdi], rcx
+000a: 48 89 4f 08          ; mov [rdi+8], rcx
+000e: 31 c0                ; xor eax, eax
+0010: c3                   ; ret
