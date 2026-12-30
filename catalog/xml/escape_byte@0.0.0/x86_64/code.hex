@@ -1,0 +1,50 @@
+; xml/escape_byte (linux-x86_64, zerolang-func-v2)
+; rdi = dst (writable >= 6B), rsi = ch (0..255) -> rax = written (1..6)
+0000: 83 fe 3c          ; cmp esi, 0x3c
+0003: 75 15             ; jne chk_gt
+0005: c6 07 26          ; mov byte ptr [rdi], 0x26
+0008: c6 47 01 6c       ; mov byte ptr [rdi + 1], 0x6c
+000c: c6 47 02 74       ; mov byte ptr [rdi + 2], 0x74
+0010: c6 47 03 3b       ; mov byte ptr [rdi + 3], 0x3b
+0014: b8 04 00 00 00    ; mov eax, 4
+0019: c3                ; ret
+001a: 83 fe 3e          ; chk_gt: cmp esi, 0x3e
+001d: 75 15             ; jne chk_amp
+001f: c6 07 26          ; mov byte ptr [rdi], 0x26
+0022: c6 47 01 67       ; mov byte ptr [rdi + 1], 0x67
+0026: c6 47 02 74       ; mov byte ptr [rdi + 2], 0x74
+002a: c6 47 03 3b       ; mov byte ptr [rdi + 3], 0x3b
+002e: b8 04 00 00 00    ; mov eax, 4
+0033: c3                ; ret
+0034: 83 fe 26          ; chk_amp: cmp esi, 0x26
+0037: 75 19             ; jne chk_quot
+0039: c6 07 26          ; mov byte ptr [rdi], 0x26
+003c: c6 47 01 61       ; mov byte ptr [rdi + 1], 0x61
+0040: c6 47 02 6d       ; mov byte ptr [rdi + 2], 0x6d
+0044: c6 47 03 70       ; mov byte ptr [rdi + 3], 0x70
+0048: c6 47 04 3b       ; mov byte ptr [rdi + 4], 0x3b
+004c: b8 05 00 00 00    ; mov eax, 5
+0051: c3                ; ret
+0052: 83 fe 22          ; chk_quot: cmp esi, 0x22
+0055: 75 1d             ; jne chk_apos
+0057: c6 07 26          ; mov byte ptr [rdi], 0x26
+005a: c6 47 01 71       ; mov byte ptr [rdi + 1], 0x71
+005e: c6 47 02 75       ; mov byte ptr [rdi + 2], 0x75
+0062: c6 47 03 6f       ; mov byte ptr [rdi + 3], 0x6f
+0066: c6 47 04 74       ; mov byte ptr [rdi + 4], 0x74
+006a: c6 47 05 3b       ; mov byte ptr [rdi + 5], 0x3b
+006e: b8 06 00 00 00    ; mov eax, 6
+0073: c3                ; ret
+0074: 83 fe 27          ; chk_apos: cmp esi, 0x27
+0077: 75 1d             ; jne raw
+0079: c6 07 26          ; mov byte ptr [rdi], 0x26
+007c: c6 47 01 61       ; mov byte ptr [rdi + 1], 0x61
+0080: c6 47 02 70       ; mov byte ptr [rdi + 2], 0x70
+0084: c6 47 03 6f       ; mov byte ptr [rdi + 3], 0x6f
+0088: c6 47 04 73       ; mov byte ptr [rdi + 4], 0x73
+008c: c6 47 05 3b       ; mov byte ptr [rdi + 5], 0x3b
+0090: b8 06 00 00 00    ; mov eax, 6
+0095: c3                ; ret
+0096: 40 88 37          ; raw: mov byte ptr [rdi], sil
+0099: b8 01 00 00 00    ; mov eax, 1
+009e: c3                ; ret

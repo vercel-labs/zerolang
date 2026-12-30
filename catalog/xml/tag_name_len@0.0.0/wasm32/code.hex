@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                                     ; magic \0asm
+0004: 01 00 00 00                                                                                     ; version 1
+0008: 01 07                                                                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                            ; (i32, i32) -> i32
+0011: 03 02                                                                                           ; function section
+0013: 01 00                                                                                           ; 1 func: type 0
+0015: 05 04                                                                                           ; memory section
+0017: 01 01 01 01                                                                                     ; 1 mem: min=1 max=1
+001b: 07 19                                                                                           ; export section
+001d: 02                                                                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                      ; export "memory" mem 0
+0027: 0c 74 61 67 5f 6e 61 6d 65 5f 6c 65 6e 00 00                                                    ; export "tag_name_len" func 0
+0036: 0a 8e 01                                                                                        ; code section
+0039: 01 8b 01                                                                                        ; 1 body, 139 bytes
+003c: 01 02 7f                                                                                        ; 2 i32 locals (2=i, 3=c)
+003f: 20 01 45 04 40 41 00 0f 0b                                                                      ; if len == 0 ret 0
+0048: 20 00 2d 00 00 21 03                                                                            ; c = buf[0]
+004f: 20 03 41 20 72 41 e1 00 6b 41 1a 49 20 03 41 3a 46 72 20 03 41 df 00 46 72 45 04 40 41 00 0f 0b ; if !name_start(c) ret 0
+006f: 41 01 21 02                                                                                     ; i = 1
+0073: 02 40 03 40                                                                                     ; block $exit; loop $scan
+0077: 20 02 20 01 4f 0d 01                                                                            ; if i >= len br $exit
+007e: 20 00 20 02 6a 2d 00 00 21 03                                                                   ; c = buf[i]
+0088: 20 03 41 20 72 41 e1 00 6b 41 1a 49 20 03 41 30 6b 41 0a 49 72 20 03 41 2d 46 72 20 03 41 2e 46 72 20 03 41 3a 46 72 20 03 41 df 00 46 72 45 0d 01 ; if !name_char(c) br $exit
+00b9: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                                ; i++; br $scan; end; end
+00c4: 20 02 0b                                                                                        ; return i; end

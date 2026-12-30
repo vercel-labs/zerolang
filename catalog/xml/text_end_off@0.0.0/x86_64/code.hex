@@ -1,0 +1,23 @@
+; xml/text_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = offset of first '<' (0..len), or -1 if "]]>" found
+0000: 31 c0                ; xor eax, eax
+0002: 31 d2                ; xor edx, edx
+0004: 48 39 f0             ; loop: cmp rax, rsi
+0007: 73 23                ; jae done
+0009: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000d: 83 f9 3c             ; cmp ecx, 0x3c
+0010: 74 1a                ; je done
+0012: 83 f9 5d             ; cmp ecx, 0x5d
+0015: 75 04                ; jne not_rb
+0017: ff c2                ; inc edx
+0019: eb 0c                ; jmp next
+001b: 83 f9 3e             ; not_rb: cmp ecx, 0x3e
+001e: 75 05                ; jne clr_rb
+0020: 83 fa 02             ; cmp edx, 2
+0023: 73 08                ; jae fail
+0025: 31 d2                ; clr_rb: xor edx, edx
+0027: 48 ff c0             ; next: inc rax
+002a: eb d8                ; jmp loop
+002c: c3                   ; done: ret
+002d: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0034: c3                   ; ret
