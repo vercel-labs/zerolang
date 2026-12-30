@@ -1,0 +1,24 @@
+; pgwire/cancel_pid_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = BE u32 backend PID at buf[8..12) for valid 16-byte CancelRequest, else -1
+0000: 48 83 fe 10    ; cmp rsi, 16
+0004: 72 33          ; jb fail (0039)
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 00 00 00 10 ; cmp eax, 0x10000000
+000d: 75 2a          ; jne fail (0039)
+000f: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0012: 3d 04 d2 16 2e ; cmp eax, 0x2e16d204
+0017: 75 20          ; jne fail (0039)
+0019: 0f b6 47 08    ; movzx eax, byte ptr [rdi + 8]
+001d: c1 e0 18       ; shl eax, 24
+0020: 0f b6 4f 09    ; movzx ecx, byte ptr [rdi + 9]
+0024: c1 e1 10       ; shl ecx, 16
+0027: 09 c8          ; or eax, ecx
+0029: 0f b6 4f 0a    ; movzx ecx, byte ptr [rdi + 10]
+002d: c1 e1 08       ; shl ecx, 8
+0030: 09 c8          ; or eax, ecx
+0032: 0f b6 4f 0b    ; movzx ecx, byte ptr [rdi + 11]
+0036: 09 c8          ; or eax, ecx
+0038: c3             ; ret
+0039: 31 c0          ; fail: xor eax, eax
+003b: 48 ff c8       ; dec rax
+003e: c3             ; ret

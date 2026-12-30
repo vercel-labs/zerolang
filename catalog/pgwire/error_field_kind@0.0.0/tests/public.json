@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "severity_S", "params": { "code": 83 }, "returns": { "kind": 1 } },
+    { "name": "severity_V", "params": { "code": 86 }, "returns": { "kind": 1 } },
+    { "name": "sqlstate_C", "params": { "code": 67 }, "returns": { "kind": 2 } },
+    { "name": "message_M", "params": { "code": 77 }, "returns": { "kind": 3 } },
+    { "name": "detail_D", "params": { "code": 68 }, "returns": { "kind": 4 } },
+    { "name": "hint_H", "params": { "code": 72 }, "returns": { "kind": 5 } },
+    { "name": "pos_P", "params": { "code": 80 }, "returns": { "kind": 6 } },
+    { "name": "nul_term", "params": { "code": 0 }, "returns": { "kind": 0 } }
+  ]
+}

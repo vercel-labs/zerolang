@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "auth_R", "steps": [{ "args": ["i32:82"], "expected": "i32:1" }] },
+    { "name": "ready_Z", "steps": [{ "args": ["i32:90"], "expected": "i32:2" }] },
+    { "name": "row_desc_T", "steps": [{ "args": ["i32:84"], "expected": "i32:3" }] },
+    { "name": "data_row_D", "steps": [{ "args": ["i32:68"], "expected": "i32:3" }] },
+    { "name": "complete_C", "steps": [{ "args": ["i32:67"], "expected": "i32:4" }] },
+    { "name": "error_E", "steps": [{ "args": ["i32:69"], "expected": "i32:5" }] },
+    { "name": "notice_N", "steps": [{ "args": ["i32:78"], "expected": "i32:5" }] },
+    { "name": "param_S", "steps": [{ "args": ["i32:83"], "expected": "i32:6" }] },
+    { "name": "key_K", "steps": [{ "args": ["i32:75"], "expected": "i32:6" }] },
+    { "name": "other_X", "steps": [{ "args": ["i32:88"], "expected": "i32:0" }] }
+  ]
+}
