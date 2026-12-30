@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "false",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c2"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "true",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c3"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "nil",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "never",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c1"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

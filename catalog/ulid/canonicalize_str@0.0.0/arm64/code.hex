@@ -1,0 +1,42 @@
+; ulid-arm64/canonicalize_str (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst (26B), x1 = src (26B) -> x0 = 1 if valid & canonicalized into dst, 0 on invalid (dst untouched)
+; Single 52-step loop: x2=i (0..52), x3=idx (0..25), w4=ch, w5=tmp
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f d0 00 f1 ; loop: cmp x2, #52
+0008: 22 04 00 54 ; b.hs ok
+000c: e3 03 02 aa ; mov x3, x2
+0010: 7f 68 00 f1 ; cmp x3, #26
+0014: 43 00 00 54 ; b.lo load_b
+0018: 63 68 00 d1 ; sub x3, x3, #26
+001c: 24 68 63 38 ; load_b: ldrb w4, [x1, x3]
+0020: 85 c0 00 51 ; sub w5, w4, #0x30
+0024: bf 24 00 71 ; cmp w5, #9
+0028: 09 02 00 54 ; b.ls chk0
+002c: 84 78 1a 12 ; and w4, w4, #0xffffffdf
+0030: 85 04 01 51 ; sub w5, w4, #0x41
+0034: bf 64 00 71 ; cmp w5, #25
+0038: e8 02 00 54 ; b.hi bad
+003c: 9f 54 01 71 ; cmp w4, #0x55
+0040: a0 02 00 54 ; b.eq bad
+0044: 9f 24 01 71 ; cmp w4, #0x49
+0048: e0 00 00 54 ; b.eq to_one
+004c: 9f 30 01 71 ; cmp w4, #0x4c
+0050: a0 00 00 54 ; b.eq to_one
+0054: 9f 3c 01 71 ; cmp w4, #0x4f
+0058: 81 00 00 54 ; b.ne chk0
+005c: 04 06 80 52 ; movz w4, #0x30
+0060: 02 00 00 14 ; b chk0
+0064: 24 06 80 52 ; to_one: movz w4, #0x31
+0068: 83 00 00 b5 ; chk0: cbnz x3, maybe_st
+006c: 85 c0 00 51 ; sub w5, w4, #0x30
+0070: bf 1c 00 71 ; cmp w5, #7
+0074: 08 01 00 54 ; b.hi bad
+0078: 5f 68 00 f1 ; maybe_st: cmp x2, #26
+007c: 43 00 00 54 ; b.lo next
+0080: 04 68 23 38 ; strb w4, [x0, x3]
+0084: 42 04 00 91 ; next: add x2, x2, #1
+0088: df ff ff 17 ; b loop
+008c: 20 00 80 d2 ; ok: movz x0, #1
+0090: c0 03 5f d6 ; ret
+0094: 00 00 80 d2 ; bad: movz x0, #0
+0098: c0 03 5f d6 ; ret

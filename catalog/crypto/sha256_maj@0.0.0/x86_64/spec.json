@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "result"
+      },
+      "b": {
+        "op": "zext",
+        "target": "u64",
+        "x": {
+          "op": "bitxor",
+          "a": {
+            "op": "bitxor",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "param",
+                  "name": "a"
+                }
+              },
+              "b": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "param",
+                  "name": "b"
+                }
+              }
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "param",
+                  "name": "a"
+                }
+              },
+              "b": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "param",
+                  "name": "c"
+                }
+              }
+            }
+          },
+          "b": {
+            "op": "bitand",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "b"
+              }
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "c"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ab_cd_ef", "mem_writes": [{ "offset": 16, "hex": "61622e63642e6566" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:2" }] },
+    { "name": "leading_dot", "mem_writes": [{ "offset": 16, "hex": "2e622e63" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] },
+    { "name": "no_dots", "mem_writes": [{ "offset": 16, "hex": "61626364" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] }
+  ]
+}

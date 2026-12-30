@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "tag"
+      },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "param",
+            "name": "field_num"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 3
+          }
+        },
+        "b": {
+          "op": "param",
+          "name": "wire_type"
+        }
+      }
+    }
+  ]
+}

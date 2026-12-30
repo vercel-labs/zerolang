@@ -1,0 +1,157 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "identical",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "616263646566"
+        },
+        {
+          "offset": 4096,
+          "hex": "616263646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:6"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "diff_first",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "786263"
+        },
+        {
+          "offset": 4096,
+          "hex": "616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "diff_mid",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "68747470733a2f2f61"
+        },
+        {
+          "offset": 4096,
+          "hex": "68747470733a2f2f62"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:9"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "diff_last",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "68656c6c6f21"
+        },
+        {
+          "offset": 4096,
+          "hex": "68656c6c6f3f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:6"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "single_eq",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5a"
+        },
+        {
+          "offset": 4096,
+          "hex": "5a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "single_ne",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "41"
+        },
+        {
+          "offset": 4096,
+          "hex": "61"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4096",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "pong_exact", "mem_writes": [{ "offset": 16, "hex": "2b504f4e470d0a" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:1" }] },
+    { "name": "short_6", "mem_writes": [{ "offset": 16, "hex": "2b504f4e470d" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "high_offset_65529", "mem_writes": [{ "offset": 65529, "hex": "2b504f4e470d0a" }], "steps": [{ "args": ["i32:65529", "i32:7"], "expected": "i32:1" }] }
+  ]
+}

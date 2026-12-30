@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one_byte",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "val_150",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "9601"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "max_u64",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ffffffffffffffffff01"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:10"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "overflow_10",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ffffffffffffffffff02"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "truncated",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

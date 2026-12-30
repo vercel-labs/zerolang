@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "indexed_0x82", "steps": [{ "args": ["i32:130"], "expected": "i32:1" }] },
+    { "name": "inc_indexing_0x40", "steps": [{ "args": ["i32:64"], "expected": "i32:2" }] },
+    { "name": "size_update_0x20", "steps": [{ "args": ["i32:32"], "expected": "i32:3" }] },
+    { "name": "never_indexed_0x10", "steps": [{ "args": ["i32:16"], "expected": "i32:4" }] },
+    { "name": "without_indexing_0x0f", "steps": [{ "args": ["i32:15"], "expected": "i32:0" }] }
+  ]
+}

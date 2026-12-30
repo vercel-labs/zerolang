@@ -1,0 +1,17 @@
+; mqtt-arm64/make_publish_byte0 (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dup, x1 = qos, x2 = retain (0..255) -> x0 = 0x30|(dup<<3)|(qos<<1)|retain if valid MQTT PUBLISH flags, else -1
+0000: 1f 04 00 f1 ; cmp x0, #1
+0004: 88 01 00 54 ; b.hi fail
+0008: 3f 08 00 f1 ; cmp x1, #2
+000c: 48 01 00 54 ; b.hi fail
+0010: 5f 04 00 f1 ; cmp x2, #1
+0014: 08 01 00 54 ; b.hi fail
+0018: 41 00 00 b5 ; cbnz x1, ok
+001c: c0 00 00 b5 ; cbnz x0, fail
+0020: 03 06 80 d2 ; ok: mov x3, #0x30
+0024: 63 0c 00 aa ; orr x3, x3, x0, lsl #3
+0028: 63 04 01 aa ; orr x3, x3, x1, lsl #1
+002c: 60 00 02 aa ; orr x0, x3, x2
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 92 ; fail: movn x0, #0
+0038: c0 03 5f d6 ; ret

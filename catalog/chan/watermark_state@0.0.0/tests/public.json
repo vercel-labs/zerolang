@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "low_below",
+      "params": {
+        "used": 2,
+        "low_wm": 4,
+        "high_wm": 12
+      },
+      "returns": {
+        "state": 0
+      }
+    },
+    {
+      "name": "low_eq",
+      "params": {
+        "used": 4,
+        "low_wm": 4,
+        "high_wm": 12
+      },
+      "returns": {
+        "state": 0
+      }
+    },
+    {
+      "name": "mid",
+      "params": {
+        "used": 8,
+        "low_wm": 4,
+        "high_wm": 12
+      },
+      "returns": {
+        "state": 1
+      }
+    },
+    {
+      "name": "high_eq",
+      "params": {
+        "used": 12,
+        "low_wm": 4,
+        "high_wm": 12
+      },
+      "returns": {
+        "state": 2
+      }
+    },
+    {
+      "name": "high_above",
+      "params": {
+        "used": 16,
+        "low_wm": 4,
+        "high_wm": 12
+      },
+      "returns": {
+        "state": 2
+      }
+    },
+    {
+      "name": "eq_wm_high",
+      "params": {
+        "used": 5,
+        "low_wm": 5,
+        "high_wm": 5
+      },
+      "returns": {
+        "state": 2
+      }
+    },
+    {
+      "name": "invalid_wm",
+      "params": {
+        "used": 5,
+        "low_wm": 12,
+        "high_wm": 4
+      },
+      "returns": {
+        "state": 3
+      }
+    }
+  ]
+}

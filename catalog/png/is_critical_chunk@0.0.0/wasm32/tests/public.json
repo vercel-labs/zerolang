@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "I_ihdr",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:73"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "P_plte",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:80"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "A_boundary",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "Z_boundary",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "t_ancillary",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:116"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "at_below_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

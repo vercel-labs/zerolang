@@ -1,0 +1,48 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1b                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 0e 73 74 72 69 70 5f 61 6e 73 69 5f 63 73 69 00 00             ; export "strip_ansi_csi" func 0
+0039: 0a ce 02                                                       ; code section
+003c: 01                                                             ; 1 body
+003d: cb 02                                                          ; body size
+003f: 01 06 7f                                                       ; 6 i32 locals: 3=i, 4=out, 5=st, 6=c, 7=sa, 8=da
+0042: 20 02 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if len >u 65536 return 0
+004f: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if dst >u 65536 return 0
+005c: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if src >u 65536 return 0
+0069: 20 00 20 02 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if dst + len >u 65536 return 0
+0079: 20 01 20 02 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if src + len >u 65536 return 0
+0089: 02 40 03 40                                                    ; block $done; loop $L
+008d: 20 03 20 02 4f 0d 01                                           ; br_if $done (i >=u len)
+0094: 20 01 20 03 6a 22 07 41 80 80 04 4f 04 40 41 00 0f 0b          ; sa = src + i; if sa >=u 65536 return 0
+00a6: 20 07 2d 00 00 21 06                                           ; c = mem[sa]
+00ad: 20 05 45 04 40                                                 ; if st == 0
+00b2: 20 06 41 1b 46 04 40 41 01 21 05 05                            ; if c == 0x1b st=1 else
+00be: 20 00 20 04 6a 22 08 41 80 80 04 4f 04 40 41 00 0f 0b          ; da = dst + out; if da >=u 65536 return 0
+00d0: 20 08 20 06 3a 00 00 20 04 41 01 6a 21 04 0b                   ; mem[da] = c; out++
+00df: 05                                                             ; else st != 0
+00e0: 20 05 41 01 46 04 40                                           ; if st == 1
+00e7: 20 06 41 db 00 46 04 40 41 02 21 05 05                         ; if c == '[' st=2 else
+00f4: 20 00 20 04 6a 22 08 41 80 80 04 4f 04 40 41 00 0f 0b          ; da = dst + out
+0106: 20 08 41 1b 3a 00 00 20 04 41 01 6a 21 04                      ; mem[da] = 0x1b; out++
+0114: 20 06 41 1b 47 04 40                                           ; if c != 0x1b
+011b: 41 00 21 05                                                    ; st = 0
+011f: 20 00 20 04 6a 22 08 41 80 80 04 4f 04 40 41 00 0f 0b          ; da = dst + out
+0131: 20 08 20 06 3a 00 00 20 04 41 01 6a 21 04 0b 0b                ; mem[da] = c; out++
+0141: 05                                                             ; else st == 2 (CSI)
+0142: 20 06 41 c0 00 6b 41 3e 4d 04 40 41 00 21 05 0b                ; if c in 0x40..0x7e st=0
+0152: 0b 0b                                                          ; end if st==1; end if st==0
+0154: 20 03 41 01 6a 21 03 0c 00                                     ; i++; br $L
+015d: 0b 0b                                                          ; end loop; end block
+015f: 20 05 41 01 46 04 40                                           ; if st == 1 (trailing lone ESC)
+0166: 20 00 20 04 6a 22 08 41 80 80 04 4f 04 40 41 00 0f 0b          ; da = dst + out
+0178: 20 08 41 1b 3a 00 00 20 04 41 01 6a 21 04 0b                   ; mem[da] = 0x1b; out++
+0187: 20 04                                                          ; result out
+0189: 0b                                                             ; end

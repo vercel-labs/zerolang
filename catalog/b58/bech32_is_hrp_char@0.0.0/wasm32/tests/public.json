@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "space_32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bang_33",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:33"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "a_97",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:97"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde_126",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:126"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "del_127",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:127"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "high_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

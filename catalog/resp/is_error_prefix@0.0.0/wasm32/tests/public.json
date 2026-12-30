@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "simple_error_minus", "steps": [{ "args": ["i32:45"], "expected": "i32:1" }] },
+    { "name": "blob_error_bang", "steps": [{ "args": ["i32:33"], "expected": "i32:1" }] },
+    { "name": "simple_str_plus", "steps": [{ "args": ["i32:43"], "expected": "i32:0" }] },
+    { "name": "bulk_dollar", "steps": [{ "args": ["i32:36"], "expected": "i32:0" }] }
+  ]
+}

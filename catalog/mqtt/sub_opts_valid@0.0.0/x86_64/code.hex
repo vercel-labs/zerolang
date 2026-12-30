@@ -1,0 +1,16 @@
+; mqtt/sub_opts_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = opt (0..255) -> rax = 1 if valid MQTT v5.0 §3.8.3.1 Subscription Options (bits6..7==0, qos!=3, retain_handling!=3), else 0
+0000: 89 f8          ; mov eax, edi
+0002: a8 c0          ; test al, 0xc0
+0004: 75 18          ; jne ret0
+0006: 83 e0 03       ; and eax, 3
+0009: 83 f8 03       ; cmp eax, 3
+000c: 74 10          ; je ret0
+000e: 89 f8          ; mov eax, edi
+0010: 83 e0 30       ; and eax, 0x30
+0013: 83 f8 30       ; cmp eax, 0x30
+0016: 74 06          ; je ret0
+0018: b8 01 00 00 00 ; ret1: mov eax, 1
+001d: c3             ; ret
+001e: 31 c0          ; ret0: xor eax, eax
+0020: c3             ; ret

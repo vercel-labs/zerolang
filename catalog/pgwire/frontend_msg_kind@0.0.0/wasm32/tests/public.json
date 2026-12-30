@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "query_Q", "steps": [{ "args": ["i32:81"], "expected": "i32:1" }] },
+    { "name": "parse_P", "steps": [{ "args": ["i32:80"], "expected": "i32:2" }] },
+    { "name": "bind_B", "steps": [{ "args": ["i32:66"], "expected": "i32:2" }] },
+    { "name": "sync_S", "steps": [{ "args": ["i32:83"], "expected": "i32:3" }] },
+    { "name": "password_p", "steps": [{ "args": ["i32:112"], "expected": "i32:4" }] },
+    { "name": "copy_data_d", "steps": [{ "args": ["i32:100"], "expected": "i32:5" }] },
+    { "name": "terminate_X", "steps": [{ "args": ["i32:88"], "expected": "i32:6" }] },
+    { "name": "unknown_Z", "steps": [{ "args": ["i32:90"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ok_0", "params": { "code": 0 }, "returns": { "is_server": 0 } },
+    { "name": "deadline_4", "params": { "code": 4 }, "returns": { "is_server": 1 } },
+    { "name": "internal_13", "params": { "code": 13 }, "returns": { "is_server": 1 } },
+    { "name": "unavail_14", "params": { "code": 14 }, "returns": { "is_server": 1 } },
+    { "name": "data_loss_15", "params": { "code": 15 }, "returns": { "is_server": 1 } },
+    { "name": "invalid_arg_3", "params": { "code": 3 }, "returns": { "is_server": 0 } },
+    { "name": "oob_17", "params": { "code": 17 }, "returns": { "is_server": 0 } }
+  ]
+}

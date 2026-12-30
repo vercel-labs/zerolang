@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 08                                                             ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                           ; (i32, i32, i32) -> i32
+0012: 03 02                                                             ; function section
+0014: 01 00                                                             ; 1 func: type 0
+0016: 05 04                                                             ; memory section
+0018: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001c: 07 1c                                                             ; export section
+001e: 02                                                                ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0028: 0f 75 31 36 5f 74 6f 5f 75 38 5f 72 6f 75 6e 64 00 00             ; export "u16_to_u8_round" func 0
+003a: 0a a6 01                                                          ; code section
+003d: 01                                                                ; 1 body
+003e: a3 01                                                             ; body size
+0040: 01 03 7f                                                          ; 3 i32 locals (3=i, 4=saddr, 5=daddr)
+0043: 20 02 41 80 80 02 4b 04 40 41 7f 0f 0b                            ; if n >u 32768 return -1
+0050: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                            ; if src >u 65536 return -1
+005d: 20 01 20 02 41 01 74 6a 41 80 80 04 4b 04 40 41 7f 0f 0b          ; if src + 2*n >u 65536 return -1
+0070: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                            ; if dst >u 65536 return -1
+007d: 20 00 20 02 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                   ; if dst + n >u 65536 return -1
+008d: 02 40 03 40                                                       ; block $done; loop $L
+0091: 20 03 20 02 4f 0d 01                                              ; br_if $done (i >=u n)
+0098: 20 01 20 03 41 01 74 6a 22 04 41 fe ff 03 4b 04 40 41 7f 0f 0b    ; saddr = src + 2*i; guard <= 65534
+00ad: 20 00 20 03 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b             ; daddr = dst + i; guard < 65536
+00bf: 20 05 20 04 2f 00 00 41 ff 01 6c 41 80 80 02 6a 41 10 76 3a 00 00 ; mem[daddr] = (mem16[saddr]*255 + 32768) >>u 16
+00d5: 20 03 41 01 6a 21 03 0c 00                                        ; i++; br $L
+00de: 0b 0b                                                             ; end loop; end block
+00e0: 41 00                                                             ; result 0
+00e2: 0b                                                                ; end

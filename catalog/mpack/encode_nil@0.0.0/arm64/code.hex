@@ -1,0 +1,9 @@
+; mpack-arm64/encode_nil (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst, x1 = cap -> x0 = 1 if written (0xc0), else 0
+0000: a1 00 00 b4 ; cbz x1, ret0
+0004: 02 18 80 d2 ; mov x2, #0xc0
+0008: 02 00 00 39 ; strb w2, [x0]
+000c: 20 00 80 d2 ; mov x0, #1
+0010: c0 03 5f d6 ; ret
+0014: 00 00 80 d2 ; ret0: mov x0, #0
+0018: c0 03 5f d6 ; ret

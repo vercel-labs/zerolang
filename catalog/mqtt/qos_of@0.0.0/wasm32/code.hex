@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 06                                     ; type section
+000a: 01 60 01 7f 01 7f                         ; (i32) -> i32
+0010: 03 02                                     ; function section
+0012: 01 00                                     ; 1 func: type 0
+0014: 05 04                                     ; memory section
+0016: 01 01 01 01                               ; 1 mem: min=1 max=1
+001a: 07 13                                     ; export section
+001c: 02                                        ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0026: 06 71 6f 73 5f 6f 66 00 00                ; export "qos_of" func 0
+002f: 0a 28                                     ; code section (40 bytes)
+0031: 01                                        ; 1 body
+0032: 26                                        ; body size (38 bytes)
+0033: 01 01 7f                                  ; 1 i32 local: 1=q
+0036: 20 00 41 04 76 41 03 47 04 40 41 7f 0f 0b ; if (b0 >> 4) != 3 -> -1
+0044: 20 00 41 01 76 41 03 71 21 01             ; q = (b0 >> 1) & 3
+004e: 41 7f 20 01 20 01 41 03 46 1b             ; select(-1, q, q == 3)
+0058: 0b                                        ; end

@@ -1,0 +1,215 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "zero_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "30"
+        }
+      ]
+    },
+    {
+      "name": "all_zeros_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "30303030"
+        }
+      ]
+    },
+    {
+      "name": "min_port",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "31"
+        }
+      ]
+    },
+    {
+      "name": "leading_zeros_80",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:80"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "30303830"
+        }
+      ]
+    },
+    {
+      "name": "https_443",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:443"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "343433"
+        }
+      ]
+    },
+    {
+      "name": "dev_8080",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:8080"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "38303830"
+        }
+      ]
+    },
+    {
+      "name": "max_port",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:65535"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "3635353335"
+        }
+      ]
+    },
+    {
+      "name": "overflow_65536",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "3635353336"
+        }
+      ]
+    },
+    {
+      "name": "overflow_large",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "393939393939"
+        }
+      ]
+    },
+    {
+      "name": "plus_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2b3830"
+        }
+      ]
+    },
+    {
+      "name": "alpha_rejected",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "383061"
+        }
+      ]
+    }
+  ]
+}

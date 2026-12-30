@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                                                                       ; magic \0asm
+0004: 01 00 00 00                                                                                                       ; version 1
+0008: 01 07                                                                                                             ; type section
+000a: 01 60 02 7f 7f 01 7e                                                                                              ; (a: i32, b: i32) -> equal: i64
+0011: 03 02                                                                                                             ; function section
+0013: 01 00                                                                                                             ; 1 func: type 0
+0015: 05 04                                                                                                             ; memory section
+0017: 01 01 01 01                                                                                                       ; 1 mem: min=1 max=1
+001b: 07 0f                                                                                                             ; export section
+001d: 02                                                                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                                        ; export "memory" mem 0
+0027: 02 65 71 00 00                                                                                                    ; export "eq" func 0
+002c: 0a 43                                                                                                             ; code section (67 bytes)
+002e: 01 41                                                                                                             ; 1 body (65 bytes)
+0030: 00                                                                                                                ; 0 locals (1B)
+0031: 20 00 41 ec ff 03 4b 04 40 42 00 0f 0b                                                                            ; if a >u 65516 return 0 (13B)
+003e: 20 01 41 ec ff 03 4b 04 40 42 00 0f 0b                                                                            ; if b >u 65516 return 0 (13B)
+004b: 20 00 29 00 00 20 01 29 00 00 85 20 00 29 00 08 20 01 29 00 08 85 84 20 00 29 00 0c 20 01 29 00 0c 85 84 50 ad 0b ; eq20 (38B)

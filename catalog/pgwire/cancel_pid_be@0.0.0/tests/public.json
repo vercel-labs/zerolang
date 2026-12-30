@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "pid_4660", "buffers": { "buf": "0000001004d2162e00001234deadbeef" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "pid": 4660 } },
+    { "name": "pid_max_u32", "buffers": { "buf": "0000001004d2162effffffff00000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "pid": 4294967295 } },
+    { "name": "short_15", "buffers": { "buf": "0000001004d2162e00001234deadbe" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 15 }, "len": 15 }, "returns": { "pid": -1 } },
+    { "name": "ssl_not_cancel", "buffers": { "buf": "0000000804d2162f00001234deadbeef" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "pid": -1 } }
+  ]
+}

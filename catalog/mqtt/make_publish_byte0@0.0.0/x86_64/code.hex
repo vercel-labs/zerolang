@@ -1,0 +1,23 @@
+; mqtt/make_publish_byte0 (linux-x86_64, zerolang-leaf-v1)
+; rdi = dup, rsi = qos, rdx = retain (0..255) -> rax = 0x30|(dup<<3)|(qos<<1)|retain if valid MQTT PUBLISH flags, else -1
+0000: 83 ff 01       ; cmp edi, 1
+0003: 77 27          ; ja fail
+0005: 83 fe 02       ; cmp esi, 2
+0008: 77 22          ; ja fail
+000a: 83 fa 01       ; cmp edx, 1
+000d: 77 1d          ; ja fail
+000f: 85 f6          ; test esi, esi
+0011: 75 04          ; jne ok
+0013: 85 ff          ; test edi, edi
+0015: 75 15          ; jne fail
+0017: b8 30 00 00 00 ; ok: mov eax, 0x30
+001c: c1 e7 03       ; shl edi, 3
+001f: 09 f8          ; or eax, edi
+0021: c1 e6 01       ; shl esi, 1
+0024: 09 f0          ; or eax, esi
+0026: 09 d0          ; or eax, edx
+0028: 83 e0 3f       ; and eax, 0x3f
+002b: c3             ; ret
+002c: 31 c0          ; fail: xor eax, eax
+002e: 48 ff c8       ; dec rax
+0031: c3             ; ret

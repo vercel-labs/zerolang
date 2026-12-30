@@ -1,0 +1,34 @@
+; pb-arm64/tag_encode_size (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = field_num (u32) -> x0 = encoded tag varint size (1..5), or 0 if invalid/reserved
+0000: c0 03 00 b4 ; cbz x0, ret0
+0004: e1 ff 9f 52 ; movz w1, #0xffff
+0008: e1 ff a3 72 ; movk w1, #0x1fff, lsl #16
+000c: 1f 00 01 eb ; cmp x0, x1
+0010: 48 03 00 54 ; b.hi ret0
+0014: 01 47 89 52 ; movz w1, #19000
+0018: 02 00 01 4b ; sub w2, w0, w1
+001c: 5f 9c 0f 71 ; cmp w2, #999
+0020: c9 02 00 54 ; b.ls ret0
+0024: 1f 3c 00 f1 ; cmp x0, #15
+0028: 68 00 00 54 ; b.hi c2
+002c: 20 00 80 52 ; movz w0, #1
+0030: c0 03 5f d6 ; ret
+0034: 1f fc 1f f1 ; c2: cmp x0, #0x7ff
+0038: 68 00 00 54 ; b.hi c3
+003c: 40 00 80 52 ; movz w0, #2
+0040: c0 03 5f d6 ; ret
+0044: e1 ff 9f 52 ; c3: movz w1, #0xffff
+0048: 61 00 a0 72 ; movk w1, #0x0003, lsl #16
+004c: 1f 00 01 eb ; cmp x0, x1
+0050: 68 00 00 54 ; b.hi c4
+0054: 60 00 80 52 ; movz w0, #3
+0058: c0 03 5f d6 ; ret
+005c: e1 3f a0 72 ; c4: movk w1, #0x01ff, lsl #16
+0060: 1f 00 01 eb ; cmp x0, x1
+0064: 68 00 00 54 ; b.hi c5
+0068: 80 00 80 52 ; movz w0, #4
+006c: c0 03 5f d6 ; ret
+0070: a0 00 80 52 ; c5: movz w0, #5
+0074: c0 03 5f d6 ; ret
+0078: 00 00 80 52 ; ret0: movz w0, #0
+007c: c0 03 5f d6 ; ret

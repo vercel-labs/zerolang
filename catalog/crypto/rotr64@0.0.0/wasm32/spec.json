@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "rotated"
+      },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "param",
+            "name": "x"
+          },
+          "b": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "r"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 63
+            }
+          }
+        },
+        "b": {
+          "op": "shl",
+          "a": {
+            "op": "param",
+            "name": "x"
+          },
+          "b": {
+            "op": "bitand",
+            "a": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              },
+              "b": {
+                "op": "param",
+                "name": "r"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 63
+            }
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "x",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "r",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "rotated",
+      "sort": "u64"
+    }
+  ]
+}

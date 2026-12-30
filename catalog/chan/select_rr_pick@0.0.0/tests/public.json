@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "none",
+      "params": {
+        "ready_mask": 0,
+        "start": 0
+      },
+      "returns": {
+        "arm": -1
+      }
+    },
+    {
+      "name": "bit0_from0",
+      "params": {
+        "ready_mask": 1,
+        "start": 0
+      },
+      "returns": {
+        "arm": 0
+      }
+    },
+    {
+      "name": "bit0_from3",
+      "params": {
+        "ready_mask": 1,
+        "start": 3
+      },
+      "returns": {
+        "arm": 0
+      }
+    },
+    {
+      "name": "multi_from0",
+      "params": {
+        "ready_mask": 164,
+        "start": 0
+      },
+      "returns": {
+        "arm": 2
+      }
+    },
+    {
+      "name": "multi_from3",
+      "params": {
+        "ready_mask": 164,
+        "start": 3
+      },
+      "returns": {
+        "arm": 5
+      }
+    },
+    {
+      "name": "multi_from6",
+      "params": {
+        "ready_mask": 164,
+        "start": 6
+      },
+      "returns": {
+        "arm": 7
+      }
+    },
+    {
+      "name": "bit7_from7",
+      "params": {
+        "ready_mask": 128,
+        "start": 7
+      },
+      "returns": {
+        "arm": 7
+      }
+    },
+    {
+      "name": "all_from4",
+      "params": {
+        "ready_mask": 255,
+        "start": 4
+      },
+      "returns": {
+        "arm": 4
+      }
+    }
+  ]
+}

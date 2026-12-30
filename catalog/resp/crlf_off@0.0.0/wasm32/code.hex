@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 07                                                                         ; type section
+000a: 01 60 02 7f 7f 01 7f                                                          ; (i32, i32) -> i32
+0011: 03 02                                                                         ; function section
+0013: 01 00                                                                         ; func 0 -> type 0
+0015: 05 04                                                                         ; memory section
+0017: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001b: 07 15                                                                         ; export section
+001d: 02                                                                            ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0027: 08 63 72 6c 66 5f 6f 66 66 00 00                                              ; export "crlf_off" func 0
+0032: 0a 79                                                                         ; code section
+0034: 01                                                                            ; 1 body
+0035: 77                                                                            ; body size
+0036: 01 02 7f                                                                      ; locals: p(2), stop(3) : i32
+0039: 20 01 41 02 49 04 40 41 7f 0f 0b                                              ; if len <u 2 return -1
+0044: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; if buf >u 65534 return -1
+0051: 20 01 41 80 80 04 20 00 6b 4b 04 40 41 7f 0f 0b                               ; if len >u (65536 - buf) return -1
+0061: 20 00 21 02 20 00 20 01 6a 41 02 6b 22 03 41 fe ff 03 4b 04 40 41 7f 0f 0b    ; p=buf; stop=buf+len-2; guard <= 65534
+007a: 02 40 03 40                                                                   ; block $done; loop $scan
+007e: 20 02 20 03 4b 0d 01                                                          ; if p >u stop br $done
+0085: 20 02 2d 00 00 41 0d 46 20 02 2d 00 01 41 0a 46 71 04 40 20 02 20 00 6b 0f 0b ; if *p=='\r' && *(p+1)=='\n' return p-buf
+009f: 20 02 41 01 6a 21 02 0c 00 0b 0b                                              ; p += 1; br $scan; end; end
+00aa: 41 7f 0b                                                                      ; return -1; end

@@ -1,0 +1,23 @@
+; chan/ring_contig_read (linux-x86_64, zerolang-leaf-v1)
+; rdi = head, rsi = tail, rdx = cap (u32) -> rax = min(used, cap - (head & (cap - 1))) if valid pow2 cap <= 2^30, else -1
+0000: 85 d2             ; test edx, edx
+0002: 74 28             ; je fail
+0004: 81 fa 00 00 00 40 ; cmp edx, 0x40000000
+000a: 77 20             ; ja fail
+000c: 8d 42 ff          ; lea eax, [rdx - 1]
+000f: 85 d0             ; test eax, edx
+0011: 75 19             ; jne fail
+0013: 89 f1             ; mov ecx, esi
+0015: 29 f9             ; sub ecx, edi
+0017: 39 d1             ; cmp ecx, edx
+0019: 77 11             ; ja fail
+001b: 21 f8             ; and eax, edi
+001d: 29 c2             ; sub edx, eax
+001f: 89 c8             ; mov eax, ecx
+0021: 39 d0             ; cmp eax, edx
+0023: 0f 47 c2          ; cmova eax, edx
+0026: 25 ff ff ff 7f    ; and eax, 0x7fffffff
+002b: c3                ; ret
+002c: 31 c0             ; fail: xor eax, eax
+002e: 48 ff c8          ; dec rax
+0031: c3                ; ret

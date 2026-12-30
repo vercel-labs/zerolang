@@ -1,0 +1,51 @@
+; mqtt/rem_len_encode (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst, rsi = cap, rdx = val (u32) -> rax = bytes written (1..4) for MQTT v5.0 §1.5.5 VBI, or 0 if val > 268435455 or cap < n
+0000: 31 c9             ; xor ecx, ecx
+0002: ff c1             ; inc ecx
+0004: 83 fa 7f          ; cmp edx, 0x7f
+0007: 77 0a             ; ja try2
+0009: 48 83 fe 01       ; cmp rsi, 1
+000d: 72 6d             ; jb ret0
+000f: 88 17             ; mov byte ptr [rdi], dl
+0011: eb 66             ; jmp done
+0013: ff c1             ; try2: inc ecx
+0015: 81 fa 00 40 00 00 ; cmp edx, 0x4000
+001b: 73 10             ; jae try3
+001d: 48 83 fe 02       ; cmp rsi, 2
+0021: 72 59             ; jb ret0
+0023: 89 d0             ; mov eax, edx
+0025: c1 e8 07          ; shr eax, 7
+0028: 88 47 01          ; mov byte ptr [rdi + 1], al
+002b: eb 46             ; jmp write_b0
+002d: ff c1             ; try3: inc ecx
+002f: 81 fa 00 00 20 00 ; cmp edx, 0x200000
+0035: 73 10             ; jae try4
+0037: 48 83 fe 03       ; cmp rsi, 3
+003b: 72 3f             ; jb ret0
+003d: 89 d0             ; mov eax, edx
+003f: c1 e8 0e          ; shr eax, 14
+0042: 88 47 02          ; mov byte ptr [rdi + 2], al
+0045: eb 22             ; jmp write_b1
+0047: ff c1             ; try4: inc ecx
+0049: 81 fa 00 00 00 10 ; cmp edx, 0x10000000
+004f: 73 2b             ; jae ret0
+0051: 48 83 fe 04       ; cmp rsi, 4
+0055: 72 25             ; jb ret0
+0057: 89 d0             ; mov eax, edx
+0059: c1 e8 15          ; shr eax, 21
+005c: 88 47 03          ; mov byte ptr [rdi + 3], al
+005f: 89 d0             ; mov eax, edx
+0061: c1 e8 0e          ; shr eax, 14
+0064: 0c 80             ; or al, 0x80
+0066: 88 47 02          ; mov byte ptr [rdi + 2], al
+0069: 89 d0             ; write_b1: mov eax, edx
+006b: c1 e8 07          ; shr eax, 7
+006e: 0c 80             ; or al, 0x80
+0070: 88 47 01          ; mov byte ptr [rdi + 1], al
+0073: 89 d0             ; write_b0: mov eax, edx
+0075: 0c 80             ; or al, 0x80
+0077: 88 07             ; mov byte ptr [rdi], al
+0079: 89 c8             ; done: mov eax, ecx
+007b: c3                ; ret
+007c: 31 c0             ; ret0: xor eax, eax
+007e: c3                ; ret

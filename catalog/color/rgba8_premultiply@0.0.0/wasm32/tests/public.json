@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "three_pixels_half_zero_opaque",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:512",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000000000000000000000"
+        },
+        {
+          "offset": 512,
+          "hex": "ff643280c89664000a141eff"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "80321980000000000a141eff"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:512",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
