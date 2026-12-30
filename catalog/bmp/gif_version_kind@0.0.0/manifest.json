@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:e0276f4bbcc26cf701800cbf46c8d6d7a3404d8b3dbbb2c9f7a94fa9ca6d47df",
       "tests_digest": "sha256:b257e1e7e5aeb1cc5f96053fb26007bb4dd4b4ebadb5828bb751914306805df8"
+    },
+    "wasm32": {
+      "id": "bmp-wasm/gif_version_kind",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "bmp-wasm/gif_version_kind",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9d3205ef4abbb496c785063915206a65d64757ca35a690ae06b9b27769ba9757",
+        "code_bytes": 137,
+        "export": "gif_version_kind",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:168de38406864f964d25568a5fa6d92973be02a5b8e3c897d5f175e41ffbcd3e",
+        "wasm32/code.hex": "sha256:3e1f77a7feeaf3aa0d053a8f0da7266018128630323d181e3a86a02dcd08e112",
+        "wasm32/spec.json": "sha256:d5e469262768738077ecdcff6bd8a9df43a1019a2c241217208ae6b549f9db6c",
+        "wasm32/tests/public.json": "sha256:ce0dbd05fd98cfa6d354d3e410e09f3bdabe9a26a6d4115adc922c242e40974c"
+      },
+      "bundle_digest": "sha256:d3b2cc061e6dbb849ff11b8bd7297d68d0d19147ebcc14040190d2c8d9bee382",
+      "tests_digest": "sha256:a856fcf270fe5200d983ceef1bf899e916e43ec92ff66a33e98e660401c5a8d1"
     }
   }
 }
