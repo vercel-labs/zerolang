@@ -1,4 +1,4 @@
-; fmt/u32_hex_fixed8 (linux-x86_64, zerolang-func-v2)
+; fmt/u32_hex_fixed8 (linux-x86_64, zerolang-leaf-v1)
 ; rdi = dst, rsi = cap, rdx = val (u32), rcx = upper -> rax = 8 or -1
 0000: 48 83 fe 08       ; cmp rsi, 8
 0004: 73 06             ; jae ok
@@ -8,68 +8,20 @@
 000c: 41 b8 57 00 00 00 ; ok: mov r8d, 0x57
 0012: 41 b9 37 00 00 00 ; mov r9d, 0x37
 0018: 48 85 c9          ; test rcx, rcx
-001b: 45 0f 45 c1       ; cmovne r8d, r9d
-001f: 89 d0             ; mov eax, edx
-0021: c1 e8 1c          ; shr eax, 28
-0024: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-0028: 83 f8 09          ; cmp eax, 9
-002b: 8d 40 30          ; lea eax, [rax + 0x30]
-002e: 0f 47 c1          ; cmova eax, ecx
-0031: 88 07             ; mov byte ptr [rdi], al
-0033: 89 d0             ; mov eax, edx
-0035: c1 e8 18          ; shr eax, 24
-0038: 83 e0 0f          ; and eax, 0x0f
-003b: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-003f: 83 f8 09          ; cmp eax, 9
-0042: 8d 40 30          ; lea eax, [rax + 0x30]
-0045: 0f 47 c1          ; cmova eax, ecx
-0048: 88 47 01          ; mov byte ptr [rdi + 1], al
-004b: 89 d0             ; mov eax, edx
-004d: c1 e8 14          ; shr eax, 20
-0050: 83 e0 0f          ; and eax, 0x0f
-0053: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-0057: 83 f8 09          ; cmp eax, 9
-005a: 8d 40 30          ; lea eax, [rax + 0x30]
-005d: 0f 47 c1          ; cmova eax, ecx
-0060: 88 47 02          ; mov byte ptr [rdi + 2], al
-0063: 89 d0             ; mov eax, edx
-0065: c1 e8 10          ; shr eax, 16
-0068: 83 e0 0f          ; and eax, 0x0f
-006b: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-006f: 83 f8 09          ; cmp eax, 9
-0072: 8d 40 30          ; lea eax, [rax + 0x30]
-0075: 0f 47 c1          ; cmova eax, ecx
-0078: 88 47 03          ; mov byte ptr [rdi + 3], al
-007b: 89 d0             ; mov eax, edx
-007d: c1 e8 0c          ; shr eax, 12
-0080: 83 e0 0f          ; and eax, 0x0f
-0083: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-0087: 83 f8 09          ; cmp eax, 9
-008a: 8d 40 30          ; lea eax, [rax + 0x30]
-008d: 0f 47 c1          ; cmova eax, ecx
-0090: 88 47 04          ; mov byte ptr [rdi + 4], al
-0093: 89 d0             ; mov eax, edx
-0095: c1 e8 08          ; shr eax, 8
-0098: 83 e0 0f          ; and eax, 0x0f
-009b: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-009f: 83 f8 09          ; cmp eax, 9
-00a2: 8d 40 30          ; lea eax, [rax + 0x30]
-00a5: 0f 47 c1          ; cmova eax, ecx
-00a8: 88 47 05          ; mov byte ptr [rdi + 5], al
-00ab: 89 d0             ; mov eax, edx
-00ad: c1 e8 04          ; shr eax, 4
-00b0: 83 e0 0f          ; and eax, 0x0f
-00b3: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-00b7: 83 f8 09          ; cmp eax, 9
-00ba: 8d 40 30          ; lea eax, [rax + 0x30]
-00bd: 0f 47 c1          ; cmova eax, ecx
-00c0: 88 47 06          ; mov byte ptr [rdi + 6], al
-00c3: 89 d0             ; mov eax, edx
-00c5: 83 e0 0f          ; and eax, 0x0f
-00c8: 41 8d 0c 00       ; lea ecx, [r8 + rax]
-00cc: 83 f8 09          ; cmp eax, 9
-00cf: 8d 40 30          ; lea eax, [rax + 0x30]
-00d2: 0f 47 c1          ; cmova eax, ecx
-00d5: 88 47 07          ; mov byte ptr [rdi + 7], al
-00d8: b8 08 00 00 00    ; mov eax, 8
-00dd: c3                ; ret
+001b: 4d 0f 45 c1       ; cmovne r8, r9
+001f: 45 31 d2          ; xor r10d, r10d
+0022: b9 1c 00 00 00    ; mov ecx, 28
+0027: 48 89 d0          ; loop: mov rax, rdx
+002a: 48 d3 e8          ; shr rax, cl
+002d: 48 83 e0 0f       ; and rax, 0x0f
+0031: 4d 8d 1c 00       ; lea r11, [r8 + rax]
+0035: 48 83 f8 09       ; cmp rax, 9
+0039: 48 8d 40 30       ; lea rax, [rax + 0x30]
+003d: 49 0f 47 c3       ; cmova rax, r11
+0041: 42 88 04 17       ; mov byte ptr [rdi + r10], al
+0045: 49 ff c2          ; inc r10
+0048: 83 e9 04          ; sub ecx, 4
+004b: 49 83 fa 08       ; cmp r10, 8
+004f: 72 d6             ; jb loop
+0051: b8 08 00 00 00    ; mov eax, 8
+0056: c3                ; ret
