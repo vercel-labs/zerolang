@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:9783a839b86b48f7702e145da4d76be093bc62cb93b2bf481151863b4763714d",
       "tests_digest": "sha256:4a8014cd1bf5d7481a68cc43bd82b654d995ee959295e0c8c25a3cb03b9eea50"
+    },
+    "wasm32": {
+      "id": "arch-wasm/rar5_has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arch-wasm/rar5_has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:b999a59b35c8bed6fe443371bdaab99796b2088d13f2d0ef1f7b439ff6556cd0",
+        "code_bytes": 109,
+        "export": "rar5_has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:ae0009345b57f11036da15b2a1537473718725d092837c5dd0b57d15a8fd7787",
+        "wasm32/code.hex": "sha256:778c39975dcdc034fd63bd7f89c79f281431cc0f4a3ec3659e101e8f56b9a2e1",
+        "wasm32/spec.json": "sha256:2714e317bb57914cbb85de424a0d81726be3e760babbaec12f0050a70a360795",
+        "wasm32/tests/public.json": "sha256:2a928f4a8c3ab8efca098d92d84159b79c1c380e6c77c9d57967fc52e86326ca"
+      },
+      "bundle_digest": "sha256:79d21f8682986f46b5c0d896f563d83d761fa74d563a8fdc26e7767cde91eb61",
+      "tests_digest": "sha256:2c372a142072ab241e71c1edfd4088dfa1aa7b1dddf005828cdb42b19c410cf8"
     }
   }
 }
