@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-spec-v1",
+  "fp_env": {
+    "register": "wasm-canonical",
+    "rounding_mode": "RNE",
+    "flush_to_zero": false,
+    "denormals_are_zero": false,
+    "exceptions_masked": true
+  },
+  "params": [
+    {
+      "name": "dst",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "ray",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "aabb",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "tmax",
+      "kind": "float",
+      "sort": "f32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "hit",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "ugt",
+        "a": {
+          "op": "param",
+          "name": "dst"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 65532
+        }
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "hit"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      },
+      "else": {
+        "op": "ule",
+        "a": {
+          "op": "result",
+          "name": "hit"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        }
+      }
+    }
+  ]
+}

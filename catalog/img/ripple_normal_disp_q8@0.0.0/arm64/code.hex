@@ -1,0 +1,46 @@
+; arm64 leaf: img/ripple_normal_disp_q8(x0=x, x1=dy, x2=phase, x3=amp_shift) -> x0
+0000: 24 04 01 0b ; add w4, w1, w1, lsl #1
+0004: 84 00 00 0b ; add w4, w4, w0
+0008: 84 00 02 0b ; add w4, w4, w2
+000c: 84 14 00 12 ; and w4, w4, #63
+0010: 85 10 00 12 ; and w5, w4, #31
+0014: 06 04 80 52 ; movz w6, #32
+0018: c6 00 05 4b ; sub w6, w6, w5
+001c: a5 7c 06 1b ; mul w5, w5, w6
+0020: a5 7c 01 53 ; lsr w5, w5, #1
+0024: 06 10 80 52 ; movz w6, #128
+0028: c7 00 05 4b ; sub w7, w6, w5
+002c: a5 00 06 0b ; add w5, w5, w6
+0030: 9f 00 1b 72 ; tst w4, #32
+0034: e5 10 85 1a ; csel w5, w7, w5, ne (n1_u)
+0038: 24 08 01 0b ; add w4, w1, w1, lsl #2
+003c: 00 00 02 0b ; add w0, w0, w2
+0040: 84 04 00 0b ; add w4, w4, w0, lsl #1
+0044: 84 14 00 12 ; and w4, w4, #63
+0048: 86 10 00 12 ; and w6, w4, #31
+004c: 07 04 80 52 ; movz w7, #32
+0050: e7 00 06 4b ; sub w7, w7, w6
+0054: c6 7c 07 1b ; mul w6, w6, w7
+0058: c6 7c 02 53 ; lsr w6, w6, #2
+005c: 07 08 80 52 ; movz w7, #64
+0060: e0 00 06 4b ; sub w0, w7, w6
+0064: c6 00 07 0b ; add w6, w6, w7
+0068: 9f 00 1b 72 ; tst w4, #32
+006c: 06 10 86 1a ; csel w6, w0, w6, ne (n2_u)
+; sh = 4 + amp_shift in w4; dx16 = ((nx_u >> sh) - (192 >> sh)) & 0xffff
+0070: a0 00 06 0b ; add w0, w5, w6 (nx_u)
+0074: 64 10 00 11 ; add w4, w3, #4 (sh)
+0078: 00 24 c4 1a ; lsrv w0, w0, w4
+007c: 05 18 80 52 ; movz w5, #192
+0080: a5 24 c4 1a ; lsrv w5, w5, w4
+0084: 00 00 05 4b ; sub w0, w0, w5
+0088: 00 3c 00 12 ; and w0, w0, #0xffff
+; atten_q8 = (dy >> 1 >= 224) ? 16 : (240 - (dy >> 1))
+008c: 24 7c 01 53 ; lsr w4, w1, #1
+0090: 05 1e 80 52 ; movz w5, #240
+0094: a5 00 04 4b ; sub w5, w5, w4
+0098: 06 02 80 52 ; movz w6, #16
+009c: 9f 80 03 71 ; cmp w4, #224
+00a0: c5 20 85 1a ; csel w5, w6, w5, hs
+00a4: 00 40 05 2a ; orr w0, w0, w5, lsl #16
+00a8: c0 03 5f d6 ; ret

@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "dst",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "value",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "written",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "written"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 10
+      }
+    }
+  ]
+}

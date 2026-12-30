@@ -1,0 +1,17 @@
+; sh/heredoc_op_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 3 for "<<-", 2 for "<<", else 0
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 22          ; jb ret0 (0028)
+0006: 0f b7 07       ; movzx eax, word ptr [rdi]
+0009: 3d 3c 3c 00 00 ; cmp eax, 0x3c3c
+000e: 75 18          ; jne ret0 (0028)
+0010: 48 83 fe 03    ; cmp rsi, 3
+0014: 72 0c          ; jb ret2 (0022)
+0016: 80 7f 02 2d    ; cmp byte ptr [rdi + 2], 0x2d
+001a: 75 06          ; jne ret2 (0022)
+001c: b8 03 00 00 00 ; mov eax, 3
+0021: c3             ; ret
+0022: b8 02 00 00 00 ; ret2: mov eax, 2
+0027: c3             ; ret
+0028: 31 c0          ; ret0: xor eax, eax
+002a: c3             ; ret

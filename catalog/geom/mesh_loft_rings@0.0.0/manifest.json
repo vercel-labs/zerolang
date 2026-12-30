@@ -317,10 +317,12 @@
       "proof_notes": "Verified arm64 implementation of geom/mesh_loft_rings@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:78fcc2226973e4281511f09e5bccb581af0e29ebb2ee4e4c4bcc9a115129ae6b",
+        "arm64/proof.json": "sha256:7cd64e4d0310e83dbcd47be250d0bc9e7a049d0c6e45f5c622a6caff984e0ca4",
+        "arm64/spec.json": "sha256:1760b57fdfb53287cb1dc62cfe17a782899fe5b986518f803fc7109499deffcc",
         "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
         "tests/public.json": "sha256:382cdb3b4241ab3bffd1815099828de42aa8ac25e68fc647a6df96e6577609c3"
       },
-      "bundle_digest": "sha256:450c6d78cec06c8430e251482ce4c14f2c5c6e2065bcd8bfa6b815314806c085",
+      "bundle_digest": "sha256:fa88b31971cc6f623a8c79d4608920afa9fed293c7540b70591cf967b5f263c2",
       "tests_digest": "sha256:94166fedf6a41c2009ce4f7f551574637faf9bce586869411ebcff5695d054f5"
     },
     "wasm32": {
@@ -382,9 +384,11 @@
       "files": {
         "intent.md": "sha256:26baa69feee1c0a550ddbf0200745029752e6b4cd7c21226955f1260185ac977",
         "wasm32/code.hex": "sha256:58e161caa27405aab8858deb4ff8e7c25f7e0226d820a9df1a19a79224e6a362",
+        "wasm32/proof.json": "sha256:5d1806718f0d8f3deb72b35b38e336392af4b13d3a7c72fabcfecd32b8c1a865",
+        "wasm32/spec.json": "sha256:de34487b3d0ea983cb85832148bd48fac0d4d4617269058c20f1969f9430711f",
         "wasm32/tests/public.json": "sha256:4da653ea7215ba932e9786e6acbff7a222f921f25636ce3833053d2ea8338421"
       },
-      "bundle_digest": "sha256:e0539837a5d3be614c2275b8b4090e94fa42e26ca0bf0be1d2aa0df907a31b4a",
+      "bundle_digest": "sha256:2bcc2abb5ac22f9f7fba0f0846568e92526642c585fba9aa7c02feb2c000b2f7",
       "tests_digest": "sha256:0a441d53cbe701833d7274d6942490d35e9c724e203af55fa8a9b739839560fa"
     }
   }

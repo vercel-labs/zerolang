@@ -107,9 +107,10 @@
       "files": {
         "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
         "tests/public.json": "sha256:bd89589691d69779fb7c5685feb16db1ef5e2c704c94537b9a4702266577c976",
-        "x86_64/code.hex": "sha256:be8120827aabb98317f9393356a4d43898d2be400df0c8ca8ef90cebdb4dc9a0"
+        "x86_64/code.hex": "sha256:be8120827aabb98317f9393356a4d43898d2be400df0c8ca8ef90cebdb4dc9a0",
+        "x86_64/spec.json": "sha256:8f89c10a42a70838305a0440a876a264bd37ed5d883efe8368eb6c91b8fc8d8a"
       },
-      "bundle_digest": "sha256:a9628f7f10133cad8792e958fb01c297a383ebcec155d15984d55635cc74ca62",
+      "bundle_digest": "sha256:b38dc320ea2f0806fb1e8fc66b0e325926be3cfedd0d80e5e88de8f43fbcce45",
       "tests_digest": "sha256:e45785195148c3cc40890baeeb5312efba220b733e1724598b478b80442be895"
     },
     "arm64": {
@@ -245,10 +246,11 @@
       "proof_notes": "Verified arm64 implementation of geom/orient3d_exact@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:201d08543f54eb4da0af7d21b0dc7ff58654d6464e41691ee587bf060ec5aecd",
+        "arm64/spec.json": "sha256:c30080881d99e9466393bc9d79cf233dcd51d2fbd98d01d4dd266b082f2944e3",
         "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
         "tests/public.json": "sha256:bd89589691d69779fb7c5685feb16db1ef5e2c704c94537b9a4702266577c976"
       },
-      "bundle_digest": "sha256:c73d488eb86e58c403baa36032062e7bea7933779ef37a47ef5eb677463fb33d",
+      "bundle_digest": "sha256:80a4f81e7e66fbe7ee11f0cdd83aec87ebf8637e10c230d6aaf4d16a67e17106",
       "tests_digest": "sha256:e45785195148c3cc40890baeeb5312efba220b733e1724598b478b80442be895"
     },
     "wasm32": {
@@ -295,9 +297,10 @@
       "files": {
         "intent.md": "sha256:3ad5f628f83acc187c5d42d30c85e415439ee1ea31e7a65d91795c8bd8607ab2",
         "wasm32/code.hex": "sha256:ff4fd69f688eed804f89082dd4bc26e26d6d731b349f0bd9570e038deb024ea0",
+        "wasm32/spec.json": "sha256:1daf0cad0113e9dec7a6b1f9302ec6d64dbdc305ab0d065c439af15ad14acb46",
         "wasm32/tests/public.json": "sha256:c8cbfe659561a91745afbaf41a3a5bcb0a7dbb4fe209922509104a6a99ea3b65"
       },
-      "bundle_digest": "sha256:5d990e664181ab3e415a6f0d790010947b8f4c382180a60a5f6e77d559421e03",
+      "bundle_digest": "sha256:a4e2eeda886a22fef008a7b4ee8503ab68eab5d1387a15a0f95682ab95b612f0",
       "tests_digest": "sha256:d6f03f1c393538372ca9506c768e189bc30c7dc1d92fe028f9e036817ba84684"
     }
   }

@@ -42,23 +42,38 @@ export {
   type ClosureSlotSpec,
 };
 
+export type ClosureVerifyOk = {
+  readonly ok: true;
+  readonly id: string;
+  readonly version: string;
+  readonly target: ArchId;
+  readonly total_bytes: number;
+  readonly slots_verified: number;
+  readonly edges_verified: number;
+  readonly decoded_call_sites: number;
+};
+
 export type ClosureVerifyReport =
-  | {
-      readonly ok: true;
-      readonly id: string;
-      readonly version: string;
-      readonly target: ArchId;
-      readonly total_bytes: number;
-      readonly slots_verified: number;
-      readonly edges_verified: number;
-      readonly decoded_call_sites: number;
-    }
+  | ClosureVerifyOk
   | {
       readonly ok: false;
       readonly code: string;
       readonly slot_id: string | null;
       readonly message: string;
     };
+
+function hexInt(n: number): string {
+  const digits = "0123456789abcdef";
+  if (!Number.isSafeInteger(n) || n < 0) return String(n);
+  if (n === 0) return "0";
+  let v = n;
+  let out = "";
+  while (v > 0) {
+    out = digits.charAt(v % 16) + out;
+    v = Math.floor(v / 16);
+  }
+  return out;
+}
 
 function readSealedFile(
   absDir: string,
@@ -356,7 +371,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "indirect-call-disallowed",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} contains an indirect control transfer at 0x${insn.offset.toString(16)}`,
+          message: `slot ${ls.spec.slot_id} contains an indirect control transfer at 0x${hexInt(insn.offset)}`,
         };
       }
       decodedCallSites += 1;
@@ -374,7 +389,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "call-target-unknown",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} transfer at 0x${insn.offset.toString(16)} targets 0x${targetVa.toString(16)} outside all closure slots`,
+          message: `slot ${ls.spec.slot_id} transfer at 0x${hexInt(insn.offset)} targets 0x${hexInt(targetVa)} outside all closure slots`,
         };
       }
       if (!allowedCallees.has(hitSlot.spec.slot_id)) {
@@ -382,7 +397,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "closure-undeclared-edge",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id} at 0x${insn.offset.toString(16)}, which is not declared in closure.edges`,
+          message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id} at 0x${hexInt(insn.offset)}, which is not declared in closure.edges`,
         };
       }
       if (!isCall) {
@@ -390,7 +405,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "closure-non-call-cross-slot",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} performs a non-call cross-slot branch to ${hitSlot.spec.slot_id} at 0x${insn.offset.toString(16)}`,
+          message: `slot ${ls.spec.slot_id} performs a non-call cross-slot branch to ${hitSlot.spec.slot_id} at 0x${hexInt(insn.offset)}`,
         };
       }
       const entryOff = targetVa - hitSlot.entryVa;
@@ -399,7 +414,7 @@ export function verifyClosureBundle(bundleDir: string): ClosureVerifyReport {
           ok: false,
           code: "entry-into-interior",
           slot_id: ls.spec.slot_id,
-          message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id}+0x${entryOff.toString(16)}, which is not an allowed entry_offset`,
+          message: `slot ${ls.spec.slot_id} transfers to ${hitSlot.spec.slot_id}+0x${hexInt(entryOff)}, which is not an allowed entry_offset`,
         };
       }
     }
