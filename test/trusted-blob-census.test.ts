@@ -25,6 +25,17 @@ test("buildTrustedBlobCensus inventories startup envelopes, native runtimes, and
     assert.match(b.sha256, /^[0-9a-f]{64}$/);
     assert.ok(b.bytes > 0);
   }
+  const envBlobs = r1.blobs.filter((b) => b.kind === "startup_envelope");
+  assert.ok(envBlobs.length >= 10);
+  assert.ok(
+    envBlobs.every((b) => b.proved === true),
+    "all shipped startup envelopes must be live-verified via verifyStartupEnvelope",
+  );
+  assert.equal(
+    r1.unproved_blobs,
+    r1.counts_by_kind.native_runtime + r1.counts_by_kind.audited_syscall_bundle,
+    "only native runtimes and audited syscall primitives remain unproved in the census",
+  );
 
   // Syscall bundle bytes and SHA-256 MUST match decoded executable bytes, not annotated code.hex text.
   const writeEntry = r1.blobs.find((b) => b.id === "catalog/sys/write@0.0.0/x86_64");

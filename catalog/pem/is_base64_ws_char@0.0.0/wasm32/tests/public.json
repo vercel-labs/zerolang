@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "alpha_A", "steps": [{ "args": ["i32:65"], "expected": "i32:1" }] },
+    { "name": "plus", "steps": [{ "args": ["i32:43"], "expected": "i32:1" }] },
+    { "name": "lf", "steps": [{ "args": ["i32:10"], "expected": "i32:1" }] },
+    { "name": "hyphen_bad", "steps": [{ "args": ["i32:45"], "expected": "i32:0" }] },
+    { "name": "nul_bad", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,30 @@
+; pem-wasm/is_begin_line (wasm32-core, zerolang-wasm32-leaf-v1)
+; (buf: i32, len: i32) -> i32 (1 if len >= 11 and starts with "-----BEGIN ", else 0)
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; func section
+0013: 01 00                                           ; func 0 -> type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section (26B)
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory"
+0027: 0d 69 73 5f 62 65 67 69 6e 5f 6c 69 6e 65 00 00 ; export "is_begin_line"
+0037: 0a 76                                           ; code section (118B)
+0039: 01                                              ; 1 body
+003a: 74                                              ; body size (116B)
+003b: 00                                              ; 0 locals
+003c: 20 01 41 0b 49 04 40 41 00 0f 0b                ; if (len <u 11) return 0
+0047: 20 00 2d 00 00 41 2d 46                         ; buf[0]=='-'
+004f: 20 00 2d 00 01 41 2d 46 71                      ; && buf[1]=='-'
+0058: 20 00 2d 00 02 41 2d 46 71                      ; && buf[2]=='-'
+0061: 20 00 2d 00 03 41 2d 46 71                      ; && buf[3]=='-'
+006a: 20 00 2d 00 04 41 2d 46 71                      ; && buf[4]=='-'
+0073: 20 00 2d 00 05 41 c2 00 46 71                   ; && buf[5]=='B'
+007d: 20 00 2d 00 06 41 c5 00 46 71                   ; && buf[6]=='E'
+0087: 20 00 2d 00 07 41 c7 00 46 71                   ; && buf[7]=='G'
+0091: 20 00 2d 00 08 41 c9 00 46 71                   ; && buf[8]=='I'
+009b: 20 00 2d 00 09 41 ce 00 46 71                   ; && buf[9]=='N'
+00a5: 20 00 2d 00 0a 41 20 46 71 0b                   ; && buf[10]==' '; end
