@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dei_set",
+      "steps": [
+        {
+          "args": [
+            "i32:4096"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pcp_and_vid",
+      "steps": [
+        {
+          "args": [
+            "i32:61439"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

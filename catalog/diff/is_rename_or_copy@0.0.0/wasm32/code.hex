@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 07                                                                                        ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                         ; (i32, i32) -> i32
+0011: 03 02                                                                                        ; function section
+0013: 01 00                                                                                        ; func 0 -> type 0
+0015: 05 04                                                                                        ; memory section
+0017: 01 01 01 01                                                                                  ; 1 page min=1 max=1
+001b: 07 1e                                                                                        ; export section
+001d: 02                                                                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0027: 11 69 73 5f 72 65 6e 61 6d 65 5f 6f 72 5f 63 6f 70 79 00 00                                  ; export "is_rename_or_copy" func 0
+003b: 0a 99 01                                                                                     ; code section
+003e: 01 96 01                                                                                     ; 1 body
+0041: 01 01 7e                                                                                     ; 1 i64 local: 2=w0
+0044: 20 01 41 08 49 04 40 41 00 0f 0b                                                             ; if len <u 8 return 0
+004f: 20 00 29 00 00 22 02 42 e3 de c1 cb 87 84 dd b7 20 51 04 40 41 04 0f 0b                      ; "copy to " -> 4
+0067: 20 01 41 0a 49 04 40 41 00 0f 0b                                                             ; if len <u 10 return 0
+0072: 20 02 42 f2 ca b9 8b d6 ad 99 90 f4 00 51 20 00 2f 00 08 41 ef c0 00 46 71 04 40 41 02 0f 0b ; "rename to " -> 2
+0091: 20 02 42 e3 de c1 cb 87 c4 99 b9 ef 00 51 20 00 2f 00 08 41 ed c0 00 46 71 04 40 41 03 0f 0b ; "copy from " -> 3
+00b0: 20 01 41 0c 49 04 40 41 00 0f 0b                                                             ; if len <u 12 return 0
+00bb: 20 02 42 f2 ca b9 8b d6 ad 99 90 e6 00 51 20 00 28 00 08 41 f2 de b5 83 02 46 71 0b          ; "rename from " -> 1 else 0; end

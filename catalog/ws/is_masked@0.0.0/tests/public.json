@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "unmasked_0x7e", "params": { "b1": 126 }, "returns": { "masked": 0 } },
+    { "name": "masked_0x80", "params": { "b1": 128 }, "returns": { "masked": 1 } },
+    { "name": "masked_0xff", "params": { "b1": 255 }, "returns": { "masked": 1 } }
+  ]
+}

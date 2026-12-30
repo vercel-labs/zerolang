@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "upper_A",
+      "params": {
+        "c": 65
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "digit_9",
+      "params": {
+        "c": 57
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "under",
+      "params": {
+        "c": 95
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "dollar",
+      "params": {
+        "c": 36
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "dash",
+      "params": {
+        "c": 45
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "semi",
+      "params": {
+        "c": 59
+      },
+      "returns": {
+        "match": 0
+      }
+    }
+  ]
+}

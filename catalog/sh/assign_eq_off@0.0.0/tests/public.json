@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "foo_bar", "buffers": { "b": "464f4f3d626172" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "eq_off": 3 } },
+    { "name": "empty_val", "buffers": { "b": "5f58313d" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "eq_off": 3 } },
+    { "name": "digit_start", "buffers": { "b": "31413d32" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "eq_off": -1 } },
+    { "name": "no_eq", "buffers": { "b": "464f4f" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "eq_off": -1 } }
+  ]
+}

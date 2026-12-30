@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 69 73 5f 63 72 6c 66 5f 74 65 72 6d 69 6e 61 74 65 64 00 00 ; export "is_crlf_terminated" func 0
+003c: 0a 2f                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 2d                                                             ; body size (45)
+0040: 01 01 7f                                                       ; local 2: i32 pos
+0043: 20 01 41 02 49 04 40 41 00 0f 0b                               ; if len <u 2: return 0
+004e: 20 00 20 01 6a 41 02 6b 22 02                                  ; pos = buf + len - 2
+0058: 41 fe ff 03 4b 04 40 41 00 0f 0b                               ; if pos >u 65534: return 0
+0063: 20 02 2f 00 00 41 8d 14 46 0b                                  ; return u16le(pos) == 0x0a0d; end

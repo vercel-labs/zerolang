@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "standard_hunk_with_ctx",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d312c33202b312c3420404020666e206d61696e2829"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:25"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "minimal_hunk",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d31202b31204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "double_space_before_close",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d31202b3120204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "single_at_inside_not_end",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d312040202b31204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "missing_closing_at",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4040202d312c33202b312c34"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "no_opening_prefix",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "202d31202b31204040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

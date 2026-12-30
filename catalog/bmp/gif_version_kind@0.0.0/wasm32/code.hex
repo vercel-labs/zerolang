@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; func 0 -> type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 memory, min=1, max=1 page
+001b: 07 1d                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; "memory" -> mem 0
+0027: 10 67 69 66 5f 76 65 72 73 69 6f 6e 5f 6b 69 6e 64 00 00             ; "gif_version_kind" -> func 0
+003a: 0a 4d                                                                ; code section
+003c: 01                                                                   ; 1 body
+003d: 4b                                                                   ; body size
+003e: 01 01 7f                                                             ; 1 i32 local (v)
+0041: 20 01 41 06 49 04 40 41 00 0f 0b                                     ; if len <u 6 return 0
+004c: 20 00 41 fa ff 03 4b 04 40 41 00 0f 0b                               ; if buf >u 65530 return 0
+0059: 20 00 28 00 00 41 c7 92 99 c2 03 47 04 40 41 00 0f 0b                ; if u32[buf] != "GIF8" return 0
+006b: 20 00 2f 00 04 21 02                                                 ; v = u16[buf+4]
+0072: 41 01 41 02 41 00 20 02 41 b9 c2 01 46 1b 20 02 41 b7 c2 01 46 1b 0b ; select(1, select(2, 0, "9a"), "7a"), end

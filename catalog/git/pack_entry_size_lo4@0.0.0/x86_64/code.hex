@@ -1,0 +1,3 @@
+0000: 89 f8                ; mov eax, edi
+0002: 83 e0 0f             ; and eax, 0x0f
+0005: c3                   ; ret

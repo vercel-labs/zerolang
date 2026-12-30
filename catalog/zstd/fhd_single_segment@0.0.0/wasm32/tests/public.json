@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bit5_set",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bit5_clear_hi",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:223"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "fcs_and_sseg",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:100"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    }
+  ]
+}

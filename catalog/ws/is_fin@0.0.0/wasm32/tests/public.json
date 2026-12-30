@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "fin_text_0x81", "steps": [{ "args": ["i32:129"], "expected": "i32:1" }] },
+    { "name": "frag_text_0x01", "steps": [{ "args": ["i32:1"], "expected": "i32:0" }] },
+    { "name": "max_0xff", "steps": [{ "args": ["i32:255"], "expected": "i32:1" }] }
+  ]
+}

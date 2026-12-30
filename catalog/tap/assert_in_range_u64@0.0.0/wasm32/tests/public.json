@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_lo",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9",
+            "i64:10",
+            "i64:20"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "at_lo",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:10",
+            "i64:10",
+            "i64:20"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "at_hi",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:20",
+            "i64:10",
+            "i64:20"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "above_hi",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:21",
+            "i64:10",
+            "i64:20"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "inverted_bounds",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:15",
+            "i64:20",
+            "i64:10"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

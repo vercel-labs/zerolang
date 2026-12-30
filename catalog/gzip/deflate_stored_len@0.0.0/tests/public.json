@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_stored_bfinal1",
+      "buffers": {
+        "buf": "010000ffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "stored_len": 0
+      }
+    },
+    {
+      "name": "hello_5b",
+      "buffers": {
+        "buf": "010500faff68656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "stored_len": 5
+      }
+    },
+    {
+      "name": "bfinal0_3b_extra",
+      "buffers": {
+        "buf": "000300fcff61626399"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "stored_len": 3
+      }
+    },
+    {
+      "name": "truncated_header",
+      "buffers": {
+        "buf": "010000ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "stored_len": -1
+      }
+    },
+    {
+      "name": "bad_btype1",
+      "buffers": {
+        "buf": "030000ffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "stored_len": -1
+      }
+    },
+    {
+      "name": "bad_btype2",
+      "buffers": {
+        "buf": "050000ffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "stored_len": -1
+      }
+    },
+    {
+      "name": "bad_nlen_xor",
+      "buffers": {
+        "buf": "010500fbff68656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "stored_len": -1
+      }
+    },
+    {
+      "name": "truncated_payload",
+      "buffers": {
+        "buf": "010500faff68656c6c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "stored_len": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "escaped_triple", "mem_writes": [{ "offset": 16, "hex": "222222615c22222262222222" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:12" }] },
+    { "name": "multiline", "mem_writes": [{ "offset": 16, "hex": "222222610a6222222220" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:9" }] },
+    { "name": "unterminated", "mem_writes": [{ "offset": 16, "hex": "222222612222" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:-1" }] }
+  ]
+}

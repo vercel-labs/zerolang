@@ -1,0 +1,15 @@
+; log-arm64/token_bucket_step (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = tokens, x1 = capacity, x2 = refill, x3 = cost -> x0 = remaining (0..INT64_MAX) or UINT64_MAX (-1)
+0000: 3f 00 00 f1  ; cmp x1, #0
+0004: 4b 01 00 54  ; b.lt fail (002c)
+0008: 00 00 02 ab  ; adds x0, x0, x2
+000c: 62 00 00 54  ; b.hs clamp (0018)
+0010: 1f 00 01 eb  ; cmp x0, x1
+0014: 49 00 00 54  ; b.ls have_avail (001c)
+0018: e0 03 01 aa  ; clamp: mov x0, x1
+001c: 1f 00 03 eb  ; have_avail: cmp x0, x3
+0020: 63 00 00 54  ; b.lo fail (002c)
+0024: 00 00 03 cb  ; sub x0, x0, x3
+0028: 02 00 00 14  ; b done (0030)
+002c: 00 00 80 92  ; fail: movn x0, #0
+0030: c0 03 5f d6  ; done: ret

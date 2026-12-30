@@ -1,0 +1,48 @@
+; md/gfm_table_delim_align (linux-x86_64, zerolang-leaf-v1)
+; rdi = cell, rsi = len -> rax = 0 invalid, 1 default, 2 left, 3 right, 4 center
+0000: 31 c9          ; xor ecx, ecx
+0002: 48 39 f1       ; lws: cmp rcx, rsi
+0005: 73 68          ; jae ret_zero
+0007: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20          ; cmp al, 0x20
+000d: 74 04          ; je lws_next
+000f: 3c 09          ; cmp al, 0x09
+0011: 75 05          ; jne chk_lc
+0013: 48 ff c1       ; lws_next: inc rcx
+0016: eb ea          ; jmp lws
+0018: 31 d2          ; chk_lc: xor edx, edx
+001a: 3c 3a          ; cmp al, 0x3a
+001c: 75 0d          ; jne dash_start
+001e: ba 01 00 00 00 ; mov edx, 1
+0023: 48 ff c1       ; inc rcx
+0026: 48 39 f1       ; cmp rcx, rsi
+0029: 73 44          ; jae ret_zero
+002b: 45 31 c0       ; dash_start: xor r8d, r8d
+002e: 48 39 f1       ; d_loop: cmp rcx, rsi
+0031: 73 30          ; jae finish
+0033: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0037: 3c 2d          ; cmp al, 0x2d
+0039: 75 08          ; jne chk_rc
+003b: 41 ff c0       ; inc r8d
+003e: 48 ff c1       ; inc rcx
+0041: eb eb          ; jmp d_loop
+0043: 3c 3a          ; chk_rc: cmp al, 0x3a
+0045: 75 06          ; jne tws
+0047: 83 ca 02       ; or edx, 2
+004a: 48 ff c1       ; inc rcx
+004d: 48 39 f1       ; tws: cmp rcx, rsi
+0050: 73 11          ; jae finish
+0052: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0056: 3c 20          ; cmp al, 0x20
+0058: 74 04          ; je tws_next
+005a: 3c 09          ; cmp al, 0x09
+005c: 75 11          ; jne ret_zero
+005e: 48 ff c1       ; tws_next: inc rcx
+0061: eb ea          ; jmp tws
+0063: 45 85 c0       ; finish: test r8d, r8d
+0066: 74 07          ; je ret_zero
+0068: 83 e2 03       ; and edx, 3
+006b: 8d 42 01       ; lea eax, [rdx + 1]
+006e: c3             ; ret
+006f: 31 c0          ; ret_zero: xor eax, eax
+0071: c3             ; ret

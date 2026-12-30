@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "a_1", "params": { "qtype": 1 }, "returns": { "kind": 1 } },
+    { "name": "cname_5", "params": { "qtype": 5 }, "returns": { "kind": 3 } },
+    { "name": "mx_15", "params": { "qtype": 15 }, "returns": { "kind": 6 } },
+    { "name": "txt_16", "params": { "qtype": 16 }, "returns": { "kind": 7 } },
+    { "name": "aaaa_28", "params": { "qtype": 28 }, "returns": { "kind": 8 } },
+    { "name": "srv_33", "params": { "qtype": 33 }, "returns": { "kind": 9 } },
+    { "name": "any_255", "params": { "qtype": 255 }, "returns": { "kind": 10 } },
+    { "name": "other_99", "params": { "qtype": 99 }, "returns": { "kind": 0 } }
+  ]
+}

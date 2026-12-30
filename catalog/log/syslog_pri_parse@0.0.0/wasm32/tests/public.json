@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "too_short",
+      "mem_writes": [{ "offset": 16, "hex": "3c31" }],
+      "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "zero",
+      "mem_writes": [{ "offset": 16, "hex": "3c303e" }],
+      "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }]
+    },
+    {
+      "name": "two_digits",
+      "mem_writes": [{ "offset": 16, "hex": "3c33343e4f6374203131" }],
+      "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:34" }]
+    },
+    {
+      "name": "three_digits_165",
+      "mem_writes": [{ "offset": 16, "hex": "3c3136353e31" }],
+      "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:165" }]
+    },
+    {
+      "name": "max_191",
+      "mem_writes": [{ "offset": 16, "hex": "3c3139313e6f6b" }],
+      "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:191" }]
+    },
+    {
+      "name": "over_192_rejected",
+      "mem_writes": [{ "offset": 16, "hex": "3c3139323e" }],
+      "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "leading_zero_01_rejected",
+      "mem_writes": [{ "offset": 16, "hex": "3c30313e" }],
+      "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "four_digits_rejected",
+      "mem_writes": [{ "offset": 16, "hex": "3c313233343e" }],
+      "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:-1" }]
+    }
+  ]
+}

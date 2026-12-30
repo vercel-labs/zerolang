@@ -1,0 +1,22 @@
+; md-arm64/indented_code_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = byte offset where column >= 4 is reached (1..4), or -1
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 5f 00 01 eb ; loop: cmp x2, x1
+000c: e2 01 00 54 ; b.hs fail
+0010: 03 68 62 38 ; ldrb w3, [x0, x2]
+0014: 7f 80 00 71 ; cmp w3, #0x20
+0018: 61 00 00 54 ; b.ne chk_tab
+001c: 84 04 00 91 ; add x4, x4, #1
+0020: 05 00 00 14 ; b step
+0024: 7f 24 00 71 ; chk_tab: cmp w3, #0x09
+0028: 01 01 00 54 ; b.ne fail
+002c: 84 f4 7e 92 ; and x4, x4, #0xfffffffffffffffc
+0030: 84 10 00 91 ; add x4, x4, #4
+0034: 42 04 00 91 ; step: add x2, x2, #1
+0038: 9f 10 00 f1 ; cmp x4, #4
+003c: 63 fe ff 54 ; b.lo loop
+0040: e0 03 02 aa ; mov x0, x2
+0044: c0 03 5f d6 ; ret
+0048: 00 00 80 92 ; fail: movn x0, #0
+004c: c0 03 5f d6 ; ret

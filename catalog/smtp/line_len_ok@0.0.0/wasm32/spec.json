@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "is_cmd"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 1
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ok"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "line_len"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 2
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "line_len"
+              },
+              "b": {
+                "op": "ite",
+                "cond": {
+                  "op": "ne",
+                  "a": {
+                    "op": "param",
+                    "name": "is_cmd"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 0
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 512
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1000
+                }
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "line_len",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "is_cmd",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "ok",
+      "sort": "u32"
+    }
+  ]
+}

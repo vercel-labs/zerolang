@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:0f6074550d2b148ae1c8f65ac2703b2375b299375301a51fb496ad81b967441d",
       "tests_digest": "sha256:afed4f6c63d9bc963065390ebc539462b0824d33919f91120e496641633915b6"
+    },
+    "wasm32": {
+      "id": "pe-wasm/is_dos_mz",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "pe-wasm/is_dos_mz",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:dddbd820ae9784a088201fcb2cc3852e13a2db7553663cd00def9cf14f1341f5",
+        "code_bytes": 92,
+        "export": "is_dos_mz",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:514d70f576bb952c83b7ae19255840054ad574b44f2d23a887b76e4a15171f97",
+        "wasm32/code.hex": "sha256:ad32b8c248ad9696cb41333a6dc5a5a09fa68c95aab92ebff85f5d2998a08dea",
+        "wasm32/spec.json": "sha256:912e623651932f25bb3d97b1cc574816662631b3dcc593ed1b9cc0f4c8629ea1",
+        "wasm32/tests/public.json": "sha256:eb2cd379e87fc25a6b769354414e107bb745837b11862330c1ee40eba3716757"
+      },
+      "bundle_digest": "sha256:063cda3ff00e89f64600bc265046893f799103f42540ff8f2a0f0f97c97fb758",
+      "tests_digest": "sha256:a98f1c5b88f101018c52a0c3ac90aa10ea4f32f3dd87af9991a515ae9d9c38ee"
     }
   }
 }

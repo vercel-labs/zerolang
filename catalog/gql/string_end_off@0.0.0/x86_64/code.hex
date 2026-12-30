@@ -1,0 +1,32 @@
+; gql/string_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = closing '"' offset of GraphQL §2.9.4 single-line StringValue (1..len-1), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 49                ; jb fail (0x4f)
+0006: 80 3f 22             ; cmp byte ptr [rdi], 0x22
+0009: 75 44                ; jne fail (0x4f)
+000b: 48 83 fe 03          ; cmp rsi, 3
+000f: 72 08                ; jb start_scan (0x19)
+0011: 66 81 7f 01 22 22    ; cmp word ptr [rdi + 1], 0x2222
+0017: 74 36                ; je fail (0x4f)
+0019: b8 01 00 00 00       ; start_scan: mov eax, 1
+001e: 31 c9                ; xor ecx, ecx
+0020: 48 39 f0             ; loop: cmp rax, rsi
+0023: 73 2a                ; jae fail (0x4f)
+0025: 0f b6 14 07          ; movzx edx, byte ptr [rdi + rax]
+0029: 80 fa 0a             ; cmp dl, 0x0a
+002c: 74 21                ; je fail (0x4f)
+002e: 80 fa 0d             ; cmp dl, 0x0d
+0031: 74 1c                ; je fail (0x4f)
+0033: 85 c9                ; test ecx, ecx
+0035: 74 04                ; jz not_esc (0x3b)
+0037: 31 c9                ; xor ecx, ecx
+0039: eb 0f                ; jmp next (0x4a)
+003b: 80 fa 22             ; not_esc: cmp dl, 0x22
+003e: 74 16                ; je found (0x56)
+0040: 80 fa 5c             ; cmp dl, 0x5c
+0043: 75 05                ; jne next (0x4a)
+0045: b9 01 00 00 00       ; mov ecx, 1
+004a: 48 ff c0             ; next: inc rax
+004d: eb d1                ; jmp loop (0x20)
+004f: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0056: c3                   ; found: ret

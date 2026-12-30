@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7f 01 7f                            ; (i32) -> i32
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; func 0 -> type 0
+0014: 05 04                                        ; memory section
+0016: 01 01 01 01                                  ; 1 memory, min=1, max=1 page
+001a: 07 19                                        ; export section
+001c: 02                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                   ; "memory" -> mem 0
+0026: 0c 6d 61 63 68 69 6e 65 5f 61 72 63 68 00 00 ; "machine_arch" -> func 0
+0035: 0a 36                                        ; code section
+0037: 01                                           ; 1 body
+0038: 34                                           ; body size
+0039: 00                                           ; 0 locals
+003a: 41 01 41 02 41 03 41 04 41 05 41 00          ; 1, 2, 3, 4, 5, 0
+0046: 20 00 41 e4 a0 01 46 1b                      ; select(5, 0, m == 0x5064)
+004e: 20 00 41 e4 d4 02 46 1b                      ; select(4, ..., m == 0xaa64)
+0056: 20 00 41 c4 03 46 1b                         ; select(3, ..., m == 0x01c4)
+005d: 20 00 41 e4 8c 02 46 1b                      ; select(2, ..., m == 0x8664)
+0065: 20 00 41 cc 02 46 1b 0b                      ; select(1, ..., m == 0x014c), end

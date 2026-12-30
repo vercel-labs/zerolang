@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "con_0",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "non_1",
+      "steps": [
+        {
+          "args": [
+            "i32:84"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ack_2",
+      "steps": [
+        {
+          "args": [
+            "i32:98"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "rst_3",
+      "steps": [
+        {
+          "args": [
+            "i32:112"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    }
+  ]
+}

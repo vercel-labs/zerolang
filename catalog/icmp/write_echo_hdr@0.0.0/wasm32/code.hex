@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 09                                              ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                         ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                              ; function section
+0015: 01 00                                              ; 1 func: type 0
+0017: 05 04                                              ; memory section
+0019: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001d: 07 1b                                              ; export section
+001f: 02                                                 ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0029: 0e 77 72 69 74 65 5f 65 63 68 6f 5f 68 64 72 00 00 ; export "write_echo_hdr" func 0
+003a: 0a 7d                                              ; code section (125 bytes)
+003c: 01                                                 ; 1 body
+003d: 7b                                                 ; body size (123 bytes)
+003e: 00                                                 ; 0 locals
+003f: 20 01 41 08 49 04 40 41 00 0f 0b                   ; if cap <u 8 -> 0
+004a: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b             ; if dst >u 61440 -> 0
+0057: 20 02 45 20 02 41 08 46 72                         ; type == 0 || type == 8
+0060: 20 02 41 80 01 46 72 20 02 41 81 01 46 72          ; || type == 128 || type == 129
+006e: 45 04 40 41 00 0f 0b                               ; if !echo -> 0
+0075: 20 00 20 02 3a 00 00                               ; dst[0] = type
+007c: 20 00 41 00 3a 00 01                               ; dst[1] = 0
+0083: 20 00 41 00 3a 00 02                               ; dst[2] = 0
+008a: 20 00 41 00 3a 00 03                               ; dst[3] = 0
+0091: 20 00 20 03 41 18 76 3a 00 04                      ; dst[4] = id_seq >> 24
+009b: 20 00 20 03 41 10 76 3a 00 05                      ; dst[5] = id_seq >> 16
+00a5: 20 00 20 03 41 08 76 3a 00 06                      ; dst[6] = id_seq >> 8
+00af: 20 00 20 03 3a 00 07                               ; dst[7] = id_seq
+00b6: 41 08                                              ; i32.const 8
+00b8: 0b                                                 ; end

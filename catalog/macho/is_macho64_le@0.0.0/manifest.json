@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:6e371472773627d5b2ddff2aaa470c1eb95bb4c8b80b46e76b6a2184b3239a0e",
       "tests_digest": "sha256:d5bcf786240054abca03058d3b296a16aa2d6d6f2aad149e7b2313e29b3166f5"
+    },
+    "wasm32": {
+      "id": "macho-wasm/is_macho64_le",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "macho-wasm/is_macho64_le",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8115cb379cad2fb999dd33f492acb2114e5eaa6e6637cbddff321bfb437487d5",
+        "code_bytes": 97,
+        "export": "is_macho64_le",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:935407d7a50e9d379d01679993209c37758c3f25fae9526a38fbd87d7a1533d2",
+        "wasm32/code.hex": "sha256:595f963c0578c35de059f01fb0a5b317bccfddc9e04dda1afa6ee73bbecd1634",
+        "wasm32/spec.json": "sha256:a522ac459a9a5b958dd707f42e13e9455d5370fa987218b330bd1b38dd7dfe56",
+        "wasm32/tests/public.json": "sha256:8b2813546971f83d8774511e339bcdf802068a7e8e18a5417c962c7d01e69341"
+      },
+      "bundle_digest": "sha256:17d362a31f973684c44142c0242e91fee69d840d43a6e60c8a50cb375b954b80",
+      "tests_digest": "sha256:252177a579020b7e2df734108896e9f7ec5b18ae9b1705641578085762e72a9c"
     }
   }
 }

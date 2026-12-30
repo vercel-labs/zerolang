@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_5",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0200000001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "universal",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "001122334455"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "local_unicast",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "021122334455"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "local_mcast",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "031122334455"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "broadcast",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

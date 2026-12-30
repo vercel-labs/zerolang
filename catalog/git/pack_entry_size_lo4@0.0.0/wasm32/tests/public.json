@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "commit_5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:21"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "blob_15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:63"
+          ],
+          "expected": "i64:15"
+        }
+      ]
+    },
+    {
+      "name": "delta_cont_9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:233"
+          ],
+          "expected": "i64:9"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:15"
+        }
+      ]
+    }
+  ]
+}

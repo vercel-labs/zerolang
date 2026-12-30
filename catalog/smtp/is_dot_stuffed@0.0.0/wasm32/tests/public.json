@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "single_dot",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "two_dots",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e2e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "stuffed_line",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e2e6c656164696e6720646f740d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:15"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "eod_line",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2e0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "plain",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5375626a6563743a2068690d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

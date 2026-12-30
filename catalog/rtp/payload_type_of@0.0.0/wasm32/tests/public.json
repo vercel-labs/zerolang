@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pcmu_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pcmu_marker",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "opus_111",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:111"
+          ],
+          "expected": "i32:111"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "opus_111_marker",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:239"
+          ],
+          "expected": "i32:111"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_127",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:127"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_marker",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:127"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "min_12_pad4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c04"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "empty_pay",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c0b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "pad_eq_plen",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c0c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "pad3",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000c03"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "max_35000",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000088b804"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:34995"
+        }
+      ]
+    },
+    {
+      "name": "over_35001",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000088b904"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

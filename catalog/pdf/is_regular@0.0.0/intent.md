@@ -13,3 +13,9 @@ Return `1` if `ch` (`0..255`) is an ISO 32000-1 §7.2.2 PDF regular character (n
 
 - ABI: `x0 = ch` (`0..255`) -> `x0 = regular` (`0 | 1`).
 - Edge cases: `'A'`, `'0'`, `'#'`, `0x80` -> `1`; NUL (`0x00`), SP (`0x20`), `'/'`, `'%'`, `'('` -> `0`.
+
+## wasm32
+
+Return `1` if `ch` is a PDF regular byte (neither whitespace nor delimiter), else `0`.
+
+- ABI: `(ch: i32) -> regular: i32`.

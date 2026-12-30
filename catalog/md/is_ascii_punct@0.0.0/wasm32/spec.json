@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "b",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "is_punct",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "b"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "is_punct"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 1
+      }
+    }
+  ]
+}

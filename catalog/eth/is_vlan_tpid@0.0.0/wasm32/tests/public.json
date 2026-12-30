@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "dot1q",
+      "steps": [
+        {
+          "args": [
+            "i32:33024"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dot1ad",
+      "steps": [
+        {
+          "args": [
+            "i32:34984"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ipv4",
+      "steps": [
+        {
+          "args": [
+            "i32:2048"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ipv6",
+      "steps": [
+        {
+          "args": [
+            "i32:34525"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "hash_lf", "mem_writes": [{ "offset": 16, "hex": "232068690a6563686f" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:4" }] },
+    { "name": "hash_eof", "mem_writes": [{ "offset": 16, "hex": "2320656f66" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:5" }] },
+    { "name": "not_comment", "mem_writes": [{ "offset": 16, "hex": "6563686f" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] }
+  ]
+}

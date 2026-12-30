@@ -13,3 +13,9 @@ Return `1` if `t` (`0..255`) is an RFC 4861 ICMPv6 Neighbor Discovery Protocol m
 
 - ABI: `x0 = t` (`0..255`) -> `x0 = ndp` (`0 | 1`).
 - Edge cases: `132`->`0`; `133` (RS), `135` (NS), `137` (Redirect) -> `1`; `138` -> `0`.
+
+## wasm32
+
+Return `1` if `133 <= t <= 137`, else `0`.
+
+- ABI: `(t: i32) -> ndp: i32`.

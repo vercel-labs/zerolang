@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "rate_zero_never", "params": { "trace_id": 0, "threshold": 0 }, "returns": { "sampled": 0 } },
+    { "name": "rate_full_always", "params": { "trace_id": 12345, "threshold": { "u64": "18446744073709551615" } }, "returns": { "sampled": 1 } },
+    { "name": "trace_zero_any_pos", "params": { "trace_id": 0, "threshold": 1 }, "returns": { "sampled": 1 } },
+    { "name": "trace_1_below_exact", "params": { "trace_id": 1, "threshold": { "u64": "6238072747940578790" } }, "returns": { "sampled": 1 } },
+    { "name": "trace_1_at_exact", "params": { "trace_id": 1, "threshold": { "u64": "6238072747940578789" } }, "returns": { "sampled": 0 } }
+  ]
+}

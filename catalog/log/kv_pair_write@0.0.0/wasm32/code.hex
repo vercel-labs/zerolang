@@ -1,0 +1,80 @@
+0000: 00 61 73 6d                                                                               ; magic \0asm
+0004: 01 00 00 00                                                                               ; version 1
+0008: 01 0b                                                                                     ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                          ; (i32*6)->i32
+0015: 03 02                                                                                     ; function section
+0017: 01 00                                                                                     ; func 0 -> type 0
+0019: 05 04                                                                                     ; memory section
+001b: 01 01 01 01                                                                               ; 1 mem: min=1 max=1
+001f: 07 1a                                                                                     ; export section
+0021: 02                                                                                        ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" mem 0
+002b: 0d 6b 76 5f 70 61 69 72 5f 77 72 69 74 65 00 00                                           ; export "kv_pair_write" func 0
+003b: 0a 99 05                                                                                  ; code section (665 bytes)
+003e: 01                                                                                        ; 1 body
+003f: 96 05                                                                                     ; body size (662 bytes)
+0041: 01 06 7f                                                                                  ; locals: i(6), b(7), needs_q(8), extra(9), pos(10), req(11)
+0044: 20 01 45 04 40 41 7f 0f 0b                                                                ; if key_len == 0 return -1
+004d: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                                       ; if key_len >u 4096 return -1
+0059: 20 03 41 80 20 4b 04 40 41 7f 0f 0b                                                       ; if val_len >u 4096 return -1
+0065: 20 05 41 80 20 4b 04 40 41 7f 0f 0b                                                       ; if out_cap >u 4096 return -1
+0071: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                                                    ; if key >u 61440 return -1
+007e: 20 02 41 80 e0 03 4b 04 40 41 7f 0f 0b                                                    ; if val >u 61440 return -1
+008b: 20 04 41 80 e0 03 4b 04 40 41 7f 0f 0b                                                    ; if out >u 61440 return -1
+0098: 02 40 03 40                                                                               ; block $p1_done; loop $p1
+009c: 20 06 20 01 4f 0d 01                                                                      ; if i >=u key_len br $p1_done
+00a3: 20 00 20 06 6a 2d 00 00 22 07                                                             ; b = key[i]
+00ad: 41 3d 46 20 07 41 22 46 72 20 07 41 21 6b 41 dd 00 4b 72 04 40 41 7f 0f 0b                ; if invalid key byte return -1
+00c6: 20 06 41 01 6a 21 06 0c 00 0b 0b                                                          ; i+=1; br $p1; end; end
+00d1: 20 03 45 21 08                                                                            ; needs_q = (val_len == 0)
+00d6: 41 00 21 06                                                                               ; i = 0
+00da: 02 40 03 40                                                                               ; block $p2_done; loop $p2
+00de: 20 06 20 03 4f 0d 01                                                                      ; if i >=u val_len br $p2_done
+00e5: 20 02 20 06 6a 2d 00 00 22 07                                                             ; b = val[i]
+00ef: 41 22 46 20 07 41 dc 00 46 72 20 07 41 0a 46 72 20 07 41 0d 46 72 20 07 41 09 46 72 04 40 ; if esc char
+010d: 41 01 21 08 20 09 41 01 6a 21 09                                                          ; needs_q=1; extra+=1
+0118: 05                                                                                        ; else
+0119: 20 07 41 3d 46 20 07 41 21 6b 41 dd 00 4b 72 04 40 41 01 21 08 0b                         ; if '=' or non-printable needs_q=1
+012f: 0b                                                                                        ; end if esc
+0130: 20 06 41 01 6a 21 06 0c 00 0b 0b                                                          ; i+=1; br $p2; end; end
+013b: 20 01 20 03 6a 41 01 6a 21 0b                                                             ; req = key_len + val_len + 1
+0145: 20 08 04 40 20 0b 20 09 6a 41 02 6a 21 0b 0b                                              ; if needs_q req += extra + 2
+0154: 20 0b 20 05 4b 04 40 41 7f 0f 0b                                                          ; if req >u out_cap return -1
+015f: 41 00 21 06                                                                               ; i = 0
+0163: 02 40 03 40                                                                               ; block $p3_done; loop $p3
+0167: 20 06 20 01 4f 0d 01                                                                      ; if i >=u key_len br $p3_done
+016e: 20 06 20 05 4f 04 40 41 7f 0f 0b                                                          ; if i >=u out_cap return -1
+0179: 20 04 20 06 6a 20 00 20 06 6a 2d 00 00 3a 00 00                                           ; out[i] = key[i]
+0189: 20 06 41 01 6a 21 06 0c 00 0b 0b                                                          ; i+=1; br $p3; end; end
+0194: 20 01 21 0a                                                                               ; pos = key_len
+0198: 20 0a 20 05 4f 04 40 41 7f 0f 0b                                                          ; if pos >=u out_cap return -1
+01a3: 20 04 20 0a 6a 41 3d 3a 00 00                                                             ; out[pos] = '='
+01ad: 20 0a 41 01 6a 21 0a                                                                      ; pos += 1
+01b4: 20 08 45 04 40                                                                            ; if needs_q == 0 (bare)
+01b9: 41 00 21 06                                                                               ; i = 0
+01bd: 02 40 03 40                                                                               ; block $pb_done; loop $pb
+01c1: 20 06 20 03 4f 0d 01                                                                      ; if i >=u val_len br $pb_done
+01c8: 20 0a 20 05 4f 04 40 41 7f 0f 0b                                                          ; if pos >=u out_cap return -1
+01d3: 20 04 20 0a 6a 20 02 20 06 6a 2d 00 00 3a 00 00                                           ; out[pos] = val[i]
+01e3: 20 0a 41 01 6a 21 0a 20 06 41 01 6a 21 06 0c 00 0b 0b                                     ; pos+=1; i+=1; br $pb; end; end
+01f5: 20 0a 0f                                                                                  ; return pos
+01f8: 0b                                                                                        ; end if bare
+01f9: 20 0a 20 05 4f 04 40 41 7f 0f 0b                                                          ; if pos >=u out_cap return -1
+0204: 20 04 20 0a 6a 41 22 3a 00 00 20 0a 41 01 6a 21 0a                                        ; out[pos++] = '"'
+0215: 41 00 21 06                                                                               ; i = 0
+0219: 02 40 03 40                                                                               ; block $pq_done; loop $pq
+021d: 20 06 20 03 4f 0d 01                                                                      ; if i >=u val_len br $pq_done
+0224: 20 02 20 06 6a 2d 00 00 22 07                                                             ; b = val[i]
+022e: 41 22 46 20 07 41 dc 00 46 72 20 07 41 0a 46 72 20 07 41 0d 46 72 20 07 41 09 46 72 04 40 ; if esc char
+024c: 20 0a 20 05 4f 04 40 41 7f 0f 0b                                                          ; if pos >=u out_cap return -1
+0257: 20 04 20 0a 6a 41 dc 00 3a 00 00 20 0a 41 01 6a 21 0a                                     ; out[pos++] = '\\'
+0269: 20 07 41 0a 46 04 40 41 ee 00 21 07 0b                                                    ; if b == '\n' b = 'n'
+0276: 20 07 41 0d 46 04 40 41 f2 00 21 07 0b                                                    ; if b == '\r' b = 'r'
+0283: 20 07 41 09 46 04 40 41 f4 00 21 07 0b                                                    ; if b == '\t' b = 't'
+0290: 0b                                                                                        ; end if esc
+0291: 20 0a 20 05 4f 04 40 41 7f 0f 0b                                                          ; if pos >=u out_cap return -1
+029c: 20 04 20 0a 6a 20 07 3a 00 00                                                             ; out[pos] = b
+02a6: 20 0a 41 01 6a 21 0a 20 06 41 01 6a 21 06 0c 00 0b 0b                                     ; pos+=1; i+=1; br $pq; end; end
+02b8: 20 0a 20 05 4f 04 40 41 7f 0f 0b                                                          ; if pos >=u out_cap return -1
+02c3: 20 04 20 0a 6a 41 22 3a 00 00 20 0a 41 01 6a 21 0a                                        ; out[pos++] = '"'
+02d4: 20 0a 0b                                                                                  ; return pos; end

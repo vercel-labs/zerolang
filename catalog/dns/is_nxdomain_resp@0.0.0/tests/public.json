@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "nxdomain_ok", "buffers": { "pkt": "123481830001000000010000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_nxdomain": 1 } },
+    { "name": "noerror_0", "buffers": { "pkt": "123481800001000100000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_nxdomain": 0 } },
+    { "name": "query_with_rcode_3_rejected", "buffers": { "pkt": "123401030001000000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_nxdomain": 0 } }
+  ]
+}

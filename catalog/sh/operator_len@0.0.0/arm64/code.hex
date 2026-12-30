@@ -1,0 +1,49 @@
+; sh-arm64/operator_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = POSIX §2.3 shell operator byte length (0 | 1 | 2)
+0000: 01 02 00 b4 ; cbz x1, ret0 (0x40)
+0004: 02 00 40 39 ; ldrb w2, [x0, #0]
+0008: 5f a0 00 71 ; cmp w2, #0x28
+000c: 00 05 00 54 ; b.eq ret1 (0xac)
+0010: 5f a4 00 71 ; cmp w2, #0x29
+0014: c0 04 00 54 ; b.eq ret1 (0xac)
+0018: 5f f0 01 71 ; cmp w2, #0x7c
+001c: 60 01 00 54 ; b.eq same2 (0x48)
+0020: 5f 98 00 71 ; cmp w2, #0x26
+0024: 20 01 00 54 ; b.eq same2 (0x48)
+0028: 5f ec 00 71 ; cmp w2, #0x3b
+002c: e0 00 00 54 ; b.eq same2 (0x48)
+0030: 5f f0 00 71 ; cmp w2, #0x3c
+0034: 60 01 00 54 ; b.eq lt_op (0x60)
+0038: 5f f8 00 71 ; cmp w2, #0x3e
+003c: 60 02 00 54 ; b.eq gt_op (0x88)
+0040: 00 00 80 d2 ; ret0: movz x0, #0
+0044: c0 03 5f d6 ; ret
+0048: 3f 08 00 f1 ; same2: cmp x1, #2
+004c: 03 03 00 54 ; b.lo ret1 (0xac)
+0050: 03 04 40 39 ; ldrb w3, [x0, #1]
+0054: 5f 00 03 6b ; cmp w2, w3
+0058: e0 02 00 54 ; b.eq ret2 (0xb4)
+005c: 14 00 00 14 ; b ret1 (0xac)
+0060: 3f 08 00 f1 ; lt_op: cmp x1, #2
+0064: 43 02 00 54 ; b.lo ret1 (0xac)
+0068: 03 04 40 39 ; ldrb w3, [x0, #1]
+006c: 7f f0 00 71 ; cmp w3, #0x3c
+0070: 20 02 00 54 ; b.eq ret2 (0xb4)
+0074: 7f 98 00 71 ; cmp w3, #0x26
+0078: e0 01 00 54 ; b.eq ret2 (0xb4)
+007c: 7f f8 00 71 ; cmp w3, #0x3e
+0080: a0 01 00 54 ; b.eq ret2 (0xb4)
+0084: 0a 00 00 14 ; b ret1 (0xac)
+0088: 3f 08 00 f1 ; gt_op: cmp x1, #2
+008c: 03 01 00 54 ; b.lo ret1 (0xac)
+0090: 03 04 40 39 ; ldrb w3, [x0, #1]
+0094: 7f f8 00 71 ; cmp w3, #0x3e
+0098: e0 00 00 54 ; b.eq ret2 (0xb4)
+009c: 7f 98 00 71 ; cmp w3, #0x26
+00a0: a0 00 00 54 ; b.eq ret2 (0xb4)
+00a4: 7f f0 01 71 ; cmp w3, #0x7c
+00a8: 60 00 00 54 ; b.eq ret2 (0xb4)
+00ac: 20 00 80 d2 ; ret1: movz x0, #1
+00b0: c0 03 5f d6 ; ret
+00b4: 40 00 80 d2 ; ret2: movz x0, #2
+00b8: c0 03 5f d6 ; ret

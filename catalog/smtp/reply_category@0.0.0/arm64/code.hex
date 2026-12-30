@@ -1,0 +1,20 @@
+; smtp-arm64/reply_category (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (u32) -> x0 = RFC 5321 §4.2.1 second-digit category (0..5) for 200..259/300..359/400..459/500..559, else -1
+0000: 01 20 03 51 ; sub w1, w0, #200
+0004: 3f ec 00 71 ; cmp w1, #59
+0008: 89 01 00 54 ; b.ls cat
+000c: 01 b0 04 51 ; sub w1, w0, #300
+0010: 3f ec 00 71 ; cmp w1, #59
+0014: 29 01 00 54 ; b.ls cat
+0018: 01 40 06 51 ; sub w1, w0, #400
+001c: 3f ec 00 71 ; cmp w1, #59
+0020: c9 00 00 54 ; b.ls cat
+0024: 01 d0 07 51 ; sub w1, w0, #500
+0028: 3f ec 00 71 ; cmp w1, #59
+002c: 69 00 00 54 ; b.ls cat
+0030: 00 00 80 92 ; movn x0, #0
+0034: c0 03 5f d6 ; ret
+0038: a2 19 80 52 ; cat: movz w2, #205
+003c: 20 7c 02 1b ; mul w0, w1, w2
+0040: 00 7c 0b 53 ; lsr w0, w0, #11
+0044: c0 03 5f d6 ; ret

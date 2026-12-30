@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 61 72 72 6f 77 5f 68 61 73 5f 6d 61 67 69 63 00 00 ; export "arrow_has_magic" func 0
+0039: 0a 33                                                 ; code section (51 bytes)
+003b: 01                                                    ; 1 body
+003c: 31                                                    ; body size (49 bytes)
+003d: 00                                                    ; 0 locals
+003e: 20 01 41 10 49 04 40 41 00 0f 0b                      ; if len <u 16 -> 0
+0049: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                ; if buf >u 61440 -> 0
+0056: 20 00 28 00 00 41 c1 a4 c9 fa 04 46                   ; i32.load[buf] == "ARRO"
+0062: 20 00 2f 00 04 41 d7 e2 00 46 71                      ; & i32.load16_u[buf+4] == "W1"
+006d: 0b                                                    ; end
