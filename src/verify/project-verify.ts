@@ -26,7 +26,6 @@ import {
   type WaivedViolation,
 } from "../audit/audit.ts";
 import {
-  computeProjectWaiverStatementId,
   parseExceptionsJson,
   verifyExceptionReviewerWaivers,
   type ExceptionsLedger,
@@ -665,26 +664,20 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     exceptionsSnapshot = { kind: "present", text: exFile.text, sha256: exFile.sha256, ledger };
 
     const hasSignedEntry = ledger.exceptions.some((e) => e.reviewer_waiver !== undefined && e.reviewer_waiver !== null);
-    const shouldVerifySignedWaivers =
-      options.requireSignedWaivers === true ||
-      (options.reviewerKeyring !== undefined && options.reviewerKeyring !== null) ||
-      hasSignedEntry;
-    if (shouldVerifySignedWaivers && ledger.exceptions.length > 0) {
+    const hasKeyring = options.reviewerKeyring !== undefined && options.reviewerKeyring !== null;
+    const requireSigned = options.requireSignedWaivers === true || hasKeyring || hasSignedEntry;
+    if (requireSigned && ledger.exceptions.length > 0) {
       const appDigestRaw = digestBytes(project.app);
       const imageShaHex = appDigestRaw.startsWith("sha256:")
         ? appDigestRaw.slice("sha256:".length)
         : appDigestRaw;
-      const statementId = computeProjectWaiverStatementId({
+      const waiverCheck = verifyExceptionReviewerWaivers(ledger, {
         target: project.file.target,
         abi: project.file.abi,
-        image_sha256: imageShaHex,
-      });
-      const waiverCheck = verifyExceptionReviewerWaivers(ledger, {
         expected_image_sha256: imageShaHex,
-        expected_statement_id: statementId,
         trusted_keys: options.reviewerKeyring ?? {},
         now_utc: options.reviewerClockUtc ?? new Date().toISOString(),
-        require_signed_waivers: options.requireSignedWaivers === true,
+        require_signed_waivers: true,
       });
       if (!waiverCheck.ok) {
         return {

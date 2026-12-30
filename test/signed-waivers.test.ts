@@ -140,18 +140,12 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
       target: string;
       abi: string;
     };
-    const statementId = computeProjectWaiverStatementId({
-      target: projectJson.target,
-      abi: projectJson.abi,
-      image_sha256: imageSha,
-    });
-
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const pubPem = publicKey.export({ type: "spki", format: "pem" }).toString();
     const privPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
     const keyring = { "rev-1": pubPem };
 
-    // 1. Negative: unsigned exceptions.json fails closed when requireSignedWaivers: true.
+    // 1a. Negative: unsigned exceptions.json fails closed when requireSignedWaivers: true.
     const unsignedRes = verifyProject({
       projectDir: work,
       verifierVersion: "0.20.0",
@@ -162,7 +156,19 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
     assert.equal(unsignedRes.ok, false, "unsigned exceptions must fail when requireSignedWaivers=true");
     assert.equal(unsignedRes.code, "waiver-signature-required");
 
-    // 2. Positive: attaching a valid Ed25519 reviewer_waiver passes verifyProject with requireSignedWaivers: true.
+    // 1b. Negative: passing reviewerKeyring WITHOUT requireSignedWaivers: true MUST STILL fail closed
+    //     on unsigned exceptions (preventing attacker from stripping reviewer_waiver to bypass keyring).
+    const keyringOnlyUnsigned = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+    });
+    assert.equal(keyringOnlyUnsigned.ok, false, "reviewerKeyring without requireSignedWaivers must still reject unsigned exceptions");
+    assert.equal(keyringOnlyUnsigned.code, "waiver-signature-required");
+
+    // 2. Positive: attaching a valid Ed25519 reviewer_waiver bound to per-entry (id, offset, length, bytes_sha256)
+    //    and canonical axis passes verifyProject.
     const exPath = join(work, "exceptions.json");
     const exDoc = JSON.parse(readFileSync(exPath, "utf8")) as {
       schema: string;
@@ -170,6 +176,15 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
       exceptions: Array<Record<string, unknown>>;
     };
     const first = exDoc.exceptions[0]!;
+    const statementId = computeProjectWaiverStatementId({
+      target: projectJson.target,
+      abi: projectJson.abi,
+      image_sha256: imageSha,
+      exception_id: String(first.id),
+      offset: Number(first.offset),
+      length: Number(first.length),
+      bytes_sha256: String(first.bytes_sha256),
+    });
     const validWaiver = signReviewerWaiver(
       {
         schema: REVIEWER_WAIVER_SCHEMA,
@@ -217,7 +232,48 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
     assert.equal(noKeyRes.ok, false);
     assert.equal(noKeyRes.code, "waiver-untrusted-key");
 
-    // 5. Negative: forged signature fails closed.
+    // 5. Negative: widening entry.length while reusing the exact same valid Ed25519 signature MUST fail closed.
+    const origLen = Number(first.length);
+    first.length = origLen + 1;
+    writeFileSync(exPath, JSON.stringify(exDoc, null, 2) + "\n", "utf8");
+    const widenedRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(widenedRes.ok, false, "widening exception length must break per-entry waiver binding");
+    assert.equal(widenedRes.code, "waiver-binding-mismatch");
+    first.length = origLen;
+
+    // 6. Negative: signing waiver under wrong assurance axis ("temporal" for "mem-bounds") MUST fail closed.
+    first.reviewer_waiver = signReviewerWaiver(
+      {
+        schema: REVIEWER_WAIVER_SCHEMA,
+        image_sha256: imageSha,
+        statement_id: statementId,
+        range_id: String(first.range_id),
+        axis: "temporal",
+        code: String(first.kind),
+        reason: String(first.invariant),
+        reviewer_key_id: "rev-1",
+        expires_utc: "2027-01-31T00:00:00Z",
+      },
+      privPem,
+    );
+    writeFileSync(exPath, JSON.stringify(exDoc, null, 2) + "\n", "utf8");
+    const wrongAxisRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(wrongAxisRes.ok, false, "mismatched waiver axis must fail closed");
+    assert.equal(wrongAxisRes.code, "waiver-binding-mismatch");
+
+    // 7. Negative: forged signature fails closed.
     const rawSig = Buffer.from(validWaiver.signature_base64, "base64");
     rawSig[0] = (rawSig[0]! ^ 0xff) & 0xff;
     first.reviewer_waiver = { ...validWaiver, signature_base64: rawSig.toString("base64") };

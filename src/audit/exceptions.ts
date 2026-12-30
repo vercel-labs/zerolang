@@ -512,14 +512,33 @@ export function parseExceptionsJson(text: string): ParseExceptionsResult {
   };
 }
 
-/** Computes the canonical 64-hex project waiver statement ID bound into Ed25519 reviewer waivers. */
+/** Maps each `ExceptionKind` to its canonical assurance axis (`cf`, `spatial`, `temporal`, `syscalls`). */
+export function axisForExceptionKind(kind: ExceptionKind): string {
+  if (kind === "mem-bounds" || kind === "stack-frame") return "spatial";
+  if (kind === "loop-termination" || kind === "recursion") return "temporal";
+  if (kind === "raw-syscall") return "syscalls";
+  return "cf";
+}
+
+/**
+ * Computes the canonical 64-hex per-entry project waiver statement ID bound into Ed25519 reviewer
+ * waivers. Binds `(target, abi, image_sha256, exception_id, offset, length, bytes_sha256)` so a
+ * signed waiver can never be widened to a larger byte span or replayed onto another entry.
+ */
 export function computeProjectWaiverStatementId(input: {
   readonly target: string;
   readonly abi: string;
   readonly image_sha256: string;
+  readonly exception_id: string;
+  readonly offset: number;
+  readonly length: number;
+  readonly bytes_sha256: string;
 }): string {
   return createHash("sha256")
-    .update(`zerolang-project-waiver-statement-v1\n${input.target}\n${input.abi}\n${input.image_sha256}\n`, "utf8")
+    .update(
+      `zerolang-project-waiver-statement-v2\n${input.target}\n${input.abi}\n${input.image_sha256}\n${input.exception_id}\n${String(input.offset)}\n${String(input.length)}\n${input.bytes_sha256}\n`,
+      "utf8",
+    )
     .digest("hex");
 }
 
@@ -530,13 +549,15 @@ export type ExceptionWaiversCheckResult =
 /**
  * Verifies Ed25519 reviewer-signed waivers (`zerolang-reviewer-waiver-v1`) attached to entries
  * in an `ExceptionsLedger`. Fails closed if `require_signed_waivers` is true and any entry lacks
- * a signature, or if any attached signature fails verification against `trusted_keys`.
+ * a signature, or if any attached signature fails verification against `trusted_keys`, canonical
+ * axis, or per-entry `(exception_id, offset, length, bytes_sha256)` statement binding.
  */
 export function verifyExceptionReviewerWaivers(
   ledger: ExceptionsLedger,
   opts: {
+    readonly target: string;
+    readonly abi: string;
     readonly expected_image_sha256: string;
-    readonly expected_statement_id: string;
     readonly trusted_keys: Readonly<Record<string, string>>;
     readonly now_utc: string;
     readonly require_signed_waivers: boolean;
@@ -556,10 +577,20 @@ export function verifyExceptionReviewerWaivers(
       }
       continue;
     }
+    const expectedStatementId = computeProjectWaiverStatementId({
+      target: opts.target,
+      abi: opts.abi,
+      image_sha256: opts.expected_image_sha256,
+      exception_id: entry.id,
+      offset: entry.offset,
+      length: entry.length,
+      bytes_sha256: entry.bytes_sha256,
+    });
     const res = verifyReviewerWaiver(waiver, {
       expected_image_sha256: opts.expected_image_sha256,
-      expected_statement_id: opts.expected_statement_id,
+      expected_statement_id: expectedStatementId,
       expected_range_id: entry.range_id,
+      expected_axis: axisForExceptionKind(entry.kind),
       expected_code: entry.kind,
       trusted_keys: opts.trusted_keys,
       now_utc: opts.now_utc,
