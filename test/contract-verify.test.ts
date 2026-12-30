@@ -980,15 +980,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "anim-arm64/skin_lbs_3d", code: "illegal-memory-access" },
   { id: "phys-arm64/sap_aabb3d_pairs", code: "illegal-memory-access" },
   { id: "phys-arm64/sph_density_pressure_3d", code: "illegal-memory-access" },
-  // Area 31 logging, telemetry & diagnostics (`zerolang-func-v2` / multi-buffer / full-u64 arithmetic);
+  // Area 31 logging, telemetry & diagnostics (`zerolang-func-v2` / multi-buffer);
   // all verified under their own contracts by `zero catalog verify --dir`.
   { id: "log/level_parse", code: "capacity-overflow" },
   { id: "log/kv_pair_write", code: "capacity-overflow" },
   { id: "log-arm64/kv_pair_write", code: "illegal-memory-access" },
   { id: "log/secret_mask_span", code: "illegal-memory-access" },
   { id: "log-arm64/secret_mask_span", code: "illegal-memory-access" },
-  { id: "log/token_bucket_step", code: "return-value" },
-  { id: "log-arm64/token_bucket_step", code: "return-value" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

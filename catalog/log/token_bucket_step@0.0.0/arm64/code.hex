@@ -10,6 +10,6 @@
 001c: 1f 00 03 eb  ; have_avail: cmp x0, x3
 0020: 63 00 00 54  ; b.lo fail (002c)
 0024: 00 00 03 cb  ; sub x0, x0, x3
-0028: c0 03 5f d6  ; ret
+0028: 02 00 00 14  ; b done (0030)
 002c: 00 00 80 92  ; fail: movn x0, #0
-0030: c0 03 5f d6  ; ret
+0030: c0 03 5f d6  ; done: ret
