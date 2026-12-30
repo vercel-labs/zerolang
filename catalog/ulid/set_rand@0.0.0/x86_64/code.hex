@@ -1,0 +1,24 @@
+; ulid/set_rand (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (16B), rsi = hi16 (u16), rdx = lo64 (u64) -> rax = 0
+0000: 48 89 f0       ; mov rax, rsi
+0003: 88 47 07       ; mov byte ptr [rdi + 7], al
+0006: 48 c1 e8 08    ; shr rax, 8
+000a: 88 47 06       ; mov byte ptr [rdi + 6], al
+000d: 48 89 d0       ; mov rax, rdx
+0010: 88 47 0f       ; mov byte ptr [rdi + 15], al
+0013: 48 c1 e8 08    ; shr rax, 8
+0017: 88 47 0e       ; mov byte ptr [rdi + 14], al
+001a: 48 c1 e8 08    ; shr rax, 8
+001e: 88 47 0d       ; mov byte ptr [rdi + 13], al
+0021: 48 c1 e8 08    ; shr rax, 8
+0025: 88 47 0c       ; mov byte ptr [rdi + 12], al
+0028: 48 c1 e8 08    ; shr rax, 8
+002c: 88 47 0b       ; mov byte ptr [rdi + 11], al
+002f: 48 c1 e8 08    ; shr rax, 8
+0033: 88 47 0a       ; mov byte ptr [rdi + 10], al
+0036: 48 c1 e8 08    ; shr rax, 8
+003a: 88 47 09       ; mov byte ptr [rdi + 9], al
+003d: 48 c1 e8 08    ; shr rax, 8
+0041: 88 47 08       ; mov byte ptr [rdi + 8], al
+0044: 31 c0          ; xor eax, eax
+0046: c3             ; ret

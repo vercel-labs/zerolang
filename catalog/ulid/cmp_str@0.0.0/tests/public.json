@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "equal_upper",
+      "buffers": {
+        "a": "303141525a334e44454b54535634525246465136394735464156",
+        "b": "303141525a334e44454b54535634525246465136394735464156"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 26
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "order": 0
+      }
+    },
+    {
+      "name": "equal_mixed_case",
+      "buffers": {
+        "a": "303161727a336e64656b74737634727266667136396735666176",
+        "b": "303141525a334e44454b54535634525246465136394735464156"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 26
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "order": 0
+      }
+    },
+    {
+      "name": "lt_earlier_ts",
+      "buffers": {
+        "a": "303141525a334e44454a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+        "b": "303141525a334e44454b30303030303030303030303030303030"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 26
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "order": -1
+      }
+    },
+    {
+      "name": "gt_later_rand",
+      "buffers": {
+        "a": "303141525a334e44454b54535634525246465136394735464157",
+        "b": "303141525a334e44454b54535634525246465136394735464156"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 26
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "order": 1
+      }
+    },
+    {
+      "name": "case_fold_order",
+      "buffers": {
+        "a": "303161727a336e64656b74737634727266667136396735666130",
+        "b": "303141525a334e44454b5453563452524646513639473546415a"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 26
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "order": -1
+      }
+    }
+  ]
+}
