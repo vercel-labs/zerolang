@@ -3024,9 +3024,9 @@ static void verify_guest_canaries_intact(pid_t tid, run_state *st) {
   int count = g_share->canary_slot_count;
   if (count < 0) count = 0;
   if (count > MAX_CANARY_SLOTS) count = MAX_CANARY_SLOTS;
-  int has_underflow = 0;
-  int has_overflow = 0;
-  int recorded_first = 0;
+  int has_underflow = (st->canary_violated & 1) != 0;
+  int has_overflow = (st->canary_violated & 2) != 0;
+  int recorded_first = st->canary_violated != 0;
   for (int s = 0; s < count; s++) {
     uint64_t addr = g_share->canary_slots[s].addr;
     uint32_t len = g_share->canary_slots[s].len;
@@ -3036,8 +3036,13 @@ static void verify_guest_canaries_intact(pid_t tid, run_state *st) {
     const uint8_t *expected = (side == 1) ? (g_canary_head + exp_off) : (g_canary_tail + exp_off);
     uint32_t off = 0;
     while (off < len) {
+      uint64_t cur_addr = addr + off;
+      uint64_t aligned = cur_addr & ~(uint64_t)7;
+      uint32_t lead = (uint32_t)(cur_addr - aligned);
+      uint32_t take = 8 - lead;
+      if (take > len - off) take = len - off;
       errno = 0;
-      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)(addr + off), NULL);
+      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)aligned, NULL);
       if (word == -1 && errno != 0) {
         if (side == 1) has_underflow = 1;
         else has_overflow = 1;
@@ -3049,11 +3054,10 @@ static void verify_guest_canaries_intact(pid_t tid, run_state *st) {
         }
         break;
       }
-      uint32_t take = (len - off < 8) ? (len - off) : 8;
       uint8_t buf[8];
       memcpy(buf, &word, sizeof buf);
       for (uint32_t b = 0; b < take; b++) {
-        uint8_t got_b = buf[b];
+        uint8_t got_b = buf[lead + b];
         uint8_t exp_b = expected[off + b];
         if (got_b != exp_b) {
           if (side == 1) has_underflow = 1;
@@ -4068,7 +4072,10 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           st->cov_text_verified = 1;
         }
       }
-      if (g_canary_len > 0 && !st->canary_checked) {
+      if (g_canary_len > 0) {
+        /* Re-verify canaries on every exiting thread (including the thread group leader / last
+         * surviving thread) so a worker exiting cleanly never masks a later overwrite by a
+         * surviving thread. */
         verify_guest_canaries_intact(tid, st);
       }
       ptrace(PTRACE_CONT, tid, NULL, NULL);
@@ -8463,6 +8470,10 @@ int main(int argc, char **argv) {
   if (coverage && (st.outcome == OUT_EXITED || st.outcome == OUT_RETURNED) && !st.cov_text_verified) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(1, "cov-code-modified", "executable text bytes could not be verified at exit during coverage collection");
+  }
+  if (g_canary_len > 0 && (st.outcome == OUT_EXITED || st.outcome == OUT_RETURNED) && !st.canary_checked) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(1, "canary-check-missing", "armed guest-memory canaries were not verified at process exit");
   }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};

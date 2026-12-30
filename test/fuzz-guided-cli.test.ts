@@ -260,6 +260,44 @@ test("CLI: zero fuzz --guided catches non-faulting guest buffer overflow via in-
       assert.equal(jX64.code, "fuzz-canary-violation");
       assert.ok((jX64.guided?.canaryViolationCount ?? 0) >= 1, "x86-64 guest-exec canary must catch non-faulting overflow");
       assert.equal(jX64.faults[0]?.faultClass, "canary-overflow");
+
+      // 3. Multithreaded Linux x86-64 regression: worker thread exits cleanly via SYS_exit(0)
+      //    BEFORE the surviving main thread overwrites the tail canary at 0x402080 without
+      //    faulting. Canaries MUST be re-verified when the surviving/leader thread exits.
+      const MT_POST_WORKER_OVERFLOW_X64_HEX =
+        "31c031ffbe10204000ba100000000f05" +
+        "b838000000bf000d0100be7020400031d24531d24531c00f05" +
+        "4885c07516" +
+        "c704250020400001000000b83c00000031ff0f059090" +
+        "f390833c25002040000074f4" +
+        "b900100000f390ffc975fa" +
+        "c6042580204000de" +
+        "b8e700000031ff0f05";
+      const mtElf = join(work, "mt-post-worker-overflow-x64.elf");
+      writeFileSync(
+        mtElf,
+        elfImage({ codeHex: MT_POST_WORKER_OVERFLOW_X64_HEX, dataHex: "00".repeat(128), dataWrite: true }),
+      );
+      const mtBlind = runCli([
+        "fuzz", "--elf", mtElf, "--allow-syscalls", "read,write,clone,exit,exit_group",
+        "--iterations", "3", "--seed", "1", "--allow-no-namespaces",
+      ]);
+      assert.equal(mtBlind.status, 0, `without --guided, multithreaded non-faulting overflow exits 0: ${mtBlind.stdout}${mtBlind.stderr}`);
+
+      const mtGuided = runCli([
+        "fuzz", "--elf", mtElf, "--guided", "--canary-bytes", "16",
+        "--allow-syscalls", "read,write,clone,exit,exit_group",
+        "--iterations", "3", "--seed", "1", "--allow-no-namespaces",
+      ]);
+      assert.equal(mtGuided.status, 1, mtGuided.stdout + mtGuided.stderr);
+      const jMt = JSON.parse(mtGuided.stdout) as typeof jArm;
+      assert.equal(jMt.ok, false);
+      assert.equal(jMt.code, "fuzz-canary-violation");
+      assert.ok(
+        (jMt.guided?.canaryViolationCount ?? 0) >= 1,
+        "multithreaded guest-exec must catch canary overflow occurring after an earlier worker exited cleanly",
+      );
+      assert.equal(jMt.faults[0]?.faultClass, "canary-overflow");
     }
   } finally {
     rmSync(work, { recursive: true, force: true });
