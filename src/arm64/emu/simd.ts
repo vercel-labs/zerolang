@@ -168,7 +168,9 @@ function limbsAnyBitBelow(limbs: Uint32Array, bit: number): boolean {
  * Uses fixed base-2^16 limb buffers so it runs with zero BigInt and zero allocations.
  */
 function fmaExact(a: number, b: number, c: number, isF32: boolean): number {
-  if (Number.isNaN(a) || Number.isNaN(b) || Number.isNaN(c)) return Number.NaN;
+  if (Number.isNaN(a)) return a;
+  if (Number.isNaN(b)) return b;
+  if (Number.isNaN(c)) return c;
 
   numToF64Bits(a);
   const aLo: number = F64_OUT[0] as number;

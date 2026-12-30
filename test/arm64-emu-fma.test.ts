@@ -18,8 +18,8 @@ function f64ToHex(val: number): string {
   F64[0] = val;
   return (
     "0x" +
-    (U32[1] >>> 0).toString(16).padStart(8, "0") +
-    (U32[0] >>> 0).toString(16).padStart(8, "0")
+    ((U32[1] ?? 0) >>> 0).toString(16).padStart(8, "0") +
+    ((U32[0] ?? 0) >>> 0).toString(16).padStart(8, "0")
   );
 }
 
@@ -33,21 +33,21 @@ function setD(cpu: Arm64Cpu, reg: number, lo: number, hi: number): void {
 
 function setDNum(cpu: Arm64Cpu, reg: number, val: number): void {
   F64[0] = val;
-  setD(cpu, reg, U32[0], U32[1]);
+  setD(cpu, reg, U32[0] ?? 0, U32[1] ?? 0);
 }
 
 function getDHex(cpu: Arm64Cpu, reg: number): string {
   const base = reg * 4;
   return (
     "0x" +
-    (cpu.v[base + 1] >>> 0).toString(16).padStart(8, "0") +
-    (cpu.v[base] >>> 0).toString(16).padStart(8, "0")
+    ((cpu.v[base + 1] ?? 0) >>> 0).toString(16).padStart(8, "0") +
+    ((cpu.v[base] ?? 0) >>> 0).toString(16).padStart(8, "0")
   );
 }
 
 function f32Bits(val: number): number {
   F32[0] = val;
-  return U32[0] >>> 0;
+  return (U32[0] ?? 0) >>> 0;
 }
 
 function bitLength(n: bigint): number {
@@ -232,9 +232,9 @@ test("scalar fmadd/fmsub/fnmadd/fnmsub match BigInt IEEE 754 oracle on f64 edge 
 });
 
 function f64FromCpu(cpu: Arm64Cpu, reg: number): number {
-  U32[0] = cpu.v[reg * 4] >>> 0;
-  U32[1] = cpu.v[reg * 4 + 1] >>> 0;
-  return F64[0];
+  U32[0] = (cpu.v[reg * 4] ?? 0) >>> 0;
+  U32[1] = (cpu.v[reg * 4 + 1] ?? 0) >>> 0;
+  return F64[0] ?? Number.NaN;
 }
 
 test("scalar f32 fmadd/fmsub/fnmadd/fnmsub and NEON fmla/fmls round once", () => {
@@ -249,7 +249,7 @@ test("scalar f32 fmadd/fmsub/fnmadd/fnmsub and NEON fmla/fmls round once", () =>
   cpu.v[8] = f32Bits(x);
   cpu.v[12] = f32Bits(c);
   execSimdFp(0x1f020c20, cpu);
-  assert.equal("0x" + (cpu.v[0] >>> 0).toString(16).padStart(8, "0"), oracleFma(x, x, c, true));
+  assert.equal("0x" + ((cpu.v[0] ?? 0) >>> 0).toString(16).padStart(8, "0"), oracleFma(x, x, c, true));
 
   // NEON fmla v0.2d, v1.2d, v2.2d -> 0x4e62cc20
   setD(cpu, 0, 0x00000000, 0xbff00000);
@@ -264,4 +264,14 @@ test("scalar f32 fmadd/fmsub/fnmadd/fnmsub and NEON fmla/fmls round once", () =>
   setD(cpu, 2, 0x00400000, 0x3ff00000);
   execSimdFp(0x4ee2cc20, cpu);
   assert.equal(getDHex(cpu, 0), oracleFma(-(1 + 2 ** -30), 1 + 2 ** -30, 1.0, false));
+});
+
+test("fmadd preserves noncanonical NaN sign and payload", () => {
+  const cpu = new Arm64Cpu();
+  // Negative quiet NaN with payload 0x12345
+  setD(cpu, 1, 0x00012345, 0xfff80000);
+  setDNum(cpu, 2, 1.0);
+  setDNum(cpu, 3, 2.0);
+  execSimdFp(0x1f420c20, cpu);
+  assert.equal(getDHex(cpu, 0), "0xfff8000000012345");
 });
