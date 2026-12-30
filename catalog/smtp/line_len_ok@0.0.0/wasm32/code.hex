@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 07                                     ; type section
+000a: 01 60 02 7f 7f 01 7f                      ; (i32, i32) -> i32
+0011: 03 02                                     ; function section
+0013: 01 00                                     ; 1 func: type 0
+0015: 07 0f                                     ; export section
+0017: 01                                        ; 1 export
+0018: 0b 6c 69 6e 65 5f 6c 65 6e 5f 6f 6b 00 00 ; export "line_len_ok" func 0
+0026: 0a 16                                     ; code section
+0028: 01                                        ; 1 body
+0029: 14                                        ; body size (20)
+002a: 00                                        ; 0 locals
+002b: 20 00 41 02 4f                            ; line_len >=u 2
+0030: 20 00 41 80 04 41 e8 07 20 01 1b 4d       ; line_len <=u (is_cmd ? 512 : 1000)
+003c: 71 0b                                     ; i32.and; end

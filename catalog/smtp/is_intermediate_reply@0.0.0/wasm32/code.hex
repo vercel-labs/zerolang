@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 06                                                                   ; type section
+000a: 01 60 01 7f 01 7f                                                       ; (i32) -> i32
+0010: 03 02                                                                   ; function section
+0012: 01 00                                                                   ; 1 func: type 0
+0014: 07 19                                                                   ; export section
+0016: 01                                                                      ; 1 export
+0017: 15 69 73 5f 69 6e 74 65 72 6d 65 64 69 61 74 65 5f 72 65 70 6c 79 00 00 ; export "is_intermediate_reply" func 0
+002f: 0a 0d                                                                   ; code section
+0031: 01                                                                      ; 1 body
+0032: 0b                                                                      ; body size (11)
+0033: 00                                                                      ; 0 locals
+0034: 20 00 41 ac 02 6b 41 3b 4d 0b                                           ; (code - 300) <=u 59; end
