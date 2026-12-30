@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
-import { validateContract, validateManifest } from "../src/catalog/schema.ts";
+import { isAllowedV2AnatomyRelPath, validateContract, validateManifest } from "../src/catalog/schema.ts";
+import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { ROOT, readCatalogContract, readHexFile, runCli, copyCatalogBundle } from "./harness.ts";
 
@@ -920,5 +921,28 @@ test("unmanifested on-disk x86_64/rodata.bin must match x86_64/rodata.hex or fai
     assert.equal((JSON.parse(badRes.stdout) as CatalogReport).code, "catalog-digest-mismatch");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("manifest v2 allows specs/<arch>/<name>.spec.json and refuses invalid specs subpaths", () => {
+  for (const good of [
+    "specs/find_lf.spec.json",
+    "specs/x86_64/find_lf.spec.json",
+    "specs/aarch64/neon_find_lf.spec.json",
+    "specs/arm64/neon_find_lf.spec.json",
+    "specs/wasm32/find_lf.spec.json",
+    "specs/wasm64/find_lf.spec.json",
+  ]) {
+    assert.equal(isAllowedV2AnatomyRelPath(good, DEFAULT_ARCH), true, `expected ${good} to be allowed`);
+  }
+  for (const bad of [
+    "specs/bogus/find_lf.spec.json",
+    "specs/arm64/.spec.json",
+    "specs/arm64/find_lf.json",
+    "specs/arm64/find_lf.txt",
+    "specs/arm64/../find_lf.spec.json",
+    "specs/arm64/nested/find_lf.spec.json",
+  ]) {
+    assert.equal(isAllowedV2AnatomyRelPath(bad, DEFAULT_ARCH), false, `expected ${bad} to be refused`);
   }
 });
