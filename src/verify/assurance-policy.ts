@@ -18,6 +18,12 @@
  * Plain erasable TypeScript for `scriptc --strict`.
  */
 
+import {
+  verifyMechanizedFragmentBundle,
+  type MechanizedCertRequest,
+  type MechanizedCertResult,
+} from "./mechanized-cert.ts";
+
 export type AssuranceAxis =
   | "cf"
   | "spatial"
@@ -47,6 +53,7 @@ export type EvidenceFact =
   | "formula_checked"
   | "solver_crosschecked"
   | "proof_replayed"
+  | "mechanized_certified"
   | "ct_taint_checked"
   | "erasure_checked"
   | "hardware_mode_attested"
@@ -443,4 +450,79 @@ export function evaluateAssurancePolicy(
     contradicted: false,
     failures,
   };
+}
+
+export type MechanizedPolicyEvaluationResult = {
+  readonly decision: AssurancePolicyDecision;
+  readonly mechanized_cert: MechanizedCertResult;
+};
+
+/**
+ * Evaluates a deployable assurance policy backed by live `verifyMechanizedFragmentBundle`
+ * execution (`P1.1` / `A2-05`, `FB2-03`).
+ *
+ * Honesty invariant:
+ * - Only `hol4_cakeml_compiled` bundles (`assuranceLevel === "mechanized_certified"`) earn the
+ *   `mechanized_certified` evidence fact alongside `proof_replayed`.
+ * - `unproved_native` bundles (`assuranceLevel === "kernel_checked"`) earn `proof_replayed` only
+ *   and NEVER earn `mechanized_certified`.
+ * - Any failed or rejected certificate bundle fails closed (adding `contradiction_observed` on
+ *   `status === "rejected"` so every axis is invalidated unconditionally).
+ */
+export function evaluateAssurancePolicyWithMechanizedCert(
+  policy: DeployablePolicyId,
+  input: AssuranceEvaluationInput,
+  certRequest: MechanizedCertRequest,
+): MechanizedPolicyEvaluationResult {
+  const certRes = verifyMechanizedFragmentBundle(certRequest);
+  if (!certRes.ok) {
+    const failedFunctional: EvidenceFact[] = [...input.axes.functional];
+    if (certRes.status === "rejected") {
+      failedFunctional.push("contradiction_observed");
+    }
+    const baseDecision = evaluateAssurancePolicy(policy, {
+      ...input,
+      axes: {
+        ...input.axes,
+        functional: failedFunctional,
+      },
+    });
+    const failures: PolicyFailureReason[] = [...baseDecision.failures];
+    failures.push({
+      code: certRes.status === "rejected" ? "contradiction-invalidated" : "missing-axis-fact",
+      axis: "functional",
+      detail: `mechanized certificate ${certRes.status} (${certRes.code}): ${certRes.message}`,
+    });
+    return {
+      decision: {
+        ok: false,
+        policy,
+        effectiveAxes: baseDecision.effectiveAxes,
+        strippedAxes: baseDecision.strippedAxes,
+        contradicted: baseDecision.contradicted || certRes.status === "rejected",
+        failures,
+      },
+      mechanized_cert: certRes,
+    };
+  }
+
+  const nextFunctional: EvidenceFact[] = [...input.axes.functional];
+  if (nextFunctional.indexOf("proof_replayed") < 0) {
+    nextFunctional.push("proof_replayed");
+  }
+  if (
+    certRes.assuranceLevel === "mechanized_certified" &&
+    nextFunctional.indexOf("mechanized_certified") < 0
+  ) {
+    nextFunctional.push("mechanized_certified");
+  }
+
+  const decision = evaluateAssurancePolicy(policy, {
+    ...input,
+    axes: {
+      ...input.axes,
+      functional: nextFunctional,
+    },
+  });
+  return { decision, mechanized_cert: certRes };
 }
