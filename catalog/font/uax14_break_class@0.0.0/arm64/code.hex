@@ -1,0 +1,115 @@
+; font-arm64/uax14_break_class (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = cp (u32) -> x0 = UAX#14 subset break class (0..8)
+0000: 1f 28 00 71  ; cmp w0, #0x0a
+0004: 60 01 00 54  ; b.eq ret2
+0008: 1f 30 00 71  ; cmp w0, #0x0c
+000c: 20 01 00 54  ; b.eq ret2
+0010: 1f 34 00 71  ; cmp w0, #0x0d
+0014: e0 00 00 54  ; b.eq ret2
+0018: 1f 14 02 71  ; cmp w0, #0x85
+001c: a0 00 00 54  ; b.eq ret2
+0020: 01 05 84 52  ; movz w1, #0x2028
+0024: 02 00 01 4b  ; sub w2, w0, w1
+0028: 5f 04 00 71  ; cmp w2, #1
+002c: 68 00 00 54  ; b.hi chk_sp
+0030: 40 00 80 d2  ; ret2: movz x0, #2
+0034: c0 03 5f d6  ; ret
+0038: 1f 80 00 71  ; chk_sp: cmp w0, #0x20
+003c: 60 00 00 54  ; b.eq ret1
+0040: 1f 24 00 71  ; cmp w0, #0x09
+0044: 61 00 00 54  ; b.ne chk_gl
+0048: 20 00 80 d2  ; ret1: movz x0, #1
+004c: c0 03 5f d6  ; ret
+0050: 1f 80 02 71  ; chk_gl: cmp w0, #0xa0
+0054: a0 01 00 54  ; b.eq ret7
+0058: 21 02 84 52  ; movz w1, #0x2011
+005c: 1f 00 01 6b  ; cmp w0, w1
+0060: 40 01 00 54  ; b.eq ret7
+0064: e1 05 84 52  ; movz w1, #0x202f
+0068: 1f 00 01 6b  ; cmp w0, w1
+006c: e0 00 00 54  ; b.eq ret7
+0070: 01 0c 84 52  ; movz w1, #0x2060
+0074: 1f 00 01 6b  ; cmp w0, w1
+0078: 80 00 00 54  ; b.eq ret7
+007c: e1 df 9f 52  ; movz w1, #0xfeff
+0080: 1f 00 01 6b  ; cmp w0, w1
+0084: 61 00 00 54  ; b.ne chk_ba
+0088: e0 00 80 d2  ; ret7: movz x0, #7
+008c: c0 03 5f d6  ; ret
+0090: 1f b4 00 71  ; chk_ba: cmp w0, #0x2d
+0094: e0 01 00 54  ; b.eq ret3
+0098: 1f bc 00 71  ; cmp w0, #0x2f
+009c: a0 01 00 54  ; b.eq ret3
+00a0: 1f b4 02 71  ; cmp w0, #0xad
+00a4: 60 01 00 54  ; b.eq ret3
+00a8: 61 01 84 52  ; movz w1, #0x200b
+00ac: 1f 00 01 6b  ; cmp w0, w1
+00b0: 00 01 00 54  ; b.eq ret3
+00b4: 01 02 84 52  ; movz w1, #0x2010
+00b8: 1f 00 01 6b  ; cmp w0, w1
+00bc: a0 00 00 54  ; b.eq ret3
+00c0: 61 02 84 52  ; movz w1, #0x2013
+00c4: 02 00 01 4b  ; sub w2, w0, w1
+00c8: 5f 04 00 71  ; cmp w2, #1
+00cc: 68 00 00 54  ; b.hi chk_op
+00d0: 60 00 80 d2  ; ret3: movz x0, #3
+00d4: c0 03 5f d6  ; ret
+00d8: 1f a0 00 71  ; chk_op: cmp w0, #0x28
+00dc: a0 01 00 54  ; b.eq ret4
+00e0: 1f 6c 01 71  ; cmp w0, #0x5b
+00e4: 60 01 00 54  ; b.eq ret4
+00e8: 1f ec 01 71  ; cmp w0, #0x7b
+00ec: 20 01 00 54  ; b.eq ret4
+00f0: 1f ac 02 71  ; cmp w0, #0xab
+00f4: e0 00 00 54  ; b.eq ret4
+00f8: 01 03 84 52  ; movz w1, #0x2018
+00fc: 1f 00 01 6b  ; cmp w0, w1
+0100: 80 00 00 54  ; b.eq ret4
+0104: 81 03 84 52  ; movz w1, #0x201c
+0108: 1f 00 01 6b  ; cmp w0, w1
+010c: 61 00 00 54  ; b.ne chk_cl
+0110: 80 00 80 d2  ; ret4: movz x0, #4
+0114: c0 03 5f d6  ; ret
+0118: 1f a4 00 71  ; chk_cl: cmp w0, #0x29
+011c: a0 01 00 54  ; b.eq ret5
+0120: 1f 74 01 71  ; cmp w0, #0x5d
+0124: 60 01 00 54  ; b.eq ret5
+0128: 1f f4 01 71  ; cmp w0, #0x7d
+012c: 20 01 00 54  ; b.eq ret5
+0130: 1f ec 02 71  ; cmp w0, #0xbb
+0134: e0 00 00 54  ; b.eq ret5
+0138: 21 03 84 52  ; movz w1, #0x2019
+013c: 1f 00 01 6b  ; cmp w0, w1
+0140: 80 00 00 54  ; b.eq ret5
+0144: a1 03 84 52  ; movz w1, #0x201d
+0148: 1f 00 01 6b  ; cmp w0, w1
+014c: 61 00 00 54  ; b.ne chk_ex
+0150: a0 00 80 d2  ; ret5: movz x0, #5
+0154: c0 03 5f d6  ; ret
+0158: 1f 84 00 71  ; chk_ex: cmp w0, #0x21
+015c: 60 01 00 54  ; b.eq ret6
+0160: 1f b0 00 71  ; cmp w0, #0x2c
+0164: 20 01 00 54  ; b.eq ret6
+0168: 1f b8 00 71  ; cmp w0, #0x2e
+016c: e0 00 00 54  ; b.eq ret6
+0170: 1f e8 00 71  ; cmp w0, #0x3a
+0174: a0 00 00 54  ; b.eq ret6
+0178: 1f ec 00 71  ; cmp w0, #0x3b
+017c: 60 00 00 54  ; b.eq ret6
+0180: 1f fc 00 71  ; cmp w0, #0x3f
+0184: 61 00 00 54  ; b.ne chk_id
+0188: c0 00 80 d2  ; ret6: movz x0, #6
+018c: c0 03 5f d6  ; ret
+0190: 01 08 86 52  ; chk_id: movz w1, #0x3040
+0194: 02 00 01 4b  ; sub w2, w0, w1
+0198: 5f fc 02 71  ; cmp w2, #0xbf
+019c: c9 00 00 54  ; b.ls ret8
+01a0: 01 c0 89 52  ; movz w1, #0x4e00
+01a4: 02 00 01 4b  ; sub w2, w0, w1
+01a8: e1 3f 8a 52  ; movz w1, #0x51ff
+01ac: 5f 00 01 6b  ; cmp w2, w1
+01b0: 68 00 00 54  ; b.hi ret0
+01b4: 00 01 80 d2  ; ret8: movz x0, #8
+01b8: c0 03 5f d6  ; ret
+01bc: 00 00 80 d2  ; ret0: movz x0, #0
+01c0: c0 03 5f d6  ; ret

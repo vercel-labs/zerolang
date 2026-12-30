@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "simple_glyph_2_contours",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "00020014ffec01f402bc" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:10"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 16, "hex": "0200000014000000ecfffffff4010000bc020000" }]
+    },
+    {
+      "name": "compound_glyph_neg1",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "ffff0000000001000200" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:10"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "ffffffff00000000000000000001000000020000" }]
+    },
+    {
+      "name": "zero_contour_zero_bbox",
+      "mem_writes": [
+        { "offset": 16, "hex": "1111111111111111111111111111111111111111" },
+        { "offset": 64, "hex": "00000000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:10"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "0000000000000000000000000000000000000000" }]
+    },
+    {
+      "name": "inverted_x_bbox_fail",
+      "mem_writes": [
+        { "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+        { "offset": 64, "hex": "00010100000000500100" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:10"], "expected": "i32:-32769" }],
+      "mem_checks": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    },
+    {
+      "name": "inverted_y_bbox_fail",
+      "mem_writes": [
+        { "offset": 16, "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+        { "offset": 64, "hex": "00010000020001000100" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:10"], "expected": "i32:-32769" }],
+      "mem_checks": [{ "offset": 16, "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }]
+    },
+    {
+      "name": "short_buf_9b_fail",
+      "mem_writes": [
+        { "offset": 16, "hex": "cccccccccccccccccccccccccccccccccccccccc" },
+        { "offset": 64, "hex": "000100000000010001" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:64", "i32:9"], "expected": "i32:-32769" }],
+      "mem_checks": [{ "offset": 16, "hex": "cccccccccccccccccccccccccccccccccccccccc" }]
+    }
+  ]
+}

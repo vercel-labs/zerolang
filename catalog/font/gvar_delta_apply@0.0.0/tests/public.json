@@ -1,0 +1,140 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "half_weight_4_coords",
+      "buffers": {
+        "pts": "64000000c80000002c01000090010000",
+        "deltas": "32000000ceffffff0000000001000000"
+      },
+      "params": {
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 16
+        },
+        "deltas": {
+          "buffer": "deltas",
+          "offset": 0,
+          "len": 16
+        },
+        "count": 4,
+        "scalar_q14": 8192
+      },
+      "returns": {
+        "applied": 4
+      },
+      "post": {
+        "pts": "7d000000af0000002c01000091010000"
+      }
+    },
+    {
+      "name": "full_positive_scalar",
+      "buffers": {
+        "pts": "0a00000014000000",
+        "deltas": "fbffffff05000000"
+      },
+      "params": {
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 8
+        },
+        "deltas": {
+          "buffer": "deltas",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 2,
+        "scalar_q14": 16384
+      },
+      "returns": {
+        "applied": 2
+      },
+      "post": {
+        "pts": "0500000019000000"
+      }
+    },
+    {
+      "name": "negative_scalar_half",
+      "buffers": {
+        "pts": "64000000",
+        "deltas": "14000000"
+      },
+      "params": {
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 4
+        },
+        "deltas": {
+          "buffer": "deltas",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 1,
+        "scalar_q14": 4294959104
+      },
+      "returns": {
+        "applied": 1
+      },
+      "post": {
+        "pts": "5a000000"
+      }
+    },
+    {
+      "name": "zero_count",
+      "buffers": {
+        "pts": "",
+        "deltas": ""
+      },
+      "params": {
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 0
+        },
+        "deltas": {
+          "buffer": "deltas",
+          "offset": 0,
+          "len": 0
+        },
+        "count": 0,
+        "scalar_q14": 8192
+      },
+      "returns": {
+        "applied": 0
+      },
+      "post": {
+        "pts": ""
+      }
+    },
+    {
+      "name": "invalid_scalar_oob",
+      "buffers": {
+        "pts": "11223344",
+        "deltas": "01000000"
+      },
+      "params": {
+        "pts": {
+          "buffer": "pts",
+          "offset": 0,
+          "len": 4
+        },
+        "deltas": {
+          "buffer": "deltas",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 1,
+        "scalar_q14": 20000
+      },
+      "returns": {
+        "applied": -1
+      },
+      "post": {
+        "pts": "11223344"
+      }
+    }
+  ]
+}

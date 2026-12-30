@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lp_mode",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf000080bf",
+        "params": "0000803e0000803f00000000",
+        "state": "0000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "310c433d8c903f3e734f9e3eda4a823e",
+        "state": "2e9311bf9c882d3e"
+      }
+    },
+    {
+      "name": "hp_mode",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf000080bf",
+        "params": "0000803e0000803f02000000",
+        "state": "0000000000000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "310c433f60e95ebda02b6ebf55186abf",
+        "state": "2e9311bf9c882d3e"
+      }
+    }
+  ]
+}

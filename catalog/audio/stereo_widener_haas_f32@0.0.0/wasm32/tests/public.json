@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "widen4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803fcdcc4c3ecdccccbecdcc4c3f0000003f0000003fcdcc4cbe9a9919bf"
+        },
+        {
+          "offset": 64,
+          "hex": "0000803e0000c03fcdcc8c3f"
+        },
+        {
+          "offset": 80,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:80",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "1f859b3f80c2753c3e0a2fbf48e18e3fec51063fec51063f285cbbbd1f0531bf"
+        },
+        {
+          "offset": 80,
+          "hex": "6666ae3d"
+        }
+      ]
+    }
+  ]
+}

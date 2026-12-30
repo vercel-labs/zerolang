@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "tremolo4",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf000080bf",
+        "params": "0000803ecdcc4c3f0000803f00000000",
+        "state": "00000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "9a99193fcccccc3d9a9999be000080bf",
+        "state": "00000000"
+      }
+    },
+    {
+      "name": "ringmod4",
+      "buffers": {
+        "samples": "0000803f0000003f000000bf000080bf",
+        "params": "0000803ecdcc4c3f0000803f01000000",
+        "state": "00000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "00000000ccccccbe00000000cdcc4cbf",
+        "state": "00000000"
+      }
+    }
+  ]
+}

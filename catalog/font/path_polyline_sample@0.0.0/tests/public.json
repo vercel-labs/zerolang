@@ -1,0 +1,80 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "first_horizontal_seg",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pts": "000000000000000000030000000000000003000000040000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "num_pts": 3,
+        "dist_q8": 256
+      },
+      "returns": { "status": 1 },
+      "post": { "out": "00010000000000000040000000000000" }
+    },
+    {
+      "name": "second_vertical_seg",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pts": "000000000000000000030000000000000003000000040000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "num_pts": 3,
+        "dist_q8": 1280
+      },
+      "returns": { "status": 1 },
+      "post": { "out": "00030000000200000000000000400000" }
+    },
+    {
+      "name": "clamped_past_end",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pts": "000000000000000000030000000000000003000000040000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 24 },
+        "num_pts": 3,
+        "dist_q8": 3000
+      },
+      "returns": { "status": 0 },
+      "post": { "out": "00030000000400000000000000400000" }
+    },
+    {
+      "name": "diagonal_3_4_5_midpoint",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "pts": "00000000000000000003000000040000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 16 },
+        "num_pts": 2,
+        "dist_q8": 640
+      },
+      "returns": { "status": 1 },
+      "post": { "out": "80010000000200006626000033330000" }
+    },
+    {
+      "name": "reject_single_point",
+      "buffers": {
+        "out": "deadbeef112233445566778899aabbcc",
+        "pts": "0000000000000000"
+      },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 16 },
+        "pts": { "buffer": "pts", "offset": 0, "len": 8 },
+        "num_pts": 1,
+        "dist_q8": 0
+      },
+      "returns": { "status": -1 },
+      "post": { "out": "deadbeef112233445566778899aabbcc" }
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+; font-arm64/hmtx_lookup (linux-aarch64, zerolang-func-arm64-v2)
+; x0=buf, x1=len, x2=nhm, x3=gid -> x0=(adv<<16)|lsb or -1
+0000: 42 06 00 b4  ; cbz x2, fail
+0004: e4 ff 9f d2  ; movz x4, #0xffff
+0008: 5f 00 04 eb  ; cmp x2, x4
+000c: e8 05 00 54  ; b.hi fail
+0010: 7f 00 04 eb  ; cmp x3, x4
+0014: a8 05 00 54  ; b.hi fail
+0018: 45 f4 7e d3  ; lsl x5, x2, #2    ; x5 = nhm*4
+001c: bf 00 01 eb  ; cmp x5, x1
+0020: 48 05 00 54  ; b.hi fail
+0024: 7f 00 02 eb  ; cmp x3, x2
+0028: 62 02 00 54  ; b.hs tail_case
+002c: 64 f4 7e d3  ; lsl x4, x3, #2
+0030: 9f 00 01 eb  ; cmp x4, x1
+0034: a2 04 00 54  ; b.hs fail
+0038: 06 68 64 38  ; ldrb w6, [x0, x4]
+003c: 84 04 00 91  ; add x4, x4, #1
+0040: 9f 00 01 eb  ; cmp x4, x1
+0044: 22 04 00 54  ; b.hs fail
+0048: 08 68 64 38  ; ldrb w8, [x0, x4]
+004c: 06 21 06 2a  ; orr w6, w8, w6, lsl #8
+0050: 84 04 00 91  ; add x4, x4, #1
+0054: 9f 00 01 eb  ; cmp x4, x1
+0058: 82 03 00 54  ; b.hs fail
+005c: 07 68 64 38  ; ldrb w7, [x0, x4]
+0060: 84 04 00 91  ; add x4, x4, #1
+0064: 9f 00 01 eb  ; cmp x4, x1
+0068: 02 03 00 54  ; b.hs fail
+006c: 08 68 64 38  ; ldrb w8, [x0, x4]
+0070: 13 00 00 14  ; b finish
+0074: a4 10 00 d1  ; tail_case: sub x4, x5, #4
+0078: 9f 00 01 eb  ; cmp x4, x1
+007c: 62 02 00 54  ; b.hs fail
+0080: 06 68 64 38  ; ldrb w6, [x0, x4]
+0084: 84 04 00 91  ; add x4, x4, #1
+0088: 9f 00 01 eb  ; cmp x4, x1
+008c: e2 01 00 54  ; b.hs fail
+0090: 08 68 64 38  ; ldrb w8, [x0, x4]
+0094: 06 21 06 2a  ; orr w6, w8, w6, lsl #8
+0098: 64 00 02 8b  ; add x4, x3, x2
+009c: 84 f8 7f d3  ; lsl x4, x4, #1
+00a0: 9f 00 01 eb  ; cmp x4, x1
+00a4: 22 01 00 54  ; b.hs fail
+00a8: 07 68 64 38  ; ldrb w7, [x0, x4]
+00ac: 84 04 00 91  ; add x4, x4, #1
+00b0: 9f 00 01 eb  ; cmp x4, x1
+00b4: a2 00 00 54  ; b.hs fail
+00b8: 08 68 64 38  ; ldrb w8, [x0, x4]
+00bc: 07 21 07 2a  ; finish: orr w7, w8, w7, lsl #8
+00c0: e0 40 06 aa  ; orr x0, x7, x6, lsl #16
+00c4: c0 03 5f d6  ; ret
+00c8: 00 00 80 92  ; fail: movn x0, #0
+00cc: c0 03 5f d6  ; ret

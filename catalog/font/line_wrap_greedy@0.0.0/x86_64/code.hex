@@ -1,0 +1,62 @@
+; font/line_wrap_greedy (linux-x86_64, zerolang-func-v2)
+; rdi=classes (u8*), rsi=advances (u32*), rdx=len (0..1024), rcx=max_width -> rax=break_idx (0..len) or -1
+0000: 48 81 fa 00 04 00 00    ; cmp rdx, 1024
+0007: 0f 87 a1 00 00 00       ; ja fail
+000d: 45 31 c0                ; xor r8d, r8d
+0010: 45 31 c9                ; xor r9d, r9d
+0013: 45 31 d2                ; xor r10d, r10d
+0016: 49 39 d0                ; loop: cmp r8, rdx
+0019: 0f 83 8b 00 00 00       ; jae ret_len
+001f: 46 0f b6 1c 07          ; movzx r11d, byte [rdi + r8]
+0024: 41 83 fb 02             ; cmp r11d, 2
+0028: 74 73                   ; je ret_i1
+002a: 42 8b 04 86             ; mov eax, dword [rsi + r8*4]
+002e: 49 01 c1                ; add r9, rax
+0031: 49 39 c9                ; cmp r9, rcx
+0034: 76 16                   ; jbe chk_opp
+0036: 41 83 fb 01             ; cmp r11d, 1
+003a: 74 10                   ; je chk_opp
+003c: 4d 85 d2                ; test r10, r10
+003f: 75 61                   ; jnz ret_lb
+0041: 4d 85 c0                ; test r8, r8
+0044: 75 60                   ; jnz ret_i
+0046: b8 01 00 00 00          ; mov eax, 1
+004b: c3                      ; ret
+004c: 49 ff c0                ; chk_opp: inc r8
+004f: 49 39 d0                ; cmp r8, rdx
+0052: 73 56                   ; jae ret_len
+0054: 41 83 fb 07             ; cmp r11d, 7
+0058: 74 bc                   ; je loop
+005a: 41 83 fb 04             ; cmp r11d, 4
+005e: 74 b6                   ; je loop
+0060: 42 0f b6 04 07          ; movzx eax, byte [rdi + r8]
+0065: 83 f8 01                ; cmp eax, 1
+0068: 74 ac                   ; je loop
+006a: 83 f8 02                ; cmp eax, 2
+006d: 74 a7                   ; je loop
+006f: 83 f8 05                ; cmp eax, 5
+0072: 74 a2                   ; je loop
+0074: 83 f8 06                ; cmp eax, 6
+0077: 74 9d                   ; je loop
+0079: 83 f8 07                ; cmp eax, 7
+007c: 74 98                   ; je loop
+007e: 41 83 fb 01             ; cmp r11d, 1
+0082: 74 11                   ; je set_lb
+0084: 41 83 fb 03             ; cmp r11d, 3
+0088: 74 0b                   ; je set_lb
+008a: 41 83 fb 08             ; cmp r11d, 8
+008e: 74 05                   ; je set_lb
+0090: 83 f8 08                ; cmp eax, 8
+0093: 75 81                   ; jne loop
+0095: 4d 89 c2                ; set_lb: mov r10, r8
+0098: e9 79 ff ff ff          ; jmp loop
+009d: 49 8d 40 01             ; ret_i1: lea rax, [r8 + 1]
+00a1: c3                      ; ret
+00a2: 4c 89 d0                ; ret_lb: mov rax, r10
+00a5: c3                      ; ret
+00a6: 4c 89 c0                ; ret_i: mov rax, r8
+00a9: c3                      ; ret
+00aa: 48 89 d0                ; ret_len: mov rax, rdx
+00ad: c3                      ; ret
+00ae: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
+00b5: c3                      ; ret

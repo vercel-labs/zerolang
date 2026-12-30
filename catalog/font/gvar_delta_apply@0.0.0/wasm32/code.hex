@@ -1,0 +1,30 @@
+; font-wasm/gvar_delta_apply (wasm32-browser, zerolang-wasm32-browser-v1)
+; (pts: i32, deltas: i32, count: i32, scalar_q14: i32) -> i32 count or -1
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 09                                                                                  ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                             ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                  ; func section
+0015: 01 00                                                                                  ; 1 func: type 0
+0017: 05 04                                                                                  ; memory section
+0019: 01 01 01 01                                                                            ; 1 mem: min=1 max=1
+001d: 07 1d                                                                                  ; export section
+001f: 02                                                                                     ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
+0029: 10 67 76 61 72 5f 64 65 6c 74 61 5f 61 70 70 6c 79 00 00                               ; export "gvar_delta_apply" func 0
+003c: 0a ab 01                                                                               ; code section (fixed by zero fmt --fix-sizes)
+003f: 01                                                                                     ; 1 body
+0040: a8 01                                                                                  ; body size
+0042: 02 04 7f 01 7e                                                                         ; locals: 4=i, 5=bytes, 6=pa, 7=da (i32); 8=sc (i64)
+0047: 20 02 41 80 08 4b 04 40 41 7f 0f 0b                                                    ; count > 1024 -> -1
+0053: 20 03 ac 22 08 42 80 80 7f 53 20 08 42 80 80 01 55 72 04 40 41 7f 0f 0b                ; sc < -16384 || sc > 16384 -> -1
+006b: 20 02 41 02 74 21 05                                                                   ; bytes = count << 2
+0072: 20 00 41 80 80 04 20 05 6b 4b 04 40 41 7f 0f 0b                                        ; pts > 65536 - bytes -> -1
+0082: 20 01 41 80 80 04 20 05 6b 4b 04 40 41 7f 0f 0b                                        ; deltas > 65536 - bytes -> -1
+0092: 02 40 03 40                                                                            ; block $done; loop $L
+0096: 20 04 20 02 4f 0d 01                                                                   ; i >=u count -> break
+009d: 20 00 20 04 41 02 74 6a 22 06 41 fc ff 03 4b 0d 01                                     ; pa = pts+i*4 > 65532 -> break
+00ae: 20 01 20 04 41 02 74 6a 22 07 41 fc ff 03 4b 0d 01                                     ; da = deltas+i*4 > 65532 -> break
+00bf: 20 06 20 06 28 02 00 20 07 28 02 00 ac 20 08 7e 42 80 c0 00 7c 42 0e 87 a7 6a 36 02 00 ; pts[i] += i32((i64(deltas[i])*sc + 8192) >> 14)
+00dc: 20 04 41 01 6a 21 04 0c 00 0b 0b                                                       ; i++, br $L, end, end
+00e7: 20 02 0b                                                                               ; return count

@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_gid0",
+      "mem_writes": [{ "offset": 16, "hex": "0000001000100028" }],
+      "steps": [{ "args": ["i32:16", "i32:8", "i32:0", "i32:0"], "expected": "i64:32" }]
+    },
+    {
+      "name": "short_empty_glyph_gid1",
+      "mem_writes": [{ "offset": 16, "hex": "0000001000100028" }],
+      "steps": [{ "args": ["i32:16", "i32:8", "i32:0", "i32:1"], "expected": "i64:137438953472" }]
+    },
+    {
+      "name": "short_gid2",
+      "mem_writes": [{ "offset": 16, "hex": "0000001000100028" }],
+      "steps": [{ "args": ["i32:16", "i32:8", "i32:0", "i32:2"], "expected": "i64:137438953520" }]
+    },
+    {
+      "name": "short_oob_gid3",
+      "mem_writes": [{ "offset": 16, "hex": "0000001000100028" }],
+      "steps": [{ "args": ["i32:16", "i32:8", "i32:0", "i32:3"], "expected": "i64:-1" }]
+    },
+    {
+      "name": "long_gid1",
+      "mem_writes": [{ "offset": 16, "hex": "000000000000010000000150" }],
+      "steps": [{ "args": ["i32:16", "i32:12", "i32:1", "i32:1"], "expected": "i64:1099511627856" }]
+    },
+    {
+      "name": "long_decreasing_fail",
+      "mem_writes": [{ "offset": 16, "hex": "0000010000000080" }],
+      "steps": [{ "args": ["i32:16", "i32:8", "i32:1", "i32:0"], "expected": "i64:-1" }]
+    },
+    {
+      "name": "bad_fmt",
+      "mem_writes": [{ "offset": 16, "hex": "0000001000200030" }],
+      "steps": [{ "args": ["i32:16", "i32:8", "i32:2", "i32:0"], "expected": "i64:-1" }]
+    }
+  ]
+}

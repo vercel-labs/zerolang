@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "simple_glyph_2_contours",
+      "buffers": { "out": "0000000000000000000000000000000000000000", "buf": "00020014ffec01f402bc" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 20 },
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10
+      },
+      "returns": { "contours": 2 },
+      "post": { "out": "0200000014000000ecfffffff4010000bc020000" }
+    },
+    {
+      "name": "compound_glyph_neg1",
+      "buffers": { "out": "0000000000000000000000000000000000000000", "buf": "ffff0000000001000200" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 20 },
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10
+      },
+      "returns": { "contours": -1 },
+      "post": { "out": "ffffffff00000000000000000001000000020000" }
+    },
+    {
+      "name": "zero_contour_zero_bbox",
+      "buffers": { "out": "1111111111111111111111111111111111111111", "buf": "00000000000000000000" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 20 },
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10
+      },
+      "returns": { "contours": 0 },
+      "post": { "out": "0000000000000000000000000000000000000000" }
+    },
+    {
+      "name": "inverted_x_bbox_fail",
+      "buffers": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "buf": "00010100000000500100" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 20 },
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10
+      },
+      "returns": { "contours": -32769 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "inverted_y_bbox_fail",
+      "buffers": { "out": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "buf": "00010000020001000100" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 20 },
+        "buf": { "buffer": "buf", "offset": 0, "len": 10 },
+        "len": 10
+      },
+      "returns": { "contours": -32769 },
+      "post": { "out": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+    },
+    {
+      "name": "short_buf_9b_fail",
+      "buffers": { "out": "cccccccccccccccccccccccccccccccccccccccc", "buf": "000100000000010001" },
+      "params": {
+        "out": { "buffer": "out", "offset": 0, "len": 20 },
+        "buf": { "buffer": "buf", "offset": 0, "len": 9 },
+        "len": 9
+      },
+      "returns": { "contours": -32769 },
+      "post": { "out": "cccccccccccccccccccccccccccccccccccccccc" }
+    }
+  ]
+}

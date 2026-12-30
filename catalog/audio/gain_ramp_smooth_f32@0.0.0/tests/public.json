@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exp_ramp",
+      "buffers": {
+        "samples": "0000803f000080bf0000003f000000bf",
+        "params": "0000803f0000003f00000000",
+        "state": "00000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "0000003f000040bf0000e03e0000f0be",
+        "state": "0000703f"
+      }
+    },
+    {
+      "name": "lin_ramp",
+      "buffers": {
+        "samples": "0000803f000080bf0000003f000000bf",
+        "params": "0000803f0000803e01000000",
+        "state": "00000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "0000803e000000bf0000c03e000000bf",
+        "state": "0000803f"
+      }
+    }
+  ]
+}

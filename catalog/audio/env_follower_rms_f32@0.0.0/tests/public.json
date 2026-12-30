@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "peak_mode",
+      "buffers": {
+        "env_out": "00000000000000000000000000000000",
+        "src": "0000003f000080bf0000803e00000000",
+        "params": "0000003f0000003e00000000",
+        "state": "00000000"
+      },
+      "params": {
+        "env_out": {
+          "buffer": "env_out",
+          "offset": 0,
+          "len": 16
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "env_out": "0000803e0000203f0000143f0080013f",
+        "state": "0080013f"
+      }
+    },
+    {
+      "name": "rms_mode",
+      "buffers": {
+        "env_out": "00000000000000000000000000000000",
+        "src": "0000003f000080bf0000803e00000000",
+        "params": "0000003f0000003e01000000",
+        "state": "00000000"
+      },
+      "params": {
+        "env_out": {
+          "buffer": "env_out",
+          "offset": 0,
+          "len": 16
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "env_out": "f304b53e0000403ff304353ffd53293f",
+        "state": "0000e03e"
+      }
+    }
+  ]
+}
