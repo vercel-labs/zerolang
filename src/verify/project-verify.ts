@@ -2125,8 +2125,23 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         }
 
         // Extract every cross-range direct (`call`/`return_call`) and indirect
-        // (`call_indirect`/`return_call_indirect`) edge, deduplicating indirect expansion per
-        // `(fromRange, tableIndex, edgeKind)` so repeated `call_indirect` sites never blow up.
+        // (`call_indirect`/`return_call_indirect`) edge, filtering indirect targets by structural
+        // Wasm function signature equality (`typeIndex`) and deduplicating per
+        // `(fromRange, tableIndex, typeIndex, edgeKind)`.
+        const funcTypesEqual = (aIdx: number, bIdx: number): boolean => {
+          if (aIdx === bIdx) return true;
+          const a = mod.types[aIdx];
+          const b = mod.types[bIdx];
+          if (a === undefined || b === undefined) return false;
+          if (a.params.length !== b.params.length || a.results.length !== b.results.length) return false;
+          for (let i = 0; i < a.params.length; i++) {
+            if (a.params[i] !== b.params[i]) return false;
+          }
+          for (let i = 0; i < a.results.length; i++) {
+            if (a.results[i] !== b.results[i]) return false;
+          }
+          return true;
+        };
         const expandedIndirectKeys = new Set<string>();
         for (let ci = 0; ci < mod.codes.length; ci++) {
           if (graphBudgetExceeded) break;
@@ -2155,17 +2170,29 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
               insn.imm.kind === "call_indirect"
             ) {
               const tIdx = insn.imm.tableIndex;
+              const expectedTypeIdx = insn.imm.typeIndex;
               const edgeKind: "call" | "tail_call" = insn.mnemonic === "return_call_indirect" ? "tail_call" : "call";
-              const indKey = `${fromHead}:${String(tIdx)}:${edgeKind}`;
+              const indKey = `${fromHead}:${String(tIdx)}:${String(expectedTypeIdx)}:${edgeKind}`;
               if (expandedIndirectKeys.has(indKey)) continue;
               expandedIndirectKeys.add(indKey);
               const candidates = tableTargets.get(tIdx);
-              if (allTablesDynamicallyMutated || unknownTables.has(tIdx) || candidates === undefined || candidates.size === 0) {
+              if (
+                allTablesDynamicallyMutated ||
+                unknownTables.has(tIdx) ||
+                mod.types[expectedTypeIdx] === undefined ||
+                candidates === undefined ||
+                candidates.size === 0
+              ) {
                 pushEdge(fromHead, `unresolvable-wasm-indirect@${String(tIdx)}`, edgeKind);
               } else {
                 for (const calleeIdx of candidates) {
                   if (graphBudgetExceeded) break;
                   if (calleeIdx < importedFuncCount) continue;
+                  const localIdx = calleeIdx - importedFuncCount;
+                  const calleeTypeIdx = mod.functions[localIdx];
+                  if (calleeTypeIdx === undefined || !funcTypesEqual(expectedTypeIdx, calleeTypeIdx)) {
+                    continue; // Wasm runtime traps on signature mismatch; impossible indirect edge
+                  }
                   const toRanges = funcToRanges.get(calleeIdx);
                   if (toRanges === undefined || toRanges.length === 0) {
                     pushEdge(fromHead, `unmapped-wasm-func@${String(calleeIdx)}`, edgeKind);
@@ -2181,9 +2208,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           }
         }
 
-        // Resolve actual Wasm entry range(s) from `start` + all exported functions.
+        // Resolve actual Wasm entry range(s) from `start`, all exported functions, AND all
+        // defined functions reachable through exported Wasm tables (`exp.kind === "table"`).
         const entryFuncIndices: number[] = [];
         const seenEntryFuncs = new Set<number>();
+        let unresolvableExportedTable: number | null = null;
         if (mod.start !== null && mod.start >= importedFuncCount) {
           seenEntryFuncs.add(mod.start);
           entryFuncIndices.push(mod.start);
@@ -2193,23 +2222,42 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           if (exp.kind === "func" && exp.index >= importedFuncCount && !seenEntryFuncs.has(exp.index)) {
             seenEntryFuncs.add(exp.index);
             entryFuncIndices.push(exp.index);
+          } else if (exp.kind === "table") {
+            const tIdx = exp.index;
+            if (allTablesDynamicallyMutated || unknownTables.has(tIdx)) {
+              unresolvableExportedTable = tIdx;
+              break;
+            }
+            const tTargets = tableTargets.get(tIdx);
+            if (tTargets !== undefined) {
+              for (const fnIdx of tTargets) {
+                if (fnIdx >= importedFuncCount && !seenEntryFuncs.has(fnIdx)) {
+                  seenEntryFuncs.add(fnIdx);
+                  entryFuncIndices.push(fnIdx);
+                }
+              }
+            }
           }
         }
         const entryRanges: string[] = [];
         let unmappedEntryFunc: number | null = null;
-        for (let i = 0; i < entryFuncIndices.length; i++) {
-          const fnIdx = entryFuncIndices[i]!;
-          const rids = funcToRanges.get(fnIdx);
-          if (rids === undefined || rids.length === 0) {
-            unmappedEntryFunc = fnIdx;
-            break;
-          }
-          const headRid = rids[0]!;
-          if (entryRanges.indexOf(headRid) < 0) {
-            entryRanges.push(headRid);
+        if (unresolvableExportedTable === null) {
+          for (let i = 0; i < entryFuncIndices.length; i++) {
+            const fnIdx = entryFuncIndices[i]!;
+            const rids = funcToRanges.get(fnIdx);
+            if (rids === undefined || rids.length === 0) {
+              unmappedEntryFunc = fnIdx;
+              break;
+            }
+            const headRid = rids[0]!;
+            if (entryRanges.indexOf(headRid) < 0) {
+              entryRanges.push(headRid);
+            }
           }
         }
-        if (unmappedEntryFunc !== null) {
+        if (unresolvableExportedTable !== null) {
+          resolvedEntryRangeId = `unresolvable-wasm-exported-table@${String(unresolvableExportedTable)}`;
+        } else if (unmappedEntryFunc !== null) {
           resolvedEntryRangeId = `unmapped-wasm-entry@${String(unmappedEntryFunc)}`;
         } else if (entryRanges.length === 1) {
           resolvedEntryRangeId = entryRanges[0]!;

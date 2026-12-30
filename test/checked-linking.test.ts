@@ -534,6 +534,139 @@ test("verifyProject builds real wasm32 cross-range call & call_indirect graphs a
     assert.equal(passiveRes.ok, true, `passive element segment must not be expanded as live table targets: ${passiveRes.message}`);
     assert.ok(passiveRes.checked_linking !== undefined && passiveRes.checked_linking.ok === true);
     assert.ok(passiveRes.checked_linking.effective_image_axes.includes("termination"));
+
+    // 5. Mixed-signature Wasm table (Agent Review r5098633819):
+    //    Table 0 holds BOTH `func 0` (`() -> ()`, entry) AND `func 1` (`(i32) -> ()`, callee).
+    //    `func 0` calls `func 1` via `call_indirect (type 1)`, and `func 1` calls nothing.
+    //    `func 1` ALSO has a `call_indirect (type 1)`? No: `func 0` calls type 1 (`(i32) -> ()`)
+    //    and `func 1` calls type 2 (`(i32, i32) -> ()` -> `func 2`). Without signature filtering,
+    //    `func 1` would appear to call `func 0` (impossible type mismatch!) creating a false cycle!
+    const mixedDir = join(tmp, "wasm-mixed-sig-table");
+    mkdirSync(join(mixedDir, "tests"), { recursive: true });
+    const mixedWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      // 3 distinct types: type 0 = ()->(), type 1 = (i32)->(), type 2 = (i32, i32)->()
+      ...section(1, [0x03, 0x60, 0x00, 0x00, 0x60, 0x01, 0x7f, 0x00, 0x60, 0x02, 0x7f, 0x7f, 0x00]),
+      ...section(3, [0x03, 0x00, 0x01, 0x02]),
+      ...section(4, [0x01, 0x70, 0x01, 0x03, 0x03]), // funcref table [3..3]
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      // active elem at offset 0: [func 0, func 1, func 2]
+      ...section(9, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x03, 0x00, 0x01, 0x02]),
+      ...section(10, [
+        0x03,
+        // func 0 (type 0): i32.const 7; i32.const 1; call_indirect (type 1, table 0) -> only func 1 matches!
+        ...funcBody([0x41, 0x07, 0x41, 0x01, 0x11, 0x01, 0x00]),
+        // func 1 (type 1): i32.const 1; i32.const 2; i32.const 2; call_indirect (type 2, table 0) -> only func 2 matches!
+        ...funcBody([0x41, 0x01, 0x41, 0x02, 0x41, 0x02, 0x11, 0x02, 0x00]),
+        // func 2 (type 2): nop
+        ...funcBody([0x01]),
+      ]),
+    ]);
+    const decMixed = decodeWasmModule(mixedWasm);
+    assert.equal(decMixed.ok, true);
+    if (!decMixed.ok) throw new Error("unreachable");
+    const mc0 = decMixed.module.codes[0]!;
+    const mc1 = decMixed.module.codes[1]!;
+    const mc2 = decMixed.module.codes[2]!;
+    writeFileSync(join(mixedDir, "app"), mixedWasm);
+    writeFileSync(join(mixedDir, "intent.md"), "# wasm-mixed-sig\n");
+    writeFileSync(join(mixedDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(mixedDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "r0", file_offset: mc0.instructionsOffset, capacity: mc0.bodyOffset + mc0.bodySize - mc0.instructionsOffset, used_length: mc0.bodyOffset + mc0.bodySize - mc0.instructionsOffset, allowed_edges: [] },
+          { range_id: "r1", file_offset: mc1.instructionsOffset, capacity: mc1.bodyOffset + mc1.bodySize - mc1.instructionsOffset, used_length: mc1.bodyOffset + mc1.bodySize - mc1.instructionsOffset, allowed_edges: [] },
+          { range_id: "r2", file_offset: mc2.instructionsOffset, capacity: mc2.bodyOffset + mc2.bodySize - mc2.instructionsOffset, used_length: mc2.bodyOffset + mc2.bodySize - mc2.instructionsOffset, allowed_edges: [] },
+        ],
+      }),
+    );
+    const mixedRes = verifyProject({ projectDir: mixedDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(mixedRes.ok, true, `mixed-signature acyclic table must not create false call cycle: ${mixedRes.message}`);
+    assert.ok(mixedRes.checked_linking !== undefined && mixedRes.checked_linking.ok === true);
+
+    // 6. Exported Wasm table exposing a termination-waived helper (Agent Review r5098633834):
+    //    `func 0` ("entry", exported func) is clean and does NOT call `func 1`.
+    //    `func 1` ("helper", termination-waived) is NOT exported as a func, ONLY placed in
+    //    exported table "tbl" (kind=0x01). Checked linking MUST include exported table entries
+    //    and strip `termination` from `effective_image_axes`!
+    const expTblDir = join(tmp, "wasm-exported-table-waived");
+    mkdirSync(join(expTblDir, "tests"), { recursive: true });
+    const tblName = Array.from(Buffer.from("tbl", "utf8"));
+    const expTblWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x00]),
+      ...section(4, [0x01, 0x70, 0x01, 0x01, 0x01]),
+      // 2 exports: func 0 ("entry", kind=0x00) AND table 0 ("tbl", kind=0x01)
+      ...section(7, [0x02, ...lebU32(exportName.length), ...exportName, 0x00, 0x00, ...lebU32(tblName.length), ...tblName, 0x01, 0x00]),
+      // active elem puts func 1 in table 0 slot 0
+      ...section(9, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x01]),
+      ...section(10, [
+        0x02,
+        ...funcBody([0x01]), // func 0: clean nop
+        ...funcBodyWithLocals([0x01, 0x01, 0x7f], splitTail), // func 1: termination-waived loop
+      ]),
+    ]);
+    const decExpTbl = decodeWasmModule(expTblWasm);
+    assert.equal(decExpTbl.ok, true);
+    if (!decExpTbl.ok) throw new Error("unreachable");
+    const ec0 = decExpTbl.module.codes[0]!;
+    const ec1 = decExpTbl.module.codes[1]!;
+    const er0Len = ec0.bodyOffset + ec0.bodySize - ec0.instructionsOffset;
+    const er1Len = ec1.bodyOffset + ec1.bodySize - ec1.instructionsOffset;
+    writeFileSync(join(expTblDir, "app"), expTblWasm);
+    writeFileSync(join(expTblDir, "intent.md"), "# wasm-exported-table\n");
+    writeFileSync(join(expTblDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(expTblDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: ec0.instructionsOffset, capacity: er0Len, used_length: er0Len, allowed_edges: [] },
+          { range_id: "tbl_helper", file_offset: ec1.instructionsOffset, capacity: er1Len, used_length: er1Len, allowed_edges: [] },
+        ],
+      }),
+    );
+    const expTblProbe = verifyProject({ projectDir: expTblDir, verifierVersion: "0.21.0" });
+    assert.equal(expTblProbe.ok, false);
+    const tblHelperSum = expTblProbe.ranges.find((r) => r.range_id === "tbl_helper");
+    assert.ok(tblHelperSum !== undefined && tblHelperSum.offset !== null);
+    const tblLoopSlice = expTblWasm.subarray(ec1.instructionsOffset + tblHelperSum.offset, ec1.instructionsOffset + tblHelperSum.offset + 2);
+    const tblLoopSha = "sha256:" + createHash("sha256").update(tblLoopSlice).digest("hex");
+    writeFileSync(
+      join(expTblDir, "exceptions.json"),
+      JSON.stringify({
+        schema: "zerolang-exceptions-v1",
+        max_exceptions: 1,
+        exceptions: [
+          {
+            id: "ex-wasm-exptbl-term",
+            range_id: "tbl_helper",
+            offset: tblHelperSum.offset,
+            length: tblLoopSlice.length,
+            bytes_sha256: tblLoopSha,
+            kind: "loop-termination",
+            invariant: "Test exported-table termination-waived helper",
+            mitigation: "Checked-linking exported table test",
+            reviewed_by: "test",
+          },
+        ],
+      }),
+    );
+    const expTblRes = verifyProject({ projectDir: expTblDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(expTblRes.ok, true, `exported-table waived project should verify: ${expTblRes.message}`);
+    assert.ok(expTblRes.checked_linking !== undefined && expTblRes.checked_linking.ok === true);
+    assert.ok(
+      !expTblRes.checked_linking.effective_image_axes.includes("termination"),
+      "termination-waived function exposed via exported Wasm table MUST strip termination from image axes",
+    );
+    assert.ok(expTblRes.checked_linking.invalidated_axes.includes("termination"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
