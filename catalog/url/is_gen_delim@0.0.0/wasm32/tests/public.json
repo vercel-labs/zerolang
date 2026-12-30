@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "hash",
+      "steps": [
+        {
+          "args": [
+            "i32:35"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "slash",
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "colon",
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "qmark",
+      "steps": [
+        {
+          "args": [
+            "i32:63"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "at",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lbrack",
+      "steps": [
+        {
+          "args": [
+            "i32:91"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rbrack",
+      "steps": [
+        {
+          "args": [
+            "i32:93"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "amp_no",
+      "steps": [
+        {
+          "args": [
+            "i32:38"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bslash_no",
+      "steps": [
+        {
+          "args": [
+            "i32:92"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "letter_a_no",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
