@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "escaped_quote", "mem_writes": [{ "offset": 16, "hex": "22615c226222" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:5" }] },
+    { "name": "block_prefix_err", "mem_writes": [{ "offset": 16, "hex": "222222" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:-1" }] },
+    { "name": "raw_lf_err", "mem_writes": [{ "offset": 16, "hex": "22610a6222" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-1" }] }
+  ]
+}
