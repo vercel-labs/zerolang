@@ -180,6 +180,53 @@
       },
       "bundle_digest": "sha256:2d9fefeae4ff700f4121b0dda7aaa229a765dd9d6810f00002087efa0f1e5dd6",
       "tests_digest": "sha256:fbb772453a1a6b11173e0c3cf4eaf74737ed9bb601efc8f4b16fab3bb051ddcf"
+    },
+    "wasm32": {
+      "id": "pe-wasm/is_dll_char",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "pe-wasm/is_dll_char",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:60ff4bc8c5a2108cc57c41601914775a64e764e4ec11406d59f1f87d3362b1dc",
+        "code_bytes": 66,
+        "export": "is_dll_char",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "chars",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "is_dll",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:0f31a947d0087392b4c97bb85b199d86639c9c816b2b579e1ffd7c372335778f",
+        "wasm32/code.hex": "sha256:5c7e3d5aa5904552825152bdb57b3e775b5902ba47a9eedfe34940c49b8ef648",
+        "wasm32/spec.json": "sha256:30ce581621a9b6337ec624ed189ab8229720a23318ac831e67308358ed93f055",
+        "wasm32/tests/public.json": "sha256:542a432581b1aefd1f60c268437965af8d10119d57ddee30a66d52b4f98b2740"
+      },
+      "bundle_digest": "sha256:fb99279d249ef3c9a10ea118a3d6cb0dd49a7d77066610b72f318c226edd1d2a",
+      "tests_digest": "sha256:f0641d39371ac27b34b7b2d38e64ae7839e7810787b1a41342d70f0cb38285d4"
     }
   }
 }

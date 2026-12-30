@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; func 0 -> type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 memory, min=1, max=1 page
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; "memory" -> mem 0
+0026: 0e 6f 70 74 5f 6d 61 67 69 63 5f 6b 69 6e 64 00 00 ; "opt_magic_kind" -> func 0
+0037: 0a 21                                              ; code section
+0039: 01                                                 ; 1 body
+003a: 1f                                                 ; body size
+003b: 00                                                 ; 0 locals
+003c: 41 01 41 02 41 03 41 00                            ; 1, 2, 3, 0
+0044: 20 00 41 87 02 46 1b                               ; select(3, 0, m == 0x0107)
+004b: 20 00 41 8b 04 46 1b                               ; select(2, ..., m == 0x020b)
+0052: 20 00 41 8b 02 46 1b 0b                            ; select(1, ..., m == 0x010b), end
