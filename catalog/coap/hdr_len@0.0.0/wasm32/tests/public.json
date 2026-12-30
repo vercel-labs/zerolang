@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "400112"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "empty_ack_tkl0",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "60001234"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "empty_nonzero_tkl_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "61001234"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "get_tkl4",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "44011234"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "get_tkl8_max",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "48011234"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "tkl9_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "49011234"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_version_2",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "80011234"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

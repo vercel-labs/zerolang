@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "code",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "detail",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "code"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "detail"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "param",
+          "name": "code"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 31
+        }
+      }
+    }
+  ]
+}
