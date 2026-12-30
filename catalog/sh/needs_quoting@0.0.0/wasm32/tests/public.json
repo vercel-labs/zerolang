@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "safe_path", "mem_writes": [{ "offset": 16, "hex": "2f7573722f62696e2f656e76" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:0" }] },
+    { "name": "has_dollar", "mem_writes": [{ "offset": 16, "hex": "24484f4d45" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:1" }] },
+    { "name": "empty", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:1" }] }
+  ]
+}

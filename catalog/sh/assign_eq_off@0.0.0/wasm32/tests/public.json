@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "foo_bar", "mem_writes": [{ "offset": 16, "hex": "464f4f3d626172" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:3" }] },
+    { "name": "digit_start", "mem_writes": [{ "offset": 16, "hex": "31413d32" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] },
+    { "name": "no_eq", "mem_writes": [{ "offset": 16, "hex": "464f4f" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:-1" }] }
+  ]
+}
