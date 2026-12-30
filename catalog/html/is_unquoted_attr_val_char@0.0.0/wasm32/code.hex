@@ -1,0 +1,23 @@
+; html-wasm/is_unquoted_attr_val_char (wasm32-core, zerolang-wasm32-leaf-v1)
+; (ch: i32) -> i32
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 06                                                                               ; type section
+000a: 01 60 01 7f 01 7f                                                                   ; (i32) -> i32
+0010: 03 02                                                                               ; func section
+0012: 01 00                                                                               ; func 0 -> type 0
+0014: 05 04                                                                               ; memory section
+0016: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001a: 07 26                                                                               ; export section (38B)
+001c: 02                                                                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory"
+0026: 19 69 73 5f 75 6e 71 75 6f 74 65 64 5f 61 74 74 72 5f 76 61 6c 5f 63 68 61 72 00 00 ; export "is_unquoted_attr_val_char"
+0042: 0a 31                                                                               ; code section (49B)
+0044: 01                                                                                  ; 1 body
+0045: 2f                                                                                  ; body size (47B)
+0046: 00                                                                                  ; 0 locals
+0047: 20 00 41 e0 00 46 04 40 41 00 0f 0b                                                 ; if (ch == 96) return 0
+0053: 20 00 41 3f 4b 04 40 41 01 0f 0b                                                    ; if (ch >u 63) return 1
+005e: 42 81 ec 80 80 d0 90 80 80 f0 00                                                    ; i64.const 0x7000008500003601
+0069: 20 00 ad 88                                                                         ; >>u i64(ch)
+006d: a7 41 01 71 41 01 73 0b                                                             ; (i32 & 1) ^ 1; end

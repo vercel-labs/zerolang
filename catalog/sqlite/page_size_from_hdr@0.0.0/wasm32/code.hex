@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7f 7f 01 7f                                              ; (i32, i32) -> i32
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; func 0 -> type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 1f                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 12 70 61 67 65 5f 73 69 7a 65 5f 66 72 6f 6d 5f 68 64 72 00 00    ; export "page_size_from_hdr" func 0
+003c: 0a 9e 01                                                          ; code section (158 bytes)
+003f: 01                                                                ; 1 body
+0040: 9b 01                                                             ; body size (155 bytes)
+0042: 01 01 7f                                                          ; local: ps (2)
+0045: 20 01 41 e4 00 49 04 40 41 7f 0f 0b                               ; if len <u 100 return -1
+0051: 20 00 28 00 00 41 d3 a2 b1 ca 06 47 04 40 41 7f 0f 0b             ; buf[0..4] != "SQLi"
+0063: 20 00 28 00 04 41 f4 ca 81 b1 06 47 04 40 41 7f 0f 0b             ; buf[4..8] != "te f"
+0075: 20 00 28 00 08 41 ef e4 b5 8b 06 47 04 40 41 7f 0f 0b             ; buf[8..12] != "orma"
+0087: 20 00 28 00 0c 41 f4 c0 cc 01 47 04 40 41 7f 0f 0b                ; buf[12..16] != "t 3\0"
+0098: 20 00 2d 00 10 41 08 74 20 00 2d 00 11 72 22 02                   ; ps = (buf[16]<<8)|buf[17]
+00a8: 41 01 46 04 40 41 80 80 04 0f 0b                                  ; if ps == 1 return 65536
+00b3: 20 02 41 80 04 49 04 40 41 7f 0f 0b                               ; if ps <u 512 return -1
+00bf: 20 02 41 80 80 02 4b 04 40 41 7f 0f 0b                            ; if ps >u 32768 return -1
+00cc: 20 02 20 02 41 01 6b 71 04 40 41 7f 0f 0b                         ; if (ps & (ps-1)) != 0 return -1
+00da: 20 02 0b                                                          ; return ps; end

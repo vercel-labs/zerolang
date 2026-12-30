@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                                                     ; magic \0asm
+0004: 01 00 00 00                                                                                     ; version 1
+0008: 01 07                                                                                           ; type section
+000a: 01 60 02 7f 7f 01 7e                                                                            ; (a: i32, b: i32) -> order: i64
+0011: 03 02                                                                                           ; function section
+0013: 01 00                                                                                           ; 1 func: type 0
+0015: 05 04                                                                                           ; memory section
+0017: 01 01 01 01                                                                                     ; 1 mem: min=1 max=1
+001b: 07 10                                                                                           ; export section
+001d: 02                                                                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                      ; export "memory" mem 0
+0027: 03 63 6d 70 00 00                                                                               ; export "cmp" func 0
+002d: 0a 83 01                                                                                        ; code section (131 bytes)
+0030: 01 80 01                                                                                        ; 1 body (128 bytes)
+0033: 01 02 7f                                                                                        ; 2=wa, 3=wb (3B)
+0036: 20 00 41 f4 ff 03 4b 04 40 42 00 0f 0b                                                          ; if a >u 65524 return 0 (13B)
+0043: 20 01 41 f4 ff 03 4b 04 40 42 00 0f 0b                                                          ; if b >u 65524 return 0 (13B)
+0050: 20 00 28 00 00 22 02 20 01 28 00 00 22 03 47 04 40 20 02 20 03 49 04 40 42 7f 0f 0b 42 01 0f 0b ; cmp major (32B)
+0070: 20 00 28 00 04 22 02 20 01 28 00 04 22 03 47 04 40 20 02 20 03 49 04 40 42 7f 0f 0b 42 01 0f 0b ; cmp minor (32B)
+0090: 20 00 28 00 08 22 02 20 01 28 00 08 22 03 47 04 40 20 02 20 03 49 04 40 42 7f 0f 0b 42 01 0f 0b ; cmp patch (32B)
+00b0: 42 00 0b                                                                                        ; return 0 (3B)

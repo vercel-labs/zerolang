@@ -258,6 +258,63 @@
       },
       "bundle_digest": "sha256:99b931b12ab1474e8ca86ed5de9c58f8480e8a652e3d23740e148f00f78175cd",
       "tests_digest": "sha256:fb02eb74e6c6b1a1aafacc6ec57b58cbe8c7a9bf88979db5d56598d069588dc2"
+    },
+    "wasm32": {
+      "id": "sort-wasm/lower_bound_u32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sort-wasm/lower_bound_u32",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e62f81f1aa7f10b7af887e82ed603b25b77169a27af7c8b2640a53dcb96ebc97",
+        "code_bytes": 199,
+        "export": "lower_bound_u32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "ptr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "target",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "index",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 17
+        }
+      },
+      "files": {
+        "intent.md": "sha256:fcb5b94d4bb050248b1fcd8ec6d0ad406ad7f79d4a1d0d320a91a4cc88db3a70",
+        "wasm32/code.hex": "sha256:a32b538fce96ad6f2a055c91ec8b607d3b44c5a9e8de7c9eb35b530d5bc25e2d",
+        "wasm32/tests/public.json": "sha256:fd9d11ad660419412a3743d383af9b31d110d281eba7e5c252b51c688300fdce"
+      },
+      "bundle_digest": "sha256:0727fa0d393d4f5b760c1c6fb54c08ce2bdf83df95cf55e2bb972f4af4ec0b00",
+      "tests_digest": "sha256:19fb2000c788f84f28fec049dc6dd8f46c224a7e38ea16e1efcd8f05cd7d9470"
     }
   }
 }

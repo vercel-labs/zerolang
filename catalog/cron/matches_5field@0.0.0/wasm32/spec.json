@@ -1,0 +1,237 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "sched",
+      "kind": "ptr",
+      "access": "read",
+      "fixed_span": 40
+    },
+    {
+      "name": "minute",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "hour",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "dom",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "month",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "dow",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "matches",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "sched"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65496
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "matches"
+      },
+      "b": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "bitand",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "sched",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 0
+                      }
+                    },
+                    "b": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "minute"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 63
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "load_u64",
+                      "mem": "pre",
+                      "ptr": "sched",
+                      "off": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 8
+                      }
+                    },
+                    "b": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "hour"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 63
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "load_u64",
+                    "mem": "pre",
+                    "ptr": "sched",
+                    "off": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 16
+                    }
+                  },
+                  "b": {
+                    "op": "bitand",
+                    "a": {
+                      "op": "zext",
+                      "target": "u64",
+                      "x": {
+                        "op": "param",
+                        "name": "dom"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 63
+                    }
+                  }
+                }
+              },
+              "b": {
+                "op": "lshr",
+                "a": {
+                  "op": "load_u64",
+                  "mem": "pre",
+                  "ptr": "sched",
+                  "off": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 24
+                  }
+                },
+                "b": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "month"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 63
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "load_u64",
+                "mem": "pre",
+                "ptr": "sched",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 32
+                }
+              },
+              "b": {
+                "op": "bitand",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "param",
+                    "name": "dow"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 63
+                }
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        }
+      }
+    }
+  ]
+}

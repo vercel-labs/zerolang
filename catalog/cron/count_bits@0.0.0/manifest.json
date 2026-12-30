@@ -186,6 +186,55 @@
       },
       "bundle_digest": "sha256:83b92cccfbd7fb7a0cb92af923c82f7f58c5578c2438af32ef25e9b4731e8ce4",
       "tests_digest": "sha256:2e4f0578494ed446f00a34a79401c9de527d56f0beaa90d1e14266d5142a2567"
+    },
+    "wasm32": {
+      "id": "cron-wasm/count_bits",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "cron-wasm/count_bits",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1750cdac39a99f0fc145b6ea444151df97b2c761f002a287fda76b76c3dfaad3",
+        "code_bytes": 99,
+        "export": "count_bits",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "mask",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "count",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "files": {
+        "intent.md": "sha256:107e73b663e83632cac338d5f7b51bb73d5e3b06bb1a07d151f6c81ff376b2af",
+        "wasm32/code.hex": "sha256:bf6679c176ccc35693f0340df4c889479e7d98bf33f5213065a7cafcd69e7fbe",
+        "wasm32/proof.json": "sha256:2fafb8a973480667cbc06ebdbe126dcc640756b835b9cce3fa038d90c0fc56de",
+        "wasm32/spec.json": "sha256:4cef4bec75ed2846a9d7f13ced13a8b0c6dbe53d98e29886dad766fb0b208437",
+        "wasm32/tests/public.json": "sha256:cd189a10f6601bf1930230965d99a5ec921be7a5e9b8183c81e3b7d2f0a223fc"
+      },
+      "bundle_digest": "sha256:369c250cd52086814ba099d26d58550646892a39d6e81f69daaacffebf7a2667",
+      "tests_digest": "sha256:aff8e0fd3c384268b8bdcd3027699cbcaaecfe49813b8315b5ddef4e7c5f9c4b"
     }
   }
 }

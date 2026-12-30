@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "upper_A", "steps": [{ "args": ["i32:65"], "expected": "i32:1" }] },
+    { "name": "lower_z", "steps": [{ "args": ["i32:122"], "expected": "i32:1" }] },
+    { "name": "digit_0", "steps": [{ "args": ["i32:48"], "expected": "i32:0" }] }
+  ]
+}

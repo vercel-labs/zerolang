@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_99",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d6174203300" }],
+      "steps": [{ "args": ["i32:16", "i32:99"], "expected": "i32:0" }]
+    },
+    {
+      "name": "valid_100",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d6174203300" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:1" }]
+    },
+    {
+      "name": "missing_nul",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d6174203321" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:0" }]
+    },
+    {
+      "name": "sqlite2_rejected",
+      "mem_writes": [{ "offset": 16, "hex": "53514c69746520666f726d6174203200" }],
+      "steps": [{ "args": ["i32:16", "i32:100"], "expected": "i32:0" }]
+    }
+  ]
+}

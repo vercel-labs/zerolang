@@ -1,0 +1,91 @@
+; html/is_void_tag (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = 1 if HTML5 void element name (ASCII case-insensitive), else 0
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 75 2c             ; jne chk3 (0x32)
+0006: 0f b6 07          ; movzx eax, byte ptr [rdi]
+0009: 0f b6 4f 01       ; movzx ecx, byte ptr [rdi + 1]
+000d: c1 e1 08          ; shl ecx, 8
+0010: 09 c8             ; or eax, ecx
+0012: 0d 20 20 00 00    ; or eax, 0x2020
+0017: 3d 62 72 00 00    ; cmp eax, 0x7262
+001c: 0f 84 10 01 00 00 ; je ret1 (0x132)
+0022: 3d 68 72 00 00    ; cmp eax, 0x7268
+0027: 0f 84 05 01 00 00 ; je ret1 (0x132)
+002d: e9 06 01 00 00    ; jmp ret0 (0x138)
+0032: 48 83 fe 03       ; chk3: cmp rsi, 3
+0036: 75 40             ; jne chk456 (0x78)
+0038: 0f b6 07          ; movzx eax, byte ptr [rdi]
+003b: 0f b6 4f 01       ; movzx ecx, byte ptr [rdi + 1]
+003f: c1 e1 08          ; shl ecx, 8
+0042: 09 c8             ; or eax, ecx
+0044: 0f b6 4f 02       ; movzx ecx, byte ptr [rdi + 2]
+0048: c1 e1 10          ; shl ecx, 16
+004b: 09 c8             ; or eax, ecx
+004d: 0d 20 20 20 00    ; or eax, 0x00202020
+0052: 3d 63 6f 6c 00    ; cmp eax, 0x006c6f63
+0057: 0f 84 d5 00 00 00 ; je ret1 (0x132)
+005d: 3d 69 6d 67 00    ; cmp eax, 0x00676d69
+0062: 0f 84 ca 00 00 00 ; je ret1 (0x132)
+0068: 3d 77 62 72 00    ; cmp eax, 0x00726277
+006d: 0f 84 bf 00 00 00 ; je ret1 (0x132)
+0073: e9 c0 00 00 00    ; jmp ret0 (0x138)
+0078: 48 83 fe 04       ; chk456: cmp rsi, 4
+007c: 0f 82 b6 00 00 00 ; jb ret0 (0x138)
+0082: 48 83 fe 06       ; cmp rsi, 6
+0086: 0f 87 ac 00 00 00 ; ja ret0 (0x138)
+008c: 0f b6 07          ; movzx eax, byte ptr [rdi]
+008f: 0f b6 4f 01       ; movzx ecx, byte ptr [rdi + 1]
+0093: c1 e1 08          ; shl ecx, 8
+0096: 09 c8             ; or eax, ecx
+0098: 0f b6 4f 02       ; movzx ecx, byte ptr [rdi + 2]
+009c: c1 e1 10          ; shl ecx, 16
+009f: 09 c8             ; or eax, ecx
+00a1: 0f b6 4f 03       ; movzx ecx, byte ptr [rdi + 3]
+00a5: c1 e1 18          ; shl ecx, 24
+00a8: 09 c8             ; or eax, ecx
+00aa: 0d 20 20 20 20    ; or eax, 0x20202020
+00af: 48 83 fe 04       ; cmp rsi, 4
+00b3: 75 1e             ; jne chk5 (0xd3)
+00b5: 3d 61 72 65 61    ; cmp eax, 0x61657261
+00ba: 74 76             ; je ret1 (0x132)
+00bc: 3d 62 61 73 65    ; cmp eax, 0x65736162
+00c1: 74 6f             ; je ret1 (0x132)
+00c3: 3d 6c 69 6e 6b    ; cmp eax, 0x6b6e696c
+00c8: 74 68             ; je ret1 (0x132)
+00ca: 3d 6d 65 74 61    ; cmp eax, 0x6174656d
+00cf: 74 61             ; je ret1 (0x132)
+00d1: eb 65             ; jmp ret0 (0x138)
+00d3: 48 83 fe 05       ; chk5: cmp rsi, 5
+00d7: 75 39             ; jne chk6 (0x112)
+00d9: 0f b6 4f 04       ; movzx ecx, byte ptr [rdi + 4]
+00dd: 83 c9 20          ; or ecx, 0x20
+00e0: 3d 65 6d 62 65    ; cmp eax, 0x65626d65
+00e5: 75 05             ; jne c_inp (0xec)
+00e7: 83 f9 64          ; cmp ecx, 0x64
+00ea: 74 46             ; je ret1 (0x132)
+00ec: 3d 69 6e 70 75    ; c_inp: cmp eax, 0x75706e69
+00f1: 75 05             ; jne c_par (0xf8)
+00f3: 83 f9 74          ; cmp ecx, 0x74
+00f6: 74 3a             ; je ret1 (0x132)
+00f8: 3d 70 61 72 61    ; c_par: cmp eax, 0x61726170
+00fd: 75 05             ; jne c_trk (0x104)
+00ff: 83 f9 6d          ; cmp ecx, 0x6d
+0102: 74 2e             ; je ret1 (0x132)
+0104: 3d 74 72 61 63    ; c_trk: cmp eax, 0x63617274
+0109: 75 2d             ; jne ret0 (0x138)
+010b: 83 f9 6b          ; cmp ecx, 0x6b
+010e: 74 22             ; je ret1 (0x132)
+0110: eb 26             ; jmp ret0 (0x138)
+0112: 3d 73 6f 75 72    ; chk6: cmp eax, 0x72756f73
+0117: 75 1f             ; jne ret0 (0x138)
+0119: 0f b6 47 04       ; movzx eax, byte ptr [rdi + 4]
+011d: 0f b6 4f 05       ; movzx ecx, byte ptr [rdi + 5]
+0121: c1 e1 08          ; shl ecx, 8
+0124: 09 c8             ; or eax, ecx
+0126: 0d 20 20 00 00    ; or eax, 0x2020
+012b: 3d 63 65 00 00    ; cmp eax, 0x6563
+0130: 75 06             ; jne ret0 (0x138)
+0132: b8 01 00 00 00    ; ret1: mov eax, 1
+0137: c3                ; ret
+0138: 31 c0             ; ret0: xor eax, eax
+013a: c3                ; ret

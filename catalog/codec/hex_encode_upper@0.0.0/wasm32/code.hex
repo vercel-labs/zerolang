@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1d                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 10 68 65 78 5f 65 6e 63 6f 64 65 5f 75 70 70 65 72 00 00       ; export "hex_encode_upper" func 0
+003b: 0a d2 01                                                       ; code section
+003e: 01                                                             ; 1 body
+003f: cf 01                                                          ; body size
+0041: 01 05 7f                                                       ; 5 i32 locals: 3=i, 4=b, 5=n, 6=o, 7=sa
+0044: 20 02 41 80 80 02 4b 04 40 41 00 0f 0b                         ; if len >u 32768 return 0
+0051: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if src >u 65536 return 0
+005e: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if dst >u 65536 return 0
+006b: 20 01 20 02 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if src + len >u 65536 return 0
+007b: 20 00 20 02 41 01 74 6a 41 80 80 04 4b 04 40 41 00 0f 0b       ; if dst + len*2 >u 65536 return 0
+008e: 02 40 03 40                                                    ; block $done; loop $L
+0092: 20 03 20 02 4f 0d 01                                           ; br_if $done (i >=u len)
+0099: 20 01 20 03 6a 22 07 41 80 80 04 4f 04 40 41 00 0f 0b          ; sa = src + i; if sa >=u 65536 return 0
+00ab: 20 07 2d 00 00 21 04                                           ; b = mem[sa]
+00b2: 20 00 20 03 41 01 74 6a 22 06 41 fe ff 03 4b 04 40 41 00 0f 0b ; o = dst + i*2; if o >u 65534 return 0
+00c7: 20 04 41 04 76 21 05                                           ; n = b >> 4
+00ce: 20 06 20 05 41 30 6a 20 05 41 37 6a 20 05 41 0a 49 1b 3a 00 00 ; o[0] = hex_hi(n)
+00e3: 20 04 41 0f 71 21 05                                           ; n = b & 15
+00ea: 20 06 20 05 41 30 6a 20 05 41 37 6a 20 05 41 0a 49 1b 3a 00 01 ; o[1] = hex_hi(n)
+00ff: 20 03 41 01 6a 21 03 0c 00                                     ; i++; br $L
+0108: 0b 0b                                                          ; end loop; end block
+010a: 20 02 41 01 74                                                 ; len * 2
+010f: 0b                                                             ; end

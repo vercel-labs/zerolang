@@ -1,0 +1,24 @@
+; html-wasm/is_ws (wasm32-core, zerolang-wasm32-leaf-v1)
+; (ch: i32) -> i32
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 06                                  ; type section
+000a: 01 60 01 7f 01 7f                      ; (i32) -> i32
+0010: 03 02                                  ; func section
+0012: 01 00                                  ; func 0 -> type 0
+0014: 05 04                                  ; memory section
+0016: 01 01 01 01                            ; 1 mem: min=1 max=1
+001a: 07 12                                  ; export section (18B)
+001c: 02                                     ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00             ; export "memory"
+0026: 05 69 73 5f 77 73 00 00                ; export "is_ws"
+002e: 0a 21                                  ; code section (33B)
+0030: 01                                     ; 1 body
+0031: 1f                                     ; body size (31B)
+0032: 00                                     ; 0 locals
+0033: 20 00 41 20 46                         ; ch == 32
+0038: 20 00 41 09 46 72                      ; || ch == 9
+003e: 20 00 41 0a 46 72                      ; || ch == 10
+0044: 20 00 41 0c 46 72                      ; || ch == 12
+004a: 20 00 41 0d 46 72                      ; || ch == 13
+0050: 0b                                     ; end
