@@ -209,3 +209,55 @@ test("Stdlib Area 15 (compress): all 5 formal specs prove across x86_64, arm64, 
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("Stdlib Area 15 (compress): native header specs evaluate cleanly on short spans and 5-byte single-segment Zstd headers", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-compress-speceval-"));
+  try {
+    const suites = [
+      {
+        name: "zstd_frame_hdr_parse",
+        cases: [
+          { name: "single_segment_5b", inputs: { buf_hex: "28b52ffd24", len: 5 }, expected: { packed: 36 } },
+          { name: "window_desc_6b", inputs: { buf_hex: "28b52ffd0430", len: 6 }, expected: { packed: 12292 } },
+          { name: "reject_missing_window_desc", inputs: { buf_hex: "28b52ffd04", len: 5 }, expected: { packed: "0xffffffffffffffff" } },
+          { name: "reject_short_4b", inputs: { buf_hex: "28b52ffd", len: 4 }, expected: { packed: "0xffffffffffffffff" } },
+          { name: "reject_empty_0b", inputs: { buf_hex: "", len: 0 }, expected: { packed: "0xffffffffffffffff" } },
+        ],
+      },
+      {
+        name: "lz4_frame_hdr_parse",
+        cases: [
+          { name: "valid_4mb", inputs: { src_hex: "04224d18607073", len: 7 }, expected: { packed: 28768 } },
+          { name: "too_short_6b", inputs: { src_hex: "04224d186070", len: 6 }, expected: { packed: "0xffffffffffffffff" } },
+          { name: "too_short_0b", inputs: { src_hex: "", len: 0 }, expected: { packed: "0xffffffffffffffff" } },
+        ],
+      },
+      {
+        name: "deflate_stored_hdr_check",
+        cases: [
+          { name: "empty_block", inputs: { buf_hex: "010000ffff", len: 5 }, expected: { payload_len: 0 } },
+          { name: "short_4b", inputs: { buf_hex: "010000ff", len: 4 }, expected: { payload_len: "0xffffffffffffffff" } },
+        ],
+      },
+    ];
+    for (const s of suites) {
+      const dir = join(COMP_DIR, `${s.name}@0.0.0`);
+      const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+      const cPath = join(tmp, `${s.name}.contract.json`);
+      const casesPath = join(tmp, `${s.name}.cases.json`);
+      writeFileSync(cPath, JSON.stringify(m.arches.x86_64.contract, null, 2));
+      writeFileSync(casesPath, JSON.stringify({ cases: s.cases }, null, 2));
+      const ev = JSON.parse(
+        execFileSync(
+          "node",
+          ["src/cli.ts", "spec-eval", "--spec", join(dir, "spec.json"), "--contract", cPath, "--cases", casesPath, "--json"],
+          { cwd: ROOT, encoding: "utf8" },
+        ),
+      );
+      assert.equal(ev.ok, true, `${s.name} spec-eval failed`);
+      assert.equal(ev.failed, 0, `${s.name} spec-eval had failures`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
