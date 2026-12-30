@@ -1,92 +1,54 @@
-; cbor/is_canonical_head (linux-x86_64, zerolang-func-v2)
+; cbor/is_canonical_head (linux-x86_64, zerolang-leaf-v1)
 ; rdi = buf, rsi = len -> rax = 1 if well-formed RFC 8949 §4.2.1 canonical CBOR head, else 0
-0000: 48 85 f6          ; test rsi, rsi
-0003: 75 03             ; jnz L_rd
-0005: 31 c0             ; xor eax, eax
-0007: c3                ; ret
-0008: 0f b6 07          ; L_rd: movzx eax, byte ptr [rdi]
-000b: 89 c2             ; mov edx, eax
-000d: c1 ea 05          ; shr edx, 5
-0010: 83 e0 1f          ; and eax, 0x1f
-0013: 83 f8 17          ; cmp eax, 23
-0016: 77 06             ; ja chk24
-0018: b8 01 00 00 00    ; mov eax, 1
-001d: c3                ; ret
-001e: 83 f8 18          ; chk24: cmp eax, 24
-0021: 75 25             ; jne chk25
-0023: 48 83 fe 02       ; cmp rsi, 2
-0027: 73 03             ; jae L24_ld
-0029: 31 c0             ; xor eax, eax
-002b: c3                ; ret
-002c: 0f b6 4f 01       ; L24_ld: movzx ecx, byte ptr [rdi + 1]
-0030: 83 fa 07          ; cmp edx, 7
-0033: 74 05             ; je L24_m7
-0035: 83 f9 18          ; cmp ecx, 24
-0038: eb 03             ; jmp L24_res
-003a: 83 f9 20          ; L24_m7: cmp ecx, 32
-003d: 72 06             ; L24_res: jb L24_0
-003f: b8 01 00 00 00    ; mov eax, 1
-0044: c3                ; ret
-0045: 31 c0             ; L24_0: xor eax, eax
-0047: c3                ; ret
-0048: 83 f8 19          ; chk25: cmp eax, 25
-004b: 75 25             ; jne chk26
-004d: 48 83 fe 03       ; cmp rsi, 3
-0051: 73 03             ; jae L25_ok
-0053: 31 c0             ; xor eax, eax
-0055: c3                ; ret
-0056: 83 fa 07          ; L25_ok: cmp edx, 7
-0059: 75 06             ; jne L25_ld
-005b: b8 01 00 00 00    ; mov eax, 1
-0060: c3                ; ret
-0061: 0f b6 4f 01       ; L25_ld: movzx ecx, byte ptr [rdi + 1]
-0065: 85 c9             ; test ecx, ecx
-0067: 74 06             ; jz L25_0
-0069: b8 01 00 00 00    ; mov eax, 1
-006e: c3                ; ret
-006f: 31 c0             ; L25_0: xor eax, eax
-0071: c3                ; ret
-0072: 83 f8 1a          ; chk26: cmp eax, 26
-0075: 75 2b             ; jne chk27
-0077: 48 83 fe 05       ; cmp rsi, 5
-007b: 73 03             ; jae L26_ok
-007d: 31 c0             ; xor eax, eax
-007f: c3                ; ret
-0080: 83 fa 07          ; L26_ok: cmp edx, 7
-0083: 75 06             ; jne L26_ld
-0085: b8 01 00 00 00    ; mov eax, 1
-008a: c3                ; ret
-008b: 0f b6 4f 01       ; L26_ld: movzx ecx, byte ptr [rdi + 1]
-008f: 0f b6 47 02       ; movzx eax, byte ptr [rdi + 2]
-0093: 09 c1             ; or ecx, eax
-0095: 85 c9             ; test ecx, ecx
-0097: 74 06             ; jz L26_0
-0099: b8 01 00 00 00    ; mov eax, 1
-009e: c3                ; ret
-009f: 31 c0             ; L26_0: xor eax, eax
-00a1: c3                ; ret
-00a2: 83 f8 1b          ; chk27: cmp eax, 27
-00a5: 74 03             ; je L27_len
-00a7: 31 c0             ; xor eax, eax
-00a9: c3                ; ret
-00aa: 48 83 fe 09       ; L27_len: cmp rsi, 9
-00ae: 73 03             ; jae L27_ok
-00b0: 31 c0             ; xor eax, eax
-00b2: c3                ; ret
-00b3: 83 fa 07          ; L27_ok: cmp edx, 7
-00b6: 75 06             ; jne L27_ld
-00b8: b8 01 00 00 00    ; mov eax, 1
-00bd: c3                ; ret
-00be: 0f b6 4f 01       ; L27_ld: movzx ecx, byte ptr [rdi + 1]
-00c2: 0f b6 47 02       ; movzx eax, byte ptr [rdi + 2]
-00c6: 09 c1             ; or ecx, eax
-00c8: 0f b6 47 03       ; movzx eax, byte ptr [rdi + 3]
-00cc: 09 c1             ; or ecx, eax
-00ce: 0f b6 47 04       ; movzx eax, byte ptr [rdi + 4]
-00d2: 09 c1             ; or ecx, eax
-00d4: 85 c9             ; test ecx, ecx
-00d6: 74 06             ; jz L27_0
-00d8: b8 01 00 00 00    ; mov eax, 1
-00dd: c3                ; ret
-00de: 31 c0             ; L27_0: xor eax, eax
-00e0: c3                ; ret
+0000: 48 85 f6    ; test rsi, rsi
+0003: 74 71       ; jz ret0
+0005: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0008: 89 c2       ; mov edx, eax
+000a: 83 e0 1f    ; and eax, 0x1f
+000d: 3c 17       ; cmp al, 23
+000f: 76 68       ; jbe ret1
+0011: 3c 18       ; cmp al, 24
+0013: 75 1b       ; jne chk25
+0015: 48 83 fe 02 ; cmp rsi, 2
+0019: 72 5b       ; jb ret0
+001b: 0f b6 4f 01 ; movzx ecx, byte ptr [rdi + 1]
+001f: 80 fa e0    ; cmp dl, 0xe0
+0022: 73 05       ; jae m7_24
+0024: 83 f9 18    ; cmp ecx, 24
+0027: eb 03       ; jmp L24_c
+0029: 83 f9 20    ; m7_24: cmp ecx, 32
+002c: 73 4b       ; L24_c: jae ret1
+002e: eb 46       ; jmp ret0
+0030: 3c 19       ; chk25: cmp al, 25
+0032: 75 13       ; jne chk26
+0034: 48 83 fe 03 ; cmp rsi, 3
+0038: 72 3c       ; jb ret0
+003a: 80 fa e0    ; cmp dl, 0xe0
+003d: 73 3a       ; jae ret1
+003f: 80 7f 01 00 ; cmp byte ptr [rdi + 1], 0
+0043: 75 34       ; jnz ret1
+0045: eb 2f       ; jmp ret0
+0047: 3c 1a       ; chk26: cmp al, 26
+0049: 75 15       ; jne chk27
+004b: 48 83 fe 05 ; cmp rsi, 5
+004f: 72 25       ; jb ret0
+0051: 80 fa e0    ; cmp dl, 0xe0
+0054: 73 23       ; jae ret1
+0056: 0f b7 4f 01 ; movzx ecx, word ptr [rdi + 1]
+005a: 85 c9       ; test ecx, ecx
+005c: 75 1b       ; jnz ret1
+005e: eb 16       ; jmp ret0
+0060: 3c 1b       ; chk27: cmp al, 27
+0062: 75 12       ; jne ret0
+0064: 48 83 fe 09 ; cmp rsi, 9
+0068: 72 0c       ; jb ret0
+006a: 80 fa e0    ; cmp dl, 0xe0
+006d: 73 0a       ; jae ret1
+006f: 8b 4f 01    ; mov ecx, dword ptr [rdi + 1]
+0072: 85 c9       ; test ecx, ecx
+0074: 75 03       ; jnz ret1
+0076: 31 c0       ; ret0: xor eax, eax
+0078: c3          ; ret
+0079: 31 c0       ; ret1: xor eax, eax
+007b: ff c0       ; inc eax
+007d: c3          ; ret

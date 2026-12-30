@@ -12,10 +12,10 @@
         "id": "cbor/encode_head_u64",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-func-v2",
+        "isa_profile": "zerolang-leaf-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:acbb2d30c01f7847a714211c5874ca84da71935ab48e99e4c3f18e7baaf42d6e",
-        "code_bytes": 261,
+        "code_sha256": "sha256:4b9599ab04b2ebbc80a22e071d9f4bd4725b973e1bac1d63d7761395e61a07b6",
+        "code_bytes": 118,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -82,14 +82,14 @@
           ],
           "clobbers": [
             "rax",
+            "rcx",
             "rdx",
+            "r8",
             "flags"
           ],
           "preserves": [
-            "rcx",
             "rsi",
             "rdi",
-            "r8",
             "r9",
             "r10",
             "r11",
@@ -110,17 +110,21 @@
           "writes_only_declared_params": true
         },
         "termination": {
-          "kind": "straight_line",
-          "max_iterations": null
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 8
+          }
         }
       },
       "files": {
         "intent.md": "sha256:1a5984622b202af4e432a522361324c6b7d847fcc6120c510fb39913c94669eb",
         "spec.json": "sha256:5a3d45686a8a86125f14cb229f85cdf948368595cde586df4d8b9d2f2419f436",
         "tests/public.json": "sha256:c56cc7da5f3cd591bc07bb053b2b24420f7913b505fd71fbec1e06aaf9cb8547",
-        "x86_64/code.hex": "sha256:0ab6fb7cbf559147863fc02c0c9aaaa98721e9486a0dce0f8745a39264c9dcf1"
+        "x86_64/code.hex": "sha256:29007bde852a8e5485400871c4173307b1f8938c9bf4c044ad84544c7b569f37",
+        "x86_64/proof.json": "sha256:c98f867562e83d53b79c7bd3b51a1e3cdba566e58e2110d2f16d47b3023b59bf"
       },
-      "bundle_digest": "sha256:df17aa57e52238aa0f546c1d3cf3a01ac6b3d6e1d81e7ceda72f86d294b9709c",
+      "bundle_digest": "sha256:8da9789e9d823fea7efd78490abd594d3ae2f5940bbe8478f0d446f80012f9cb",
       "tests_digest": "sha256:40926f1811dadb5dee413b91cb7ecc8db0cb7e5d6ecbae4b9b6510c48c6f0732"
     },
     "arm64": {
