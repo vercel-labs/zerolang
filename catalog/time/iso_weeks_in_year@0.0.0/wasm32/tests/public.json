@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "year_2015_53_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2015"
+          ],
+          "expected": "i32:53"
+        }
+      ]
+    },
+    {
+      "name": "year_2016_52_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2016"
+          ],
+          "expected": "i32:52"
+        }
+      ]
+    },
+    {
+      "name": "year_2020_leap_53_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2020"
+          ],
+          "expected": "i32:53"
+        }
+      ]
+    },
+    {
+      "name": "year_2024_leap_52_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2024"
+          ],
+          "expected": "i32:52"
+        }
+      ]
+    },
+    {
+      "name": "year_2026_53_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2026"
+          ],
+          "expected": "i32:53"
+        }
+      ]
+    },
+    {
+      "name": "year_2000_52_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2000"
+          ],
+          "expected": "i32:52"
+        }
+      ]
+    },
+    {
+      "name": "year_1900_52_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:1900"
+          ],
+          "expected": "i32:52"
+        }
+      ]
+    },
+    {
+      "name": "year_2004_leap_thu_53_weeks",
+      "steps": [
+        {
+          "args": [
+            "i32:2004"
+          ],
+          "expected": "i32:53"
+        }
+      ]
+    }
+  ]
+}

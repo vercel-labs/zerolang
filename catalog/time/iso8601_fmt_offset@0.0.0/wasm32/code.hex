@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7e 01 7f                                           ; (i32, i64) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 69 73 6f 38 36 30 31 5f 66 6d 74 5f 6f 66 66 73 65 74 00 00 ; export "iso8601_fmt_offset" func 0
+003c: 0a 88 01                                                       ; code section
+003f: 01                                                             ; 1 body
+0040: 85 01                                                          ; body size
+0042: 01 03 7f                                                       ; 3 i32 locals: 2=abs_sec, 3=hh, 4=mm
+0045: 20 00 41 fa ff 03 4b 04 40 41 00 0f 0b                         ; if dst >u 65530 return 0
+0052: 20 01 42 00 53 04 40                                           ; if offset_sec <s 0
+0059: 20 00 41 2d 3a 00 00                                           ; dst[0] = '-'
+0060: 42 00 20 01 7d a7 21 02                                        ; abs_sec = i32(0 - offset_sec)
+0068: 05                                                             ; else
+0069: 20 00 41 2b 3a 00 00                                           ; dst[0] = '+'
+0070: 20 01 a7 21 02                                                 ; abs_sec = i32(offset_sec)
+0075: 0b                                                             ; end if
+0076: 20 02 41 90 1c 6e 21 03                                        ; hh = abs_sec /u 3600
+007e: 20 02 41 90 1c 70 41 3c 6e 21 04                               ; mm = (abs_sec %u 3600) /u 60
+0089: 20 00 20 03 41 0a 6e 41 30 6a 3a 00 01                         ; dst[1] = '0' + hh / 10
+0096: 20 00 20 03 41 0a 70 41 30 6a 3a 00 02                         ; dst[2] = '0' + hh % 10
+00a3: 20 00 41 3a 3a 00 03                                           ; dst[3] = ':'
+00aa: 20 00 20 04 41 0a 6e 41 30 6a 3a 00 04                         ; dst[4] = '0' + mm / 10
+00b7: 20 00 20 04 41 0a 70 41 30 6a 3a 00 05                         ; dst[5] = '0' + mm % 10
+00c4: 41 06                                                          ; result 6
+00c6: 0b                                                             ; end

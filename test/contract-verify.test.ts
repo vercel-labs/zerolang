@@ -1017,6 +1017,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "log-arm64/kv_pair_write", code: "illegal-memory-access" },
   { id: "log/secret_mask_span", code: "illegal-memory-access" },
   { id: "log-arm64/secret_mask_span", code: "illegal-memory-access" },
+  // Stdlib Area 23 (`time/`) routines (`zerolang-func-v2` > 128B x86-64);
+  // all verified under their own profiles (and IR shadow mode) with 0 gaps.
+  { id: "time/civil_from_days", code: "capacity-overflow" },
+  { id: "time/posix_tz_parse_offset", code: "capacity-overflow" },
+  { id: "time/tzif_hdr_parse", code: "capacity-overflow" },
+  { id: "time/tzif_lookup_utc_offset", code: "capacity-overflow" },
+  { id: "time/tzif_v2_offset", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "month_0_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "jan_q1",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mar_q1",
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "apr_q2",
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "jun_q2",
+      "steps": [
+        {
+          "args": [
+            "i32:6"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "jul_q3",
+      "steps": [
+        {
+          "args": [
+            "i32:7"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "sep_q3",
+      "steps": [
+        {
+          "args": [
+            "i32:9"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "oct_q4",
+      "steps": [
+        {
+          "args": [
+            "i32:10"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "dec_q4",
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "month_13_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

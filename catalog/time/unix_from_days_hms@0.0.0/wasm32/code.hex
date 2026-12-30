@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7e 7f 7f 7f 01 7e                                     ; (i64, i32, i32, i32) -> i64
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; 1 func: type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 1f                                                          ; export section
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 12 75 6e 69 78 5f 66 72 6f 6d 5f 64 61 79 73 5f 68 6d 73 00 00 ; export "unix_from_days_hms" func 0
+003e: 0a 1e                                                          ; code section
+0040: 01                                                             ; 1 body
+0041: 1c                                                             ; body size
+0042: 00                                                             ; 0 locals
+0043: 20 00 42 80 a3 05 7e                                           ; days * 86400
+004a: 20 01 ad 42 90 1c 7e 7c                                        ; + hour * 3600
+0052: 20 02 ad 42 3c 7e 7c                                           ; + minute * 60
+0059: 20 03 ad 7c                                                    ; + second
+005d: 0b                                                             ; end

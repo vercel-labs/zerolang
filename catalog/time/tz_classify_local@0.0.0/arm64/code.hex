@@ -1,0 +1,26 @@
+; time-arm64/tz_classify_local (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = local_sec, x1 = trans_utc, x2 = old_off, x3 = new_off -> x0 = 0|1|2|3
+; preserve x1, x2, x3; clobber x0, x4, x5, flags
+0000: 24 00 02 8b ; add x4, x1, x2
+0004: 25 00 03 8b ; add x5, x1, x3
+0008: 7f 00 02 eb ; cmp x3, x2
+000c: ed 00 00 54 ; b.le not_spring
+0010: 1f 00 04 eb ; cmp x0, x4
+0014: cb 01 00 54 ; b.lt ret0
+0018: 1f 00 05 eb ; cmp x0, x5
+001c: ca 01 00 54 ; b.ge ret1
+0020: 40 00 80 52 ; mov w0, #2
+0024: c0 03 5f d6 ; ret
+0028: e0 00 00 54 ; not_spring: b.eq no_change (0x44)
+002c: 1f 00 05 eb ; cmp x0, x5
+0030: eb 00 00 54 ; b.lt ret0
+0034: 1f 00 04 eb ; cmp x0, x4
+0038: ea 00 00 54 ; b.ge ret1
+003c: 60 00 80 52 ; mov w0, #3
+0040: c0 03 5f d6 ; ret
+0044: 1f 00 04 eb ; no_change: cmp x0, x4
+0048: 6a 00 00 54 ; b.ge ret1
+004c: 00 00 80 52 ; ret0: mov w0, #0
+0050: c0 03 5f d6 ; ret
+0054: 20 00 80 52 ; ret1: mov w0, #1
+0058: c0 03 5f d6 ; ret
