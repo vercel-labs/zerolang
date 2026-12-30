@@ -1,0 +1,114 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "nbytes"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "param",
+            "name": "n"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 127
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "n"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 255
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 2
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "n"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 65535
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 3
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "n"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 16777215
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 4
+              },
+              "else": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 5
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "n",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "nbytes",
+      "sort": "u32"
+    }
+  ]
+}
