@@ -46,6 +46,7 @@ import {
   resolveV3BundleContext,
 } from "./layout.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
+import { verifyAuditedBundlePin } from "./audited-pins.ts";
 import { verifyContractBytes } from "./verify.ts";
 import { formatYankedRefusal, loadYankedRegistry } from "./yanked.ts";
 
@@ -853,6 +854,17 @@ function readBundleDir(
       message: `bundle ${dir} code_sha256 changed during read`,
     };
   }
+  if (contract.verification_mode === "audited_syscall_primitive") {
+    const pinCheck = verifyAuditedBundlePin({
+      id: contract.id,
+      version: contract.version,
+      target: contract.target,
+      bytes,
+    });
+    if (pinCheck.ok === false) {
+      return { ok: false, code: pinCheck.code, message: pinCheck.message };
+    }
+  }
 
   let verifiedFromCache = false;
   let cacheKey: string | null = null;
@@ -1144,6 +1156,15 @@ export function auditedSyscallPrimitives(
       bundle.contract.verification_mode !== "audited_syscall_primitive" ||
       bundle.contract.memory.side_effect_class.startsWith("syscall:") === false
     ) {
+      continue;
+    }
+    const pinCheck = verifyAuditedBundlePin({
+      id: bundle.id,
+      version: bundle.version,
+      target: bundle.contract.target,
+      bytes: bundle.bytes,
+    });
+    if (pinCheck.ok === false) {
       continue;
     }
     map.set(bundle.contract.code_sha256, {
