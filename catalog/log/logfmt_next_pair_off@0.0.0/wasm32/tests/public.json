@@ -1,0 +1,34 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }]
+    },
+    {
+      "name": "two_unquoted",
+      "mem_writes": [{ "offset": 16, "hex": "6c6576656c3d696e666f206d73673d6f6b" }],
+      "steps": [{ "args": ["i32:16", "i32:17"], "expected": "i32:11" }]
+    },
+    {
+      "name": "quoted_with_space",
+      "mem_writes": [{ "offset": 16, "hex": "6d73673d22686920746865726522206b3d31" }],
+      "steps": [{ "args": ["i32:16", "i32:18"], "expected": "i32:15" }]
+    },
+    {
+      "name": "quoted_with_escaped_quote",
+      "mem_writes": [{ "offset": 16, "hex": "6d73673d2261205c22625c2222206b3d31" }],
+      "steps": [{ "args": ["i32:16", "i32:17"], "expected": "i32:14" }]
+    },
+    {
+      "name": "single_pair",
+      "mem_writes": [{ "offset": 16, "hex": "6f6e6c793d31" }],
+      "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:6" }]
+    },
+    {
+      "name": "multi_ws",
+      "mem_writes": [{ "offset": 16, "hex": "613d312020200920623d32" }],
+      "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:8" }]
+    }
+  ]
+}
