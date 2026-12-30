@@ -13,6 +13,7 @@ import {
   runSpecSecondChecker,
   SPEC_SECOND_CHECKER_ID,
 } from "../src/verify/spec-second-checker.ts";
+import { runCli } from "./harness.ts";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 const STMT_ID = "a".repeat(64);
@@ -164,4 +165,76 @@ test("runSpecSecondChecker catches mutants that a compromised primary checker wr
   const resBadStmt = runSpecSecondChecker({ arch: "linux-x86_64", bytes: [0xc3], statement_id: "not-a-sha256" });
   assert.equal(resBadStmt.verdict.accepted, false);
   assert.equal(resBadStmt.verdict.code, "spec2-invalid-statement-id");
+});
+
+test("CLI: zero verify-leaf --second-checker runs independent spec second checker and fails closed on disagreement", () => {
+  // 1. Positive (x86-64 scalar leaf): `xor eax, eax; ret` passes both primary and second checker.
+  const x64Ok = runCli(["verify-leaf", "--hex", "31 c0 c3", "--second-checker"]);
+  assert.equal(x64Ok.status, 0, x64Ok.stdout + x64Ok.stderr);
+  const jX64 = JSON.parse(x64Ok.stdout) as {
+    ok: boolean;
+    second_checker?: { checker_id: string; accepted: boolean; code: string; insnCount: number };
+  };
+  assert.equal(jX64.ok, true);
+  assert.equal(jX64.second_checker?.checker_id, SPEC_SECOND_CHECKER_ID);
+  assert.equal(jX64.second_checker?.accepted, true);
+  assert.equal(jX64.second_checker?.insnCount, 2);
+
+  // 2. Positive (AArch64 scalar leaf): `add x0, x0, x1; ret` passes both primary and second checker.
+  const armOk = runCli(["verify-leaf", "--target", "linux-aarch64", "--hex", "00 00 01 8b c0 03 5f d6", "--second-checker"]);
+  assert.equal(armOk.status, 0, armOk.stdout + armOk.stderr);
+  const jArm = JSON.parse(armOk.stdout) as typeof jX64;
+  assert.equal(jArm.ok, true);
+  assert.equal(jArm.second_checker?.accepted, true);
+
+  // 3. Negative (disagreement fail-closed): memory-reading leaf (`catalog/core/memchr@0.0.0/x86_64/code.hex`)
+  //    passes primary verifier but is outside scalar-only spec2 -> MUST fail closed with second-checker-rejected.
+  const disagree = runCli(["verify-leaf", "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex", "--second-checker"]);
+  assert.equal(disagree.status, 1, disagree.stdout + disagree.stderr);
+  const jDis = JSON.parse(disagree.stdout) as {
+    ok: boolean;
+    code?: string;
+    second_checker?: { accepted: boolean; code: string };
+  };
+  assert.equal(jDis.ok, false);
+  assert.equal(jDis.code, "second-checker-rejected");
+  assert.equal(jDis.second_checker?.accepted, false);
+
+  // 4. Positive + Negative (--scope + --second-checker security regression):
+  //    Passing --scope MUST NOT bypass --second-checker!
+  const scopedOk = runCli(["verify-leaf", "--hex", "31 c0 c3", "--scope", "0x0..0x3", "--second-checker"]);
+  assert.equal(scopedOk.status, 0, scopedOk.stdout + scopedOk.stderr);
+  const jScopedOk = JSON.parse(scopedOk.stdout) as typeof jX64;
+  assert.equal(jScopedOk.ok, true);
+  assert.equal(jScopedOk.second_checker?.accepted, true);
+
+  //    memchr passes primary verify-leaf with --scope, so combining --scope + --second-checker
+  //    MUST still fail closed with exit 1 and code "second-checker-rejected" (both full and --compact).
+  const scopedPrimaryOnly = runCli(["verify-leaf", "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex", "--scope", "0x0..0x4"]);
+  assert.equal(scopedPrimaryOnly.status, 0, scopedPrimaryOnly.stdout + scopedPrimaryOnly.stderr);
+
+  const scopedDisagree = runCli([
+    "verify-leaf",
+    "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex",
+    "--scope", "0x0..0x4",
+    "--second-checker",
+  ]);
+  assert.equal(scopedDisagree.status, 1, "--scope + --second-checker must fail closed on second-checker rejection");
+  const jScopedDis = JSON.parse(scopedDisagree.stdout) as typeof jDis;
+  assert.equal(jScopedDis.ok, false);
+  assert.equal(jScopedDis.code, "second-checker-rejected");
+  assert.equal(jScopedDis.second_checker?.accepted, false);
+
+  const scopedCompactDisagree = runCli([
+    "verify-leaf",
+    "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex",
+    "--scope", "0x0..0x4",
+    "--second-checker",
+    "--compact",
+  ]);
+  assert.equal(scopedCompactDisagree.status, 1, "--scope + --second-checker --compact must fail closed");
+  const jScopedCompactDis = JSON.parse(scopedCompactDisagree.stdout) as typeof jDis;
+  assert.equal(jScopedCompactDis.ok, false);
+  assert.equal(jScopedCompactDis.code, "second-checker-rejected");
+  assert.equal(jScopedCompactDis.second_checker?.accepted, false);
 });
