@@ -1,0 +1,118 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "retryable"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 408
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 425
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 429
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 500
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 502
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 503
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "status_code"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 504
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}
