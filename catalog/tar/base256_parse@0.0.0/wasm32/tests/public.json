@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_val",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "800000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:12"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "large_16gib",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "800000000000000400000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:12"
+          ],
+          "expected": "i64:17179869184"
+        }
+      ]
+    },
+    {
+      "name": "short_11",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:11"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "not_base256",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "303030303030303030303000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:12"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "overflow_bit63",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "800000008000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:12"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

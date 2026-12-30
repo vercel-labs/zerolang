@@ -1,0 +1,170 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "u128_borrow_chain",
+      "buffers": {
+        "a": "00000000000000000000000000000000",
+        "b": "01000000000000000000000000000000",
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16,
+        "bin": 0
+      },
+      "returns": {
+        "bout": 1
+      },
+      "post": {
+        "dst": "ffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "u32_with_bin",
+      "buffers": {
+        "a": "00000000",
+        "b": "00000000",
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "bin": 1
+      },
+      "returns": {
+        "bout": 1
+      },
+      "post": {
+        "dst": "ffffffff"
+      }
+    },
+    {
+      "name": "no_borrow",
+      "buffers": {
+        "a": "08030000",
+        "b": "03020000",
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "bin": 0
+      },
+      "returns": {
+        "bout": 0
+      },
+      "post": {
+        "dst": "05010000"
+      }
+    },
+    {
+      "name": "empty_len_returns_bin",
+      "buffers": {
+        "a": "",
+        "b": "",
+        "dst": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "bin": 1
+      },
+      "returns": {
+        "bout": 1
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "bad_bin_2",
+      "buffers": {
+        "a": "0100",
+        "b": "0100",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "bin": 2
+      },
+      "returns": {
+        "bout": -1
+      },
+      "post": {
+        "dst": "aaaa"
+      }
+    }
+  ]
+}

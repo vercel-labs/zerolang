@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7e 01 7e                                              ; (z: i64) -> result: i64
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 05 04                                                          ; memory section
+0016: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001a: 07 1e                                                          ; export section
+001c: 02                                                             ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0026: 11 7a 69 67 7a 61 67 5f 64 65 63 6f 64 65 5f 75 33 32 00 00    ; export "zigzag_decode_u32" func 0
+003a: 0a 1a                                                          ; code section (26 bytes)
+003c: 01 18                                                          ; 1 body (24 bytes)
+003e: 01 01 7f                                                       ; 1 i32 local: 1=x
+0041: 20 00 a7 21 01                                                 ; x = wrap(z)
+0046: 20 01 41 01 76 41 00 20 01 41 01 71 6b 73 ad 0b                ; return zext((x >>u 1) ^ -(x & 1))

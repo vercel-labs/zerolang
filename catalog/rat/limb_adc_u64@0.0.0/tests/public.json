@@ -1,0 +1,151 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "no_carry",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 100,
+        "b": 250,
+        "cin": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "cout": 0
+      },
+      "post": {
+        "out": "5f01000000000000"
+      }
+    },
+    {
+      "name": "carry_from_ab",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "u64": "18446744073709551615"
+        },
+        "b": 1,
+        "cin": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "cout": 1
+      },
+      "post": {
+        "out": "0000000000000000"
+      }
+    },
+    {
+      "name": "carry_from_cin",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "u64": "18446744073709551615"
+        },
+        "b": 0,
+        "cin": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "cout": 1
+      },
+      "post": {
+        "out": "0000000000000000"
+      }
+    },
+    {
+      "name": "max_plus_max_plus_1",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": {
+          "u64": "18446744073709551615"
+        },
+        "b": {
+          "u64": "18446744073709551615"
+        },
+        "cin": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "cout": 1
+      },
+      "post": {
+        "out": "ffffffffffffffff"
+      }
+    },
+    {
+      "name": "bad_cin_2",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 1,
+        "b": 1,
+        "cin": 2,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "cout": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "short_out_7",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 1,
+        "b": 1,
+        "cin": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 7
+        },
+        "out_len": 7
+      },
+      "returns": {
+        "cout": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

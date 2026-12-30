@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "pos_pos",
+      "params": {
+        "sign_n": 0,
+        "sign_d": 0,
+        "is_zero_n": 0,
+        "is_zero_d": 0
+      },
+      "returns": {
+        "sign": 1
+      }
+    },
+    {
+      "name": "neg_neg",
+      "params": {
+        "sign_n": 1,
+        "sign_d": 1,
+        "is_zero_n": 0,
+        "is_zero_d": 0
+      },
+      "returns": {
+        "sign": 1
+      }
+    },
+    {
+      "name": "pos_neg",
+      "params": {
+        "sign_n": 0,
+        "sign_d": 1,
+        "is_zero_n": 0,
+        "is_zero_d": 0
+      },
+      "returns": {
+        "sign": 2
+      }
+    },
+    {
+      "name": "neg_pos",
+      "params": {
+        "sign_n": 1,
+        "sign_d": 0,
+        "is_zero_n": 0,
+        "is_zero_d": 0
+      },
+      "returns": {
+        "sign": 2
+      }
+    },
+    {
+      "name": "zero_neg_d",
+      "params": {
+        "sign_n": 0,
+        "sign_d": 1,
+        "is_zero_n": 1,
+        "is_zero_d": 0
+      },
+      "returns": {
+        "sign": 0
+      }
+    },
+    {
+      "name": "zero_d_invalid",
+      "params": {
+        "sign_n": 0,
+        "sign_d": 0,
+        "is_zero_n": 0,
+        "is_zero_d": 1
+      },
+      "returns": {
+        "sign": -1
+      }
+    },
+    {
+      "name": "bad_flag_2",
+      "params": {
+        "sign_n": 2,
+        "sign_d": 0,
+        "is_zero_n": 0,
+        "is_zero_d": 0
+      },
+      "returns": {
+        "sign": -1
+      }
+    }
+  ]
+}

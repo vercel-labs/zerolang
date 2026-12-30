@@ -1,0 +1,29 @@
+0000: 89 f9                ; mov ecx, edi
+0002: c1 f9 1f             ; sar ecx, 31
+0005: 31 f9                ; xor ecx, edi          ; m = x ^ (x >>s 31)
+0007: 89 ca                ; mov edx, ecx
+0009: c1 ea 06             ; shr edx, 6
+000c: 85 d2                ; test edx, edx
+000e: 74 21                ; jz ret1 (-> 0031)
+0010: 89 ca                ; mov edx, ecx
+0012: c1 ea 0d             ; shr edx, 13
+0015: 85 d2                ; test edx, edx
+0017: 74 1e                ; jz ret2 (-> 0037)
+0019: 89 ca                ; mov edx, ecx
+001b: c1 ea 14             ; shr edx, 20
+001e: 85 d2                ; test edx, edx
+0020: 74 1b                ; jz ret3 (-> 003d)
+0022: 89 ca                ; mov edx, ecx
+0024: c1 ea 1b             ; shr edx, 27
+0027: 85 d2                ; test edx, edx
+0029: 74 18                ; jz ret4 (-> 0043)
+002b: b8 05 00 00 00       ; mov eax, 5
+0030: c3                   ; ret
+0031: b8 01 00 00 00       ; ret1: mov eax, 1
+0036: c3                   ; ret
+0037: b8 02 00 00 00       ; ret2: mov eax, 2
+003c: c3                   ; ret
+003d: b8 03 00 00 00       ; ret3: mov eax, 3
+0042: c3                   ; ret
+0043: b8 04 00 00 00       ; ret4: mov eax, 4
+0048: c3                   ; ret

@@ -78,7 +78,8 @@ import {
   parseCompactSpecJson,
   specExprToCanonicalJson,
 } from "./compact-expr.ts";
-import { verifyProofReceiptFile } from "./verify-receipt.ts";
+import type { DeployablePolicyId } from "../../verify/assurance-policy.ts";
+import { isDeployablePolicyId, verifyProofReceiptFile } from "./verify-receipt.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import {
@@ -5150,6 +5151,28 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     expectedStatementId = rawVal;
   }
 
+  const policyFlags = flags.filter((f) => f.name === "policy");
+  let policy: DeployablePolicyId | null = null;
+  if (policyFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --policy <local-replay|conditional-release|deployed-execution>");
+  }
+  if (policyFlags.length === 1) {
+    const rawPolicy = policyFlags[0]!.value;
+    if (rawPolicy === null || rawPolicy.length === 0 || !isDeployablePolicyId(rawPolicy)) {
+      return usageError(
+        `verify-receipt --policy must be one of local-replay, conditional-release, deployed-execution; got '${rawPolicy ?? ""}'`,
+      );
+    }
+    policy = rawPolicy;
+  }
+
+  const requireFunctional = flags.some((f) => f.name === "require-functional");
+  const requireConstantTime = flags.some((f) => f.name === "require-ct");
+  const requireSecretErasure = flags.some((f) => f.name === "require-secret-erasure");
+  if ((requireFunctional || requireConstantTime || requireSecretErasure) && policy === null) {
+    return usageError("verify-receipt --require-functional, --require-ct, and --require-secret-erasure require --policy <id>");
+  }
+
   const res = verifyProofReceiptFile({
     receiptPath,
     hexPath,
@@ -5162,6 +5185,10 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     disallowCacheHit: flags.some((f) => f.name === "no-cache-hit"),
     allowConditional: flags.some((f) => f.name === "allow-conditional"),
     expectedStatementId,
+    policy,
+    requireFunctional,
+    requireConstantTime,
+    requireSecretErasure,
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }

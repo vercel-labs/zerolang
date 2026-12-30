@@ -1,0 +1,13 @@
+; zip-arm64/bomb_ratio_ok (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0=comp, x1=uncomp, x2=max_ratio, x3=max_uncomp -> x0=1 if safe expansion ratio, else 0
+0000: 3f 00 03 eb ; cmp x1, x3
+0004: 08 01 00 54 ; b.hi ret0
+0008: a1 00 00 b4 ; cbz x1, ret1
+000c: c0 00 00 b4 ; cbz x0, ret0
+0010: 04 7c 02 9b ; mul x4, x0, x2
+0014: 3f 00 04 eb ; cmp x1, x4
+0018: 68 00 00 54 ; b.hi ret0
+001c: 20 00 80 d2 ; ret1: movz x0, #1
+0020: c0 03 5f d6 ; ret
+0024: 00 00 80 d2 ; ret0: movz x0, #0
+0028: c0 03 5f d6 ; ret

@@ -1,0 +1,49 @@
+; tar-arm64/pax_record_next (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = POSIX.1-2001 PAX record length (5..len), or -1
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 04 00 80 d2 ; movz x4, #0
+000c: 5f 00 01 eb ; loop: cmp x2, x1
+0010: 22 05 00 54 ; b.hs fail
+0014: 05 68 62 38 ; ldrb w5, [x0, x2]
+0018: 24 02 00 b5 ; cbnz x4, body
+001c: bf 80 00 71 ; cmp w5, #0x20
+0020: c1 00 00 54 ; b.ne chk_dig
+0024: 46 10 00 91 ; add x6, x2, #4
+0028: 7f 00 06 eb ; cmp x3, x6
+002c: 43 04 00 54 ; b.lo fail
+0030: 24 00 80 d2 ; movz x4, #1
+0034: 1e 00 00 14 ; b next
+0038: a5 c0 00 51 ; chk_dig: sub w5, w5, #0x30
+003c: bf 24 00 71 ; cmp w5, #9
+0040: a8 03 00 54 ; b.hi fail
+0044: 66 08 03 8b ; add x6, x3, x3, lsl #2
+0048: a3 04 06 8b ; add x3, x5, x6, lsl #1
+004c: 43 03 00 b4 ; cbz x3, fail
+0050: 7f 00 01 eb ; cmp x3, x1
+0054: 08 03 00 54 ; b.hi fail
+0058: 15 00 00 14 ; b next
+005c: 46 04 00 91 ; body: add x6, x2, #1
+0060: 7f 00 06 eb ; cmp x3, x6
+0064: e1 00 00 54 ; b.ne mid
+0068: 9f 0c 00 f1 ; cmp x4, #3
+006c: 41 02 00 54 ; b.ne fail
+0070: bf 28 00 71 ; cmp w5, #0x0a
+0074: 01 02 00 54 ; b.ne fail
+0078: e0 03 03 aa ; mov x0, x3
+007c: c0 03 5f d6 ; ret
+0080: 9f 0c 00 f1 ; mid: cmp x4, #3
+0084: 40 01 00 54 ; b.eq next
+0088: bf 28 00 71 ; cmp w5, #0x0a
+008c: 40 01 00 54 ; b.eq fail
+0090: bf f4 00 71 ; cmp w5, #0x3d
+0094: a1 00 00 54 ; b.ne set2
+0098: 9f 04 00 f1 ; cmp x4, #1
+009c: c0 00 00 54 ; b.eq fail
+00a0: 64 00 80 d2 ; movz x4, #3
+00a4: 02 00 00 14 ; b next
+00a8: 44 00 80 d2 ; set2: movz x4, #2
+00ac: 42 04 00 91 ; next: add x2, x2, #1
+00b0: d7 ff ff 17 ; b loop
+00b4: 00 00 80 92 ; fail: movn x0, #0
+00b8: c0 03 5f d6 ; ret

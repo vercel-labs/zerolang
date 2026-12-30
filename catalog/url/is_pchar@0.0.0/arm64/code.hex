@@ -1,0 +1,28 @@
+; url-arm64/is_pchar (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 3986 §3.3 unencoded pchar, else 0
+0000: 01 98 00 51 ; sub w1, w0, #0x26
+0004: 3f 20 00 71 ; cmp w1, #8
+0008: c9 02 00 54 ; b.ls ret_one
+000c: 01 c0 00 51 ; sub w1, w0, #0x30
+0010: 3f 2c 00 71 ; cmp w1, #11
+0014: 69 02 00 54 ; b.ls ret_one
+0018: 01 00 01 51 ; sub w1, w0, #0x40
+001c: 3f 68 00 71 ; cmp w1, #26
+0020: 09 02 00 54 ; b.ls ret_one
+0024: 01 84 01 51 ; sub w1, w0, #0x61
+0028: 3f 64 00 71 ; cmp w1, #25
+002c: a9 01 00 54 ; b.ls ret_one
+0030: 1f 84 00 71 ; cmp w0, #0x21
+0034: 60 01 00 54 ; b.eq ret_one
+0038: 1f 90 00 71 ; cmp w0, #0x24
+003c: 20 01 00 54 ; b.eq ret_one
+0040: 1f f4 00 71 ; cmp w0, #0x3d
+0044: e0 00 00 54 ; b.eq ret_one
+0048: 1f 7c 01 71 ; cmp w0, #0x5f
+004c: a0 00 00 54 ; b.eq ret_one
+0050: 1f f8 01 71 ; cmp w0, #0x7e
+0054: 60 00 00 54 ; b.eq ret_one
+0058: 00 00 80 d2 ; movz x0, #0
+005c: c0 03 5f d6 ; ret
+0060: 20 00 80 d2 ; ret_one: movz x0, #1
+0064: c0 03 5f d6 ; ret

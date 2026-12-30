@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "zeros",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0100"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "byte_0x80",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "8000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "u16_0x0100",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "u32_high",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "ff000080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:32"
+        }
+      ]
+    },
+    {
+      "name": "u128_top",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000000000000000000000000001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16"
+          ],
+          "expected": "i32:121"
+        }
+      ]
+    }
+  ]
+}

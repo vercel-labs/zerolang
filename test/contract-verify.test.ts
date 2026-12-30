@@ -980,6 +980,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "anim-arm64/skin_lbs_3d", code: "illegal-memory-access" },
   { id: "phys-arm64/sap_aabb3d_pairs", code: "illegal-memory-access" },
   { id: "phys-arm64/sph_density_pressure_3d", code: "illegal-memory-access" },
+  // Stdlib URL (`zerolang-func-v2` > 128B x86-64); verified and proved under their own profiles.
+  { id: "url/parse_rfc3986", code: "capacity-overflow" },
+  { id: "url/percent_encode", code: "capacity-overflow" },
+  { id: "url/query_encode", code: "capacity-overflow" },
+  { id: "url/scheme_is_special", code: "capacity-overflow" },
   // Area 31 logging, telemetry & diagnostics (`zerolang-func-v2` / multi-buffer);
   // all verified under their own contracts by `zero catalog verify --dir`.
   { id: "log/level_parse", code: "capacity-overflow" },

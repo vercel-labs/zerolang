@@ -1,0 +1,94 @@
+; url/scheme_is_special (linux-x86_64, zerolang-leaf-v1)
+; rdi = scheme, rsi = len -> rax = WHATWG §4.3 special scheme kind (http=1, https=2, ws=3, wss=4, ftp=5, file=6, else 0)
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 75 1d          ; jne try3 (0x23)
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 83 c8 20       ; or eax, 0x20
+000c: 83 f8 77       ; cmp eax, 0x77 ('w')
+000f: 75 64          ; jne ret0_a (0x75)
+0011: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0015: 83 c8 20       ; or eax, 0x20
+0018: 83 f8 73       ; cmp eax, 0x73 ('s')
+001b: 75 58          ; jne ret0_a (0x75)
+001d: b8 03 00 00 00 ; mov eax, 3
+0022: c3             ; ret
+0023: 48 83 fe 03    ; try3: cmp rsi, 3
+0027: 75 4f          ; jne try4 (0x78)
+0029: 0f b6 07       ; movzx eax, byte ptr [rdi]
+002c: 83 c8 20       ; or eax, 0x20
+002f: 83 f8 77       ; cmp eax, 0x77 ('w')
+0032: 75 1e          ; jne try_ftp (0x52)
+0034: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0038: 83 c8 20       ; or eax, 0x20
+003b: 83 f8 73       ; cmp eax, 0x73 ('s')
+003e: 75 35          ; jne ret0_a (0x75)
+0040: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0044: 83 c8 20       ; or eax, 0x20
+0047: 83 f8 73       ; cmp eax, 0x73 ('s')
+004a: 75 29          ; jne ret0_a (0x75)
+004c: b8 04 00 00 00 ; mov eax, 4
+0051: c3             ; ret
+0052: 83 f8 66       ; try_ftp: cmp eax, 0x66 ('f')
+0055: 75 1e          ; jne ret0_a (0x75)
+0057: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+005b: 83 c8 20       ; or eax, 0x20
+005e: 83 f8 74       ; cmp eax, 0x74 ('t')
+0061: 75 12          ; jne ret0_a (0x75)
+0063: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0067: 83 c8 20       ; or eax, 0x20
+006a: 83 f8 70       ; cmp eax, 0x70 ('p')
+006d: 75 06          ; jne ret0_a (0x75)
+006f: b8 05 00 00 00 ; mov eax, 5
+0074: c3             ; ret
+0075: 31 c0          ; ret0_a: xor eax, eax
+0077: c3             ; ret
+0078: 48 83 fe 04    ; try4: cmp rsi, 4
+007c: 72 f7          ; jb ret0_a (0x75)
+007e: 48 83 fe 05    ; cmp rsi, 5
+0082: 77 f1          ; ja ret0_a (0x75)
+0084: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0087: 83 c8 20       ; or eax, 0x20
+008a: 83 f8 68       ; cmp eax, 0x68 ('h')
+008d: 75 42          ; jne try_file (0xd1)
+008f: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0093: 83 c8 20       ; or eax, 0x20
+0096: 83 f8 74       ; cmp eax, 0x74 ('t')
+0099: 75 6b          ; jne ret0_b (0x106)
+009b: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+009f: 83 c8 20       ; or eax, 0x20
+00a2: 83 f8 74       ; cmp eax, 0x74 ('t')
+00a5: 75 5f          ; jne ret0_b (0x106)
+00a7: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+00ab: 83 c8 20       ; or eax, 0x20
+00ae: 83 f8 70       ; cmp eax, 0x70 ('p')
+00b1: 75 53          ; jne ret0_b (0x106)
+00b3: 48 83 fe 04    ; cmp rsi, 4
+00b7: 75 06          ; jne check_s (0xbf)
+00b9: b8 01 00 00 00 ; mov eax, 1
+00be: c3             ; ret
+00bf: 0f b6 47 04    ; check_s: movzx eax, byte ptr [rdi + 4]
+00c3: 83 c8 20       ; or eax, 0x20
+00c6: 83 f8 73       ; cmp eax, 0x73 ('s')
+00c9: 75 3b          ; jne ret0_b (0x106)
+00cb: b8 02 00 00 00 ; mov eax, 2
+00d0: c3             ; ret
+00d1: 48 83 fe 04    ; try_file: cmp rsi, 4
+00d5: 75 2f          ; jne ret0_b (0x106)
+00d7: 83 f8 66       ; cmp eax, 0x66 ('f')
+00da: 75 2a          ; jne ret0_b (0x106)
+00dc: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+00e0: 83 c8 20       ; or eax, 0x20
+00e3: 83 f8 69       ; cmp eax, 0x69 ('i')
+00e6: 75 1e          ; jne ret0_b (0x106)
+00e8: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+00ec: 83 c8 20       ; or eax, 0x20
+00ef: 83 f8 6c       ; cmp eax, 0x6c ('l')
+00f2: 75 12          ; jne ret0_b (0x106)
+00f4: 0f b6 47 03    ; movzx eax, byte ptr [rdi + 3]
+00f8: 83 c8 20       ; or eax, 0x20
+00fb: 83 f8 65       ; cmp eax, 0x65 ('e')
+00fe: 75 06          ; jne ret0_b (0x106)
+0100: b8 06 00 00 00 ; mov eax, 6
+0105: c3             ; ret
+0106: 31 c0          ; ret0_b: xor eax, eax
+0108: c3             ; ret

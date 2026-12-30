@@ -20,11 +20,16 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "
 import { asArr, asBool, asObj, asString, canonicalJsonValue, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
 import { resolveV3BundleContext } from "../../catalog/layout.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
+import {
+  type AssurancePolicyDecision,
+  type DeployablePolicyId,
+} from "../../verify/assurance-policy.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
   verifyProofReceiptSeal,
   type ProofSealPayload,
 } from "./attestation.ts";
+import { evaluateProofReceiptPolicy } from "./policy-adapter.ts";
 import {
   checkCompleteVcs,
   extractPathCoverage,
@@ -47,6 +52,47 @@ const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_N
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
 
+/**
+ * Compiled-in release solver binary SHA-256 digests (`sha256:<64 hex>`), keyed by solver name.
+ * Empty until release solver binaries are pinned directly into the `zero` executable; a receipt
+ * claiming `solver_provenance: "compiled_pin"` NEVER satisfies `deployed-execution` unless every
+ * participating solver binary digest matches an entry here.
+ */
+const COMPILED_RELEASE_SOLVER_PINS: Readonly<Record<string, readonly string[]>> = {
+  z3: [],
+  bitwuzla: [],
+};
+
+function isCompiledReleaseSolverPinVerified(
+  solver: string,
+  primarySha: string | null,
+  secondarySolver: string | null,
+  secondarySha: string | null,
+): boolean {
+  if (solver === "none" || solver === "not_applicable") {
+    return false;
+  }
+  const primaryPins = COMPILED_RELEASE_SOLVER_PINS[solver];
+  if (primaryPins === undefined || primarySha === null || primaryPins.indexOf(primarySha) < 0) {
+    return false;
+  }
+  if (secondarySolver !== null && secondarySolver.length > 0 && secondarySolver !== "none") {
+    const secPins = COMPILED_RELEASE_SOLVER_PINS[secondarySolver];
+    if (secPins === undefined || secondarySha === null || secPins.indexOf(secondarySha) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function isDeployablePolicyId(value: string): value is DeployablePolicyId {
+  return (
+    value === "local-replay" ||
+    value === "conditional-release" ||
+    value === "deployed-execution"
+  );
+}
+
 export type VerifyReceiptOptions = {
   receiptPath: string;
   hexPath: string | null;
@@ -59,6 +105,10 @@ export type VerifyReceiptOptions = {
   disallowCacheHit: boolean;
   allowConditional?: boolean;
   expectedStatementId?: string | null;
+  policy?: DeployablePolicyId | null;
+  requireFunctional?: boolean;
+  requireConstantTime?: boolean;
+  requireSecretErasure?: boolean;
 };
 
 export type VerifyReceiptResult =
@@ -81,12 +131,14 @@ export type VerifyReceiptResult =
       solved_query_set_sha256: string | null;
       statement_id: string;
       seal_verified: true;
+      policy_decision?: AssurancePolicyDecision;
     }
   | {
       ok: false;
       schema: string;
       code: string;
       message: string;
+      policy_decision?: AssurancePolicyDecision;
     };
 
 function asNum(v: JsonValue | null): number | null {
@@ -180,6 +232,16 @@ function fail(code: string, message: string): VerifyReceiptResult {
  * Verifies a sealed `zerolang-proof-receipt-v2` file against its HMAC key and bound artifacts.
  */
 export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceiptResult {
+  const hasAxisRequirement =
+    opts.requireFunctional === true ||
+    opts.requireConstantTime === true ||
+    opts.requireSecretErasure === true;
+  if (hasAxisRequirement && (opts.policy === undefined || opts.policy === null)) {
+    return fail(
+      "verify-receipt-policy-required",
+      "requireFunctional, requireConstantTime, and requireSecretErasure require an explicit policy (local-replay, conditional-release, or deployed-execution)",
+    );
+  }
   const recRead = readBoundedRegularFile(opts.receiptPath, "receipt");
   if (!recRead.ok) return fail(recRead.code, recRead.message);
 
@@ -583,7 +645,43 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     }
   }
 
-  return {
+  let policyDecision: AssurancePolicyDecision | undefined = undefined;
+  if (opts.policy !== undefined && opts.policy !== null) {
+    if (!isDeployablePolicyId(opts.policy)) {
+      return fail(
+        "verify-receipt-invalid-policy",
+        `--policy must be one of local-replay, conditional-release, deployed-execution; got '${String(opts.policy)}'`,
+      );
+    }
+    const secondarySolver = asString(objGet(root, "secondary_solver"));
+    const secondarySolverBinSha = asString(objGet(root, "secondary_solver_binary_sha256"));
+    const compiledSolverPinVerified =
+      solverProvenance === "compiled_pin" &&
+      solverTrusted &&
+      isCompiledReleaseSolverPinVerified(solver, solverBinSha, secondarySolver, secondarySolverBinSha);
+    const decision = evaluateProofReceiptPolicy(opts.policy, recRead.text, {
+      evaluatorKey,
+      compiledSolverPinVerified,
+      requireFunctional: opts.requireFunctional === true,
+      requireConstantTime: opts.requireConstantTime === true,
+      requireSecretErasure: opts.requireSecretErasure === true,
+    });
+    if (!decision.ok) {
+      const reasons = decision.failures
+        .map((f) => `${f.code}(${f.axis}): ${f.detail}`)
+        .join("; ");
+      return {
+        ok: false,
+        schema: VERIFY_RECEIPT_REPORT_SCHEMA,
+        code: "verify-receipt-policy-failed",
+        message: `receipt failed assurance policy '${opts.policy}': ${reasons}`,
+        policy_decision: decision,
+      };
+    }
+    policyDecision = decision;
+  }
+
+  const okResult: VerifyReceiptResult = {
     ok: true,
     schema: VERIFY_RECEIPT_REPORT_SCHEMA,
     code: "ok",
@@ -603,4 +701,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     statement_id: statementId,
     seal_verified: true,
   };
+  if (policyDecision !== undefined) {
+    okResult.policy_decision = policyDecision;
+  }
+  return okResult;
 }

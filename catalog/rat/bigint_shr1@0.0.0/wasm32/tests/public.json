@@ -1,0 +1,111 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "shr_carry_out",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0101"
+        },
+        {
+          "offset": 64,
+          "hex": "aaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:2",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "8080"
+        }
+      ]
+    },
+    {
+      "name": "shr_byte_boundary",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0001"
+        },
+        {
+          "offset": 64,
+          "hex": "aaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:2",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "8000"
+        }
+      ]
+    },
+    {
+      "name": "empty_returns_cin",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_cin_2",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0100"
+        },
+        {
+          "offset": 64,
+          "hex": "aaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64",
+            "i32:2",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "aaaa"
+        }
+      ]
+    }
+  ]
+}

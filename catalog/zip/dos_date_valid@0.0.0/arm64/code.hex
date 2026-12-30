@@ -1,0 +1,35 @@
+; zip-arm64/dos_date_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = d (0..65535) -> x0 = 1 if valid MS-DOS date (1980..2107, exact leap Feb), else 0
+0000: 01 7c 05 53 ; lsr w1, w0, #5
+0004: 21 0c 00 12 ; and w1, w1, #15
+0008: 02 10 00 12 ; and w2, w0, #31
+000c: 81 03 00 34 ; cbz w1, ret0
+0010: 3f 30 00 71 ; cmp w1, #12
+0014: 48 03 00 54 ; b.hi ret0
+0018: 22 03 00 34 ; cbz w2, ret0
+001c: e3 03 80 52 ; movz w3, #31
+0020: 3f 08 00 71 ; cmp w1, #2
+0024: 21 01 00 54 ; b.ne chk30
+0028: 83 03 80 52 ; movz w3, #28
+002c: 04 7c 09 53 ; lsr w4, w0, #9
+0030: 9f 04 00 72 ; tst w4, #3
+0034: c1 01 00 54 ; b.ne cmp_day
+0038: 9f e0 01 71 ; cmp w4, #120
+003c: 80 01 00 54 ; b.eq cmp_day
+0040: a3 03 80 52 ; movz w3, #29
+0044: 0a 00 00 14 ; b cmp_day
+0048: 3f 10 00 71 ; chk30: cmp w1, #4
+004c: e0 00 00 54 ; b.eq set30
+0050: 3f 18 00 71 ; cmp w1, #6
+0054: a0 00 00 54 ; b.eq set30
+0058: 3f 24 00 71 ; cmp w1, #9
+005c: 60 00 00 54 ; b.eq set30
+0060: 3f 2c 00 71 ; cmp w1, #11
+0064: 41 00 00 54 ; b.ne cmp_day
+0068: c3 03 80 52 ; set30: movz w3, #30
+006c: 5f 00 03 6b ; cmp_day: cmp w2, w3
+0070: 68 00 00 54 ; b.hi ret0
+0074: 20 00 80 d2 ; movz x0, #1
+0078: c0 03 5f d6 ; ret
+007c: 00 00 80 d2 ; ret0: movz x0, #0
+0080: c0 03 5f d6 ; ret

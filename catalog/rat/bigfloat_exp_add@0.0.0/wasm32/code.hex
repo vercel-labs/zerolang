@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1d                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 10 62 69 67 66 6c 6f 61 74 5f 65 78 70 5f 61 64 64 00 00 ; export "bigfloat_exp_add" func 0
+003a: 0a 37                                                    ; code section
+003c: 01                                                       ; 1 body
+003d: 35                                                       ; body size (53)
+003e: 01 01 7e                                                 ; 1 i64 local: 2=s
+0041: 20 00 ad 20 01 ad 7c 22 02                               ; s = u64(e1) + u64(e2)
+004a: 42 80 80 80 80 04 54 04 40 41 7f 0f 0b                   ; if s <u 2^30: return -1
+0057: 20 02 42 80 80 80 80 04 7d 22 02                         ; s -= 2^30
+0062: 42 ff ff ff ff 07 56 04 40 41 7e 0f 0b                   ; if s >u 2^31-1: return -2
+006f: 20 02 a7 0b                                              ; return i32.wrap_i64(s); end

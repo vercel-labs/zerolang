@@ -1,0 +1,45 @@
+; tar/format_classify (linux-x86_64, zerolang-leaf-v1)
+; rdi = hdr, rsi = len -> rax = 1:USTAR, 2:PAX, 3:GNU, 4:V7, 0:unknown/short
+0000: 48 81 fe 00 02 00 00 ; cmp rsi, 512
+0007: 72 72                ; jb ret0
+0009: 48 8d 97 01 01 00 00 ; lea rdx, [rdi + 257]
+0010: 8b 02                ; mov eax, dword ptr [rdx]
+0012: 3d 75 73 74 61       ; cmp eax, 0x61747375
+0017: 75 43                ; jne chk_v7
+0019: 0f b6 42 04          ; movzx eax, byte ptr [rdx + 4]
+001d: 3c 72                ; cmp al, 0x72
+001f: 75 5a                ; jne ret0
+0021: 0f b6 42 05          ; movzx eax, byte ptr [rdx + 5]
+0025: 85 c0                ; test eax, eax
+0027: 75 20                ; jnz chk_gnu
+0029: 0f b7 42 06          ; movzx eax, word ptr [rdx + 6]
+002d: 3d 30 30 00 00       ; cmp eax, 0x3030
+0032: 75 47                ; jne ret0
+0034: 0f b6 87 9c 00 00 00 ; movzx eax, byte ptr [rdi + 156]
+003b: 3c 78                ; cmp al, 0x78
+003d: 74 36                ; je ret2
+003f: 3c 67                ; cmp al, 0x67
+0041: 74 32                ; je ret2
+0043: b8 01 00 00 00       ; mov eax, 1
+0048: c3                   ; ret
+0049: 3c 20                ; chk_gnu: cmp al, 0x20
+004b: 75 2e                ; jne ret0
+004d: 0f b7 42 06          ; movzx eax, word ptr [rdx + 6]
+0051: 83 f8 20             ; cmp eax, 0x20
+0054: 75 25                ; jne ret0
+0056: b8 03 00 00 00       ; mov eax, 3
+005b: c3                   ; ret
+005c: 85 c0                ; chk_v7: test eax, eax
+005e: 75 1b                ; jnz ret0
+0060: 0f b7 42 04          ; movzx eax, word ptr [rdx + 4]
+0064: 85 c0                ; test eax, eax
+0066: 75 13                ; jnz ret0
+0068: 0f b6 07             ; movzx eax, byte ptr [rdi]
+006b: 85 c0                ; test eax, eax
+006d: 74 0c                ; jz ret0
+006f: b8 04 00 00 00       ; mov eax, 4
+0074: c3                   ; ret
+0075: b8 02 00 00 00       ; ret2: mov eax, 2
+007a: c3                   ; ret
+007b: 31 c0                ; ret0: xor eax, eax
+007d: c3                   ; ret

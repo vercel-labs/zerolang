@@ -47,6 +47,11 @@ import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
+import {
+  DEFAULT_CANARY_BYTES,
+  runGuidedFuzz,
+  type CanaryViolation,
+} from "./guided.ts";
 import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
 
 export type FuzzOracle = {
@@ -111,6 +116,10 @@ export type FuzzOptions = {
   onCaseComplete?: ((outcome: string, nativeCoverage?: GuestCoverage) => void) | null;
   /** Optional stdout/exit-code invariant assertions; any violation on a clean exit is recorded and shrunk as a crash. */
   oracle?: FuzzOracle | null;
+  /** When true, use coverage-guided corpus mutation with scratch canary checks (`src/fuzz/guided.ts`). */
+  guided?: boolean;
+  /** Scratch canary width in bytes when `guided` is true (default 16, range 8..64). */
+  canaryBytes?: number;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -150,6 +159,15 @@ export type FuzzVerdict = {
   message: string | null;
 };
 
+export type GuidedFuzzSummary = {
+  readonly enabled: true;
+  readonly corpusSize: number;
+  readonly uniqueEdges: number;
+  readonly canaryBytes: number;
+  readonly canaryViolationCount: number;
+  readonly edgeGrowthMilestones: readonly { readonly iteration: number; readonly uniqueEdges: number }[];
+};
+
 /** The whole report. `ok` is true only when no case faulted and more than half of cases completed cleanly. */
 export type FuzzReport = {
   ok: boolean;
@@ -176,6 +194,7 @@ export type FuzzReport = {
   whole_image_verified?: boolean;
   verification_subject_digest?: string;
   elf_symbol?: ElfSymbolProvenance;
+  guided?: GuidedFuzzSummary;
 };
 
 /** A report, or the reason the fuzzer could not produce one. */
@@ -324,6 +343,8 @@ function runCase(
   guestFilePath: string | null,
   coverage: Arm64CoverageSink | null,
   collectNativeCoverage: boolean = false,
+  canaryHead: Uint8Array | null = null,
+  canaryTail: Uint8Array | null = null,
 ): { reply: RunReply; argv: string[] } {
   let fixtureDir: string | null = options.fixtureDir;
   let stdinBytes: Uint8Array = Uint8Array.from(input);
@@ -351,6 +372,8 @@ function runCase(
     requireNamespaces: options.requireNamespaces,
     coverage,
     collectCoverage: collectNativeCoverage,
+    canaryHead,
+    canaryTail,
   });
   return { reply, argv };
 }
@@ -495,6 +518,37 @@ function checkFuzzOracle(run: GuestRun, oracle: FuzzOracle | null | undefined): 
   return null;
 }
 
+function extractGuidedEdges(
+  outcome: string,
+  exitCode: number,
+  faultKeyStr: string | null,
+  cov?: GuestCoverage,
+  arm64Edges?: ReadonlySet<string>,
+): string[] {
+  const edges: string[] = [];
+  if (cov !== undefined) {
+    for (let i = 0; i < cov.edges.length; i++) {
+      const e = cov.edges[i]!;
+      edges.push(`e:${e[0].toString(16)}->${e[1].toString(16)}`);
+    }
+    if (edges.length === 0) {
+      for (let i = 0; i < cov.insns.length; i++) {
+        edges.push(`i:${cov.insns[i]![0].toString(16)}`);
+      }
+    }
+  }
+  if (arm64Edges !== undefined && arm64Edges.size > 0) {
+    for (const edge of arm64Edges) {
+      edges.push(edge);
+    }
+  }
+  edges.push(`o:${outcome}:${String(exitCode)}`);
+  if (faultKeyStr !== null) {
+    edges.push(`f:${faultKeyStr}`);
+  }
+  return edges;
+}
+
 export function runFuzz(options: FuzzOptions): FuzzResult {
   const map: ByteSourceMap | null = options.sourceMap;
   const rng: Rng = createRng(options.seed);
@@ -503,6 +557,8 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
   const counts = new Map<string, number>();
   let cases: number = 0;
   let shrinkCases: number = 0;
+  let guidedSummary: GuidedFuzzSummary | undefined = undefined;
+  let hostRefusal: { kind: "refusal"; error: string; detail: string; status: number } | null = null;
   const hasFuzzFile = options.fuzzFile !== undefined && options.fuzzFile !== null && options.fuzzFile !== "";
   const tempFixtureDir: string | null = hasFuzzFile
     ? mkdtempSync(join(tmpdir(), "zerolang-fuzz-fixture-"))
@@ -515,119 +571,233 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       : null;
   const trackArgv = options.fuzzArgv === true || hasFuzzFile;
 
+  const executeOneCase = (
+    input: readonly number[],
+    iteration: number,
+    collectNativeCov: boolean,
+    canaryHead: Uint8Array | null = null,
+    canaryTail: Uint8Array | null = null,
+  ): {
+    readonly crashed: boolean;
+    readonly crashSignature?: string;
+    readonly coverageEdges: readonly string[];
+    readonly canaryViolation?: CanaryViolation | null;
+  } => {
+    const userSink =
+      options.coverageFactory !== undefined && options.coverageFactory !== null
+        ? options.coverageFactory()
+        : null;
+    const arm64Edges = collectNativeCov ? new Set<string>() : undefined;
+    const covSink: Arm64CoverageSink | null =
+      arm64Edges !== undefined
+        ? {
+            onEntry: (off: number): void => {
+              arm64Edges.add(`a64:entry:${off.toString(16)}`);
+              if (userSink !== null) userSink.onEntry(off);
+            },
+            onInsn: (off: number): void => {
+              arm64Edges.add(`a64:i:${off.toString(16)}`);
+              if (userSink !== null) userSink.onInsn(off);
+            },
+            onBranch: (off: number, taken: boolean): void => {
+              arm64Edges.add(`a64:b:${off.toString(16)}:${taken ? "T" : "F"}`);
+              if (userSink !== null) userSink.onBranch(off, taken);
+            },
+            onCodeTampered:
+              userSink !== null && userSink.onCodeTampered !== undefined
+                ? (): void => {
+                    userSink.onCodeTampered!();
+                  }
+                : undefined,
+          }
+        : userSink;
+    const ran = runCase(
+      options,
+      input,
+      tempFixtureDir,
+      guestFilePath,
+      covSink,
+      collectNativeCov,
+      canaryHead,
+      canaryTail,
+    );
+    const reply: RunReply = ran.reply;
+    if (reply.error !== "") {
+      hostRefusal = {
+        kind: "refusal",
+        error: reply.error,
+        detail: reply.detail,
+        status: isImageRefusal(reply.error) ? EXIT_IMAGE : EXIT_HOST,
+      };
+      return { crashed: false, coverageEdges: [] };
+    }
+    cases += 1;
+    const found: Case = describe(reply, map);
+    const outcome: string = found.run.outcome;
+    if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
+      options.onCaseComplete(outcome, reply.run.coverage);
+    }
+    const before: number = counts.get(outcome) ?? 0;
+    counts.set(outcome, before + 1);
+    const isPanicExit =
+      outcome === "exited" &&
+      (found.run.exit === 101 || (found.run.exit >= 128 && found.run.exit <= 255));
+    const oracleViolation: string | null =
+      outcome === "fault" || isPanicExit ? null : checkFuzzOracle(found.run, options.oracle);
+    const canaryViolation: CanaryViolation | null = reply.run.canaryViolation ?? null;
+    if (outcome !== "fault" && !isPanicExit && oracleViolation === null && canaryViolation === null) {
+      return {
+        crashed: false,
+        coverageEdges: extractGuidedEdges(outcome, found.run.exit, null, reply.run.coverage, arm64Edges),
+        canaryViolation: null,
+      };
+    }
+
+    const effectiveFaultClass: string | null = isPanicExit
+      ? `panic-exit-${String(found.run.exit)}`
+      : oracleViolation !== null
+        ? oracleViolation
+        : canaryViolation !== null
+          ? `canary-${canaryViolation.side}`
+          : found.faultClass;
+    const key: string = isPanicExit
+      ? `panic-exit-${String(found.run.exit)}`
+      : oracleViolation !== null
+        ? oracleViolation
+        : canaryViolation !== null
+          ? `canary:${canaryViolation.side}:${String(canaryViolation.byteOffset)}`
+          : faultKey(found.run, found.faultClass, found.offset);
+    const already: number | undefined = seen.get(key);
+    if (already !== undefined) {
+      const fault: FuzzFault = faults[already] as FuzzFault;
+      fault.occurrences += 1;
+      return {
+        crashed: outcome === "fault" || isPanicExit || oracleViolation !== null,
+        crashSignature: key,
+        coverageEdges: extractGuidedEdges(outcome, found.run.exit, key, reply.run.coverage, arm64Edges),
+        canaryViolation,
+      };
+    }
+
+    /* The first input that reaches this fault is the one the report names, shrunk towards
+       the shortest input that reaches the same one. */
+    let chosen: number[] = input.slice();
+    let chosenArgv: string[] = ran.argv;
+    if (options.shrink && input.length > 0) {
+      const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
+        const attempt = runCase(
+          options,
+          candidate,
+          tempFixtureDir,
+          guestFilePath,
+          null,
+          false,
+          canaryHead,
+          canaryTail,
+        );
+        shrinkCases += 1;
+        if (attempt.reply.error !== "") {
+          return false;
+        }
+        const again: Case = describe(attempt.reply, map);
+        const againPanic =
+          again.run.outcome === "exited" &&
+          (again.run.exit === 101 || (again.run.exit >= 128 && again.run.exit <= 255));
+        const againOracle =
+          again.run.outcome === "fault" || againPanic ? null : checkFuzzOracle(again.run, options.oracle);
+        const againCanary = attempt.reply.run.canaryViolation ?? null;
+        if (again.run.outcome !== "fault" && !againPanic && againOracle === null && againCanary === null) {
+          return false;
+        }
+        const againKey = againPanic
+          ? `panic-exit-${String(again.run.exit)}`
+          : againOracle !== null
+            ? againOracle
+            : againCanary !== null
+              ? `canary:${againCanary.side}:${String(againCanary.byteOffset)}`
+              : faultKey(again.run, again.faultClass, again.offset);
+        if (againKey === key) {
+          chosenArgv = attempt.argv;
+          return true;
+        }
+        return false;
+      }, SHRINK_BUDGET);
+      chosen = result.input;
+    }
+
+    seen.set(key, faults.length);
+    const entry: FuzzFault = {
+      signal: found.run.signal ?? 0,
+      signalName: found.run.signalName,
+      faultClass: effectiveFaultClass,
+      faultRegion: regionName(found.faultRegion),
+      offset: found.offset,
+      rip: found.run.fault === null ? "" : found.run.fault.rip,
+      addr: found.run.fault === null ? "" : found.run.fault.addr,
+      source: found.source,
+      input: inputHex(chosen, options.show),
+      inputLength: chosen.length,
+      inputTruncated: chosen.length > options.show,
+      iteration,
+      occurrences: 1,
+    };
+    if (trackArgv) {
+      entry.argv = chosenArgv;
+    }
+    faults.push(entry);
+    return {
+      crashed: outcome === "fault" || isPanicExit || oracleViolation !== null,
+      crashSignature: key,
+      coverageEdges: extractGuidedEdges(outcome, found.run.exit, key, reply.run.coverage, arm64Edges),
+      canaryViolation,
+    };
+  };
+
   try {
-    /* The case loop. Each iteration advances the generator once, whatever the last case did. */
-    for (let iteration = 1; iteration <= options.iterations; iteration++) {
-      const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
-      const covSink =
-        options.coverageFactory !== undefined && options.coverageFactory !== null
-          ? options.coverageFactory()
-          : null;
-      const ran = runCase(
-        options,
-        input,
-        tempFixtureDir,
-        guestFilePath,
-        covSink,
-        options.collectNativeCoverage === true,
-      );
-      const reply: RunReply = ran.reply;
-      if (reply.error !== "") {
+    if (options.guided === true) {
+      const canaryBytes = options.canaryBytes ?? DEFAULT_CANARY_BYTES;
+      const guidedRes = runGuidedFuzz({
+        seed: options.seed,
+        iterations: options.iterations,
+        maxInput: options.maxInput,
+        initialSeeds: options.seeds.length > 0 ? options.seeds : [[]],
+        canaryBytes,
+        scratchPayloadBytes: 0,
+        execute: (input, scratch, iter) => {
+          if (hostRefusal !== null) {
+            return { crashed: false, coverageEdges: [] };
+          }
+          return executeOneCase(input, iter + 1, true, scratch.headExpected, scratch.tailExpected);
+        },
+      });
+      if (hostRefusal !== null) {
+        return hostRefusal;
+      }
+      if (guidedRes.code === "invalid-options") {
         return {
           kind: "refusal",
-          error: reply.error,
-          detail: reply.detail,
-          status: isImageRefusal(reply.error) ? EXIT_IMAGE : EXIT_HOST,
+          error: "usage",
+          detail: guidedRes.message ?? "invalid guided fuzz options",
+          status: EXIT_HOST,
         };
       }
-      cases += 1;
-      const found: Case = describe(reply, map);
-      const outcome: string = found.run.outcome;
-      if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
-        options.onCaseComplete(outcome, reply.run.coverage);
-      }
-      const before: number = counts.get(outcome) ?? 0;
-      counts.set(outcome, before + 1);
-      const isPanicExit =
-        outcome === "exited" &&
-        (found.run.exit === 101 || (found.run.exit >= 128 && found.run.exit <= 255));
-      const oracleViolation: string | null =
-        outcome === "fault" || isPanicExit ? null : checkFuzzOracle(found.run, options.oracle);
-      if (outcome !== "fault" && !isPanicExit && oracleViolation === null) {
-        continue;
-      }
-
-      const effectiveFaultClass: string | null = isPanicExit
-        ? `panic-exit-${String(found.run.exit)}`
-        : oracleViolation !== null
-          ? oracleViolation
-          : found.faultClass;
-      const key: string = isPanicExit
-        ? `panic-exit-${String(found.run.exit)}`
-        : oracleViolation !== null
-          ? oracleViolation
-          : faultKey(found.run, found.faultClass, found.offset);
-      const already: number | undefined = seen.get(key);
-      if (already !== undefined) {
-        const fault: FuzzFault = faults[already] as FuzzFault;
-        fault.occurrences += 1;
-        continue;
-      }
-
-      /* The first input that reaches this fault is the one the report names, shrunk towards
-         the shortest input that reaches the same one. */
-      let chosen: number[] = input;
-      let chosenArgv: string[] = ran.argv;
-      if (options.shrink && input.length > 0) {
-        const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
-          const attempt = runCase(options, candidate, tempFixtureDir, guestFilePath, null);
-          shrinkCases += 1;
-          if (attempt.reply.error !== "") {
-            return false;
-          }
-          const again: Case = describe(attempt.reply, map);
-          const againPanic =
-            again.run.outcome === "exited" &&
-            (again.run.exit === 101 || (again.run.exit >= 128 && again.run.exit <= 255));
-          const againOracle =
-            again.run.outcome === "fault" || againPanic ? null : checkFuzzOracle(again.run, options.oracle);
-          if (again.run.outcome !== "fault" && !againPanic && againOracle === null) {
-            return false;
-          }
-          const againKey = againPanic
-            ? `panic-exit-${String(again.run.exit)}`
-            : againOracle !== null
-              ? againOracle
-              : faultKey(again.run, again.faultClass, again.offset);
-          if (againKey === key) {
-            chosenArgv = attempt.argv;
-            return true;
-          }
-          return false;
-        }, SHRINK_BUDGET);
-        chosen = result.input;
-      }
-
-      seen.set(key, faults.length);
-      const entry: FuzzFault = {
-        signal: found.run.signal ?? 0,
-        signalName: found.run.signalName,
-        faultClass: effectiveFaultClass,
-        faultRegion: regionName(found.faultRegion),
-        offset: found.offset,
-        rip: found.run.fault === null ? "" : found.run.fault.rip,
-        addr: found.run.fault === null ? "" : found.run.fault.addr,
-        source: found.source,
-        input: inputHex(chosen, options.show),
-        inputLength: chosen.length,
-        inputTruncated: chosen.length > options.show,
-        iteration,
-        occurrences: 1,
+      guidedSummary = {
+        enabled: true,
+        corpusSize: guidedRes.corpusSize,
+        uniqueEdges: guidedRes.uniqueEdges,
+        canaryBytes,
+        canaryViolationCount: guidedRes.canaryViolationCount,
+        edgeGrowthMilestones: guidedRes.edgeGrowthMilestones,
       };
-      if (trackArgv) {
-        entry.argv = chosenArgv;
+    } else {
+      /* The case loop. Each iteration advances the generator once, whatever the last case did. */
+      for (let iteration = 1; iteration <= options.iterations; iteration++) {
+        const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
+        executeOneCase(input, iteration, options.collectNativeCoverage === true);
+        if (hostRefusal !== null) {
+          return hostRefusal;
+        }
       }
-      faults.push(entry);
     }
   } finally {
     if (tempFixtureDir !== null) {
@@ -643,8 +813,11 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
 
   const verdict: FuzzVerdict = evaluateFuzzVerdict(outcomes, faults.length);
   const report: FuzzReport = {
-    ok: verdict.ok,
-    code: verdict.code,
+    ok: verdict.ok && (guidedSummary === undefined || guidedSummary.canaryViolationCount === 0),
+    code:
+      guidedSummary !== undefined && guidedSummary.canaryViolationCount > 0
+        ? "fuzz-canary-violation"
+        : verdict.code,
     mode: "elf",
     file: options.elfPath,
     source: options.sourcePath,
@@ -659,6 +832,9 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     faults,
     verified: false,
   };
+  if (guidedSummary !== undefined) {
+    report.guided = guidedSummary;
+  }
   if (verdict.message !== null) {
     report.message = verdict.message;
   }

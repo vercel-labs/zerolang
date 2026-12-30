@@ -1,0 +1,20 @@
+0000: 01 fc 7f 93          ; asr x1, x0, #63       ; 0x937FFC01
+0004: 21 00 00 ca          ; eor x1, x1, x0        ; m = v ^ (v >>s 63)
+0008: 20 00 80 d2          ; movz x0, #1
+000c: 22 fc 62 d3          ; lsr x2, x1, #34       ; 0xD362FC22
+0010: 62 00 00 b4          ; cbz x2, chk20 (-> 001c): +3 insns
+0014: 21 fc 63 d3          ; lsr x1, x1, #35       ; 0xD363FC21
+0018: 00 14 00 91          ; add x0, x0, #5
+001c: 22 fc 54 d3          ; chk20: lsr x2, x1, #20 ; 0xD354FC22
+0020: 82 00 00 b4          ; cbz x2, chk13 (-> 0030): +4 insns
+0024: 21 fc 55 d3          ; lsr x1, x1, #21       ; 0xD355FC21
+0028: 00 0c 00 91          ; add x0, x0, #3
+002c: 05 00 00 14          ; b chk6 (-> 0040): +5 insns
+0030: 22 fc 4d d3          ; chk13: lsr x2, x1, #13 ; 0xD34DFC22
+0034: 62 00 00 b4          ; cbz x2, chk6 (-> 0040): +3 insns
+0038: 21 fc 4e d3          ; lsr x1, x1, #14       ; 0xD34EFC21
+003c: 00 08 00 91          ; add x0, x0, #2
+0040: 22 fc 46 d3          ; chk6: lsr x2, x1, #6  ; 0xD346FC22
+0044: 42 00 00 b4          ; cbz x2, done (-> 004c): +2 insns
+0048: 00 04 00 91          ; add x0, x0, #1
+004c: c0 03 5f d6          ; done: ret
