@@ -1,0 +1,200 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x33",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "reg",
+            "name": "local3",
+            "sort": "u32"
+          }
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "reg",
+            "name": "local4",
+            "sort": "u32"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local1",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "out_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local3",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 127
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "ule",
+                  "a": {
+                    "op": "param",
+                    "name": "val"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 16383
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 2
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "ule",
+                    "a": {
+                      "op": "param",
+                      "name": "val"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 2097151
+                    }
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 3
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "ule",
+                      "a": {
+                        "op": "param",
+                        "name": "val"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 268435455
+                      }
+                    },
+                    "then": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 4
+                    },
+                    "else": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 5
+                    }
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "out_len"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local3",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local3",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "frame_outside",
+            "ptr": "out",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
