@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "and",
+      "args": [
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "off"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "off"
+          },
+          "b": {
+            "op": "param",
+            "name": "max_bytes"
+          }
+        }
+      ]
+    }
+  ]
+}

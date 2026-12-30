@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "units": 0
+      }
+    },
+    {
+      "name": "ascii",
+      "buffers": {
+        "buf": "48656c6c6f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "units": 5
+      }
+    },
+    {
+      "name": "bmp_2b",
+      "buffers": {
+        "buf": "c3a9c3a9"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "units": 2
+      }
+    },
+    {
+      "name": "bmp_3b_euro",
+      "buffers": {
+        "buf": "e282ac"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "units": 1
+      }
+    },
+    {
+      "name": "astral_4b_emoji",
+      "buffers": {
+        "buf": "f09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "units": 2
+      }
+    },
+    {
+      "name": "mix_1_2_3_4",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "units": 5
+      }
+    },
+    {
+      "name": "max_scalar_10ffff",
+      "buffers": {
+        "buf": "f48fbfbf"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "units": 2
+      }
+    },
+    {
+      "name": "trunc_4b_fail",
+      "buffers": {
+        "buf": "f09f98"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "units": -1
+      }
+    },
+    {
+      "name": "surrogate_fail",
+      "buffers": {
+        "buf": "eda080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "units": -1
+      }
+    },
+    {
+      "name": "overlong_fail",
+      "buffers": {
+        "buf": "c0af"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "units": -1
+      }
+    },
+    {
+      "name": "above_max_fail",
+      "buffers": {
+        "buf": "f4908080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "units": -1
+      }
+    },
+    {
+      "name": "lone_cont_fail",
+      "buffers": {
+        "buf": "80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "units": -1
+      }
+    }
+  ]
+}

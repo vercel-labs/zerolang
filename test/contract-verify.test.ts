@@ -1040,6 +1040,14 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "http/header_count", code: "capacity-overflow" },
   { id: "http/chunk_frame_end", code: "capacity-overflow" },
   { id: "http/find_header", code: "capacity-overflow" },
+  // Stdlib Area 1 (`utf8`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "utf8/decode_buf", code: "capacity-overflow" },
+  { id: "utf8/encode_buf", code: "capacity-overflow" },
+  { id: "utf8/valid_prefix_len", code: "capacity-overflow" },
+  { id: "utf8/utf16_len", code: "capacity-overflow" },
+  { id: "utf8/nth_char_off", code: "capacity-overflow" },
+  { id: "utf8/lossy_copy", code: "capacity-overflow" },
+  { id: "utf8-arm64/lossy_copy", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
