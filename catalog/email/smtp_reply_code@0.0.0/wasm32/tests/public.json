@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "banner_220", "mem_writes": [{ "offset": 16, "hex": "323230206d78" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:220" }] },
+    { "name": "multiline_250", "mem_writes": [{ "offset": 16, "hex": "3235302d4f4b" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:250" }] },
+    { "name": "bad_600", "mem_writes": [{ "offset": 16, "hex": "363030" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:-1" }] }
+  ]
+}

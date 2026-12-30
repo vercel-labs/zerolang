@@ -1,0 +1,23 @@
+; email-wasm/smtp_is_multiline (wasm32-core, zerolang-wasm32-simd-v1)
+; (line: i32, len: i32) -> i32 (1 if valid 200..599 SMTP multiline continuation '-', else 0)
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7f 7f 01 7f                                        ; (i32, i32) -> i32
+0011: 03 02                                                       ; func section
+0013: 01 00                                                       ; func 0 -> type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section (30B)
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory"
+0027: 11 73 6d 74 70 5f 69 73 5f 6d 75 6c 74 69 6c 69 6e 65 00 00 ; export "smtp_is_multiline"
+003b: 0a 3b                                                       ; code section (59B)
+003d: 01                                                          ; 1 body
+003e: 39                                                          ; body size (57B)
+003f: 00                                                          ; 0 locals
+0040: 20 01 41 04 49 04 40 41 00 0f 0b                            ; if (len <u 4) return 0
+004b: 20 00 2d 00 03 41 2d 46                                     ; line[3] == '-'
+0053: 20 00 2d 00 00 41 32 6b 41 03 4d 71                         ; && line[0] in '2'..'5'
+005f: 20 00 2d 00 01 41 30 6b 41 09 4d 71                         ; && line[1] in '0'..'9'
+006b: 20 00 2d 00 02 41 30 6b 41 09 4d 71 0b                      ; && line[2] in '0'..'9'; end
