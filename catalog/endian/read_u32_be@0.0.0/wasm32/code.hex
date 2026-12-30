@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7f 01 7e                            ; (buf: i32) -> value: i64
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; 1 func: type 0
+0014: 05 04                                        ; memory section
+0016: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001a: 07 18                                        ; export section
+001c: 02                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0026: 0b 72 65 61 64 5f 75 33 32 5f 62 65 00 00    ; export "read_u32_be" func 0
+0034: 0a 31                                        ; code section (49 bytes)
+0036: 01 2f                                        ; 1 body (47 bytes)
+0038: 00                                           ; 0 locals
+0039: 20 00 41 fc ff 03 4b 04 40 42 00 0f 0b       ; if buf >u 65532 return 0
+0046: 20 00 31 00 00 42 18 86                      ; b0 << 24
+004e: 20 00 31 00 01 42 10 86 84                   ; | (b1 << 16)
+0057: 20 00 31 00 02 42 08 86 84                   ; | (b2 << 8)
+0060: 20 00 31 00 03 84 0b                         ; | b3; end
