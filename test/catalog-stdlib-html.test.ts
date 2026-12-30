@@ -231,5 +231,24 @@ test("stdlib html: escape_len, escape_text, char_ref_decode, tag_kind, tag_end_o
     const view = new DataView(refCall.buffers[1]!.buffer, refCall.buffers[1]!.byteOffset, 8);
     assert.equal(view.getUint32(0, true), 60, `${arch}: decoded '<'`);
     assert.equal(view.getUint32(4, true), 4, `${arch}: consumed 4 bytes`);
+
+    // Reject > U+10FFFF and u32-overflow aliases without modifying output
+    for (const bad of ["&#x110000;", "&#1114112;", "&#4294967361;"]) {
+      const badBytes = enc.encode(bad);
+      const sentinel = new Uint8Array(8).fill(0xaa);
+      const badCall = callRoutine(
+        arch,
+        "catalog/html/char_ref_decode@0.0.0",
+        "char_ref_decode",
+        [badBytes, sentinel],
+        [
+          { kind: "buf", index: 0 },
+          { kind: "int", value: badBytes.length },
+          { kind: "buf", index: 1 },
+        ],
+      );
+      assert.equal(badCall.result, 0, `${arch}: must reject ${bad}`);
+      assert.deepEqual(Array.from(badCall.buffers[1]!), Array.from(sentinel), `${arch}: out unchanged for ${bad}`);
+    }
   }
 });

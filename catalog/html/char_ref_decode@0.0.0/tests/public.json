@@ -7,6 +7,8 @@
     { "name": "dec_39", "buffers": { "b": "262333393b", "out": "0000000000000000" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5, "out": { "buffer": "out", "offset": 0, "len": 8 } }, "returns": { "ok": 1 }, "post": { "out": "2700000005000000" } },
     { "name": "hex_emoji", "buffers": { "b": "26237831463630303b", "out": "0000000000000000" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 9 }, "len": 9, "out": { "buffer": "out", "offset": 0, "len": 8 } }, "returns": { "ok": 1 }, "post": { "out": "00f6010009000000" } },
     { "name": "surrogate_err", "buffers": { "b": "262378443830303b", "out": "aaaaaaaaaaaaaaaa" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 8 }, "len": 8, "out": { "buffer": "out", "offset": 0, "len": 8 } }, "returns": { "ok": 0 }, "post": { "out": "aaaaaaaaaaaaaaaa" } },
+    { "name": "above_max_hex_err", "buffers": { "b": "2623783131303030303b", "out": "aaaaaaaaaaaaaaaa" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 10 }, "len": 10, "out": { "buffer": "out", "offset": 0, "len": 8 } }, "returns": { "ok": 0 }, "post": { "out": "aaaaaaaaaaaaaaaa" } },
+    { "name": "u32_overflow_alias_err", "buffers": { "b": "2623343239343936373336313b", "out": "aaaaaaaaaaaaaaaa" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 13 }, "len": 13, "out": { "buffer": "out", "offset": 0, "len": 8 } }, "returns": { "ok": 0 }, "post": { "out": "aaaaaaaaaaaaaaaa" } },
     { "name": "unknown_err", "buffers": { "b": "26666f6f3b", "out": "aaaaaaaaaaaaaaaa" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5, "out": { "buffer": "out", "offset": 0, "len": 8 } }, "returns": { "ok": 0 }, "post": { "out": "aaaaaaaaaaaaaaaa" } }
   ]
 }
