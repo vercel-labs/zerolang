@@ -158,6 +158,35 @@
           "expected": "i32:-1"
         }
       ]
+    },
+    {
+      "name": "high_page_offsets",
+      "mem_writes": [
+        {
+          "offset": 65500,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 65528,
+          "hex": "615c6e625c2263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65500",
+            "i32:65528",
+            "i32:7"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 65500,
+          "hex": "610a622263"
+        }
+      ]
     }
   ]
 }

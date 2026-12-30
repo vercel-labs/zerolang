@@ -4,7 +4,7 @@
   "invariants": [
     {
       "label": "loop",
-      "offset": "0x6d",
+      "offset": "0x80",
       "ranking": {
         "op": "sub",
         "a": {
