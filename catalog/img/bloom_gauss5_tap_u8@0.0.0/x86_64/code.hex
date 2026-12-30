@@ -1,0 +1,11 @@
+; x86_64 SysV leaf: img/bloom_gauss5_tap_u8(rdi=p0, rsi=p1, rdx=p2, rcx=p3, r8=p4) -> rax
+0000: 89 f8             ; mov eax, edi
+0002: 44 01 c0          ; add eax, r8d
+0005: 83 c0 08          ; add eax, 8
+0008: 01 ce             ; add esi, ecx
+000a: c1 e6 02          ; shl esi, 2
+000d: 01 f0             ; add eax, esi
+000f: 6b d2 06          ; imul edx, edx, 6
+0012: 01 d0             ; add eax, edx
+0014: c1 e8 04          ; shr eax, 4
+0017: c3                ; ret

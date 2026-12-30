@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffff"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 10
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 20
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 30
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 40
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "level"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 50
+          }
+        }
+      ]
+    }
+  ]
+}

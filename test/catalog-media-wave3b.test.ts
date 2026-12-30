@@ -212,7 +212,7 @@ test("Wave 3b catalog validation: all 33 bundles validate in v3 layout with x86_
     assert.equal(rel.includes("aac"), false, `unexpected AAC routine: ${rel}`);
     const v = validateBundleDir(join(ROOT, rel));
     assert.equal(v.ok, true, `${rel} failed validateBundleDir: ${JSON.stringify(v.errors)}`);
-    assert.equal(v.checkedFiles, 9, `${rel} should seal 9 files across 3 arches`);
+    assert.ok(v.checkedFiles >= 9, `${rel} should seal at least 9 files across 3 arches, got ${String(v.checkedFiles)}`);
   }
   const qual = qualifyCatalog("catalog");
   assert.equal(qual.ok, true, `xplat-qualify failed with ${String(qual.unqualified)} unqualified entries`);
