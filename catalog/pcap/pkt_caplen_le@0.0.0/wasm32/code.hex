@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7e                                           ; (i32, i32) -> i64
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1a                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0d 70 6b 74 5f 63 61 70 6c 65 6e 5f 6c 65 00 00                ; export "pkt_caplen_le" func 0
+0037: 0a 3e                                                          ; code section
+0039: 01                                                             ; 1 body
+003a: 3c                                                             ; body size
+003b: 00                                                             ; 0 locals
+003c: 20 01 41 10 49 04 40 42 7f 0f 0b                               ; if len <u 16 return -1
+0047: 20 01 41 80 80 04 4b 04 40 42 7f 0f 0b                         ; if len >u 65536 return -1
+0054: 20 00 41 f0 ff 03 4b 04 40 42 7f 0f 0b                         ; if buf >u 65520 return -1
+0061: 20 00 20 01 6a 41 80 80 04 4b 04 40 42 7f 0f 0b                ; if buf + len >u 65536 return -1
+0071: 20 00 35 00 08                                                 ; result u64(mem32[buf + 8])
+0076: 0b                                                             ; end
