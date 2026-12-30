@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "streaminfo",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 0
+      },
+      "returns": {
+        "block_type": 0
+      }
+    },
+    {
+      "name": "last_streaminfo",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 128
+      },
+      "returns": {
+        "block_type": 0
+      }
+    },
+    {
+      "name": "padding",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 1
+      },
+      "returns": {
+        "block_type": 1
+      }
+    },
+    {
+      "name": "vorbis_comment",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 132
+      },
+      "returns": {
+        "block_type": 4
+      }
+    },
+    {
+      "name": "picture",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 6
+      },
+      "returns": {
+        "block_type": 6
+      }
+    },
+    {
+      "name": "reserved_7",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 7
+      },
+      "returns": {
+        "block_type": -1
+      }
+    },
+    {
+      "name": "forbidden_127",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 127
+      },
+      "returns": {
+        "block_type": -1
+      }
+    },
+    {
+      "name": "last_forbidden",
+      "buffers": {},
+      "params": {
+        "hdr_byte": 255
+      },
+      "returns": {
+        "block_type": -1
+      }
+    }
+  ]
+}

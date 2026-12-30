@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_3b",
+      "buffers": {
+        "buf": "000022"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "payload_len": -1
+      }
+    },
+    {
+      "name": "streaminfo_34",
+      "buffers": {
+        "buf": "00000022"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "payload_len": 34
+      }
+    },
+    {
+      "name": "last_vorbis_258",
+      "buffers": {
+        "buf": "84000102"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "payload_len": 258
+      }
+    },
+    {
+      "name": "max_24bit",
+      "buffers": {
+        "buf": "01ffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "payload_len": 16777215
+      }
+    },
+    {
+      "name": "forbidden_127",
+      "buffers": {
+        "buf": "7f000022"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "payload_len": -1
+      }
+    },
+    {
+      "name": "last_forbidden_ff",
+      "buffers": {
+        "buf": "ff000022"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "payload_len": -1
+      }
+    }
+  ]
+}
