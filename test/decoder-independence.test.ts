@@ -40,13 +40,19 @@ test("check-decoder-independence negative controls catch decode<->oracle couplin
       'import { classOfArm64Mnemonic } from "../../src/verify/cross-check-arm64.ts";\n',
       "utf8",
     );
+    writeFileSync(
+      join(work, "src/verify/spec-second-checker.ts"),
+      'import { decodeLeaf } from "./decode-x64.ts";\nimport { verifyLeaf } from "./index.ts";\n',
+      "utf8",
+    );
 
     const report = checkDecoderIndependence(work);
     assert.equal(report.ok, false);
-    assert.equal(report.violations.length, 4);
+    assert.equal(report.violations.length, 6);
     assert.ok(report.violations.some((v) => v.rule === "decode-imports-oracle"));
     assert.ok(report.violations.some((v) => v.rule === "oracle-imports-decode"));
     assert.equal(report.violations.filter((v) => v.rule === "third-decoder-imports-crosscheck").length, 2);
+    assert.equal(report.violations.filter((v) => v.rule === "second-checker-imports-primary").length, 2);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

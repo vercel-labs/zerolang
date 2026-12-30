@@ -149,6 +149,18 @@ jobs:
       - name: Check TCB import-graph and trusted-blob manifest
         run: pnpm run check:tcb-manifest
 
+      - name: Check CI workflow pins
+        run: pnpm run check:ci-pins
+
+      - name: Check decoder and second-checker independence
+        run: pnpm run check:decoder-independence
+
+      - name: Check trusted-blob census
+        run: pnpm run check:trusted-blobs
+
+      - name: Check strong-spec executable-byte coverage census
+        run: pnpm run check:strong-spec-census
+
       - name: Build zero with scriptc --strict
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: pnpm run build

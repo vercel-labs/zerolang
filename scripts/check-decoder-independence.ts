@@ -18,7 +18,11 @@ export type DecoderIndependenceViolation = {
   readonly file: string;
   readonly line: number;
   readonly specifier: string;
-  readonly rule: "decode-imports-oracle" | "oracle-imports-decode" | "third-decoder-imports-crosscheck";
+  readonly rule:
+    | "decode-imports-oracle"
+    | "oracle-imports-decode"
+    | "third-decoder-imports-crosscheck"
+    | "second-checker-imports-primary";
 };
 
 export type DecoderIndependenceReport = {
@@ -89,6 +93,23 @@ export function checkDecoderIndependence(repoRoot: string): DecoderIndependenceR
           line: s.line,
           specifier: s.specifier,
           rule: "third-decoder-imports-crosscheck",
+        });
+      }
+    }
+  }
+
+  const secondCheckerRel = "src/verify/spec-second-checker.ts";
+  const secondCheckerFull = join(repoRoot, secondCheckerRel);
+  if (existsSync(secondCheckerFull)) {
+    filesScanned += 1;
+    const specs = extractImportSpecifiers(readFileSync(secondCheckerFull, "utf8"));
+    for (const s of specs) {
+      if (/(?:^|\/)(?:decode-[^/]+|cross-check[^/]*|index)\.ts$/.test(s.specifier)) {
+        violations.push({
+          file: secondCheckerRel,
+          line: s.line,
+          specifier: s.specifier,
+          rule: "second-checker-imports-primary",
         });
       }
     }
