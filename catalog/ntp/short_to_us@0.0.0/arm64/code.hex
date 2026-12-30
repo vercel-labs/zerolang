@@ -1,0 +1,7 @@
+; ntp-arm64/short_to_us (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = raw (u32, RFC 5905 §6 16.16 NTP Short Format) -> x0 = ((u64)raw * 1_000_000) >> 16
+0000: 01 48 88 d2 ; movz x1, #0x4240
+0004: e1 01 a0 f2 ; movk x1, #0x000f, lsl #16
+0008: 00 7c 01 9b ; mul x0, x0, x1
+000c: 00 fc 50 d3 ; lsr x0, x0, #16
+0010: c0 03 5f d6 ; ret

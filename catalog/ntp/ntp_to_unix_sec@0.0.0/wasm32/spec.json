@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "ntp_sec",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "unix_sec",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "unix_sec"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "param",
+            "name": "ntp_sec"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2208988800
+          }
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "param",
+            "name": "ntp_sec"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2208988800
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

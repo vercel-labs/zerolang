@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; 1 func: type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 21                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 14 69 73 5f 76 61 6c 69 64 5f 73 65 72 76 65 72 5f 72 65 73 70 00 00 ; export "is_valid_server_resp" func 0
+003e: 0a 4b                                                                ; code section (75 bytes)
+0040: 01                                                                   ; 1 body
+0041: 49                                                                   ; body size (73 bytes)
+0042: 01 02 7f                                                             ; 2 i32 locals: 2=b0, 3=v
+0045: 20 01 41 30 49 04 40 41 00 0f 0b                                     ; if len <u 48 -> 0
+0050: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                               ; if buf >u 61440 -> 0
+005d: 20 00 2d 00 00 22 02 41 c0 01 4f 04 40 41 00 0f 0b                   ; b0 = buf[0]; if b0 >=u 0xc0 -> 0
+006e: 20 02 41 3f 71 22 03 41 1c 46 20 03 41 24 46 72                      ; (v == 0x1c) | (v == 0x24)
+007e: 20 00 2d 00 01 41 01 6b 41 0e 4d 71                                  ; & ((buf[1] - 1) <=u 14)
+008a: 0b                                                                   ; end
