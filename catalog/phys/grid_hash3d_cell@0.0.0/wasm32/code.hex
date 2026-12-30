@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 0a                                                                               ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                                       ; (pts, count, out, inv_cell_bits, mask) -> i32
+0014: 03 02                                                                               ; function section
+0016: 01 00                                                                               ; func 0 -> type 0
+0018: 05 04                                                                               ; memory section
+001a: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001e: 07 1d                                                                               ; export section
+0020: 02                                                                                  ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+002a: 10 67 72 69 64 5f 68 61 73 68 33 64 5f 63 65 6c 6c 00 00                            ; export "grid_hash3d_cell" func 0
+003d: 0a 9a 02                                                                            ; code section
+0040: 01                                                                                  ; 1 body
+0041: 97 02                                                                               ; body size
+0043: 02 05 7f 02 7d                                                                      ; locals: 5=i,6=pp,7=po,8=t,9=h (i32); 10=inv,11=v (f32)
+; guards: count <= 1024 (80 08), pts <= 65536 - count*16, out <= 65536 - count*16
+0048: 20 01 41 80 08 4b 04 40 41 01 0f 0b                                                 ; if count >u 1024 return 1
+0054: 20 00 41 80 80 04 20 01 41 04 74 6b 4b 04 40 41 01 0f 0b                            ; if pts >u 65536 - count*16 return 1
+0067: 20 02 41 80 80 04 20 01 41 04 74 6b 4b 04 40 41 01 0f 0b                            ; if out >u 65536 - count*16 return 1
+007a: 20 03 be 21 0a                                                                      ; inv = f32.reinterpret_i32(inv_cell_bits)
+007f: 02 40                                                                               ; block $done
+0081: 03 40                                                                               ; loop $L
+0083: 20 05 20 01 4f 0d 01                                                                ; if i >=u count br $done
+008a: 20 00 20 05 41 04 74 6a 22 06 41 f0 ff 03 4b 04 40 41 01 0f 0b                      ; pp = pts + i*16; guard pp >u 65520
+009f: 20 02 20 05 41 04 74 6a 22 07 41 f0 ff 03 4b 04 40 41 01 0f 0b                      ; po = out + i*16; guard po >u 65520
+; X
+00b4: 20 06 2a 02 00 20 0a 94 22 0b fc 00 22 08 b2 20 0b 5e 04 40 20 08 41 01 6b 21 08 0b ; cx
+00d0: 20 07 20 08 36 02 00                                                                ; out.cx = cx
+00d7: 20 08 41 dd e8 9b 23 6c 21 09                                                       ; h = cx * 73856093 (sleb: dd e8 9b 23)
+; Y
+00e1: 20 06 2a 02 04 20 0a 94 22 0b fc 00 22 08 b2 20 0b 5e 04 40 20 08 41 01 6b 21 08 0b ; cy
+00fd: 20 07 20 08 36 02 04                                                                ; out.cy = cy
+0104: 20 09 20 08 41 9f 81 9d 09 6c 73 21 09                                              ; h ^= cy * 19349663 (sleb: 9f 81 9d 09)
+; Z
+0111: 20 06 2a 02 08 20 0a 94 22 0b fc 00 22 08 b2 20 0b 5e 04 40 20 08 41 01 6b 21 08 0b ; cz
+012d: 20 07 20 08 36 02 08                                                                ; out.cz = cz
+0134: 20 09 20 08 41 b7 ff e7 27 6c 73 20 04 71 21 09                                     ; h = (h ^ (cz * 83492791)) & mask (sleb: b7 ff e7 27)
+0144: 20 07 20 09 36 02 0c                                                                ; out.h = h
+014b: 20 05 41 01 6a 21 05                                                                ; i += 1
+0152: 0c 00                                                                               ; br $L
+0154: 0b                                                                                  ; end loop
+0155: 0b                                                                                  ; end block
+0156: 41 00 0f 0b                                                                         ; return 0, end

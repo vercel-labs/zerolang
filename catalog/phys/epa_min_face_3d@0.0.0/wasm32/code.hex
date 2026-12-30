@@ -1,0 +1,66 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (faces, face_count, out_best) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; func 0 -> type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1c                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 0f 65 70 61 5f 6d 69 6e 5f 66 61 63 65 5f 33 64 00 00          ; export "epa_min_face_3d" func 0
+003a: 0a 90 03                                                       ; code section
+003d: 01                                                             ; 1 body
+003e: 8d 03                                                          ; body size
+0040: 02 03 7f 11 7d                                                 ; i32: 3=i,4=best_idx,5=pf; f32: 6=bnx,7=bny,8=bnz,9=bd,10=v0x,11=v0y,12=v0z,13=e1x,14=e1y,15=e1z,16=e2x,17=e2y,18=e2z,19=nx,20=ny,21=nz,22=len
+; guards: count <= 256 (80 02), faces <= 65536 - count*64, out_best <= 65520 (f0 ff 03)
+0045: 20 01 41 80 02 4b 04 40 41 7f 0f 0b                            ; if count >u 256 return -1
+0051: 20 00 41 80 80 04 20 01 41 06 74 6b 4b 04 40 41 7f 0f 0b       ; if faces >u 65536 - count*64 return -1
+0064: 20 02 41 f0 ff 03 4b 04 40 41 7f 0f 0b                         ; if out_best >u 65520 return -1
+0071: 43 ff ff 7f 7f 21 09                                           ; bd = FLT_MAX
+0078: 02 40                                                          ; block $done
+007a: 03 40                                                          ; loop $L
+007c: 20 03 20 01 4f 0d 01                                           ; if i >=u count br $done
+0083: 20 00 20 03 41 06 74 6a 22 05 41 c0 ff 03 4b 04 40 41 7f 0f 0b ; pf = faces + i*64; guard pf >u 65472
+0098: 20 05 2a 02 00 21 0a                                           ; v0x
+009f: 20 05 2a 02 04 21 0b                                           ; v0y
+00a6: 20 05 2a 02 08 21 0c                                           ; v0z
+00ad: 20 05 2a 02 10 20 0a 93 21 0d                                  ; e1x
+00b7: 20 05 2a 02 14 20 0b 93 21 0e                                  ; e1y
+00c1: 20 05 2a 02 18 20 0c 93 21 0f                                  ; e1z
+00cb: 20 05 2a 02 20 20 0a 93 21 10                                  ; e2x
+00d5: 20 05 2a 02 24 20 0b 93 21 11                                  ; e2y
+00df: 20 05 2a 02 28 20 0c 93 21 12                                  ; e2z
+00e9: 20 0e 20 12 94 20 0f 20 11 94 93 21 13                         ; nx = e1y*e2z - e1z*e2y
+00f6: 20 0f 20 10 94 20 0d 20 12 94 93 21 14                         ; ny = e1z*e2x - e1x*e2z
+0103: 20 0d 20 11 94 20 0e 20 10 94 93 21 15                         ; nz = e1x*e2y - e1y*e2x
+0110: 20 13 20 13 94 20 14 20 14 94 92 20 15 20 15 94 92 91 22 16    ; len = sqrt(nx^2+ny^2+nz^2)
+0124: 43 00 00 00 00 5e 04 40                                        ; if len > 0.0f
+012c: 20 13 20 16 95 21 13                                           ; nx /= len
+0133: 20 14 20 16 95 21 14                                           ; ny /= len
+013a: 20 15 20 16 95 21 15                                           ; nz /= len
+0141: 20 13 20 0a 94 20 14 20 0b 94 92 20 15 20 0c 94 92 22 16       ; d = nx*v0x+ny*v0y+nz*v0z
+0154: 43 00 00 00 00 5d 04 40                                        ; if d < 0.0f
+015c: 43 00 00 00 00 20 16 93 21 16                                  ; d = 0 - d
+0166: 43 00 00 00 00 20 13 93 21 13                                  ; nx = 0 - nx
+0170: 43 00 00 00 00 20 14 93 21 14                                  ; ny = 0 - ny
+017a: 43 00 00 00 00 20 15 93 21 15                                  ; nz = 0 - nz
+0184: 0b                                                             ; end if d < 0
+0185: 20 16 20 09 5d 04 40                                           ; if d < bd
+018c: 20 13 21 06                                                    ; bnx = nx
+0190: 20 14 21 07                                                    ; bny = ny
+0194: 20 15 21 08                                                    ; bnz = nz
+0198: 20 16 21 09                                                    ; bd = d
+019c: 20 03 21 04                                                    ; best_idx = i
+01a0: 0b                                                             ; end if d < bd
+01a1: 0b                                                             ; end if len > 0
+01a2: 20 03 41 01 6a 21 03                                           ; i += 1
+01a9: 0c 00                                                          ; br $L
+01ab: 0b                                                             ; end loop
+01ac: 0b                                                             ; end block
+01ad: 20 02 20 06 38 02 00                                           ; out[0] = bnx
+01b4: 20 02 20 07 38 02 04                                           ; out[4] = bny
+01bb: 20 02 20 08 38 02 08                                           ; out[8] = bnz
+01c2: 20 02 20 09 38 02 0c                                           ; out[12] = bd
+01c9: 20 04 0f 0b                                                    ; return best_idx, end

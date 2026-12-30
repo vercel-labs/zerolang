@@ -1,0 +1,56 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                     ; (aabbs, count, out_pairs, max_pairs) -> i32
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; func 0 -> type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 1d                                                          ; export section
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 10 73 61 70 5f 61 61 62 62 33 64 5f 70 61 69 72 73 00 00       ; export "sap_aabb3d_pairs" func 0
+003c: 0a aa 02                                                       ; code section
+003f: 01                                                             ; 1 body
+0040: a7 02                                                          ; body size
+0042: 02 06 7f 05 7d                                                 ; locals: 4=i,5=j,6=written,7=pi,8=pj,9=po (i32); 10..14 (f32: maxxi,minyi,maxyi,minzi,maxzi)
+; guards: count<=256 (80 02), max_pairs<=512 (80 04), aabbs<=65536-count*32, out_pairs<=65536-max_pairs*8
+0047: 20 01 41 80 02 4b 04 40 41 7f 0f 0b                            ; if count >u 256 return -1
+0053: 20 03 41 80 04 4b 04 40 41 7f 0f 0b                            ; if max_pairs >u 512 return -1
+005f: 20 00 41 80 80 04 20 01 41 05 74 6b 4b 04 40 41 7f 0f 0b       ; if aabbs >u 65536 - count*32 return -1
+0072: 20 02 41 80 80 04 20 03 41 03 74 6b 4b 04 40 41 7f 0f 0b       ; if out_pairs >u 65536 - max_pairs*8 return -1
+0085: 02 40                                                          ; block $outer_done
+0087: 03 40                                                          ; loop $outer
+0089: 20 04 20 01 4f 0d 01                                           ; if i >=u count br $outer_done
+0090: 20 00 20 04 41 05 74 6a 22 07 41 e0 ff 03 4b 04 40 41 7f 0f 0b ; pi = aabbs + i*32; guard pi >u 65504
+00a5: 20 07 2a 02 10 21 0a                                           ; maxxi
+00ac: 20 07 2a 02 04 21 0b                                           ; minyi
+00b3: 20 07 2a 02 14 21 0c                                           ; maxyi
+00ba: 20 07 2a 02 08 21 0d                                           ; minzi
+00c1: 20 07 2a 02 18 21 0e                                           ; maxzi
+00c8: 20 04 41 01 6a 21 05                                           ; j = i + 1
+00cf: 02 40                                                          ; block $inner_done
+00d1: 03 40                                                          ; loop $inner
+00d3: 20 05 20 01 4f 0d 01                                           ; if j >=u count br $inner_done
+00da: 20 00 20 05 41 05 74 6a 22 08 41 e0 ff 03 4b 04 40 41 7f 0f 0b ; pj = aabbs + j*32; guard pj >u 65504
+00ef: 20 08 2a 02 00 20 0a 5e 0d 01                                  ; if minx_j > maxx_i br $inner_done (SAP break)
+00f9: 20 08 2a 02 04 20 0c 5f                                        ; miny_j <= maxy_i
+0101: 20 0b 20 08 2a 02 14 5f 71                                     ; && miny_i <= maxy_j
+010a: 20 08 2a 02 08 20 0e 5f 71                                     ; && minz_j <= maxz_i
+0113: 20 0d 20 08 2a 02 18 5f 71                                     ; && minz_i <= maxz_j
+011c: 20 06 20 03 49 71                                              ; && written <u max_pairs
+0122: 04 40                                                          ; if emit
+0124: 20 02 20 06 41 03 74 6a 22 09 41 f8 ff 03 4b 04 40 41 7f 0f 0b ; po = out_pairs + written*8; guard po >u 65528
+0139: 20 09 20 04 36 02 00                                           ; po[0] = i
+0140: 20 09 20 05 36 02 04                                           ; po[4] = j
+0147: 20 06 41 01 6a 21 06                                           ; written += 1
+014e: 0b                                                             ; end if
+014f: 20 05 41 01 6a 21 05                                           ; j += 1
+0156: 0c 00                                                          ; br $inner
+0158: 0b                                                             ; end loop $inner
+0159: 0b                                                             ; end block $inner_done
+015a: 20 04 41 01 6a 21 04                                           ; i += 1
+0161: 0c 00                                                          ; br $outer
+0163: 0b                                                             ; end loop $outer
+0164: 0b                                                             ; end block $outer_done
+0165: 20 06 0f 0b                                                    ; return written, end

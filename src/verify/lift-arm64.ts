@@ -96,7 +96,7 @@ function applyModifier(expr: Arm64Expr, width: Arm64Width, mod: Arm64OperandModi
 }
 
 function memToArm64Addr(m: MemAccess, pcOffset: number, indexExtend: Arm64ExtendKind | null = null): Arm64Addr {
-  const scale: 1 | 2 | 4 | 8 = m.scale === 2 || m.scale === 4 || m.scale === 8 ? m.scale : 1;
+  const scale: 1 | 2 | 4 | 8 | 16 = m.scale === 2 || m.scale === 4 || m.scale === 8 || m.scale === 16 ? m.scale : 1;
   return {
     base: m.base !== null ? arm64NormalizeReg(m.base) : "sp",
     // Preserve exact index spelling (`wN` vs `xN`) so UXTW/SXTW memory accesses stay identical to `decodeArm64Leaf`.
@@ -146,7 +146,9 @@ function liftHavoc(insn: DecodedInsn, reason: string): LiftedArm64Insn {
     const stmt: Arm64Stmt =
       wReg === "sp" && insn.stackDelta !== 0
         ? { kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason, stackDelta: insn.stackDelta }
-        : { kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason };
+        : insn.condition !== null
+          ? { kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason, condition: insn.condition }
+          : { kind: "havocReg", place: { reg: wReg, width: insn.opWidth }, reason };
     stmts.push(stmt);
   }
   for (let i = 0; i < memWrites.length; i++) {
@@ -1729,6 +1731,7 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
       case "havocReg":
         addRegUnique(writesRegs, stmt.place.reg);
         if (stmt.stackDelta !== undefined) stackDelta += stmt.stackDelta;
+        if (stmt.condition !== undefined && condition === null) condition = stmt.condition;
         break;
       case "havocMem":
         memAccess.push(stmt.access);

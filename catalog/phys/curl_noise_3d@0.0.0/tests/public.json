@@ -1,0 +1,31 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "sample_seed42",
+      "buffers": {
+        "pos": "cdccac3f333333bf000010400000003f",
+        "out_vel": "00000000000000000000000000000000"
+      },
+      "params": {
+        "pos": {
+          "buffer": "pos",
+          "offset": 0,
+          "len": 16
+        },
+        "seed": 42,
+        "out_vel": {
+          "buffer": "out_vel",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "out_vel": "210305be8b7466be991c42be00000000"
+      }
+    }
+  ]
+}
