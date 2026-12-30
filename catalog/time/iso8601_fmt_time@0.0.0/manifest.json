@@ -252,6 +252,67 @@
       },
       "bundle_digest": "sha256:c4a57a7a5ac4b6470e80a669c3911b657f0cbdffc63177534cc88787da3e3bbe",
       "tests_digest": "sha256:d4c1a75f44c3f00b1dcdf7d289dbd7a9ec9aa8f7bac8040961c4f7b60c4e9f32"
+    },
+    "wasm32": {
+      "id": "time-wasm/iso8601_fmt_time",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/iso8601_fmt_time",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4b85a8f74d253812729f8bc0af34c260f6faa3035adf3a0ae59dc7237a9e9eaf",
+        "code_bytes": 173,
+        "export": "iso8601_fmt_time",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "hour",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "minute",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "second",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "written",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:9282b70c16c52b0fee34668c00fb908e47cd2dfa3b332d1925e3e88c826d42d9",
+        "wasm32/code.hex": "sha256:03d59aa305e39d3f932e1abb218c9afd8687ba1220f128f1ffaebd783edb36ac",
+        "wasm32/tests/public.json": "sha256:4eae8713459a26d6c49b3a9c6e995b286cbb7528e3472333d253d32c8b32b3e0"
+      },
+      "bundle_digest": "sha256:39fa4ddc3ad068643f066b9d34546493fe982bcb8349c303df2f684e6ecf4887",
+      "tests_digest": "sha256:226b4cd88bd28e6b74fdb143614dd67beefa66b9d7a2a9d4067f53d8a49b4aba"
     }
   }
 }

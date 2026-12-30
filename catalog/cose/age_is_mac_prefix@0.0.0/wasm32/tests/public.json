@@ -1,0 +1,114 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "exact_4b",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "2d2d2d20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "with_mac",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "2d2d2d206162630a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "stanza",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "2d3e2058"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "no_space",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "2d2d2d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "2d2d2d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

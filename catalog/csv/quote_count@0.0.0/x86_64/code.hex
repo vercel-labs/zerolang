@@ -1,0 +1,12 @@
+; csv/quote_count (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = count of '"' (0x22) bytes in [buf, buf + len)
+0000: 31 c0          ; xor eax, eax
+0002: 31 c9          ; xor ecx, ecx
+0004: 48 39 f1       ; loop: cmp rcx, rsi
+0007: 73 0e          ; jae done (0017)
+0009: 80 3c 0f 22    ; cmp byte ptr [rdi + rcx], 0x22
+000d: 75 03          ; jne next (0012)
+000f: 48 ff c0       ; inc rax
+0012: 48 ff c1       ; next: inc rcx
+0015: eb ed          ; jmp loop (0004)
+0017: c3             ; done: ret

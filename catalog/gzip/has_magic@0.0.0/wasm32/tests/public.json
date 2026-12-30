@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_10b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1f8b0800000000000003"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "valid_longer",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1f8b08080000000000ff612e74787400"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "too_short_9b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1f8b08000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "wrong_cm",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1f8b0900000000000003"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "wrong_id2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1f8c0800000000000003"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "wrong_id1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1e8b0800000000000003"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "zlib_hdr",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "789c010000ffff00000001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

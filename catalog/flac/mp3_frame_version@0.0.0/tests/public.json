@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mpeg1_fb",
+      "buffers": {},
+      "params": {
+        "b1": 251
+      },
+      "returns": {
+        "ver": 1
+      }
+    },
+    {
+      "name": "mpeg1_fa",
+      "buffers": {},
+      "params": {
+        "b1": 250
+      },
+      "returns": {
+        "ver": 1
+      }
+    },
+    {
+      "name": "mpeg2_f3",
+      "buffers": {},
+      "params": {
+        "b1": 243
+      },
+      "returns": {
+        "ver": 2
+      }
+    },
+    {
+      "name": "mpeg25_e3",
+      "buffers": {},
+      "params": {
+        "b1": 227
+      },
+      "returns": {
+        "ver": 3
+      }
+    },
+    {
+      "name": "reserved_eb",
+      "buffers": {},
+      "params": {
+        "b1": 235
+      },
+      "returns": {
+        "ver": 0
+      }
+    },
+    {
+      "name": "bad_sync_00",
+      "buffers": {},
+      "params": {
+        "b1": 0
+      },
+      "returns": {
+        "ver": 0
+      }
+    },
+    {
+      "name": "bad_sync_df",
+      "buffers": {},
+      "params": {
+        "b1": 223
+      },
+      "returns": {
+        "ver": 0
+      }
+    }
+  ]
+}

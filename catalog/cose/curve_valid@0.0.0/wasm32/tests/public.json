@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "reserved_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p256_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "x25519_4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ed25519_6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ed448_7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "secp256k1_8_not_rfc9053",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

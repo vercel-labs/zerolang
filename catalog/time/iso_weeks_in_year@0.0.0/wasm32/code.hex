@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 06                                                                               ; type section
+000a: 01 60 01 7f 01 7f                                                                   ; (i32) -> i32
+0010: 03 02                                                                               ; function section
+0012: 01 00                                                                               ; 1 func: type 0
+0014: 05 04                                                                               ; memory section
+0016: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001a: 07 1e                                                                               ; export section
+001c: 02                                                                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0026: 11 69 73 6f 5f 77 65 65 6b 73 5f 69 6e 5f 79 65 61 72 00 00                         ; export "iso_weeks_in_year" func 0
+003a: 0a 55                                                                               ; code section
+003c: 01                                                                                  ; 1 body
+003d: 53                                                                                  ; body size
+003e: 01 03 7f                                                                            ; 3 i32 locals: 1=y1, 2=wd, 3=leap
+0041: 20 00 41 8f 03 6a 22 01                                                             ; y1 = year + 399
+0049: 41 01 6a 20 01 41 02 76 6a 20 01 41 e4 00 6e 6b 20 01 41 90 03 6e 6a 41 07 70 21 02 ; wd = (1 + y1 + y1/4 - y1/100 + y1/400) %u 7
+0065: 20 00 41 03 71 45 20 00 41 e4 00 70 41 00 47 20 00 41 90 03 70 45 72 71 21 03       ; leap
+007f: 41 34 20 02 41 04 46 20 02 41 03 46 20 03 71 72 6a                                  ; 52 + ((wd == 4) | ((wd == 3) & leap))
+0090: 0b                                                                                  ; end

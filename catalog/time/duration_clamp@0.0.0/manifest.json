@@ -216,6 +216,62 @@
       },
       "bundle_digest": "sha256:e7ede69006095e83553b3f5b1f7f299c68a091610fde3ed8f67ea80ef7be58cb",
       "tests_digest": "sha256:95b5bc4bdb39214c7e0ca3d0a3ccb659e0162446c098af1cd3a17cc8bebfedba"
+    },
+    "wasm32": {
+      "id": "time-wasm/duration_clamp",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/duration_clamp",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:61c61aa503125b254cb91c881ac2d9313230d7c0577d6ab831981270099c5a2c",
+        "code_bytes": 87,
+        "export": "duration_clamp",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "val",
+              "type": "i64"
+            },
+            {
+              "index": 1,
+              "name": "lo",
+              "type": "i64"
+            },
+            {
+              "index": 2,
+              "name": "hi",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "clamped",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:b7dec42898bb3fc87ecbfda8b920681febe08ea4f22ec3e434aad9b6f07d1334",
+        "wasm32/code.hex": "sha256:69a236460540c355ba10ab40f68ec8f97ff430712c0352c6b02e6351f36631bc",
+        "wasm32/tests/public.json": "sha256:b2a7604cc486eaf494c6347c9993e23c7310306cae3815c6c047ba933f88905f"
+      },
+      "bundle_digest": "sha256:7d3ce6b3be4f11d3b5550358864f2e08c99a5e7faaa42138c24d2c8fa470ff24",
+      "tests_digest": "sha256:1289c0490299db993d87c36c666d716a25f5b1744a492c12a76844321e33c8aa"
     }
   }
 }

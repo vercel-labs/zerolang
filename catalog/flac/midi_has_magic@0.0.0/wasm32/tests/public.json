@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_14b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4d546864000000060001000201e0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "valid_longer",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4d546864000000060000000100604d54726b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:18"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "wrong_len_7",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4d546864000000070001000201e0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "le_len_6",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4d546864060000000001000201e0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "track_chunk_mtrk",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4d54726b000000060001000201e0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "too_short_13b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4d546864000000060001000201"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

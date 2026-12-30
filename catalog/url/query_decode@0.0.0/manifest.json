@@ -272,6 +272,63 @@
       },
       "bundle_digest": "sha256:2e87f77b0b467861a385b71218095fbdecbdf1f5e581f353ca45d44c4dbe4d6e",
       "tests_digest": "sha256:1cce0c4cfd724f9e2f67078628dcde88f3101f02d692105f7da823aac7c93fa0"
+    },
+    "wasm32": {
+      "id": "url-wasm/query_decode",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "url-wasm/query_decode",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:afbf518f7b8215137504d2e3e27c87e38480cafe4bc668859ab6e1b6affb94a9",
+        "code_bytes": 400,
+        "export": "query_decode",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "src",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "written",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 65536
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3b4b74585a79c63a911b153eb3f9975663c0870dacc293c5ecd569684dd03033",
+        "wasm32/code.hex": "sha256:df846fb407e7170669e13f4802bdcf24a952abab1f47f79c4a6c3e3c59b05a5c",
+        "wasm32/tests/public.json": "sha256:636900fc2eaa49901174a900b61898a3a9f78f474eb098e5ad4255b624cae174"
+      },
+      "bundle_digest": "sha256:4c018e96395d8ef8fb05c290309c600c0ac404c4126643cdaa4bc14b9e8c3dd9",
+      "tests_digest": "sha256:2bbf4342cfde213147107e869da81e632bd203b746bab3b7bd22d80d3ef50785"
     }
   }
 }

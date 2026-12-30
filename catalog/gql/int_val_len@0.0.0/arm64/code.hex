@@ -1,0 +1,37 @@
+; gql-arm64/int_val_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = byte length of leading GraphQL §2.9.1 IntValue (-?(0|[1-9][0-9]*)), or 0
+0000: 21 04 00 b4 ; cbz x1, ret0 (0x84)
+0004: 02 00 80 d2 ; movz x2, #0
+0008: 03 00 40 39 ; ldrb w3, [x0, #0]
+000c: 7f b4 00 71 ; cmp w3, #0x2d
+0010: a1 00 00 54 ; b.ne chk_first (0x24)
+0014: 42 04 00 91 ; add x2, x2, #1
+0018: 5f 00 01 eb ; cmp x2, x1
+001c: 42 03 00 54 ; b.hs ret0 (0x84)
+0020: 03 68 62 38 ; ldrb w3, [x0, x2]
+0024: 7f c0 00 71 ; chk_first: cmp w3, #0x30
+0028: 21 01 00 54 ; b.ne chk_nz (0x4c)
+002c: 42 04 00 91 ; add x2, x2, #1
+0030: 5f 00 01 eb ; cmp x2, x1
+0034: 42 02 00 54 ; b.hs done (0x7c)
+0038: 03 68 62 38 ; ldrb w3, [x0, x2]
+003c: 63 c0 00 51 ; sub w3, w3, #0x30
+0040: 7f 24 00 71 ; cmp w3, #9
+0044: 09 02 00 54 ; b.ls ret0 (0x84)
+0048: 0d 00 00 14 ; b done (0x7c)
+004c: 63 c4 00 51 ; chk_nz: sub w3, w3, #0x31
+0050: 7f 20 00 71 ; cmp w3, #8
+0054: 88 01 00 54 ; b.hi ret0 (0x84)
+0058: 42 04 00 91 ; add x2, x2, #1
+005c: 5f 00 01 eb ; loop: cmp x2, x1
+0060: e2 00 00 54 ; b.hs done (0x7c)
+0064: 03 68 62 38 ; ldrb w3, [x0, x2]
+0068: 63 c0 00 51 ; sub w3, w3, #0x30
+006c: 7f 24 00 71 ; cmp w3, #9
+0070: 68 00 00 54 ; b.hi done (0x7c)
+0074: 42 04 00 91 ; add x2, x2, #1
+0078: f9 ff ff 17 ; b loop (0x5c)
+007c: e0 03 02 aa ; done: mov x0, x2
+0080: c0 03 5f d6 ; ret
+0084: 00 00 80 d2 ; ret0: movz x0, #0
+0088: c0 03 5f d6 ; ret

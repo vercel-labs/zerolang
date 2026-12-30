@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "b": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "fe",
+      "params": {
+        "b": 254
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "ff_marker",
+      "params": {
+        "b": 255
+      },
+      "returns": {
+        "ok": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,19 @@
+; csv/eol_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 2 for "\r\n", 1 for "\n" or "\r", else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 1d          ; jz ret0 (0022)
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 0a          ; cmp al, 0x0a
+000a: 74 19          ; je ret1 (0025)
+000c: 3c 0d          ; cmp al, 0x0d
+000e: 75 12          ; jne ret0 (0022)
+0010: 48 83 fe 02    ; cmp rsi, 2
+0014: 72 0f          ; jb ret1 (0025)
+0016: 80 7f 01 0a    ; cmp byte ptr [rdi + 1], 0x0a
+001a: 75 09          ; jne ret1 (0025)
+001c: b8 02 00 00 00 ; mov eax, 2
+0021: c3             ; ret
+0022: 31 c0          ; ret0: xor eax, eax
+0024: c3             ; ret
+0025: b8 01 00 00 00 ; ret1: mov eax, 1
+002a: c3             ; ret

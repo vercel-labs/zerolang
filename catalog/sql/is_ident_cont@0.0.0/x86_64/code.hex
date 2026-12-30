@@ -1,0 +1,18 @@
+; sql/is_ident_cont (linux-x86_64, zerolang-leaf-v1)
+; rdi = c (0..255) -> rax = 1 if [A-Za-z0-9_$], else 0
+0000: 89 f9          ; mov ecx, edi
+0002: 83 c9 20       ; or ecx, 0x20
+0005: 83 e9 61       ; sub ecx, 0x61
+0008: 83 f9 19       ; cmp ecx, 25
+000b: 76 16          ; jbe ret1
+000d: 8d 4f d0       ; lea ecx, [rdi - 0x30]
+0010: 83 f9 09       ; cmp ecx, 9
+0013: 76 0e          ; jbe ret1
+0015: 83 ff 5f       ; cmp edi, 0x5f
+0018: 74 09          ; je ret1
+001a: 31 c0          ; xor eax, eax
+001c: 83 ff 24       ; cmp edi, 0x24
+001f: 0f 94 c0       ; sete al
+0022: c3             ; ret
+0023: b8 01 00 00 00 ; ret1: mov eax, 1
+0028: c3             ; ret

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "dquote", "params": { "ch": 34 }, "returns": { "kind": 1 } },
+    { "name": "squote", "params": { "ch": 39 }, "returns": { "kind": 2 } },
+    { "name": "bslash", "params": { "ch": 92 }, "returns": { "kind": 3 } },
+    { "name": "other", "params": { "ch": 65 }, "returns": { "kind": 0 } }
+  ]
+}

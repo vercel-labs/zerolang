@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty_quoted", "mem_writes": [{ "offset": 16, "hex": "2222" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:1" }] },
+    { "name": "escaped_quote_high_offset", "mem_writes": [{ "offset": 65530, "hex": "226122226222" }], "steps": [{ "args": ["i32:65530", "i32:6"], "expected": "i32:5" }] },
+    { "name": "followed_by_comma", "mem_writes": [{ "offset": 16, "hex": "22612c62222c63" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:4" }] },
+    { "name": "unclosed", "mem_writes": [{ "offset": 16, "hex": "22612222" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] }
+  ]
+}

@@ -1,25 +1,27 @@
 ; gzip/os_kind (linux-x86_64, zerolang-leaf-v1)
 ; rdi = os (0..255) -> rax = RFC 1952 §2.3.1 OS class: 1=FAT/NTFS(0,11), 2=Unix(3), 3=Mac(7,19), 4=Unknown(255), else 0
-0000: 31 d2             ; xor edx, edx
-0002: 83 ff 00          ; cmp edi, 0
-0005: 74 1f             ; je ret1
-0007: 83 ff 0b          ; cmp edi, 11
-000a: 74 1a             ; je ret1
-000c: 83 ff 03          ; cmp edi, 3
-000f: 74 19             ; je ret2
-0011: 83 ff 07          ; cmp edi, 7
-0014: 74 18             ; je ret3
-0016: 83 ff 13          ; cmp edi, 19
-0019: 74 13             ; je ret3
-001b: 81 ff ff 00 00 00 ; cmp edi, 255
-0021: 74 0f             ; je ret4
-0023: 31 c0             ; ret0: xor eax, eax
-0025: c3                ; ret
-0026: 8d 42 01          ; ret1: lea eax, [rdx + 1]
-0029: c3                ; ret
-002a: 8d 42 02          ; ret2: lea eax, [rdx + 2]
-002d: c3                ; ret
-002e: 8d 42 03          ; ret3: lea eax, [rdx + 3]
-0031: c3                ; ret
-0032: 8d 42 04          ; ret4: lea eax, [rdx + 4]
-0035: c3                ; ret
+0000: 89 f8          ; mov eax, edi
+0002: 25 ff 00 00 00 ; and eax, 0xff
+0007: 31 d2          ; xor edx, edx
+0009: 83 f8 00       ; cmp eax, 0
+000c: 74 1e          ; je ret1
+000e: 83 f8 0b       ; cmp eax, 11
+0011: 74 19          ; je ret1
+0013: 83 f8 03       ; cmp eax, 3
+0016: 74 18          ; je ret2
+0018: 83 f8 07       ; cmp eax, 7
+001b: 74 17          ; je ret3
+001d: 83 f8 13       ; cmp eax, 19
+0020: 74 12          ; je ret3
+0022: 3d ff 00 00 00 ; cmp eax, 255
+0027: 74 0f          ; je ret4
+0029: 31 c0          ; ret0: xor eax, eax
+002b: c3             ; ret
+002c: 8d 42 01       ; ret1: lea eax, [rdx + 1]
+002f: c3             ; ret
+0030: 8d 42 02       ; ret2: lea eax, [rdx + 2]
+0033: c3             ; ret
+0034: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+0037: c3             ; ret
+0038: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+003b: c3             ; ret

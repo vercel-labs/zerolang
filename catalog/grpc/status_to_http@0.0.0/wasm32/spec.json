@@ -1,0 +1,300 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "http_status"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "code"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 200
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "code"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 499
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "or",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "code"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 3
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "code"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 9
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "code"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 11
+                  }
+                }
+              ]
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 400
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "code"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 4
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 504
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "code"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 5
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 404
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "or",
+                    "args": [
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "param",
+                          "name": "code"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 6
+                        }
+                      },
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "param",
+                          "name": "code"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 10
+                        }
+                      }
+                    ]
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 409
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "eq",
+                      "a": {
+                        "op": "param",
+                        "name": "code"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 7
+                      }
+                    },
+                    "then": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 403
+                    },
+                    "else": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "eq",
+                        "a": {
+                          "op": "param",
+                          "name": "code"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 8
+                        }
+                      },
+                      "then": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 429
+                      },
+                      "else": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "param",
+                            "name": "code"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 12
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 501
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "param",
+                              "name": "code"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 14
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 503
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "param",
+                                "name": "code"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 16
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 401
+                            },
+                            "else": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 500
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "code",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "http_status",
+      "sort": "u32"
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+; sh/comment_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte length of POSIX §2.3 '#...' shell comment excluding LF, or 0
+0000: 48 85 f6    ; test rsi, rsi
+0003: 74 21       ; jz ret0 (0x26)
+0005: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0008: 3c 23       ; cmp al, 0x23
+000a: 75 1a       ; jne ret0 (0x26)
+000c: 31 c9       ; xor ecx, ecx
+000e: ff c1       ; inc ecx
+0010: 48 39 f1    ; loop: cmp rcx, rsi
+0013: 73 0d       ; jae done (0x22)
+0015: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0019: 3c 0a       ; cmp al, 0x0a
+001b: 74 05       ; je done (0x22)
+001d: 48 ff c1    ; inc rcx
+0020: eb ee       ; jmp loop (0x10)
+0022: 48 89 c8    ; done: mov rax, rcx
+0025: c3          ; ret
+0026: 31 c0       ; ret0: xor eax, eax
+0028: c3          ; ret

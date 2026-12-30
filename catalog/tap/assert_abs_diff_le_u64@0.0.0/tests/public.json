@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "eq_zero_tol",
+      "params": {
+        "a": 42,
+        "b": 42,
+        "tol": 0
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "within_pos",
+      "params": {
+        "a": 105,
+        "b": 100,
+        "tol": 5
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "within_neg",
+      "params": {
+        "a": 100,
+        "b": 105,
+        "tol": 5
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "outside_pos",
+      "params": {
+        "a": 106,
+        "b": 100,
+        "tol": 5
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "outside_neg",
+      "params": {
+        "a": 100,
+        "b": 106,
+        "tol": 5
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "max_span_exact",
+      "params": {
+        "a": 0,
+        "b": {
+          "u64": "18446744073709551615"
+        },
+        "tol": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "max_span_tight",
+      "params": {
+        "a": 0,
+        "b": {
+          "u64": "18446744073709551615"
+        },
+        "tol": {
+          "u64": "18446744073709551614"
+        }
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

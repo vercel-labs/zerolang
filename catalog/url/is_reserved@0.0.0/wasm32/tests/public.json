@@ -1,0 +1,181 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "colon",
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "slash",
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "question",
+      "steps": [
+        {
+          "args": [
+            "i32:63"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "hash",
+      "steps": [
+        {
+          "args": [
+            "i32:35"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lbracket",
+      "steps": [
+        {
+          "args": [
+            "i32:91"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rbracket",
+      "steps": [
+        {
+          "args": [
+            "i32:93"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "at_sign",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bang",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "amp",
+      "steps": [
+        {
+          "args": [
+            "i32:38"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "equals",
+      "steps": [
+        {
+          "args": [
+            "i32:61"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "percent_not_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:37"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hyphen_not_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:45"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dot_not_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:46"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "letter_A_not_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "tilde_not_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:126"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "space_not_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

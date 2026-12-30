@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 07                                                                         ; type section
+000a: 01 60 02 7f 7f 01 7f                                                          ; (i32, i32) -> i32
+0011: 03 02                                                                         ; function section
+0013: 01 00                                                                         ; func 0 -> type 0
+0015: 05 04                                                                         ; memory section
+0017: 01 01 01 01                                                                   ; 1 page min=1 max=1
+001b: 07 1e                                                                         ; export section
+001d: 02                                                                            ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0027: 11 7a 6c 69 62 5f 68 65 61 64 65 72 5f 76 61 6c 69 64 00 00                   ; export "zlib_header_valid" func 0
+003b: 0a 55                                                                         ; code section
+003d: 01 53                                                                         ; 1 body
+003f: 01 02 7f                                                                      ; 2 i32 locals: 2=cmf, 3=s
+0042: 20 01 41 02 49 04 40 41 00 0f 0b                                              ; if len <u 2 return 0
+004d: 20 00 2d 00 00 22 02 41 ff 00 4b 20 02 41 0f 71 41 08 47 72 04 40 41 00 0f 0b ; cmf>0x7f || (cmf&0xf)!=8 -> 0
+0067: 20 02 41 03 74 20 00 2d 00 01 6a 22 03                                        ; s = (cmf<<3) + buf[1]
+0074: 41 1f 71 20 03 41 05 76 6a 22 03                                              ; s = (s&31) + (s>>5)
+007f: 41 1f 71 20 03 41 05 76 6a 22 03                                              ; s = (s&31) + (s>>5)
+008a: 45 20 03 41 1f 46 72 0b                                                       ; return s==0 || s==31; end

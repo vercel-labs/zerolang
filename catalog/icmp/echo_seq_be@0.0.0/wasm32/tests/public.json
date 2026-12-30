@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "08000000000101"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "v4_req_258",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0800000012340102"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:258"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "v4_reply_0",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000000012340000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "v6_req_42",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "80000000abcd002a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:42"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "v6_reply_max",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "81000000abcdffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:65535"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bad_code",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0801000012340001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "non_echo",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0300000012340001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

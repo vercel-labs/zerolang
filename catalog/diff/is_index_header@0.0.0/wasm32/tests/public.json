@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "standard_git_index",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "696e64657820313233343536372e2e383961626364656620313030363434"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:30"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "min_4_hex_upper",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "696e64657820414243442e2e30313233"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "short_first_hash",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "696e646578206162632e2e31323334"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "short_second_hash",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "696e64657820616263642e2e313233"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "single_dot",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "696e64657820616263642e31323334"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_hex_char",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "696e646578206162637a2e2e31323334"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "wrong_prefix",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "496e64657820616263642e2e31323334"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

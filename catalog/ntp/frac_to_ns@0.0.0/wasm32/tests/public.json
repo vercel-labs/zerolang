@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "half_sec",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-2147483648"
+          ],
+          "expected": "i32:500000000"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "quarter_sec",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1073741824"
+          ],
+          "expected": "i32:250000000"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_frac",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:999999999"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

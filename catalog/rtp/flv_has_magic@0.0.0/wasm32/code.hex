@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0d 66 6c 76 5f 68 61 73 5f 6d 61 67 69 63 00 00 ; export "flv_has_magic" func 0
+0037: 0a 42                                           ; code section (66 bytes)
+0039: 01                                              ; 1 body
+003a: 40                                              ; body size (64 bytes)
+003b: 00                                              ; 0 locals
+003c: 20 01 41 09 49 04 40 41 00 0f 0b                ; if len <u 9 -> 0
+0047: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b          ; if buf >u 61440 -> 0
+0054: 20 00 2d 00 00 41 c6 00 46                      ; buf[0] == 'F'
+005d: 20 00 2d 00 01 41 cc 00 46 71                   ; & buf[1] == 'L'
+0067: 20 00 2d 00 02 41 d6 00 46 71                   ; & buf[2] == 'V'
+0071: 20 00 2d 00 03 41 01 46 71                      ; & buf[3] == 0x01
+007a: 0b                                              ; end

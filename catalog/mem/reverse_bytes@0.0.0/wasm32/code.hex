@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; 1 func: type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001b: 07 1a                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 0d 72 65 76 65 72 73 65 5f 62 79 74 65 73 00 00                         ; export "reverse_bytes" func 0
+0037: 0a 88 01                                                                ; code section
+003a: 01 85 01                                                                ; 1 body
+003d: 01 06 7f                                                                ; 6 i32 locals (2=i, 3=half, 4=pa, 5=pb, 6=a, 7=b)
+0040: 20 01 41 80 20 4b 04 40 41 00 0f 0b                                     ; if len > 4096 ret 0
+004c: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b                         ; if buf > 65536 - len ret 0
+005c: 20 01 41 01 76 21 03                                                    ; half = len >> 1
+0063: 02 40 03 40                                                             ; block $done; loop $scan
+0067: 20 02 20 03 4f 0d 01                                                    ; if i >= half br $done
+006e: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 00 0f 0b                   ; pa = buf + i; if pa >= 65536 ret 0
+0080: 20 00 20 01 41 01 6b 20 02 6b 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b ; pb = buf + (len - 1 - i); if pb >= 65536 ret 0
+0098: 20 04 2d 00 00 21 06 20 05 2d 00 00 21 07                               ; a = mem[pa]; b = mem[pb]
+00a6: 20 04 20 07 3a 00 00 20 05 20 06 3a 00 00                               ; mem[pa] = b; mem[pb] = a
+00b4: 20 02 41 01 6a 21 02 0c 00 0b 0b                                        ; i++; br $scan
+00bf: 20 01 0b                                                                ; ret len
