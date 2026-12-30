@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "bang", "params": { "ch": 33 }, "returns": { "valid": 1 } },
+    { "name": "tilde", "params": { "ch": 126 }, "returns": { "valid": 1 } },
+    { "name": "lbracket", "params": { "ch": 91 }, "returns": { "valid": 1 } },
+    { "name": "rbracket", "params": { "ch": 93 }, "returns": { "valid": 1 } },
+    { "name": "dquote_false", "params": { "ch": 34 }, "returns": { "valid": 0 } },
+    { "name": "backslash_false", "params": { "ch": 92 }, "returns": { "valid": 0 } },
+    { "name": "space_false", "params": { "ch": 32 }, "returns": { "valid": 0 } },
+    { "name": "del_false", "params": { "ch": 127 }, "returns": { "valid": 0 } }
+  ]
+}
