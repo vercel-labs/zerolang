@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                     ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; 1 func: type 0
+0017: 07 11                                                          ; export section
+0019: 01                                                             ; 1 export
+001a: 0d 72 67 62 61 5f 70 61 63 6b 5f 75 33 32 00 00                ; export "rgba_pack_u32" func 0
+002a: 0a 28                                                          ; code section
+002c: 01                                                             ; 1 body
+002d: 26                                                             ; body size
+002e: 00                                                             ; 0 locals
+002f: 20 03 41 ff 01 71 41 18 74                                     ; (a & 0xff) << 24
+0038: 20 00 41 ff 01 71 41 10 74 72                                  ; | ((r & 0xff) << 16)
+0042: 20 01 41 ff 01 71 41 08 74 72                                  ; | ((g & 0xff) << 8)
+004c: 20 02 41 ff 01 71 72                                           ; result | (b & 0xff)
+0053: 0b                                                             ; end
