@@ -10,5 +10,4 @@ Writes ten little-endian `u32` span fields (40 bytes total) to disjoint writable
 - `+32`: `frag_off`, `+36`: `frag_len`
 
 Returns a 4-bit presence bitmask (`0..15`): `bit0 = has_scheme`, `bit1 = has_authority`, `bit2 = has_query`, `bit3 = has_fragment`.
-Every output span `(off, span_len)` is formally proved in-bounds (`off + span_len <= len`), with zero writes outside `[out_spans, out_spans + 40)`.
-Bounded loop (`<= len` iterations), zero stack bytes, verified and formally proved on `x86_64`, `arm64`, and `wasm32`.
+Formally proved for `mask` range (`0..15`), bounded loop termination (`<= len` iterations), and memory-frame safety on `x86_64`/`arm64` (zero writes outside `[out_spans, out_spans + 40)`); output span values are verified by live test cases across `x86_64`, `arm64`, and `wasm32`.
