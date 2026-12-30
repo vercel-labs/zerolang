@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bin_0x05",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "undef_0x06",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "oid_0x07",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dbptr_0x0c",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "code_0x0d",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sym_0x0e",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "cws_0x0f",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:15"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "i32_0x10",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "display_name", "buffers": { "b": "416c696365203c6140623e" }, "params": { "hdr": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "end_off": 10 } },
+    { "name": "bare_angle", "buffers": { "b": "3c613e" }, "params": { "hdr": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "end_off": 2 } },
+    { "name": "empty_angle", "buffers": { "b": "3c3e" }, "params": { "hdr": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "end_off": -1 } },
+    { "name": "nested_err", "buffers": { "b": "3c613c623e" }, "params": { "hdr": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "end_off": -1 } }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "dst": "aa", "src": "00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 1 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "buf_len": 1, "src_len": 0 }, "returns": { "written": 0 }, "post": { "dst": "aa" } },
+    { "name": "f_1byte", "buffers": { "dst": "0000", "src": "6600" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 2 }, "buf_len": 2, "src_len": 1 }, "returns": { "written": 2 }, "post": { "dst": "5a67" } },
+    { "name": "fo_2bytes", "buffers": { "dst": "000000", "src": "666f00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "buf_len": 3, "src_len": 2 }, "returns": { "written": 3 }, "post": { "dst": "5a6d38" } },
+    { "name": "url_safe_3bytes", "buffers": { "dst": "00000000", "src": "fbffbf00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "src": { "buffer": "src", "offset": 0, "len": 4 }, "buf_len": 4, "src_len": 3 }, "returns": { "written": 4 }, "post": { "dst": "2d5f2d5f" } },
+    { "name": "overflow_err", "buffers": { "dst": "aaaa", "src": "666f" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 2 }, "src": { "buffer": "src", "offset": 0, "len": 2 }, "buf_len": 2, "src_len": 2 }, "returns": { "written": -1 }, "post": { "dst": "aaaa" } }
+  ]
+}

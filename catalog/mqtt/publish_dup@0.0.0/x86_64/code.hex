@@ -1,0 +1,13 @@
+; mqtt/publish_dup (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = PUBLISH DUP bit ((b0 >> 3) & 1) if packet type == 3, else -1
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 04 ; shr eax, 4
+0005: 83 f8 03 ; cmp eax, 3
+0008: 75 09    ; jne fail
+000a: 89 f8    ; mov eax, edi
+000c: c1 e8 03 ; shr eax, 3
+000f: 83 e0 01 ; and eax, 1
+0012: c3       ; ret
+0013: 31 c0    ; fail: xor eax, eax
+0015: 48 ff c8 ; dec rax
+0018: c3       ; ret

@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                      ; magic \0asm
+0004: 01 00 00 00                      ; version 1
+0008: 01 07                            ; type section
+000a: 01 60 02 7f 7f 01 7f             ; (i32, i32) -> i32
+0011: 03 02                            ; function section
+0013: 01 00                            ; 1 func: type 0
+0015: 07 0a                            ; export section
+0017: 01                               ; 1 export
+0018: 06 72 6f 74 6c 33 32 00 00       ; export "rotl32" func 0
+0021: 0a 12                            ; code section
+0023: 01                               ; 1 body
+0024: 10                               ; body size (16)
+0025: 00                               ; 0 locals
+0026: 20 00 20 01 74                   ; x << (k & 31)
+002b: 20 00 41 20 20 01 6b 76          ; x >>u ((32 - k) & 31)
+0033: 72 0b                            ; i32.or; end

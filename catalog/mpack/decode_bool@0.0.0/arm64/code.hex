@@ -1,0 +1,14 @@
+; mpack-arm64/decode_bool (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 0 (0xc2), 1 (0xc3), or -1
+0000: 41 01 00 b4 ; cbz x1, fail
+0004: 02 00 40 39 ; ldrb w2, [x0]
+0008: 5f 08 03 f1 ; cmp x2, #0xc2
+000c: a0 00 00 54 ; b.eq ret0
+0010: 5f 0c 03 f1 ; cmp x2, #0xc3
+0014: a1 00 00 54 ; b.ne fail
+0018: 20 00 80 d2 ; mov x0, #1
+001c: c0 03 5f d6 ; ret
+0020: 00 00 80 d2 ; ret0: mov x0, #0
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 92 ; fail: movn x0, #0
+002c: c0 03 5f d6 ; ret

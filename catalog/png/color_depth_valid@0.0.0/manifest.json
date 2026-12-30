@@ -198,6 +198,58 @@
       },
       "bundle_digest": "sha256:e91922868042040d050e1562d7e0bfa20495362db9ca82cabf064e6ebef1966e",
       "tests_digest": "sha256:27bb628dcb371c7efd104aff9a3f769efa2026942a3774c9f571df6fa7a9f23a"
+    },
+    "wasm32": {
+      "id": "png-wasm/color_depth_valid",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "png-wasm/color_depth_valid",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:f77e901dbd8583819caa27933d508d0679ea358bf0feb4e25e695e934e542f66",
+        "code_bytes": 133,
+        "export": "color_depth_valid",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "color_type",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "bit_depth",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:012110a6a5844941dc3cba1d179c755a705cd4c661e55a03e15e74525622e1f6",
+        "wasm32/code.hex": "sha256:bda27fb39e5a4c6385915dda4567f187e7b0e774a2b287c19f804ed617348aa3",
+        "wasm32/spec.json": "sha256:a45a15338671cbb67768ebf9663e526654f8dc5746e3e30642848add54c79cca",
+        "wasm32/tests/public.json": "sha256:0763ccb10de3614087773bd6883f73141c3b378cfe379db3baea16671b5c4034"
+      },
+      "bundle_digest": "sha256:7df6b3ad925eccf7fd230ef7b3f5165b75dbc6cf5cad2faadad7ccf99b114a13",
+      "tests_digest": "sha256:9af580e49729880ebb82860bb71a263211f914b701291b6bb5f1dcb19b22c881"
     }
   }
 }

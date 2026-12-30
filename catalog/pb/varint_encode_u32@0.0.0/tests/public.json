@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "val": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "out": "00aaaaaa"
+      }
+    },
+    {
+      "name": "val_150",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "val": 150,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "out": "9601aaaa"
+      }
+    },
+    {
+      "name": "max_u32",
+      "buffers": {
+        "out": "aaaaaaaaaa"
+      },
+      "params": {
+        "val": 4294967295,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 5
+        },
+        "out_len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "out": "ffffffff0f"
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "out": "aa"
+      },
+      "params": {
+        "val": 150,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 1
+        },
+        "out_len": 1
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aa"
+      }
+    }
+  ]
+}

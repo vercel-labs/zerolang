@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "no_error_0", "params": { "code": 0 }, "returns": { "valid": 1 } },
+    { "name": "flow_control_3", "params": { "code": 3 }, "returns": { "valid": 1 } },
+    { "name": "http_1_1_req_13", "params": { "code": 13 }, "returns": { "valid": 1 } },
+    { "name": "unknown_14", "params": { "code": 14 }, "returns": { "valid": 0 } },
+    { "name": "max_u32", "params": { "code": 4294967295 }, "returns": { "valid": 0 } }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "init_1_val_3",
+      "params": {
+        "chk": 1,
+        "val": 3
+      },
+      "returns": {
+        "next_chk": 35
+      }
+    },
+    {
+      "name": "zero_zero",
+      "params": {
+        "chk": 0,
+        "val": 0
+      },
+      "returns": {
+        "next_chk": 0
+      }
+    },
+    {
+      "name": "bit0_gen",
+      "params": {
+        "chk": 33554432,
+        "val": 0
+      },
+      "returns": {
+        "next_chk": 996825010
+      }
+    },
+    {
+      "name": "all_5_gens",
+      "params": {
+        "chk": 1040187392,
+        "val": 31
+      },
+      "returns": {
+        "next_chk": 349016404
+      }
+    },
+    {
+      "name": "mixed_vector",
+      "params": {
+        "chk": 305419896,
+        "val": 19
+      },
+      "returns": {
+        "next_chk": 10660732
+      }
+    },
+    {
+      "name": "high_bits_masked",
+      "params": {
+        "chk": 1073741823,
+        "val": 37
+      },
+      "returns": {
+        "next_chk": 724725422
+      }
+    }
+  ]
+}

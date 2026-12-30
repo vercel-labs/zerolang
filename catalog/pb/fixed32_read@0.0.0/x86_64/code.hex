@@ -1,0 +1,9 @@
+; pb/fixed32_read (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = u32le(buf[0..4]) (0..4294967295) if len >= 4, else -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 03       ; jb fail
+0006: 8b 07       ; mov eax, dword ptr [rdi]
+0008: c3          ; ret
+0009: 31 c0       ; fail: xor eax, eax
+000b: 48 ff c8    ; dec rax
+000e: c3          ; ret

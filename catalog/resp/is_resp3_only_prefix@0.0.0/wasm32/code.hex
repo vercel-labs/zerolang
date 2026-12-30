@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 06                                                                ; type section
+000a: 01 60 01 7f 01 7f                                                    ; (i32) -> i32
+0010: 03 02                                                                ; function section
+0012: 01 00                                                                ; func 0 -> type 0
+0014: 05 04                                                                ; memory section
+0016: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001a: 07 21                                                                ; export section
+001c: 02                                                                   ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0026: 14 69 73 5f 72 65 73 70 33 5f 6f 6e 6c 79 5f 70 72 65 66 69 78 00 00 ; export "is_resp3_only_prefix" func 0
+003d: 0a 3f                                                                ; code section
+003f: 01                                                                   ; 1 body
+0040: 3d                                                                   ; body size
+0041: 00                                                                   ; 0 locals
+0042: 20 00 41 3d 6b 41 01 4d                                              ; '=' or '>'
+004a: 20 00 41 21 46 72 20 00 41 23 46 72                                  ; | '!' | '#'
+0056: 20 00 41 25 46 72 20 00 41 28 46 72                                  ; | '%' | '('
+0062: 20 00 41 2c 46 72 20 00 41 df 00 46 72                               ; | ',' | '_'
+006f: 20 00 41 fc 00 46 72 20 00 41 fe 00 46 72 0b                         ; | '|' | '~'; end

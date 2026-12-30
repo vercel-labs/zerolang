@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ok_len_2", "buffers": { "buf": "2b4f4b0d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "slen": 2 } },
+    { "name": "empty_simple_str", "buffers": { "buf": "2b0d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "slen": 0 } },
+    { "name": "bare_lf_rejected", "buffers": { "buf": "2b610a620d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "slen": -1 } },
+    { "name": "bare_cr_rejected", "buffers": { "buf": "2b610d620d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "slen": -1 } },
+    { "name": "error_prefix_rejected", "buffers": { "buf": "2d4552520d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "slen": -1 } }
+  ]
+}

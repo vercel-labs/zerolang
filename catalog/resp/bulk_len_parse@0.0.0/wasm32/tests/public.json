@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "null_bulk", "mem_writes": [{ "offset": 16, "hex": "242d310d0a" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-1" }] },
+    { "name": "zero_bulk", "mem_writes": [{ "offset": 16, "hex": "24300d0a0d0a" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "hello_5", "mem_writes": [{ "offset": 16, "hex": "24350d0a68656c6c6f0d0a" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:5" }] },
+    { "name": "max_9_digits", "mem_writes": [{ "offset": 16, "hex": "243939393939393939390d0a" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:999999999" }] },
+    { "name": "ten_digits_err", "mem_writes": [{ "offset": 16, "hex": "24313030303030303030300d0a" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i32:-2" }] },
+    { "name": "neg_2_err", "mem_writes": [{ "offset": 16, "hex": "242d320d0a" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:-2" }] },
+    { "name": "high_offset_65530", "mem_writes": [{ "offset": 65530, "hex": "2434320d0a" }], "steps": [{ "args": ["i32:65530", "i32:5"], "expected": "i32:42" }] }
+  ]
+}

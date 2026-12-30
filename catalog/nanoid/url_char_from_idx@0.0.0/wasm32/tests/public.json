@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "idx_0_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:65"
+        }
+      ]
+    },
+    {
+      "name": "idx_25_Z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:25"
+          ],
+          "expected": "i64:90"
+        }
+      ]
+    },
+    {
+      "name": "idx_26_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:26"
+          ],
+          "expected": "i64:97"
+        }
+      ]
+    },
+    {
+      "name": "idx_51_z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:51"
+          ],
+          "expected": "i64:122"
+        }
+      ]
+    },
+    {
+      "name": "idx_52_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:52"
+          ],
+          "expected": "i64:48"
+        }
+      ]
+    },
+    {
+      "name": "idx_61_9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:61"
+          ],
+          "expected": "i64:57"
+        }
+      ]
+    },
+    {
+      "name": "idx_62_hyphen",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:62"
+          ],
+          "expected": "i64:45"
+        }
+      ]
+    },
+    {
+      "name": "idx_63_underscore",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:63"
+          ],
+          "expected": "i64:95"
+        }
+      ]
+    }
+  ]
+}

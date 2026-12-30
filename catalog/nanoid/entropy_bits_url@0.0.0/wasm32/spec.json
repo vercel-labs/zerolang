@@ -1,0 +1,54 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "id_len",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "bits",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "id_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1024
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "bits"
+      },
+      "b": {
+        "op": "mul",
+        "a": {
+          "op": "param",
+          "name": "id_len"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 6
+        }
+      }
+    }
+  ]
+}

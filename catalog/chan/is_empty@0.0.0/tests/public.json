@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_eq",
+      "params": {
+        "head": 0,
+        "tail": 0
+      },
+      "returns": {
+        "empty": 1
+      }
+    },
+    {
+      "name": "same_42",
+      "params": {
+        "head": 42,
+        "tail": 42
+      },
+      "returns": {
+        "empty": 1
+      }
+    },
+    {
+      "name": "diff",
+      "params": {
+        "head": 4,
+        "tail": 5
+      },
+      "returns": {
+        "empty": 0
+      }
+    },
+    {
+      "name": "wrap_diff",
+      "params": {
+        "head": 4294967295,
+        "tail": 0
+      },
+      "returns": {
+        "empty": 0
+      }
+    }
+  ]
+}

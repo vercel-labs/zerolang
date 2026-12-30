@@ -1,0 +1,97 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "avail",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "want",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "limit",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "count",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "param",
+                "name": "avail"
+              },
+              "b": {
+                "op": "param",
+                "name": "want"
+              }
+            },
+            "then": {
+              "op": "param",
+              "name": "avail"
+            },
+            "else": {
+              "op": "param",
+              "name": "want"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "limit"
+          }
+        },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "avail"
+            },
+            "b": {
+              "op": "param",
+              "name": "want"
+            }
+          },
+          "then": {
+            "op": "param",
+            "name": "avail"
+          },
+          "else": {
+            "op": "param",
+            "name": "want"
+          }
+        },
+        "else": {
+          "op": "param",
+          "name": "limit"
+        }
+      }
+    }
+  ]
+}

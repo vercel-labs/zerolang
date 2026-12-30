@@ -228,6 +228,58 @@
       },
       "bundle_digest": "sha256:56c7b7fa986a494c06078002f2fca787ac54da94af4961d857ad1761bce8d0bf",
       "tests_digest": "sha256:27adf61cb58c913668186374f0c41febc96561ed1d6bd18bd31b05e22b78ed59"
+    },
+    "wasm32": {
+      "id": "ansi-wasm/csi_seq_len",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "ansi-wasm/csi_seq_len",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e7e8725a692c4d4f0ed2d55520b374e5141e6b0045c81ddca814abd8136dffaa",
+        "code_bytes": 261,
+        "export": "csi_seq_len",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "seq_len",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 65536
+        }
+      },
+      "files": {
+        "intent.md": "sha256:42cc0e354d3565af592f423835238ba4f770a4007465ae981ac15acdd6d5d80c",
+        "wasm32/code.hex": "sha256:832bbe3c1fa96adb6e43a4b35981d95217932acfd129513c5aef564d3d2a24f7",
+        "wasm32/tests/public.json": "sha256:8c87c8ab00bf12405046017ee9054d8ece7256139d7ab5275b9edd5c497c3429"
+      },
+      "bundle_digest": "sha256:51f0580d539a51074944410f615e8fcebc32cb2fa96b7e96ba656bce83a3e018",
+      "tests_digest": "sha256:df607e6326ace6d439fca88e47ab0bed094864e842570f58b8bda93cb17c7ce7"
     }
   }
 }

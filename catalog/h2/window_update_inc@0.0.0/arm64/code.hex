@@ -1,0 +1,17 @@
+; h2-arm64/window_update_inc (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = payload, x1 = len -> x0 = non-zero 31-bit RFC 9113 §6.9 WINDOW_UPDATE increment (1..2147483647), or -1
+0000: 3f 10 00 f1 ; cmp x1, #4
+0004: 81 01 00 54 ; b.ne fail (0034)
+0008: 02 00 40 39 ; ldrb w2, [x0]
+000c: 42 18 00 12 ; and w2, w2, #0x7f
+0010: 03 04 40 39 ; ldrb w3, [x0, #1]
+0014: 04 08 40 39 ; ldrb w4, [x0, #2]
+0018: 00 0c 40 39 ; ldrb w0, [x0, #3]
+001c: 00 20 04 2a ; orr w0, w0, w4, lsl #8
+0020: 00 40 03 2a ; orr w0, w0, w3, lsl #16
+0024: 00 60 02 2a ; orr w0, w0, w2, lsl #24
+0028: 00 78 00 12 ; and w0, w0, #0x7fffffff
+002c: 40 00 00 34 ; cbz w0, fail (0034)
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 92 ; fail: movn x0, #0
+0038: c0 03 5f d6 ; ret

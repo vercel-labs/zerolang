@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pos_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-2147483648"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1065353216"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pos_inf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2139095040"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_inf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-8388608"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "snan_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2139095041"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "qnan_canon",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2143289344"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_qnan",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

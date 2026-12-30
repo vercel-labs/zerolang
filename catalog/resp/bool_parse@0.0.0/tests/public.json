@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "true_frame", "buffers": { "buf": "23740d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "val": 1 } },
+    { "name": "false_frame", "buffers": { "buf": "23660d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "val": 0 } },
+    { "name": "bad_char", "buffers": { "buf": "23310d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "val": -1 } },
+    { "name": "short_3", "buffers": { "buf": "23740d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "val": -1 } }
+  ]
+}
