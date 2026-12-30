@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { evaluateWasmLifecycleGate } from "../src/wasm/lifecycle-gate.ts";
+import { WASM32_LEAF_PROFILE } from "../src/wasm/targets.ts";
+import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
 
 const PURE_LEAF_MODULE: readonly number[] = [
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
@@ -101,4 +103,73 @@ test("evaluateWasmLifecycleGate negative controls refuse unverified start, unwit
   });
   assert.equal(dotCollision.ok, false);
   assert.ok(dotCollision.violations.some((v) => v.code === "wasm-reentrant-or-undeclared-import"));
+});
+
+test("verifyWasmModuleLeaf wires lifecyclePolicy and requireReadOnlyMemory1 fail-closed", () => {
+  // 1. Pure leaf module passes verifyWasmModuleLeaf with lifecyclePolicy: {}.
+  const pureOk = verifyWasmModuleLeaf(PURE_LEAF_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    lifecyclePolicy: {},
+  });
+  assert.equal(pureOk.ok, true, pureOk.message);
+  assert.equal(pureOk.lifecycle_gate?.ok, true);
+  assert.equal(pureOk.lifecycle_gate?.has_start_function, false);
+
+  // 2. Module with mutable global fails closed under lifecyclePolicy without store_invariant_witnessed,
+  //    and passes when store_invariant_witnessed: true is explicitly supplied.
+  const globalBlocked = verifyWasmModuleLeaf(MODULE_WITH_MUTABLE_GLOBAL, {
+    profile: WASM32_LEAF_PROFILE,
+    lifecyclePolicy: { multi_call_required: true },
+  });
+  assert.equal(globalBlocked.ok, false, "unwitnessed mutable global must fail closed under lifecyclePolicy");
+  assert.equal(globalBlocked.code, "wasm-multicall-store-invariant-unproved");
+
+  const globalOk = verifyWasmModuleLeaf(MODULE_WITH_MUTABLE_GLOBAL, {
+    profile: WASM32_LEAF_PROFILE,
+    lifecyclePolicy: { multi_call_required: true, store_invariant_witnessed: true },
+  });
+  assert.equal(globalOk.ok, true, globalOk.message);
+  assert.equal(globalOk.lifecycle_gate?.mutable_global_count, 1);
+
+  // 3. Module with two functions where func 0 is `start` and func 1 is exported `f`:
+  //    a) Without verified_start_func_index, lifecyclePolicy fails closed (`wasm-unverified-start-function`).
+  //    b) With verified_start_func_index: 0 in normal mode (where verifyWasmModuleLeaf verifies start), it passes.
+  //    c) In patchMode selecting only `f` (which skips verifying func 0), even passing verified_start_func_index: 0
+  //       fails closed because start was not statically verified in orderedCodeIndices!
+  const TWO_FUNC_START_MODULE: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x04, 0x01, 0x60, 0x00, 0x00,
+    0x03, 0x03, 0x02, 0x00, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x01, // export "f" -> func 1
+    0x08, 0x01, 0x00,                         // start -> func 0
+    0x0a, 0x07, 0x02, 0x02, 0x00, 0x0b, 0x02, 0x00, 0x0b,
+  ];
+  const unverifiedStart = verifyWasmModuleLeaf(TWO_FUNC_START_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    lifecyclePolicy: {},
+  });
+  assert.equal(unverifiedStart.ok, false, "unverified start function must fail closed under lifecyclePolicy");
+  assert.equal(unverifiedStart.code, "wasm-unverified-start-function");
+
+  const verifiedStartOk = verifyWasmModuleLeaf(TWO_FUNC_START_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    lifecyclePolicy: { verified_start_func_index: 0 },
+  });
+  assert.equal(verifiedStartOk.ok, true, verifiedStartOk.message);
+  assert.equal(verifiedStartOk.lifecycle_gate?.has_start_function, true);
+
+  const wrongStartIndex = verifyWasmModuleLeaf(TWO_FUNC_START_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    lifecyclePolicy: { verified_start_func_index: 1 },
+  });
+  assert.equal(wrongStartIndex.ok, false, "mismatched verified_start_func_index must fail closed");
+  assert.equal(wrongStartIndex.code, "wasm-unverified-start-function");
+
+  // 4. requireReadOnlyMemory1 fails closed on a module without read-only memory #1.
+  const noMem1 = verifyWasmModuleLeaf(PURE_LEAF_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    requireReadOnlyMemory1: true,
+  });
+  assert.equal(noMem1.ok, false, "requireReadOnlyMemory1 must fail closed when memory #1 is absent");
+  assert.match(noMem1.code, /^wasm-rodata-mem1-/);
 });

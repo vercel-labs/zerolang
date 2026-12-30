@@ -48,6 +48,15 @@ import {
   verifyWasmThreadsOwnership,
   type WasmOwnershipSpec,
 } from "./ownership.ts";
+import {
+  evaluateWasmLifecycleGate,
+  type WasmLifecycleGateReport,
+  type WasmLifecyclePolicy,
+} from "./lifecycle-gate.ts";
+import {
+  verifyWasmReadOnlyMemory1,
+  type WasmRoMem1ProofResult,
+} from "./rodata-memory.ts";
 import { decodeU32Leb } from "./slot.ts";
 import {
   buildHostImportAssumptions,
@@ -342,6 +351,8 @@ export type WasmLeafVerifyResult = {
   race_freedom?: "not-checked" | "verified-static-conditional";
   ownership_partition?: WasmOwnershipSpec;
   race_freedom_assumptions?: readonly string[];
+  lifecycle_gate?: WasmLifecycleGateReport;
+  rodata_memory1?: Extract<WasmRoMem1ProofResult, { readonly ok: true }>;
 };
 
 type Failure = {
@@ -7369,6 +7380,10 @@ export type WasmModuleVerifyOptions = {
   structBounds?: WasmStructBoundsSpec | null;
   /** Opt in to LLVM-style non-shared memories without an explicit max limit (forbidden alongside `allowBoundedMemoryGrow`). */
   allowUnboundedMemory?: boolean;
+  /** Opt-in whole-module execution-lifecycle gate (`src/wasm/lifecycle-gate.ts`, `P3.1` / `A2-04`). */
+  lifecyclePolicy?: WasmLifecyclePolicy | null;
+  /** Opt-in static store-freedom proof for WebAssembly multi-memory `#1` (`src/wasm/rodata-memory.ts`). */
+  requireReadOnlyMemory1?: boolean;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -7633,7 +7648,9 @@ export function verifyWasmModuleLeaf(
     profile.maxModuleBytes !== WASM_MAX_MODULE_BYTES ||
     structBounds !== null ||
     (options.allowedImports !== undefined && options.allowedImports.length > 0) ||
-    (options.callContext !== undefined && options.callContext !== null);
+    (options.callContext !== undefined && options.callContext !== null) ||
+    (options.lifecyclePolicy !== undefined && options.lifecyclePolicy !== null) ||
+    options.requireReadOnlyMemory1 === true;
   const verifyCache =
     options.decodedModuleOut !== undefined || bypassCacheForPatchOrBounds
       ? null
@@ -9541,6 +9558,60 @@ export function verifyWasmModuleLeaf(
     raceFreedomAssumptionsField = ownRes.assumptions;
   }
 
+  let lifecycleGateField: WasmLifecycleGateReport | undefined = undefined;
+  if (options.lifecyclePolicy !== undefined && options.lifecyclePolicy !== null) {
+    const lcReport = evaluateWasmLifecycleGate(moduleBytes, options.lifecyclePolicy, {
+      simd: true,
+      memory64: isMemory64,
+      threads: isThreads,
+      features,
+    });
+    if (!lcReport.ok) {
+      const first = lcReport.violations[0];
+      return {
+        ...base,
+        code: first !== undefined ? first.code : "wasm-lifecycle-gate-failed",
+        message: lcReport.violations.map((v) => `${v.code}: ${v.message}`).join("; "),
+        violatedInvariant: "wasm-lifecycle",
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+        lifecycle_gate: lcReport,
+      };
+    }
+    if (mod.start !== null) {
+      const startDefIdx = mod.start - importedFuncs;
+      if (startDefIdx < 0 || orderedCodeIndices.indexOf(startDefIdx) < 0) {
+        return {
+          ...base,
+          code: "wasm-unverified-start-function",
+          message: `start function ${String(mod.start)} was not statically verified in the active verification scope`,
+          violatedInvariant: "wasm-lifecycle",
+          oracle: oracleInfo,
+          waived: waivedSites.length > 0 ? waivedSites : undefined,
+          lifecycle_gate: lcReport,
+        };
+      }
+    }
+    lifecycleGateField = lcReport;
+  }
+
+  let roMem1Field: Extract<WasmRoMem1ProofResult, { readonly ok: true }> | undefined = undefined;
+  if (options.requireReadOnlyMemory1 === true) {
+    const roRes = verifyWasmReadOnlyMemory1(moduleBytes);
+    if (!roRes.ok) {
+      return {
+        ...base,
+        code: roRes.code,
+        message: roRes.message,
+        offset: roRes.offset,
+        violatedInvariant: "rodata-memory1",
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+      };
+    }
+    roMem1Field = roRes;
+  }
+
   const finalFuncIndex =
     selectedFuncIndex !== null
       ? selectedFuncIndex
@@ -9597,6 +9668,8 @@ export function verifyWasmModuleLeaf(
     race_freedom: raceFreedomField,
     ownership_partition: ownershipPartitionField,
     race_freedom_assumptions: raceFreedomAssumptionsField,
+    ...(lifecycleGateField !== undefined ? { lifecycle_gate: lifecycleGateField } : {}),
+    ...(roMem1Field !== undefined ? { rodata_memory1: roMem1Field } : {}),
   };
   if (finalAssumptions !== undefined) finalOut.assumptions = finalAssumptions;
   return finalOut;
