@@ -50,6 +50,102 @@
       ]
     },
     {
+      "name": "non_leap_century_1900_02_28",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:-25509",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "6c070000020000001c000000"
+        }
+      ]
+    },
+    {
+      "name": "non_leap_century_1900_03_01",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:-25508",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "6c0700000300000001000000"
+        }
+      ]
+    },
+    {
+      "name": "non_leap_century_2100_02_28",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:47540",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "34080000020000001c000000"
+        }
+      ]
+    },
+    {
+      "name": "non_leap_century_2100_03_01",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:47541",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "340800000300000001000000"
+        }
+      ]
+    },
+    {
       "name": "leap_2024_02_29",
       "mem_writes": [
         {

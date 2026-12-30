@@ -14,7 +14,7 @@
         "target": "linux-x86_64",
         "isa_profile": "zerolang-func-v2",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:deed9fa8a8cdc4d138fb670d9ad9570effb93f40c27a126fc80f3a690bd0f6ea",
+        "code_sha256": "sha256:1eb0eba481feff05f6f38890b0af7723aa82f017f29888d7e197fc08a3a3ceb1",
         "code_bytes": 257,
         "rodata": null,
         "allowed_entry_offsets": [
@@ -96,11 +96,11 @@
       },
       "files": {
         "intent.md": "sha256:f9215d9634849b4c86830d6507a843d2505b0158aeca57975b0d7f3996e95562",
-        "tests/public.json": "sha256:f752192774f63ba2170fbe1794fa4255ab23f2313ea876ebdee1da0a2455058c",
-        "x86_64/code.hex": "sha256:586e4cd087b09c240663875743be3fe2da39139c6601301ae87643425c3054d3"
+        "tests/public.json": "sha256:516247ff52782c3ad1b92a31efe52fc011ff2d8af0d383abfbcfa3847e0ff4df",
+        "x86_64/code.hex": "sha256:f96d0af26d5f26024cae93d73217e0710ba5765266df20d3693b10b8c56db597"
       },
-      "bundle_digest": "sha256:3f052383060226696c750b7ad1d8bdef9a1d9730d79ca8ebc701e3db42165a07",
-      "tests_digest": "sha256:de67a8e4b0837b54d19f8d9daefbe648adfeae47080635d025410971851da01b"
+      "bundle_digest": "sha256:ef1c549ac6c1e0acee371a84844f08215d57a4fa176f323a9c7ca8b2e0be759c",
+      "tests_digest": "sha256:e48b947b72cd039386690a15c6910b5c253ab39806dfedeed6ea669756f01108"
     },
     "arm64": {
       "id": "time-arm64/civil_from_days",
@@ -210,10 +210,10 @@
       "files": {
         "arm64/code.hex": "sha256:0b7fed9ecdc59f58be0f35fc770602768d7ba27ef7e275901cdfa158b9df50d4",
         "intent.md": "sha256:f9215d9634849b4c86830d6507a843d2505b0158aeca57975b0d7f3996e95562",
-        "tests/public.json": "sha256:f752192774f63ba2170fbe1794fa4255ab23f2313ea876ebdee1da0a2455058c"
+        "tests/public.json": "sha256:516247ff52782c3ad1b92a31efe52fc011ff2d8af0d383abfbcfa3847e0ff4df"
       },
       "bundle_digest": "sha256:bd208031a6ea2c17f65b2e348e23d7d9d321793d11caa503214df1a3de651cec",
-      "tests_digest": "sha256:de67a8e4b0837b54d19f8d9daefbe648adfeae47080635d025410971851da01b"
+      "tests_digest": "sha256:e48b947b72cd039386690a15c6910b5c253ab39806dfedeed6ea669756f01108"
     },
     "wasm32": {
       "id": "time-wasm/civil_from_days",
@@ -261,10 +261,10 @@
       "files": {
         "intent.md": "sha256:f9215d9634849b4c86830d6507a843d2505b0158aeca57975b0d7f3996e95562",
         "wasm32/code.hex": "sha256:ac7499a538239de420d855d021905572556d8aad4da45f56f815852d6e315bc0",
-        "wasm32/tests/public.json": "sha256:a36e01ef0298f7b3cf235caade3d969a5c77183230a4b96e725565091a62c9e3"
+        "wasm32/tests/public.json": "sha256:060d734a9a8aa48ef717f12a804d14152bb053056bb212b490b5b8f51709b4d9"
       },
       "bundle_digest": "sha256:a5fe209efc5bf6bfdc66b995b58896386ec46dd19296f08b77e8b103f057f942",
-      "tests_digest": "sha256:cba087f81d0e2baf65f82806cb3f5692e26ece52b4ee310737c3cd30376fd7e9"
+      "tests_digest": "sha256:64e28358ad324f3725576b0ab897a398477579135199de0aabf7f0f2a6162a90"
     }
   }
 }

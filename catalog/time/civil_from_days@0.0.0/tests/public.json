@@ -46,6 +46,94 @@
       }
     },
     {
+      "name": "non_leap_century_1900_02_28",
+      "buffers": {
+        "out_civil": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "days": {
+          "u64": "0xffffffffffff9c5b"
+        },
+        "out_civil": {
+          "buffer": "out_civil",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_civil": "6c070000020000001c000000"
+      }
+    },
+    {
+      "name": "non_leap_century_1900_03_01",
+      "buffers": {
+        "out_civil": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "days": {
+          "u64": "0xffffffffffff9c5c"
+        },
+        "out_civil": {
+          "buffer": "out_civil",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_civil": "6c0700000300000001000000"
+      }
+    },
+    {
+      "name": "non_leap_century_2100_02_28",
+      "buffers": {
+        "out_civil": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "days": {
+          "u64": "0xb9b4"
+        },
+        "out_civil": {
+          "buffer": "out_civil",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_civil": "34080000020000001c000000"
+      }
+    },
+    {
+      "name": "non_leap_century_2100_03_01",
+      "buffers": {
+        "out_civil": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "days": {
+          "u64": "0xb9b5"
+        },
+        "out_civil": {
+          "buffer": "out_civil",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out_civil": "340800000300000001000000"
+      }
+    },
+    {
       "name": "leap_2024_02_29",
       "buffers": {
         "out_civil": "aaaaaaaaaaaaaaaaaaaaaaaa"

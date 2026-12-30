@@ -20,8 +20,8 @@
 005b: 4d 89 c3                      ; mov r11, r8
 005e: 4d 29 cb                      ; sub r11, r9
 0061: 4d 89 c1                      ; mov r9, r8
-0064: 4d 69 c9 64 2d 07 00          ; imul r9, r9, 0x72d64
-006b: 49 c1 e9 22                   ; shr r9, 34
+0064: 4d 69 c9 b3 96 03 00          ; imul r9, r9, 0x396b3
+006b: 49 c1 e9 21                   ; shr r9, 33
 006f: 4d 01 cb                      ; add r11, r9
 0072: 49 81 f8 b0 3a 02 00          ; cmp r8, 146096
 0079: 75 03                         ; jne no_era_end
