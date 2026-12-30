@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                                            ; magic \0asm
+0004: 01 00 00 00                                                                            ; version 1
+0008: 01 07                                                                                  ; type section
+000a: 01 60 02 7e 7e 01 7e                                                                   ; (i64, i64) -> i64
+0011: 03 02                                                                                  ; function section
+0013: 01 00                                                                                  ; func 0 -> type 0
+0015: 05 04                                                                                  ; memory section
+0017: 01 01 01 01                                                                            ; 1 memory, min=1, max=1 page
+001b: 07 14                                                                                  ; export section
+001d: 02                                                                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                             ; "memory" -> mem 0
+0027: 07 67 63 64 5f 75 36 34 00 00                                                          ; "gcd_u64" -> func 0
+0031: 0a a8 01                                                                               ; code section
+0034: 01                                                                                     ; 1 body
+0035: a5 01                                                                                  ; body size
+0037: 02 02 7f 02 7e                                                                         ; 2 i32 locals (shift, iter) + 2 i64 locals (u, v)
+003c: 20 00 50 04 40 20 01 0f 0b                                                             ; if a == 0 return b
+0045: 20 01 50 04 40 20 00 0f 0b                                                             ; if b == 0 return a
+004e: 20 00 21 04 20 01 21 05                                                                ; u = a; v = b
+0056: 02 40                                                                                  ; block $done
+0058: 03 40                                                                                  ; loop $scan
+005a: 20 03 41 80 01 4f 0d 01                                                                ; if iter >=u 128 br $done
+0062: 20 04 20 05 51 0d 01                                                                   ; if u == v br $done
+0069: 20 04 20 05 84 42 01 83 50 04 40                                                       ; if ((u | v) & 1) == 0
+0074: 20 04 42 01 88 21 04 20 05 42 01 88 21 05 20 02 41 01 6a 21 02                         ; u >>= 1; v >>= 1; shift += 1
+0089: 05                                                                                     ; else
+008a: 20 04 42 01 83 50 04 40 20 04 42 01 88 21 04 05                                        ; if (u & 1) == 0 { u >>= 1 } else
+009a: 20 05 42 01 83 50 04 40 20 05 42 01 88 21 05 05                                        ; if (v & 1) == 0 { v >>= 1 } else
+00aa: 20 04 20 05 5a 04 40 20 04 20 05 7d 42 01 88 21 04 05 20 05 20 04 7d 42 01 88 21 05 0b ; diff >> 1
+00c7: 0b 0b 0b                                                                               ; end ifs
+00ca: 20 03 41 01 6a 21 03 0c 00                                                             ; iter += 1; br $scan
+00d3: 0b 0b 20 04 20 02 ad 86 0b                                                             ; end loop, end block, u << shift, end

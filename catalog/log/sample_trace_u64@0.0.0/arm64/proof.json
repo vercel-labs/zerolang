@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "trace_id": "x0",
+    "threshold": "x1"
+  },
+  "ret_bindings": {
+    "sampled": "x0"
+  },
+  "invariants": []
+}

@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7e 7e 7e 01 7e                                              ; (i64, i64, i64) -> i64
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; func 0 -> type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 memory, min=1, max=1 page
+001c: 07 1c                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; "memory" -> mem 0
+0028: 0f 62 69 74 5f 65 78 74 72 61 63 74 5f 75 36 34 00 00                ; "bit_extract_u64" -> func 0
+003a: 0a 31                                                                ; code section
+003c: 01                                                                   ; 1 body
+003d: 2f                                                                   ; body size
+003e: 00                                                                   ; 0 locals
+003f: 20 00 20 01 88 42 7f 42 01 20 02 86 42 01 7d 20 02 42 c0 00 51 1b 83 ; (x >>u start) & mask
+0056: 42 00 20 01 42 c0 00 54 20 02 42 00 52 71 20 02 42 c0 00 58 71 1b 0b ; select(..., 0, valid), end
