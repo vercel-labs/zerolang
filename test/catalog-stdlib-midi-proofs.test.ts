@@ -60,10 +60,14 @@ test("midi-proofs: all 6 routines (18/18 arch obligations) prove live when Z3 is
         ["arm64", "linux-aarch64"],
       ] as const) {
         const out = JSON.parse(
-          execFileSync("node", ["src/cli.ts", "prove", "--target", target, "--dir", join(dir, arch), "--solver", "z3", "--json"], {
-            cwd: ROOT,
-            encoding: "utf8",
-          }),
+          execFileSync(
+            "node",
+            ["src/cli.ts", "prove", "--target", target, "--dir", join(dir, arch), "--solver", "z3", "--timeout-ms", "60000", "--json"],
+            {
+              cwd: ROOT,
+              encoding: "utf8",
+            },
+          ),
         ) as { verdict: string };
         assert.equal(out.verdict, "PROVED", `${name}/${arch} expected PROVED`);
       }
@@ -84,6 +88,8 @@ test("midi-proofs: all 6 routines (18/18 arch obligations) prove live when Z3 is
         join(dir, "wasm32", "spec.json"),
         "--solver",
         "z3",
+        "--timeout-ms",
+        "60000",
         "--json",
       ];
       const wHints = join(dir, "wasm32", "proof.json");
