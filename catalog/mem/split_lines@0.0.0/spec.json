@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "line_count"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    }
+  ]
+}

@@ -1,0 +1,146 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [
+        {
+          "offset": 24,
+          "hex": "a5a5a5a5a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:24"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 24,
+          "hex": "a5a5a5a5a5a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "single_no_lf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "616263"
+        },
+        {
+          "offset": 32,
+          "hex": "000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3",
+            "i32:32"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "000000000300000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "two_lines_no_trailing_lf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "61620a6364"
+        },
+        {
+          "offset": 32,
+          "hex": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5",
+            "i32:32"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "00000000020000000300000002000000000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "two_empty_lines",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0a0a"
+        },
+        {
+          "offset": 32,
+          "hex": "ffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2",
+            "i32:32"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "00000000000000000100000000000000"
+        }
+      ]
+    },
+    {
+      "name": "trailing_lf_canary_guarded",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "610a"
+        },
+        {
+          "offset": 32,
+          "hex": "cccccccccccccccc00000000000000000000000000000000dddddddddddddddd"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2",
+            "i32:40"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "cccccccccccccccc00000000010000000000000000000000dddddddddddddddd"
+        }
+      ]
+    }
+  ]
+}
