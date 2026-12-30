@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "bang", "steps": [{ "args": ["i32:33"], "expected": "i32:1" }] },
+    { "name": "tilde", "steps": [{ "args": ["i32:126"], "expected": "i32:1" }] },
+    { "name": "at_bad", "steps": [{ "args": ["i32:64"], "expected": "i32:0" }] },
+    { "name": "dot_bad", "steps": [{ "args": ["i32:46"], "expected": "i32:0" }] }
+  ]
+}
