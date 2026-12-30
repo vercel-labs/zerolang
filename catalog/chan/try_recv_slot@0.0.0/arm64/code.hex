@@ -1,0 +1,16 @@
+; chan-arm64/try_recv_slot (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = head, x1 = tail, x2 = cap (u32) -> x0 = head & (cap - 1) if readable, else -1
+0000: 82 01 00 b4 ; cbz x2, fail
+0004: 44 04 00 d1 ; sub x4, x2, #1
+0008: 44 01 f8 37 ; tbnz w4, #31, fail
+000c: 5f 00 04 ea ; tst x2, x4
+0010: 01 01 00 54 ; b.ne fail
+0014: 25 00 00 4b ; sub w5, w1, w0
+0018: c5 00 00 b4 ; cbz x5, fail
+001c: bf 00 02 eb ; cmp x5, x2
+0020: 88 00 00 54 ; b.hi fail
+0024: 00 00 04 8a ; and x0, x0, x4
+0028: 00 78 40 92 ; and x0, x0, #0x7fffffff
+002c: c0 03 5f d6 ; ret
+0030: 00 00 80 92 ; fail: movn x0, #0
+0034: c0 03 5f d6 ; ret

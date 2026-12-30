@@ -1,0 +1,31 @@
+; chan-arm64/select_rr_pick (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ready_mask (0..255), x1 = start (0..7) -> x0 = first set arm (start + k) & 7, or -1 if mask == 0
+0000: 60 00 00 b5 ; cbnz x0, ok
+0004: 00 00 80 92 ; movn x0, #0
+0008: c0 03 5f d6 ; ret
+000c: 02 20 00 aa ; ok: orr x2, x0, x0, lsl #8
+0010: 42 24 c1 9a ; lsrv x2, x2, x1
+0014: 03 00 80 d2 ; mov x3, #0
+0018: 82 02 00 37 ; tbnz w2, #0, done
+001c: 42 fc 41 d3 ; lsr x2, x2, #1
+0020: 63 04 00 91 ; add x3, x3, #1
+0024: 22 02 00 37 ; tbnz w2, #0, done
+0028: 42 fc 41 d3 ; lsr x2, x2, #1
+002c: 63 04 00 91 ; add x3, x3, #1
+0030: c2 01 00 37 ; tbnz w2, #0, done
+0034: 42 fc 41 d3 ; lsr x2, x2, #1
+0038: 63 04 00 91 ; add x3, x3, #1
+003c: 62 01 00 37 ; tbnz w2, #0, done
+0040: 42 fc 41 d3 ; lsr x2, x2, #1
+0044: 63 04 00 91 ; add x3, x3, #1
+0048: 02 01 00 37 ; tbnz w2, #0, done
+004c: 42 fc 41 d3 ; lsr x2, x2, #1
+0050: 63 04 00 91 ; add x3, x3, #1
+0054: a2 00 00 37 ; tbnz w2, #0, done
+0058: 42 fc 41 d3 ; lsr x2, x2, #1
+005c: 63 04 00 91 ; add x3, x3, #1
+0060: 42 00 00 37 ; tbnz w2, #0, done
+0064: 63 04 00 91 ; add x3, x3, #1
+0068: 20 00 03 8b ; done: add x0, x1, x3
+006c: 00 08 40 92 ; and x0, x0, #7
+0070: c0 03 5f d6 ; ret
