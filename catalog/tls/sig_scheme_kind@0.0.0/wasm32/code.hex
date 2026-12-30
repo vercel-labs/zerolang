@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> i32
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 1c                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0f 73 69 67 5f 73 63 68 65 6d 65 5f 6b 69 6e 64 00 00 ; export "sig_scheme_kind" func 0
+0038: 0a 60                                                 ; code section
+003a: 01                                                    ; 1 body
+003b: 5e                                                    ; body size (94)
+003c: 00                                                    ; 0 locals
+003d: 20 00 41 84 10 6b 41 02 4d 04 40 41 02 0f 0b          ; if s-0x0804 <=u 2: return 2
+004c: 20 00 41 87 10 6b 41 01 4d 04 40 41 04 0f 0b          ; if s-0x0807 <=u 1: return 4
+005b: 20 00 41 89 10 6b 41 02 4d 04 40 41 03 0f 0b          ; if s-0x0809 <=u 2: return 3
+006a: 20 00 41 08 76 41 04 6b 41 02 4b 04 40 41 00 0f 0b    ; if (s>>8)-4 >u 2: return 0
+007b: 20 00 41 ff 01 71 22 00 41 03 46 04 40 41 01 0f 0b    ; lo = s & 0xff; if lo == 3: return 1
+008c: 20 00 41 01 46 04 40 41 05 0f 0b                      ; if lo == 1: return 5
+0097: 41 00 0b                                              ; return 0; end
