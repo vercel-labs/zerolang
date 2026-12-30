@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "two_qwords", "mem_writes": [{ "offset": 16, "hex": "01000000000000000200000000000000" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:2" }], "mem_checks": [{ "offset": 16, "hex": "02000000000000000100000000000000" }] },
+    { "name": "high_offset_65520", "mem_writes": [{ "offset": 65520, "hex": "01020304050607081112131415161718" }], "steps": [{ "args": ["i32:65520", "i32:2"], "expected": "i32:2" }], "mem_checks": [{ "offset": 65520, "hex": "11121314151617180102030405060708" }] }
+  ]
+}

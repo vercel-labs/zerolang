@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; func 0 -> type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 memory, min=1, max=1 page
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; "memory" -> mem 0
+0026: 0e 73 63 68 65 64 5f 69 73 5f 65 6d 70 74 79 00 00 ; "sched_is_empty" -> func 0
+0037: 0a 53                                              ; code section
+0039: 01                                                 ; 1 body
+003a: 51                                                 ; body size
+003b: 00                                                 ; 0 locals
+003c: 20 00 41 d8 ff 03 4b 04 40 41 01 0f 0b             ; if sched >u 65496 return 1
+0049: 20 00 29 00 00 42 ff ff ff ff ff ff ff ff 0f 83 50 ; (u64[sched+0] & 0x0fffffffffffffff) == 0
+005a: 20 00 29 00 08 42 ff ff ff 07 83 50 72             ; || (u64[sched+8] & 0xffffff) == 0
+0067: 20 00 29 00 10 42 fe ff ff ff 0f 83 50 72          ; || (u64[sched+16] & 0xfffffffe) == 0
+0075: 20 00 29 00 18 42 fe 3f 83 50 72                   ; || (u64[sched+24] & 0x1ffe) == 0
+0080: 20 00 29 00 20 42 ff 00 83 50 72 0b                ; || (u64[sched+32] & 0x7f) == 0, end

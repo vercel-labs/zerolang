@@ -1,0 +1,130 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rfc_Man_space",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "4d616e20"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "396a716f5e"
+      }
+    },
+    {
+      "name": "all_zero",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "2121212121"
+      }
+    },
+    {
+      "name": "all_ff",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "ffffffff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "7338572d21"
+      }
+    },
+    {
+      "name": "value_85",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "00000055"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "2121212221"
+      }
+    },
+    {
+      "name": "deadbeef",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "deadbeef"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "68513d4e5c"
+      }
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "leading_star",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2a2e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dir_then_star",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7372632f7665726966792f2a2e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:15"
+          ],
+          "expected": "i32:11"
+        }
+      ]
+    },
+    {
+      "name": "all_literal",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "612f622f632e747874"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "question_mark",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "66696c653f2e747874"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "bracket",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "666f6f5b302d395d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "backslash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "615c2a62"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "brace",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7372632f7b612c627d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    }
+  ]
+}

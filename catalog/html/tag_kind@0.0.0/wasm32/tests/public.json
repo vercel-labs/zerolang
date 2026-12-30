@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "start_tag", "mem_writes": [{ "offset": 16, "hex": "3c6469763e" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:1" }] },
+    { "name": "end_tag", "mem_writes": [{ "offset": 16, "hex": "3c2f503e" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:2" }] },
+    { "name": "comment", "mem_writes": [{ "offset": 16, "hex": "3c212d2d" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:3" }] },
+    { "name": "doctype", "mem_writes": [{ "offset": 16, "hex": "3c21446f4374597065" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:4" }] },
+    { "name": "cdata", "mem_writes": [{ "offset": 16, "hex": "3c215b43444154415b" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:5" }] }
+  ]
+}

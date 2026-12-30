@@ -1,0 +1,63 @@
+; html-arm64/escape_text (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = dst (span buf_len), x1 = src (span buf_len), x2 = buf_len, x3 = src_len -> x0 = written or -1
+0000: 7f 00 02 eb ; cmp x3, x2
+0004: 48 07 00 54 ; b.hi err (0xec)
+0008: 04 00 80 d2 ; movz x4, #0
+000c: 05 00 80 d2 ; movz x5, #0
+0010: 06 00 80 d2 ; movz x6, #0
+0014: 07 00 80 d2 ; movz x7, #0
+0018: a7 00 00 b4 ; loop: cbz x7, fetch_src (0x2c)
+001c: e8 03 06 2a ; mov w8, w6
+0020: c6 fc 48 d3 ; lsr x6, x6, #8
+0024: e7 04 00 d1 ; sub x7, x7, #1
+0028: 2a 00 00 14 ; b emit_b (0xd0)
+002c: bf 00 03 eb ; fetch_src: cmp x5, x3
+0030: a2 05 00 54 ; b.hs done (0xe4)
+0034: bf 00 02 eb ; cmp x5, x2
+0038: a2 05 00 54 ; b.hs err (0xec)
+003c: 28 68 65 38 ; ldrb w8, [x1, x5]
+0040: a5 04 00 91 ; add x5, x5, #1
+0044: 1f 89 00 71 ; cmp w8, #34
+0048: e1 00 00 54 ; b.ne chk_amp (0x64)
+004c: c8 04 80 52 ; movz w8, #38
+0050: 26 ae 8e d2 ; movz x6, #0x7571
+0054: e6 8d ae f2 ; movk x6, #0x746f, lsl #16
+0058: 66 07 c0 f2 ; movk x6, #0x003b, lsl #32
+005c: a7 00 80 d2 ; movz x7, #5
+0060: 1c 00 00 14 ; b emit_b (0xd0)
+0064: 1f 99 00 71 ; chk_amp: cmp w8, #38
+0068: c1 00 00 54 ; b.ne chk_apos (0x80)
+006c: c8 04 80 52 ; movz w8, #38
+0070: 26 ac 8d d2 ; movz x6, #0x6d61
+0074: 06 6e a7 f2 ; movk x6, #0x3b70, lsl #16
+0078: 87 00 80 d2 ; movz x7, #4
+007c: 15 00 00 14 ; b emit_b (0xd0)
+0080: 1f 9d 00 71 ; chk_apos: cmp w8, #39
+0084: c1 00 00 54 ; b.ne chk_lt (0x9c)
+0088: c8 04 80 52 ; movz w8, #38
+008c: 66 64 86 d2 ; movz x6, #0x3323
+0090: 26 67 a7 f2 ; movk x6, #0x3b39, lsl #16
+0094: 87 00 80 d2 ; movz x7, #4
+0098: 0e 00 00 14 ; b emit_b (0xd0)
+009c: 1f f1 00 71 ; chk_lt: cmp w8, #60
+00a0: c1 00 00 54 ; b.ne chk_gt (0xb8)
+00a4: c8 04 80 52 ; movz w8, #38
+00a8: 86 8d 8e d2 ; movz x6, #0x746c
+00ac: 66 07 a0 f2 ; movk x6, #0x003b, lsl #16
+00b0: 67 00 80 d2 ; movz x7, #3
+00b4: 07 00 00 14 ; b emit_b (0xd0)
+00b8: 1f f9 00 71 ; chk_gt: cmp w8, #62
+00bc: a1 00 00 54 ; b.ne emit_b (0xd0)
+00c0: c8 04 80 52 ; movz w8, #38
+00c4: e6 8c 8e d2 ; movz x6, #0x7467
+00c8: 66 07 a0 f2 ; movk x6, #0x003b, lsl #16
+00cc: 67 00 80 d2 ; movz x7, #3
+00d0: 9f 00 02 eb ; emit_b: cmp x4, x2
+00d4: c2 00 00 54 ; b.hs err (0xec)
+00d8: 08 68 24 38 ; strb w8, [x0, x4]
+00dc: 84 04 00 91 ; add x4, x4, #1
+00e0: ce ff ff 17 ; b loop (0x18)
+00e4: e0 03 04 aa ; done: mov x0, x4
+00e8: c0 03 5f d6 ; ret
+00ec: 00 00 80 92 ; err: movn x0, #0
+00f0: c0 03 5f d6 ; ret

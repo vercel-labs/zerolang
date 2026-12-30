@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "seq",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "060504030201"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:1108152157446"
+        }
+      ]
+    },
+    {
+      "name": "max_u48",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:281474976710655"
+        }
+      ]
+    },
+    {
+      "name": "high_bit",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:140737488355328"
+        }
+      ]
+    },
+    {
+      "name": "mac_addr",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffeeddccbbaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:187723572702975"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_returns_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65531"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

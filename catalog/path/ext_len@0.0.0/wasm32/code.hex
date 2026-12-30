@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 07                                                                            ; type section
+000a: 01 60 02 7f 7f 01 7f                                                             ; (i32, i32) -> i32
+0011: 03 02                                                                            ; function section
+0013: 01 00                                                                            ; 1 func: type 0
+0015: 05 04                                                                            ; memory section
+0017: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001b: 07 14                                                                            ; export section
+001d: 02                                                                               ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0027: 07 65 78 74 5f 6c 65 6e 00 00                                                    ; export "ext_len" func 0
+0031: 0a 6e                                                                            ; code section
+0033: 01                                                                               ; 1 body
+0034: 6c                                                                               ; body size (108)
+0035: 01 04 7f                                                                         ; 4 i32 locals: 2=i, 3=comp, 4=dot, 5=b
+0038: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                           ; if path >u 61440: return 0
+0045: 20 01 41 80 20 4b 04 40 41 00 0f 0b                                              ; if len >u 4096: return 0
+0051: 20 01 45 04 40 41 00 0f 0b                                                       ; if len == 0: return 0
+005a: 20 01 21 04                                                                      ; dot = len
+005e: 03 40                                                                            ; loop (insn 23 = 0x17)
+0060: 20 00 20 02 6a 2d 00 00 22 05 41 2f 46 04 40 20 01 21 04 20 02 41 01 6a 21 03 05 ; b=path[i]; if b=='/': dot=len; comp=i+1; else
+007b: 20 05 41 2e 46 20 02 20 03 4b 71 04 40 20 02 21 04 0b 0b                         ; if b=='.' && i>u comp: dot=i
+008e: 20 02 41 01 6a 22 02 20 01 49 0d 00                                              ; i++; br_if 0 (i <u len)
+009a: 0b                                                                               ; end loop
+009b: 20 01 20 04 6b 0b                                                                ; return len - dot; end

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "dst": "aa", "src": "00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 1 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "buf_len": 1, "src_len": 0 }, "returns": { "written": 0 }, "post": { "dst": "aa" } },
+    { "name": "all_five", "buffers": { "dst": "000000000000000000000000000000000000000000000000", "src": "263c3e222700000000000000000000000000000000000000" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 24 }, "src": { "buffer": "src", "offset": 0, "len": 24 }, "buf_len": 24, "src_len": 5 }, "returns": { "written": 24 }, "post": { "dst": "26616d703b266c743b2667743b2671756f743b262333393b" } },
+    { "name": "overflow_err", "buffers": { "dst": "00000000", "src": "22000000" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "src": { "buffer": "src", "offset": 0, "len": 4 }, "buf_len": 4, "src_len": 1 }, "returns": { "written": -1 } }
+  ]
+}

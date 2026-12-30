@@ -1,0 +1,232 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sqlite",
+  "name": "btree_hdr_size",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sqlite/btree_hdr_size",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sqlite/btree_hdr_size",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:714edfc35ae8502367049c0dbd70ab5733acfa6c2d2b6d9bdfffa81c6a3c2442",
+        "code_bytes": 35,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pt",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "size",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 12
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:61896bcb0737ea40843fc92867edf8b8a2ec756fccc9d2f62a30e47474b685aa",
+        "tests/public.json": "sha256:113801c53d4ad0a2f9abb13fa9e6fb94a8efa2557f95074c73f84baac6119f70",
+        "x86_64/code.hex": "sha256:7612db748450c21b9f252fcd937e86c377bf2eaac1084aae4357331dc59e9847"
+      },
+      "bundle_digest": "sha256:a7bc191444c565cae240069549e8121654c2b58d6df8f41e7571176ee3144f4d",
+      "tests_digest": "sha256:f752f228db1fb17fe6544a92bf7f1fae307d075045785d827060028016d7078e"
+    },
+    "arm64": {
+      "id": "sqlite-arm64/btree_hdr_size",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "sqlite-arm64/btree_hdr_size",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:05c7ad900573b37935b9dba97b91aca1ef2dfc50390ffc53a9780a8c110fd4f9",
+        "code_bytes": 56,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "pt",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "size",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 12
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:50ea450bdc3e03e35b3ee1eccf81adc5a2d68b34d335ed373b6573998b7ba2a6",
+        "intent.md": "sha256:61896bcb0737ea40843fc92867edf8b8a2ec756fccc9d2f62a30e47474b685aa",
+        "tests/public.json": "sha256:113801c53d4ad0a2f9abb13fa9e6fb94a8efa2557f95074c73f84baac6119f70"
+      },
+      "bundle_digest": "sha256:29e5828c72e0a0036131f8f3988a465198abe6b6a2d3654c3f1721901ef2f41e",
+      "tests_digest": "sha256:f752f228db1fb17fe6544a92bf7f1fae307d075045785d827060028016d7078e"
+    },
+    "wasm32": {
+      "id": "sqlite-wasm/btree_hdr_size",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sqlite-wasm/btree_hdr_size",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ce912ceef40f6ba5d83d65fbfc729ebc220a53c577a72696d9c8dc0655889674",
+        "code_bytes": 107,
+        "export": "btree_hdr_size",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "pt",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "size",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:61896bcb0737ea40843fc92867edf8b8a2ec756fccc9d2f62a30e47474b685aa",
+        "wasm32/code.hex": "sha256:a5c3faa7fe385be3198d3b03d31865889dcc799feb8555714fbf03bff0ca8fa7",
+        "wasm32/tests/public.json": "sha256:07c0a3a0ee78e6f9046b099a54bb4c8e22b1c5cf27f7807e4c319b6321f1ed17"
+      },
+      "bundle_digest": "sha256:5711caeca8ce383192b21fd80f45d9b95aba4f857e3e7199cf2459fec8481c64",
+      "tests_digest": "sha256:a9d3725e06a997c27d1154f8e799f9886799d25db6f98fb6f05f12167a11cd37"
+    }
+  }
+}

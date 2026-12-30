@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "val_0_A",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:65"
+        }
+      ]
+    },
+    {
+      "name": "val_12_M",
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:77"
+        }
+      ]
+    },
+    {
+      "name": "val_25_Z",
+      "steps": [
+        {
+          "args": [
+            "i32:25"
+          ],
+          "expected": "i32:90"
+        }
+      ]
+    },
+    {
+      "name": "val_26_2",
+      "steps": [
+        {
+          "args": [
+            "i32:26"
+          ],
+          "expected": "i32:50"
+        }
+      ]
+    },
+    {
+      "name": "val_28_4",
+      "steps": [
+        {
+          "args": [
+            "i32:28"
+          ],
+          "expected": "i32:52"
+        }
+      ]
+    },
+    {
+      "name": "val_31_7",
+      "steps": [
+        {
+          "args": [
+            "i32:31"
+          ],
+          "expected": "i32:55"
+        }
+      ]
+    },
+    {
+      "name": "val_32_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "val_64_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "val_128_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "val_255_oob",
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

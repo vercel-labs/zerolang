@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "leaf_table_3_cells", "buffers": { "page": "0d000000030020000030004000500000" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "count": 3 } },
+    { "name": "interior_table_2_cells", "buffers": { "page": "05000000020020000000000500300040" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "count": 2 } },
+    { "name": "cell_array_overflows_len", "buffers": { "page": "0d000000050020000030004000500000" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "count": -1 } },
+    { "name": "interior_short_11_rejected", "buffers": { "page": "0500000000000000000000" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "count": -1 } },
+    { "name": "invalid_type_rejected", "buffers": { "page": "0100000000000000" }, "params": { "page": { "buffer": "page", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "count": -1 } }
+  ]
+}
