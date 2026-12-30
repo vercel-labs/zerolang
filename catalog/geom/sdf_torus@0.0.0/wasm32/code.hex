@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                           ; magic
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (params_in, out) -> status
+0011: 03 02                                                 ; func section
+0013: 01 00                                                 ; func 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; min=1 max=1
+001b: 07 16                                                 ; export section
+001d: 02 06 6d 65 6d 6f 72 79 02 00                         ; "memory"
+0027: 09 73 64 66 5f 74 6f 72 75 73 00 00                   ; "sdf_torus"
+0033: 0a 60                                                 ; code section
+0035: 01 5e                                                 ; 1 body
+0037: 01 02 7d                                              ; 2 f32 locals: 2=qx, 3=py
+003a: 20 00 41 ec ff 03 4b 04 40 41 01 0f 0b                ; if params_in >u 65516 return 1
+0047: 20 01 41 fc ff 03 4b 04 40 41 01 0f 0b                ; if out >u 65532 return 1
+0054: 20 00 2a 02 00 20 00 2a 02 00 94                      ; px*px
+005f: 20 00 2a 02 08 20 00 2a 02 08 94 92 91                ; sqrt(px^2 + pz^2)
+006c: 20 00 2a 02 0c 93 21 02                               ; qx = ... - major_r
+0074: 20 00 2a 02 04 21 03                                  ; py = [params_in+4]
+007b: 20 01                                                 ; out
+007d: 20 02 20 02 94 20 03 20 03 94 92 91                   ; sqrt(qx^2 + py^2)
+0089: 20 00 2a 02 10 93                                     ; - minor_r
+008f: 38 02 00                                              ; f32.store [out]
+0092: 41 00 0b                                              ; return 0

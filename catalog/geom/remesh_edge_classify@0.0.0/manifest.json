@@ -1,0 +1,463 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "remesh_edge_classify",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/remesh_edge_classify",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/remesh_edge_classify",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:b1f293d4bd3975b99f9f3b003a37b2763688850585a62975918097b42e972beb",
+        "code_bytes": 189,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "edges_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 24
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "target_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 4
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "flags_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rcx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "n_edges",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1025
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ],
+            [
+              "rdx",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 1024
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 Botsch-Kobbelt isotropic remeshing edge classifier (Tier 2).",
+      "files": {
+        "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
+        "tests/public.json": "sha256:2aa6f0eb18727085609be136fb41ab83cbde7ba6e5f84348643eeb97c607807b",
+        "x86_64/code.hex": "sha256:d068d30fbe4e051580885e39213ff9b322aa7b91de91b4b1de1b284d7c807e94"
+      },
+      "bundle_digest": "sha256:4a68fa0e43ce2a48eb906115a8269fc47e0ce956e3e287d831a48be952250899",
+      "tests_digest": "sha256:0f23a06f58ec2da5fdacf65431fdfe41ba7fee420e64c53e17da0d6821ceeea1"
+    },
+    "arm64": {
+      "id": "geom-arm64/remesh_edge_classify",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/remesh_edge_classify",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:301f77990b2fcc5e1d6860b69be9494ede009712c01176fefddef979977583ae",
+        "code_bytes": 196,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "edges_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 24
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "target_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 4
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "flags_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x3"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "n_edges",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1025
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 1024
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 Botsch-Kobbelt isotropic remeshing edge classifier (Tier 2).",
+      "files": {
+        "arm64/code.hex": "sha256:cf8b0976809f1b9d9225cabea073face780f1170564c19ad32f94879de30aadd",
+        "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
+        "tests/public.json": "sha256:2aa6f0eb18727085609be136fb41ab83cbde7ba6e5f84348643eeb97c607807b"
+      },
+      "bundle_digest": "sha256:bb4141b1f9bcd157140d20be678dbbd08b34334960bf902162769a5b431e5b4a",
+      "tests_digest": "sha256:0f23a06f58ec2da5fdacf65431fdfe41ba7fee420e64c53e17da0d6821ceeea1"
+    },
+    "wasm32": {
+      "id": "geom-wasm/remesh_edge_classify",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/remesh_edge_classify",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:37ed380a29b880c24ad2a7106284cc2e3695a74521ba6d0bcd343c662bf161f7",
+        "code_bytes": 353,
+        "export": "remesh_edge_classify",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "edges_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "target_in",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "flags_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n_edges",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 1024
+        }
+      },
+      "proof_notes": "Verified wasm32 Botsch-Kobbelt isotropic remeshing edge classifier (Tier 2).",
+      "files": {
+        "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
+        "wasm32/code.hex": "sha256:2ca84f23363898914aee5cd07a5de13784847fe4d8d3445d71fca8ab14a8ecf9",
+        "wasm32/tests/public.json": "sha256:8535bda802c680357b89b299106cdf97e475766fa26d87ef25fcd56afe3572af"
+      },
+      "bundle_digest": "sha256:b9cde69dd81bc63819a55d5bdd94d323a68634b7df45daaa34b79ae59d58afa8",
+      "tests_digest": "sha256:48e27158f50a8e54e56692bb268543bf45a5777594047a73e9738554201a8259"
+    }
+  }
+}

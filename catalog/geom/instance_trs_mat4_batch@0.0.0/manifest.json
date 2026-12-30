@@ -1,0 +1,412 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "instance_trs_mat4_batch",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/instance_trs_mat4_batch",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/instance_trs_mat4_batch",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:216095e7641a5309f0267ace34ceca2c8905c8abe4d2a570195262558c228906",
+        "code_bytes": 504,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "trs_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rdx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 40
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "mats_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rdx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "flags",
+            "rdx"
+          ],
+          "preserves": [
+            "rbx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rdx"
+          }
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/instance_trs_mat4_batch@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:aa852fc49d0d81bf13a51f46ca8aabcc1d6b875fc24b16feab343aff9da6742b",
+        "tests/public.json": "sha256:0204f6b9d83cc792222ea398e37b44d089859adaaf275cd98d8320c4c65b6318",
+        "x86_64/code.hex": "sha256:e6a584c0fbcdd9b88d93000af62e78017c0f557918bd66b8a6414c03adb6ef7a"
+      },
+      "bundle_digest": "sha256:09a466c7ee1c4ec42d5c7a1d1fd566c08cbcecba5ea03d9483e47987e0a0de4c",
+      "tests_digest": "sha256:f836aef4e6bdf2dcc7d0cc19261bcf8cd2270bef2832d58763753b7726b76c9e"
+    },
+    "arm64": {
+      "id": "geom-arm64/instance_trs_mat4_batch",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/instance_trs_mat4_batch",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5ddf7c47af038616218e29bc6612b929e2398a06467ab36b9b8f71882b7600a5",
+        "code_bytes": 364,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "trs_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x2"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 40
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "mats_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x2"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "count",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x9",
+            "x10",
+            "x11",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "flags",
+            "x2"
+          ],
+          "preserves": [
+            "x1",
+            "x8",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v21",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x2"
+          }
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/instance_trs_mat4_batch@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:6ab04f74db126170b4d4f123bf69a618cc7bde4967288fa54760ed9155318d43",
+        "intent.md": "sha256:aa852fc49d0d81bf13a51f46ca8aabcc1d6b875fc24b16feab343aff9da6742b",
+        "tests/public.json": "sha256:0204f6b9d83cc792222ea398e37b44d089859adaaf275cd98d8320c4c65b6318"
+      },
+      "bundle_digest": "sha256:a14b6ee0317f9f96ad715a5d5d7d6988c0c727cf8acafde895a79a5719149e3a",
+      "tests_digest": "sha256:f836aef4e6bdf2dcc7d0cc19261bcf8cd2270bef2832d58763753b7726b76c9e"
+    },
+    "wasm32": {
+      "id": "geom-wasm/instance_trs_mat4_batch",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/instance_trs_mat4_batch",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:aef6e33290abc3afa0c2d37454dc80aabbb96b3f0010d844794ce2796acb2c8e",
+        "code_bytes": 678,
+        "export": "instance_trs_mat4_batch",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "trs_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "mats_out",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "count",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 512
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/instance_trs_mat4_batch@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:aa852fc49d0d81bf13a51f46ca8aabcc1d6b875fc24b16feab343aff9da6742b",
+        "wasm32/code.hex": "sha256:8d6c7938cde47b6b1b24708995b4f82b483b5562384ed99e8158881149d2f88d",
+        "wasm32/tests/public.json": "sha256:e9ec652f6961cd6ce13aa7b6e88199b212e989e7d0c314291d86006a746c4923"
+      },
+      "bundle_digest": "sha256:5eefbad1589d15f3a0dc6fed1ee251c0b5a42cce7fee93601d77c00c6e1f088f",
+      "tests_digest": "sha256:0bb23eee2b217dfb7d438786400f66d3ee8a6963f30b7d1adc43f73c7dd2d015"
+    }
+  }
+}

@@ -1,0 +1,378 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "geom",
+  "name": "sdf_smooth_ops",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "geom/sdf_smooth_ops",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/sdf_smooth_ops",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e078d2e043020c395ea2d53d69d105c0108d845c539537a364eed446b4538907",
+        "code_bytes": 200,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "op",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rsi",
+              "rdi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified x86_64 implementation of geom/sdf_smooth_ops@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:6c343f5797b7666caf6b109576333d4e8d5c83e66fb9dabb9b52e619f2cc7cc7",
+        "tests/public.json": "sha256:4a34008c708d276a7d4f39f807a1eb0d98ef00ad47d586a8e110a6666fb03b04",
+        "x86_64/code.hex": "sha256:19890011465db7f3d529fdc9e049d11c739398173835090d6ea08b1fa0fcea2e"
+      },
+      "bundle_digest": "sha256:f896c6fc86b25be607d0f301e215465c245babd3faa6e870372611d2548f7147",
+      "tests_digest": "sha256:646cb1b25d2eae5466c3f21057e0141892f6262d2b870540e7ec13b49ec22f48"
+    },
+    "arm64": {
+      "id": "geom-arm64/sdf_smooth_ops",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/sdf_smooth_ops",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2f491f011a5f87370cea52d4f9bddb243d7a761cdf208b73998a18f72577d8a0",
+        "code_bytes": 208,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "params_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 12
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "op",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x1",
+              "x0"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified arm64 implementation of geom/sdf_smooth_ops@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "arm64/code.hex": "sha256:868c8229b1f5ee1c130e5a704eb19ff6fd317aef783a5f8a2379d41164b78861",
+        "intent.md": "sha256:6c343f5797b7666caf6b109576333d4e8d5c83e66fb9dabb9b52e619f2cc7cc7",
+        "tests/public.json": "sha256:4a34008c708d276a7d4f39f807a1eb0d98ef00ad47d586a8e110a6666fb03b04"
+      },
+      "bundle_digest": "sha256:0cf3481c9cf173888e678238fc585777baa65f426f9147ec41506eb761f848fc",
+      "tests_digest": "sha256:646cb1b25d2eae5466c3f21057e0141892f6262d2b870540e7ec13b49ec22f48"
+    },
+    "wasm32": {
+      "id": "geom-wasm/sdf_smooth_ops",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/sdf_smooth_ops",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:8dd702c49111c1134b1c1ac3b769c1cab970c4c77e36ccefd5fb869b6cfc4d79",
+        "code_bytes": 309,
+        "export": "sdf_smooth_ops",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "params_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "out",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "op",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "proof_notes": "Verified wasm32 implementation of geom/sdf_smooth_ops@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "files": {
+        "intent.md": "sha256:6c343f5797b7666caf6b109576333d4e8d5c83e66fb9dabb9b52e619f2cc7cc7",
+        "wasm32/code.hex": "sha256:4cd7a56cc58ebceb9e0151a32f29e6c02c0dd02e7ef56e8644fe15dce4160b8c",
+        "wasm32/tests/public.json": "sha256:e89396888644a0301d571f1222aa8c02f26a8b531ffe501871ef0690c5d79111"
+      },
+      "bundle_digest": "sha256:0600cc339ba20176806148a06add855115528878655f09353e2708b492d6de11",
+      "tests_digest": "sha256:71de6ad7e00ebca855f1f2d742451ea5a38e3d6387bfd4d62e7e2b933ec7fb92"
+    }
+  }
+}

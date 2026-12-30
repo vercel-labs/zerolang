@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "four_forsyth_regimes_exact",
+      "mem_writes": [{ "offset": 0, "hex": "ffffffff04000000010000000400000003000000010000000000000000000000" }],
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": [{ "offset": 256, "hex": "0000803f0000e03f00004040000080bf" }]
+    },
+    {
+      "name": "empty_batch",
+      "steps": [{ "args": ["i32:0", "i32:256", "i32:0"], "expected": "i32:0" }]
+    }
+  ]
+}
