@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0e 6d 75 72 6d 75 72 33 5f 66 6d 69 78 33 32 00 00 ; export "murmur3_fmix32" func 0
+0037: 0a 2a                                              ; code section
+0039: 01                                                 ; 1 body
+003a: 28                                                 ; body size (40)
+003b: 00                                                 ; 0 locals
+003c: 20 00 20 00 41 10 76 73 41 eb 94 af af 78 6c 22 00 ; h = (h ^ (h >>u 16)) * 0x85ebca6b
+004d: 20 00 41 0d 76 73 41 b5 dc ca 95 7c 6c 22 00       ; h = (h ^ (h >>u 13)) * 0xc2b2ae35
+005c: 20 00 41 10 76 73 0b                               ; return h ^ (h >>u 16); end

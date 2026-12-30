@@ -1,0 +1,209 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "inline_23",
+      "buffers": {
+        "buf": "17"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "packed": 4294967319
+      }
+    },
+    {
+      "name": "nint_0",
+      "buffers": {
+        "buf": "20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "packed": 4294967296
+      }
+    },
+    {
+      "name": "u8_100",
+      "buffers": {
+        "buf": "1864"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "packed": 8589934692
+      }
+    },
+    {
+      "name": "u8_trunc",
+      "buffers": {
+        "buf": "18"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "u16_1000",
+      "buffers": {
+        "buf": "1903e8"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "packed": 12884902888
+      }
+    },
+    {
+      "name": "u16_trunc",
+      "buffers": {
+        "buf": "1903"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "u32_1000000",
+      "buffers": {
+        "buf": "1a000f4240"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "packed": 21475836480
+      }
+    },
+    {
+      "name": "u32_max",
+      "buffers": {
+        "buf": "7affffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "packed": 25769803775
+      }
+    },
+    {
+      "name": "u32_trunc",
+      "buffers": {
+        "buf": "1a000f42"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "u64_rejected",
+      "buffers": {
+        "buf": "1b0000000100000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "mt7_rejected",
+      "buffers": {
+        "buf": "f5"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "packed": -1
+      }
+    }
+  ]
+}

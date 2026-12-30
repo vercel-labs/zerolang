@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "uint_0",
+      "params": {
+        "mt": 0,
+        "ai": 0
+      },
+      "returns": {
+        "ib": 0
+      }
+    },
+    {
+      "name": "nint_24",
+      "params": {
+        "mt": 1,
+        "ai": 24
+      },
+      "returns": {
+        "ib": 56
+      }
+    },
+    {
+      "name": "tstr_5",
+      "params": {
+        "mt": 3,
+        "ai": 5
+      },
+      "returns": {
+        "ib": 101
+      }
+    },
+    {
+      "name": "arr_indef",
+      "params": {
+        "mt": 4,
+        "ai": 31
+      },
+      "returns": {
+        "ib": 159
+      }
+    },
+    {
+      "name": "true",
+      "params": {
+        "mt": 7,
+        "ai": 21
+      },
+      "returns": {
+        "ib": 245
+      }
+    },
+    {
+      "name": "break",
+      "params": {
+        "mt": 7,
+        "ai": 31
+      },
+      "returns": {
+        "ib": 255
+      }
+    }
+  ]
+}
