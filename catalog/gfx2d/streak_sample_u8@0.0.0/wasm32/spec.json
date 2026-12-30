@@ -1,0 +1,46 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "dst_c", "kind": "int", "sort": "u32" },
+    { "name": "head_c", "kind": "int", "sort": "u32" },
+    { "name": "tail_c", "kind": "int", "sort": "u32" },
+    { "name": "t_q8", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "out_c", "sort": "u32" }],
+  "lets": {
+    "inv": { "op": "sub", "a": { "op": "lit", "sort": "u32", "v": 256 }, "b": { "op": "param", "name": "t_q8" } },
+    "sum": {
+      "op": "add",
+      "a": { "op": "param", "name": "dst_c" },
+      "b": {
+        "op": "lshr",
+        "a": {
+          "op": "add",
+          "a": { "op": "mul", "a": { "op": "param", "name": "head_c" }, "b": { "op": "let", "name": "inv" } },
+          "b": { "op": "mul", "a": { "op": "param", "name": "tail_c" }, "b": { "op": "param", "name": "t_q8" } }
+        },
+        "b": { "op": "lit", "sort": "u32", "v": 8 }
+      }
+    }
+  },
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "dst_c" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "head_c" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "tail_c" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "t_q8" }, "b": { "op": "lit", "sort": "u32", "v": 256 } }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "out_c" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "ugt", "a": { "op": "let", "name": "sum" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+        "then": { "op": "lit", "sort": "u32", "v": 255 },
+        "else": { "op": "let", "name": "sum" }
+      }
+    },
+    { "op": "ule", "a": { "op": "result", "name": "out_c" }, "b": { "op": "lit", "sort": "u32", "v": 255 } }
+  ]
+}
