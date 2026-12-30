@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "no_route_0",
+      "params": {
+        "code": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "port_4",
+      "params": {
+        "code": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "max_6",
+      "params": {
+        "code": 6
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_7",
+      "params": {
+        "code": 7
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

@@ -13,3 +13,9 @@ Classify common RFC 792 ICMPv4 message types (`0..255`): `1`=Echo Reply (`0`), `
 
 - ABI: `x0 = t` (`0..255`) -> `x0 = kind` (`0..6`).
 - Edge cases: `0`->`1`; `3`->`2`; `5`->`3`; `8`->`4`; `11`->`5`; `12`->`6`; `13`->`0`.
+
+## wasm32
+
+Classify RFC 792 ICMPv4 message type (`0->1, 3->2, 5->3, 8->4, 11->5, 12->6, else 0`).
+
+- ABI: `(t: i32) -> kind: i32`.
