@@ -905,7 +905,24 @@ function isAuditedReturnSafeBody(
   verifiedCloneCallSites: boolean = false,
 ): boolean {
   if (span.side_effect_class === "syscall:clone") {
-    return verifiedCloneCallSites === true && span.audited === true;
+    if (!(verifiedCloneCallSites === true && span.audited === true)) {
+      return false;
+    }
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.branchKind === "call" || insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
+        return false;
+      }
+      if (isReturnInsn(insn)) {
+        if (arch.id === "linux-x86_64" && (insn.opName !== "ret" || insn.bytesHex !== "c3")) {
+          return false;
+        }
+        if (arch.id === "linux-aarch64" && (insn.opName !== "ret" || insn.srcReg !== "x30")) {
+          return false;
+        }
+      }
+    }
+    return true;
   }
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;

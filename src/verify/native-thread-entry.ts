@@ -25,12 +25,21 @@ export const SPAWN_WORKER_STACK_ALIGN = 16;
 
 export type NativeThreadArch = "linux-x86_64" | "linux-aarch64";
 
+export type NativeCloneSpanRange = {
+  readonly startVa: number;
+  readonly endVa: number;
+};
+
 export type NativeCloneVerifyRequest = {
   readonly arch: NativeThreadArch;
   readonly bytes: readonly number[];
   readonly codeBaseVa: number;
   readonly spawnWorkerEntryVas: readonly number[];
   readonly verifiedWorkerEntryVas: readonly number[];
+  /** Optional full VA ranges of every `spawn_worker` span so interior branch targets fail closed. */
+  readonly spawnWorkerRanges?: readonly NativeCloneSpanRange[];
+  /** Optional span-relative offsets targeted by external branches/calls from other spans. */
+  readonly externalEntryOffsets?: readonly number[];
   readonly concurrentMemoryModelVerified?: boolean;
 };
 
@@ -57,6 +66,8 @@ export type NativeCloneVerifyResult =
         | "clone-unverified-worker-entry"
         | "clone-invalid-stack-bytes"
         | "clone-indirect-transfer-forbidden"
+        | "clone-interior-spawn-target"
+        | "clone-misaligned-external-entry"
         | "clone-syscall-contract-failed";
       readonly offset: number;
       readonly message: string;
@@ -327,6 +338,26 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
 
   const insns = decoded.insns;
   const boundaries = collectBlockBoundaryOffsets(insns);
+  const insnOffsets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) {
+    insnOffsets.add(insns[i]!.offset);
+  }
+  if (req.externalEntryOffsets !== undefined) {
+    for (let i = 0; i < req.externalEntryOffsets.length; i++) {
+      const extOff = req.externalEntryOffsets[i]!;
+      if (!Number.isSafeInteger(extOff) || extOff < 0 || !insnOffsets.has(extOff)) {
+        return {
+          ok: false,
+          code: "clone-misaligned-external-entry",
+          offset: Number.isSafeInteger(extOff) && extOff >= 0 ? extOff : 0,
+          message: `external branch/call target at offset 0x${(Number.isSafeInteger(extOff) && extOff >= 0 ? extOff : 0).toString(16)} does not land on an instruction boundary`,
+          premises: defaultPremises,
+        };
+      }
+      boundaries.add(extOff);
+    }
+  }
+  const spawnRanges = req.spawnWorkerRanges ?? [];
   const regs = new Map<string, bigint>();
   const callSites: VerifiedWorkerCallSite[] = [];
   const observations: SyscallSiteCheck[] = [];
@@ -340,7 +371,12 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
       regs.clear();
     }
 
-    if (insn.opClass === "jmp_indirect" || (insn.opClass === "call" && insn.branchTarget === null)) {
+    if (
+      insn.opClass === "jmp_indirect" ||
+      insn.opClass === "call_indirect" ||
+      ((insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+        insn.branchTarget === null)
+    ) {
       return {
         ok: false,
         code: "clone-indirect-transfer-forbidden",
@@ -350,8 +386,23 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
       };
     }
 
-    if ((insn.branchKind === "call" || insn.branchKind === "jmp") && insn.branchTarget !== null) {
+    if (
+      (insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+      insn.branchTarget !== null
+    ) {
       const targetVa = req.codeBaseVa + insn.branchTarget;
+      for (let sr = 0; sr < spawnRanges.length; sr++) {
+        const range = spawnRanges[sr]!;
+        if (targetVa > range.startVa && targetVa < range.endVa) {
+          return {
+            ok: false,
+            code: "clone-interior-spawn-target",
+            offset: insn.offset,
+            message: `branch/call at 0x${insn.offset.toString(16)} targets interior offset 0x${targetVa.toString(16)} of spawn_worker span [0x${range.startVa.toString(16)}, 0x${range.endVa.toString(16)})`,
+            premises: defaultPremises,
+          };
+        }
+      }
       if (spawnSet.has(targetVa)) {
         const workerVa = bigintToSafeNonNeg(regs.get(workerReg));
         if (workerVa === null) {

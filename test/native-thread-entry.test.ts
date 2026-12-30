@@ -398,4 +398,112 @@ test("verifyElf wires verifyNativeCloneCallSites automatically on images linking
   });
   assert.equal(badStackRes.ok, false, "invalid stack_bytes must be refused by verifyElf");
   assert.equal(badStackRes.code, "clone-invalid-stack-bytes");
+
+  // 5. Negative: indirect call (`call rax` / `ff d0` on x86-64 and `blr x0` / `00 00 3f d6` on AArch64)
+  //    MUST be refused fail-closed (`clone-indirect-transfer-forbidden`).
+  const x64CallIndirect = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: [0xff, 0xd0, 0xc3],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [0x401021],
+    verifiedWorkerEntryVas: [0x401027],
+  });
+  assert.equal(x64CallIndirect.ok, false, "x86-64 call_indirect must fail closed");
+  if (!x64CallIndirect.ok) assert.equal(x64CallIndirect.code, "clone-indirect-transfer-forbidden");
+
+  const armBlr = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: [0x00, 0x00, 0x3f, 0xd6, 0xc0, 0x03, 0x5f, 0xd6],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [0x401048],
+    verifiedWorkerEntryVas: [0x401020],
+  });
+  assert.equal(armBlr.ok, false, "AArch64 blr (call_indirect) must fail closed");
+  if (!armBlr.ok) assert.equal(armBlr.code, "clone-indirect-transfer-forbidden");
+
+  // 6. Negative: conditional branch (`je spawn_worker` / `0f 84 rel32`) targeting spawn_worker
+  //    without proved worker/stack setup MUST fail closed (cannot bypass via jcc!).
+  const jccToSpawn = [
+    0x0f, 0x84, ...rel32Le(MAIN_VA, 6, SPAWN_VA),
+    0x31, 0xff,
+    0xe9, ...rel32Le(MAIN_VA + 8, 5, EXIT_VA),
+  ];
+  const jccImg = buildSpawnWorkerPieImage(jccToSpawn);
+  const jccRes = verifyElf(jccImg.image, {
+    ranges: jccImg.ranges,
+    layout: "standalone",
+    catalog: jccImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(jccRes.ok, false, "conditional branch jcc into spawn_worker without setup must fail closed");
+  assert.equal(jccRes.code, "clone-unproved-worker-entry");
+
+  // 7. Negative: branch targeting interior offset of spawn_worker span (`SPAWN_VA + 4`) fails closed.
+  const interiorCode = [
+    0xe9, ...rel32Le(MAIN_VA, 5, SPAWN_VA + 4),
+  ];
+  const interiorImg = buildSpawnWorkerPieImage(interiorCode);
+  const interiorRes = verifyElf(interiorImg.image, {
+    ranges: interiorImg.ranges,
+    layout: "standalone",
+    catalog: interiorImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(interiorRes.ok, false, "branch to interior offset of spawn_worker must fail closed");
+  assert.equal(interiorRes.code, "clone-interior-spawn-target");
+
+  // 8. Negative: cross-span jump from worker directly to `main + callOffset` bypassing `lea rdi`/`mov edx` setup.
+  const crossBypassImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  // Inside makeMain: lea(7) + xor(2) + mov(5) = offset 14 is `call SPAWN_VA` (VA 0x200e).
+  // Replace worker (at file 0x1100, VA 0x2100) with `jmp 0x200e` (5 bytes).
+  const jumpToCall = [0xe9, ...rel32Le(WORKER_VA, 5, MAIN_VA + 14)];
+  for (let i = 0; i < jumpToCall.length; i++) crossBypassImg.image[0x1100 + i] = jumpToCall[i]!;
+  const crossBypassRanges: AuthoredRange[] = [
+    crossBypassImg.ranges[0]!,
+    { range_id: "worker", file_offset: 0x1100, capacity: 0x100, used_length: jumpToCall.length, allowed_edges: [] },
+  ];
+  const crossBypassRes = verifyElf(crossBypassImg.image, {
+    ranges: crossBypassRanges,
+    layout: "standalone",
+    catalog: crossBypassImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(crossBypassRes.ok, false, "cross-span jump skipping worker setup must fail closed");
+  assert.equal(crossBypassRes.code, "clone-unproved-worker-entry");
+
+  // 9. Negative: ELF e_entry pointing directly to SPAWN_VA fails closed (`clone-direct-entry-forbidden`).
+  const directEntryImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  // Patch e_entry (offset 24, u64 LE) from 0x2000 to SPAWN_VA (0x2200).
+  directEntryImg.image[24] = SPAWN_VA & 0xff;
+  directEntryImg.image[25] = (SPAWN_VA >>> 8) & 0xff;
+  const directEntryRes = verifyElf(directEntryImg.image, {
+    ranges: directEntryImg.ranges,
+    layout: "standalone",
+    catalog: directEntryImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(directEntryRes.ok, false, "ELF e_entry entering spawn_worker directly must fail closed");
+  assert.equal(directEntryRes.code, "clone-direct-entry-forbidden");
+
+  // 10. Negative: non-terminating span falling through directly into SPAWN_VA fails closed (`clone-fallthrough-forbidden`).
+  const fallImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  // Place a 0x100-byte NOP sled in worker (VA 0x2100..0x2200, right before SPAWN_VA 0x2200) with no ret/jmp!
+  for (let i = 0; i < 0x100; i++) fallImg.image[0x1100 + i] = 0x90;
+  const fallRanges: AuthoredRange[] = [
+    fallImg.ranges[0]!,
+    { range_id: "worker", file_offset: 0x1100, capacity: 0x100, used_length: 0x100, allowed_edges: [] },
+  ];
+  const fallRes = verifyElf(fallImg.image, {
+    ranges: fallRanges,
+    layout: "standalone",
+    catalog: fallImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(fallRes.ok, false, "fallthrough into spawn_worker must fail closed");
+  assert.equal(fallRes.code, "clone-fallthrough-forbidden");
 });
