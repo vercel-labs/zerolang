@@ -1,0 +1,308 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "digits_range",
+      "buffers": {
+        "buf": "5b302d395d2b",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 5
+      },
+      "post": {
+        "out_bitmap32": "000000000000ff03000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "negated_digits",
+      "buffers": {
+        "buf": "5b5e302d395d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 6
+      },
+      "post": {
+        "out_bitmap32": "ffffffffffff00fcffffffffffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "hex_ranges",
+      "buffers": {
+        "buf": "5b302d39612d66412d465d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 11
+      },
+      "post": {
+        "out_bitmap32": "000000000000ff037e0000007e00000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "shorthand_word",
+      "buffers": {
+        "buf": "5b5c775d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 4
+      },
+      "post": {
+        "out_bitmap32": "000000000000ff03feffff87feffff0700000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "shorthand_nonword",
+      "buffers": {
+        "buf": "5b5c575d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 4
+      },
+      "post": {
+        "out_bitmap32": "ffffffffffff00fc01000078010000f8ffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "shorthand_space",
+      "buffers": {
+        "buf": "5b5c735d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 4
+      },
+      "post": {
+        "out_bitmap32": "003e000001000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "leading_rbrack",
+      "buffers": {
+        "buf": "5b5d615d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 4
+      },
+      "post": {
+        "out_bitmap32": "0000000000000000000000200200000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "trailing_dash",
+      "buffers": {
+        "buf": "5b612d5d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 4
+      },
+      "post": {
+        "out_bitmap32": "0000000000200000000000000200000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "control_and_meta_escapes",
+      "buffers": {
+        "buf": "5b5c6e5c745c5c5c5d5d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": 10
+      },
+      "post": {
+        "out_bitmap32": "0006000000000000000000300000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "inverted_range_rejected",
+      "buffers": {
+        "buf": "5b7a2d615d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": -1
+      }
+    },
+    {
+      "name": "unclosed_rejected",
+      "buffers": {
+        "buf": "5b612d7a",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": -1
+      }
+    },
+    {
+      "name": "empty_class_rejected",
+      "buffers": {
+        "buf": "5b5d",
+        "out_bitmap32": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "out_bitmap32": {
+          "buffer": "out_bitmap32",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "consumed": -1
+      }
+    }
+  ]
+}

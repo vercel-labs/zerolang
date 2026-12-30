@@ -1,0 +1,14 @@
+; timer-arm64/wheel_level (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = delta (u64) -> x0 = hierarchical 64-slot wheel level (0..3)
+0000: 01 00 80 d2 ; mov x1, #0
+0004: 1f 00 01 f1 ; cmp x0, #64
+0008: 03 01 00 54 ; b.lo done
+000c: 21 04 00 91 ; add x1, x1, #1
+0010: 1f 04 40 f1 ; cmp x0, #4096
+0014: a3 00 00 54 ; b.lo done
+0018: 21 04 00 91 ; add x1, x1, #1
+001c: 1f 00 41 f1 ; cmp x0, #262144
+0020: 43 00 00 54 ; b.lo done
+0024: 21 04 00 91 ; add x1, x1, #1
+0028: e0 03 01 aa ; done: mov x0, x1
+002c: c0 03 5f d6 ; ret

@@ -1,0 +1,128 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bit_0_set",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0100"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bit_0_clear",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "fe00"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bit_7_set",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "8000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:7"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bit_11_set",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0008"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:11"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "oob_exact",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:2",
+            "i64:16"
+          ],
+          "expected": "i64:-22"
+        }
+      ]
+    },
+    {
+      "name": "oob_empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:-22"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_einval",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:61441",
+            "i64:8",
+            "i64:0"
+          ],
+          "expected": "i64:-22"
+        }
+      ]
+    }
+  ]
+}

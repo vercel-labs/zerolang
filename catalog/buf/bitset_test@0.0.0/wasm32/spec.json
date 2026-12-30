@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "bits",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "span_param": "len",
+      "nullable": false
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "bit_idx",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "bit_or_err",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "bits"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 61440
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 4096
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "bit_or_err"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "bit_idx"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "bits",
+                "off": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "param",
+                    "name": "bit_idx"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "bit_idx"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 7
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffea"
+        }
+      }
+    }
+  ]
+}

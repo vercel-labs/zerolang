@@ -1,0 +1,15 @@
+0000: 48 85 f6             ; test rsi, rsi
+0003: 74 21                ; jz err (-> 0026)
+0005: 48 83 fe 1e          ; cmp rsi, 30
+0009: 77 1b                ; ja err (-> 0026)
+000b: 89 f1                ; mov ecx, esi
+000d: ba 01 00 00 00       ; mov edx, 1
+0012: 48 d3 e2             ; shl rdx, cl
+0015: 48 83 ea 01          ; sub rdx, 1
+0019: 48 89 f8             ; mov rax, rdi
+001c: 48 01 d0             ; add rax, rdx
+001f: 72 05                ; jb err (-> 0026)
+0021: 48 d3 e8             ; shr rax, cl
+0024: eb 07                ; jmp done (-> 002d)
+0026: 48 c7 c0 ff ff ff ff ; err: mov rax, -1
+002d: c3                   ; done: ret

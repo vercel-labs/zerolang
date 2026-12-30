@@ -1,0 +1,31 @@
+; utf16/decode_first_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = (bytes_consumed << 24) | cp (bytes=2 or 4), or -1
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 72 55             ; jb fail
+0006: 0f b6 07          ; movzx eax, byte ptr [rdi]
+0009: c1 e0 08          ; shl eax, 8
+000c: 0f b6 4f 01       ; movzx ecx, byte ptr [rdi + 1]
+0010: 01 c8             ; add eax, ecx
+0012: 8d 88 00 28 ff ff ; lea ecx, [rax - 0xd800]
+0018: 81 f9 ff 07 00 00 ; cmp ecx, 0x07ff
+001e: 76 06             ; jbe surr
+0020: 05 00 00 00 02    ; add eax, 0x02000000
+0025: c3                ; ret
+0026: 81 f9 ff 03 00 00 ; surr: cmp ecx, 0x03ff
+002c: 77 2d             ; ja fail
+002e: 48 83 fe 04       ; cmp rsi, 4
+0032: 72 27             ; jb fail
+0034: 0f b6 57 02       ; movzx edx, byte ptr [rdi + 2]
+0038: c1 e2 08          ; shl edx, 8
+003b: 0f b6 47 03       ; movzx eax, byte ptr [rdi + 3]
+003f: 01 c2             ; add edx, eax
+0041: 81 ea 00 dc 00 00 ; sub edx, 0xdc00
+0047: 81 fa ff 03 00 00 ; cmp edx, 0x03ff
+004d: 77 0c             ; ja fail
+004f: c1 e1 0a          ; shl ecx, 10
+0052: 01 d1             ; add ecx, edx
+0054: 8d 81 00 00 01 04 ; lea eax, [rcx + 0x04010000]
+005a: c3                ; ret
+005b: 31 c0             ; fail: xor eax, eax
+005d: 48 ff c8          ; dec rax
+0060: c3                ; ret

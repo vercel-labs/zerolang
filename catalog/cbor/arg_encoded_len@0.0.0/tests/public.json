@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "val": 0
+      },
+      "returns": {
+        "hlen": 1
+      }
+    },
+    {
+      "name": "max_inline",
+      "params": {
+        "val": 23
+      },
+      "returns": {
+        "hlen": 1
+      }
+    },
+    {
+      "name": "min_u8",
+      "params": {
+        "val": 24
+      },
+      "returns": {
+        "hlen": 2
+      }
+    },
+    {
+      "name": "max_u8",
+      "params": {
+        "val": 255
+      },
+      "returns": {
+        "hlen": 2
+      }
+    },
+    {
+      "name": "min_u16",
+      "params": {
+        "val": 256
+      },
+      "returns": {
+        "hlen": 3
+      }
+    },
+    {
+      "name": "max_u16",
+      "params": {
+        "val": 65535
+      },
+      "returns": {
+        "hlen": 3
+      }
+    },
+    {
+      "name": "min_u32",
+      "params": {
+        "val": 65536
+      },
+      "returns": {
+        "hlen": 5
+      }
+    },
+    {
+      "name": "max_u32",
+      "params": {
+        "val": 4294967295
+      },
+      "returns": {
+        "hlen": 5
+      }
+    },
+    {
+      "name": "min_u64",
+      "params": {
+        "val": 4294967296
+      },
+      "returns": {
+        "hlen": 9
+      }
+    }
+  ]
+}

@@ -160,6 +160,27 @@ const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<stri
     ],
   ],
   [
+    "native-patch-check",
+    [
+      "  zero native-patch-check --elf <path> --symbol <name> (--replacement <hex-file> | --hex \"<bytes>\") [--symbol-va <va>] [--target <id>] [--profile <id>] [--abi <id>] [--signature <kind> --contract-justification \"<text>\"] [--compact | --no-compact] [--json]",
+      "                                          read-only Phase 1 same-slot in-place ELF64 leaf check and manifest proposal",
+    ],
+  ],
+  [
+    "native-patch-apply",
+    [
+      "  zero native-patch-apply --elf <path> --manifest <path> --out <path> [--receipt <path>] [--compact | --no-compact] [--json]",
+      "                                          apply an author-committed Phase 1 native patch manifest with byte-for-byte re-derivation",
+    ],
+  ],
+  [
+    "native-patch-revert",
+    [
+      "  zero native-patch-revert --elf <path> --manifest <path> --out <path> [--compact | --no-compact] [--json]",
+      "                                          revert a Phase 1 patched ELF64 binary back to its exact input_binary_sha256",
+    ],
+  ],
+  [
     "catalog dependents",
     [
       "  zero catalog dependents (--digest <sha256:...> | --id <domain/name[@ver]>) [--catalog-dir <dir>] [--compact | --no-compact | --json]",

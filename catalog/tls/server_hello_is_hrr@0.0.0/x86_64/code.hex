@@ -1,0 +1,31 @@
+; tls/server_hello_is_hrr (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if RFC 8446 §4.1.3 HelloRetryRequest magic, else 0
+0000: 48 83 fe 22                   ; cmp rsi, 34
+0004: 72 67                         ; jb ret0
+0006: 0f b6 07                      ; movzx eax, byte ptr [rdi]
+0009: 3c 03                         ; cmp al, 3
+000b: 75 60                         ; jne ret0
+000d: 0f b6 47 01                   ; movzx eax, byte ptr [rdi + 1]
+0011: 3c 03                         ; cmp al, 3
+0013: 75 58                         ; jne ret0
+0015: 48 ba cf 21 ad 74 e5 9a 61 11 ; movabs rdx, 0x11619ae574ad21cf
+001f: 48 8b 47 02                   ; mov rax, qword ptr [rdi + 2]
+0023: 48 31 d0                      ; xor rax, rdx
+0026: 48 ba be 1d 8c 02 1e 65 b8 91 ; movabs rdx, 0x91b8651e028c1dbe
+0030: 48 8b 4f 0a                   ; mov rcx, qword ptr [rdi + 10]
+0034: 48 31 d1                      ; xor rcx, rdx
+0037: 48 09 c8                      ; or rax, rcx
+003a: 48 ba c2 a2 11 16 7a bb 8c 5e ; movabs rdx, 0x5e8cbb7a1611a2c2
+0044: 48 8b 4f 12                   ; mov rcx, qword ptr [rdi + 18]
+0048: 48 31 d1                      ; xor rcx, rdx
+004b: 48 09 c8                      ; or rax, rcx
+004e: 48 ba 07 9e 09 e2 c8 a8 33 9c ; movabs rdx, 0x9c33a8c8e2099e07
+0058: 48 8b 4f 1a                   ; mov rcx, qword ptr [rdi + 26]
+005c: 48 31 d1                      ; xor rcx, rdx
+005f: 48 09 c8                      ; or rax, rcx
+0062: 48 85 c0                      ; test rax, rax
+0065: 75 06                         ; jnz ret0
+0067: b8 01 00 00 00                ; mov eax, 1
+006c: c3                            ; ret
+006d: 31 c0                         ; ret0: xor eax, eax
+006f: c3                            ; ret

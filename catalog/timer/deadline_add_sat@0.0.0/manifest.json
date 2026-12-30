@@ -1,0 +1,258 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "timer",
+  "name": "deadline_add_sat",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "timer/deadline_add_sat",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "timer/deadline_add_sat",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0dbd4d22e30eb7b3807e42107bc27b3e73c32a6cb5e39a0fdd19809945f20089",
+        "code_bytes": 13,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "now",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            },
+            {
+              "reg": "rsi",
+              "name": "delta",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "deadline",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:19b8a22756be81dafec44fc3a1e74fbb106886ba72d326b64c9dcec073b554c8",
+        "spec.json": "sha256:d3a5d5b843cc69ff96549a789d59dc3bc5211349c682ccdf5cf64281a397c909",
+        "tests/public.json": "sha256:76e207f4c512a4c00ede021c4bf1c4c88bfa482d4f578363a8a8ba73bcf6754b",
+        "x86_64/code.hex": "sha256:f11bb51ee6aa4b1ce5568ed2b34c7ed52e4ac8257a44439ad1c6919f27ad1129"
+      },
+      "bundle_digest": "sha256:7df8525aefbcbce90ade8ab1e9bed8e491dc3b9748e3a8cb795f31e43145de90",
+      "tests_digest": "sha256:5650f3958ef3762ffc9d6d0f3c7ace99d5801fd4b59572118767c526c0fcb084"
+    },
+    "arm64": {
+      "id": "timer-arm64/deadline_add_sat",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "timer-arm64/deadline_add_sat",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0f74e52731fe8b011ea2889ab4671d8a762f28d5a19c171914ae5530f159d5f1",
+        "code_bytes": 16,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "now",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            },
+            {
+              "reg": "x1",
+              "name": "delta",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "deadline",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:784be6413e0e319262f63eea928293de316337c7c858e124eb35338d79ad4cd8",
+        "intent.md": "sha256:19b8a22756be81dafec44fc3a1e74fbb106886ba72d326b64c9dcec073b554c8",
+        "spec.json": "sha256:d3a5d5b843cc69ff96549a789d59dc3bc5211349c682ccdf5cf64281a397c909",
+        "tests/public.json": "sha256:76e207f4c512a4c00ede021c4bf1c4c88bfa482d4f578363a8a8ba73bcf6754b"
+      },
+      "bundle_digest": "sha256:df71438c9867bb21160eb586fda45aca9270ad4ff4dea988f4395ecb7b19826a",
+      "tests_digest": "sha256:5650f3958ef3762ffc9d6d0f3c7ace99d5801fd4b59572118767c526c0fcb084"
+    },
+    "wasm32": {
+      "id": "timer-wasm/deadline_add_sat",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "timer-wasm/deadline_add_sat",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:73796895e266799c5d355638e365e6cc3cb5ebf25486657784537ee03f8da3a6",
+        "code_bytes": 83,
+        "export": "deadline_add_sat",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "now",
+              "type": "i64"
+            },
+            {
+              "index": 1,
+              "name": "delta",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "deadline",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:19b8a22756be81dafec44fc3a1e74fbb106886ba72d326b64c9dcec073b554c8",
+        "wasm32/code.hex": "sha256:b01552e6d5ed8ebe95dcda8918cad7514b4ec18b191a9b0b89329a996f5eebbd",
+        "wasm32/spec.json": "sha256:9f776f7901bb1c5f59fd962ad534dd9b97b3155e6b6e3e62cec2b279eec14f54",
+        "wasm32/tests/public.json": "sha256:86a6c5260496ef582c5b795dad8a27e70e3a2d30b37cf367105495ef07f4c820"
+      },
+      "bundle_digest": "sha256:d42745c954af5bd968a8a7371e2d8142c8c8eab0ad6c770cc381e5bc68ff48d5",
+      "tests_digest": "sha256:506f84f428f4f86f683c33b076ae5ab0efd49734157ec1a17f6b13859d5944e9"
+    }
+  }
+}

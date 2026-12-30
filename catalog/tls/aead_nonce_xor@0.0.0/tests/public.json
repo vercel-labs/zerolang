@@ -1,0 +1,121 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "seq_0",
+      "buffers": {
+        "iv": "0102030405060708090a0b0c",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "iv": {
+          "buffer": "iv",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12,
+        "seq": {
+          "u64": "0x0"
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "written": 12
+      },
+      "post": {
+        "out": "0102030405060708090a0b0c"
+      }
+    },
+    {
+      "name": "seq_1",
+      "buffers": {
+        "iv": "0102030405060708090a0b0c",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "iv": {
+          "buffer": "iv",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12,
+        "seq": {
+          "u64": "0x1"
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "written": 12
+      },
+      "post": {
+        "out": "0102030405060708090a0b0d"
+      }
+    },
+    {
+      "name": "seq_big",
+      "buffers": {
+        "iv": "0102030405060708090a0b0c",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "iv": {
+          "buffer": "iv",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12,
+        "seq": {
+          "u64": "0x102030405060708"
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "written": 12
+      },
+      "post": {
+        "out": "010203040404040c0c0c0c04"
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "iv": "0102030405060708090a0b",
+        "out": "aaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "iv": {
+          "buffer": "iv",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11,
+        "seq": {
+          "u64": "0x1"
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 11
+        }
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}

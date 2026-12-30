@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "pat": "" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "lit_len": 0 } },
+    { "name": "pure_literal", "buffers": { "pat": "68656c6c6f" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "lit_len": 5 } },
+    { "name": "stop_dot", "buffers": { "pat": "666f6f2e2a626172" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "lit_len": 3 } },
+    { "name": "stop_plus_keeps_prev", "buffers": { "pat": "666f6f2b626172" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "lit_len": 3 } },
+    { "name": "stop_star_backs_up", "buffers": { "pat": "666f6f2a626172" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "lit_len": 2 } },
+    { "name": "stop_qmark_backs_up", "buffers": { "pat": "666f6f3f626172" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "lit_len": 2 } },
+    { "name": "stop_lbrace_backs_up", "buffers": { "pat": "666f6f7b302c327d" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "lit_len": 2 } },
+    { "name": "single_char_star", "buffers": { "pat": "612a" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "lit_len": 0 } },
+    { "name": "leading_anchor", "buffers": { "pat": "5e666f6f" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "lit_len": 0 } },
+    { "name": "leading_group", "buffers": { "pat": "2861626329" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "lit_len": 0 } },
+    { "name": "stop_dollar", "buffers": { "pat": "61626324" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "lit_len": 3 } },
+    { "name": "stop_bslash", "buffers": { "pat": "61625c64" }, "params": { "pat": { "buffer": "pat", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "lit_len": 2 } }
+  ]
+}

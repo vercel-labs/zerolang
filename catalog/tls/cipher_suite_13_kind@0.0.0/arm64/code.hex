@@ -1,0 +1,10 @@
+; tls-arm64/cipher_suite_13_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = suite (0..65535) -> x0 = 1..5 for 0x1301..0x1305, else 0
+0000: 21 60 82 52 ; movz w1, #0x1301
+0004: 00 00 01 4b ; sub w0, w0, w1
+0008: 1f 10 00 71 ; cmp w0, #4
+000c: 68 00 00 54 ; b.hi ret0
+0010: 00 04 00 11 ; add w0, w0, #1
+0014: c0 03 5f d6 ; ret
+0018: 00 00 80 52 ; ret0: movz w0, #0
+001c: c0 03 5f d6 ; ret
