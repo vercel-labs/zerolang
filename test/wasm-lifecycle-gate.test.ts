@@ -200,4 +200,27 @@ test("verifyWasmModuleLeaf wires lifecyclePolicy and requireReadOnlyMemory1 fail
   assert.equal(bothOk.ok, true, `expected both lifecyclePolicy + requireReadOnlyMemory1 to succeed: ${bothOk.message}`);
   assert.equal(bothOk.lifecycle_gate?.memory_count, 2);
   assert.equal(bothOk.rodata_memory1?.mem1MaxPages, 1);
+
+  // 6. Caller-authorized `allowUnboundedMemory: true` MUST be forwarded into lifecycle revalidation
+  //    so a memory without an explicit max limit is not falsely rejected by `lifecyclePolicy`.
+  const UNBOUNDED_MEM_MODULE: readonly number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    0x03, 0x02, 0x01, 0x00,
+    // Memory section: 1 memory with flags=0x00 (no max), min=1 page
+    0x05, 0x03, 0x01, 0x00, 0x01,
+    0x07, 0x0f, 0x02, 0x02, 0x69, 0x64, 0x00, 0x00, 0x06, 0x6d, 0x65, 0x6d, 0x6f, 0x72, 0x79, 0x02, 0x00,
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const unboundedOk = verifyWasmModuleLeaf(UNBOUNDED_MEM_MODULE, {
+    profile: WASM32_LEAF_PROFILE,
+    allowUnboundedMemory: true,
+    lifecyclePolicy: { multi_call_required: true, store_invariant_witnessed: true },
+  });
+  assert.equal(
+    unboundedOk.ok,
+    true,
+    `expected allowUnboundedMemory + lifecyclePolicy to succeed: ${unboundedOk.message}`,
+  );
+  assert.equal(unboundedOk.lifecycle_gate?.memory_count, 1);
 });

@@ -12,6 +12,7 @@
  *      `non_reentrant_imports` (`"module.name"`), failing closed on undeclared imports.
  */
 import { decodeWasmModule } from "./decode.ts";
+import type { BrowserHostImportSpec } from "./host-imports.ts";
 import type { WasmFeatureSet, WasmProfile } from "./types.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
 
@@ -21,6 +22,10 @@ export type WasmLifecycleDecodeOptions = {
   readonly threads?: boolean;
   readonly features?: WasmFeatureSet;
   readonly profile?: WasmProfile;
+  readonly allowBoundedMemoryGrow?: boolean;
+  readonly allowUnboundedMemory?: boolean;
+  readonly hostImports?: readonly BrowserHostImportSpec[];
+  readonly skipOracle?: boolean;
 };
 
 export type WasmImportId = {
@@ -73,9 +78,18 @@ export function evaluateWasmLifecycleGate(
     threads: decodeOptions.threads ?? false,
     features: decodeOptions.features,
     profile: decodeOptions.profile,
+    allowBoundedMemoryGrow: decodeOptions.allowBoundedMemoryGrow,
+    allowUnboundedMemory: decodeOptions.allowUnboundedMemory,
+    hostImports: decodeOptions.hostImports,
+    skipOracle: decodeOptions.skipOracle,
   };
   const val = validateWasmModuleBytes(arr, opts);
-  const dec = decodeWasmModule(arr, opts);
+  const dec = decodeWasmModule(arr, {
+    simd: opts.simd,
+    memory64: opts.memory64,
+    threads: opts.threads,
+    features: opts.features,
+  });
 
   if (!val.ok || !dec.ok) {
     violations.push({

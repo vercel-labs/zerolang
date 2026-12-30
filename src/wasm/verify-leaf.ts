@@ -9566,6 +9566,10 @@ export function verifyWasmModuleLeaf(
       threads: isThreads,
       features,
       profile,
+      allowBoundedMemoryGrow: options.allowBoundedMemoryGrow,
+      allowUnboundedMemory: options.allowUnboundedMemory,
+      hostImports: options.hostImports,
+      skipOracle,
     });
     if (!lcReport.ok) {
       const first = lcReport.violations[0];
