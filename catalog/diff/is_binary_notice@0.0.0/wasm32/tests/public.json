@@ -1,0 +1,108 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "binary_files_full",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "42696e6172792066696c657320612f696d672e706e6720616e6420622f696d672e706e6720646966666572"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:43"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "binary_files_no_space",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "42696e6172792066696c6573"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "git_binary_patch",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4749542062696e617279207061746368"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "git_binary_patch_short",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "4749542062696e6172792070617463"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "normal_diff_line",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2b42696e6172792066696c657320696e7369646520736f75726365"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:27"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

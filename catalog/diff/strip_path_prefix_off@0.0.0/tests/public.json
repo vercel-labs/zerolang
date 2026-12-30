@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "path": ""
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "p": 1
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "p0_keep",
+      "buffers": {
+        "path": "612f7372632f6d61696e2e7473"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13,
+        "p": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "p1_git_prefix",
+      "buffers": {
+        "path": "612f7372632f6d61696e2e7473"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13,
+        "p": 1
+      },
+      "returns": {
+        "off": 2
+      }
+    },
+    {
+      "name": "p2_nested",
+      "buffers": {
+        "path": "612f7372632f6d61696e2e7473"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13,
+        "p": 2
+      },
+      "returns": {
+        "off": 6
+      }
+    },
+    {
+      "name": "p3_too_deep",
+      "buffers": {
+        "path": "612f7372632f6d61696e2e7473"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13,
+        "p": 3
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "trailing_slash_only",
+      "buffers": {
+        "path": "612f"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "p": 1
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "leading_slash_p1",
+      "buffers": {
+        "path": "2f6574632f686f737473"
+      },
+      "params": {
+        "path": {
+          "buffer": "path",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "p": 1
+      },
+      "returns": {
+        "off": 1
+      }
+    }
+  ]
+}

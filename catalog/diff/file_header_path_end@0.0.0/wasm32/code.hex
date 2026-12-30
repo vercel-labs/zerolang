@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                               ; magic \0asm
+0004: 01 00 00 00                                                                               ; version 1
+0008: 01 07                                                                                     ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                      ; (i32, i32) -> i32
+0011: 03 02                                                                                     ; function section
+0013: 01 00                                                                                     ; func 0 -> type 0
+0015: 05 04                                                                                     ; memory section
+0017: 01 01 01 01                                                                               ; 1 page min=1 max=1
+001b: 07 21                                                                                     ; export section
+001d: 02                                                                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" mem 0
+0027: 14 66 69 6c 65 5f 68 65 61 64 65 72 5f 70 61 74 68 5f 65 6e 64 00 00                      ; export "file_header_path_end" func 0
+003e: 0a 71                                                                                     ; code section
+0040: 01 6f                                                                                     ; 1 body
+0042: 01 02 7f                                                                                  ; 2 i32 locals: 2=i, 3=c
+0045: 20 01 41 05 49 04 40 41 7f 0f 0b                                                          ; if len <u 5 return -1
+0050: 20 00 28 00 00 22 03 41 ad da b4 81 02 47 20 03 41 ab d6 ac 81 02 47 71 04 40 41 7f 0f 0b ; prefix != "--- " && != "+++ " -> -1
+006e: 41 04 21 02                                                                               ; i = 4
+0072: 02 40 03 40                                                                               ; block; loop
+0076: 20 02 20 01 4f 0d 01                                                                      ; if i >=u len break
+007d: 20 00 20 02 6a 2d 00 00 22 03 41 09 46 20 03 41 0a 46 72 20 03 41 0d 46 72 0d 01          ; if c in {\t,\n,\r} break
+0098: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                          ; i++; continue; end loop; end block
+00a3: 20 02 41 04 46 04 40 41 7f 0f 0b 20 02 0b                                                 ; return i == 4 ? -1 : i; end

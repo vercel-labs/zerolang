@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "p0_keep",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "612f7372632f6d61696e2e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "p1_git_prefix",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "612f7372632f6d61696e2e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13",
+            "i32:1"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "p2_nested",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "612f7372632f6d61696e2e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13",
+            "i32:2"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "p3_too_deep",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "612f7372632f6d61696e2e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:13",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "trailing_slash_only",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "612f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "leading_slash_p1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2f6574632f686f737473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}
