@@ -1,0 +1,132 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "status"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "param",
+          "name": "k0"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "8317987319222330741"
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "param",
+          "name": "k1"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "7237128888997146477"
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "param",
+          "name": "k0"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "7816392313619706465"
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 24
+        }
+      },
+      "b": {
+        "op": "bitxor",
+        "a": {
+          "op": "param",
+          "name": "k1"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "8387220255154660723"
+        }
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 32
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7f 7f 01 7f                         ; (i32, i32) -> i32
+0011: 03 02                                        ; function section
+0013: 01 00                                        ; 1 func: type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001b: 07 17                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0027: 0a 62 6f 6f 6c 5f 70 61 72 73 65 00 00       ; export "bool_parse" func 0
+0034: 0a 56                                        ; code section
+0036: 01                                           ; 1 body
+0037: 54                                           ; body size (84)
+0038: 01 01 7f                                     ; local 2: i32 v
+003b: 20 01 41 03 49 04 40 41 7f 0f 0b             ; if len <u 3: return -1
+0046: 20 00 41 fd ff 03 4b 04 40 41 7f 0f 0b       ; if buf >u 65533: return -1
+0053: 20 00 2d 00 00 41 01 47 04 40 41 7f 0f 0b    ; if buf[0] != 1: return -1
+0061: 20 00 2d 00 01 41 01 47 04 40 41 7f 0f 0b    ; if buf[1] != 1: return -1
+006f: 20 00 2d 00 02 22 02 45 04 40 41 00 0f 0b    ; v = buf[2]; if v == 0: return 0
+007d: 20 02 41 ff 01 46 04 40 41 01 0f 0b          ; if v == 0xff: return 1
+0089: 41 7f 0b                                     ; return -1; end

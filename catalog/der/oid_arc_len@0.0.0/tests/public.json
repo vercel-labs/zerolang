@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "arc_len": -1
+      }
+    },
+    {
+      "name": "short_1",
+      "buffers": {
+        "buf": "2a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "arc_len": 1
+      }
+    },
+    {
+      "name": "rsa_840",
+      "buffers": {
+        "buf": "8648"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "arc_len": 2
+      }
+    },
+    {
+      "name": "3byte",
+      "buffers": {
+        "buf": "818001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "arc_len": 3
+      }
+    },
+    {
+      "name": "5byte",
+      "buffers": {
+        "buf": "8180808001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "arc_len": 5
+      }
+    },
+    {
+      "name": "nonmin_80",
+      "buffers": {
+        "buf": "8001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "arc_len": -1
+      }
+    },
+    {
+      "name": "truncated",
+      "buffers": {
+        "buf": "86"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "arc_len": -1
+      }
+    },
+    {
+      "name": "too_long_6",
+      "buffers": {
+        "buf": "818080808001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "arc_len": -1
+      }
+    }
+  ]
+}

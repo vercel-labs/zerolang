@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 06                                        ; type section
+000a: 01 60 01 7e 01 7e                            ; (i64) -> i64
+0010: 03 02                                        ; function section
+0012: 01 00                                        ; 1 func: type 0
+0014: 05 04                                        ; memory section
+0016: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001a: 07 18                                        ; export section
+001c: 02                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0026: 0b 75 36 34 5f 62 69 6e 5f 6c 65 6e 00 00    ; export "u64_bin_len" func 0
+0034: 0a bb 01                                     ; code section (187 bytes)
+0037: 01                                           ; 1 body
+0038: b8 01                                        ; body size (184 bytes)
+003a: 01 02 7e                                     ; 2 i64 locals: 1=acc, 2=hi
+003d: 42 01 21 01                                  ; acc = 1
+0041: 20 00 42 20 88 22 02                         ; hi = v >> 32
+0048: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
+0052: 20 01 42 20 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 32, acc, hi != 0)
+0061: 20 00 42 10 88 22 02                         ; hi = v >> 16
+0068: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
+0072: 20 01 42 10 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 16, acc, hi != 0)
+0081: 20 00 42 08 88 22 02                         ; hi = v >> 8
+0088: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
+0092: 20 01 42 08 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 8, acc, hi != 0)
+00a1: 20 00 42 04 88 22 02                         ; hi = v >> 4
+00a8: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
+00b2: 20 01 42 04 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 4, acc, hi != 0)
+00c1: 20 00 42 02 88 22 02                         ; hi = v >> 2
+00c8: 20 00 20 02 42 00 52 1b 21 00                ; v = select(hi, v, hi != 0)
+00d2: 20 01 42 02 7c 20 01 20 02 42 00 52 1b 21 01 ; acc = select(acc + 2, acc, hi != 0)
+00e1: 20 01 42 01 7c                               ; acc + 1
+00e6: 20 01                                        ; acc
+00e8: 20 00 42 01 88 42 00 52                      ; (v >> 1) != 0
+00f0: 1b                                           ; select(acc + 1, acc, (v >> 1) != 0)
+00f1: 0b                                           ; end

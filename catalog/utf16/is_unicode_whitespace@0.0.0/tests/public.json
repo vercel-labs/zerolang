@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "tab",
+      "params": {
+        "cp": 9
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "cr",
+      "params": {
+        "cp": 13
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "space",
+      "params": {
+        "cp": 32
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "nel",
+      "params": {
+        "cp": 133
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "nbsp",
+      "params": {
+        "cp": 160
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "ogham",
+      "params": {
+        "cp": 5760
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "en_quad",
+      "params": {
+        "cp": 8192
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "hair",
+      "params": {
+        "cp": 8202
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "zwsp_no",
+      "params": {
+        "cp": 8203
+      },
+      "returns": {
+        "ws": 0
+      }
+    },
+    {
+      "name": "lsep",
+      "params": {
+        "cp": 8232
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "nnbsp",
+      "params": {
+        "cp": 8239
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "mmsp",
+      "params": {
+        "cp": 8287
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "ideo",
+      "params": {
+        "cp": 12288
+      },
+      "returns": {
+        "ws": 1
+      }
+    },
+    {
+      "name": "ascii_A",
+      "params": {
+        "cp": 65
+      },
+      "returns": {
+        "ws": 0
+      }
+    }
+  ]
+}

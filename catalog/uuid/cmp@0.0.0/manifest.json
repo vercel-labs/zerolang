@@ -248,6 +248,59 @@
       },
       "bundle_digest": "sha256:6e7aea43fc9e7cdc0e70074ad91c0f3de03ea3438d0d6a5483f09942dc03cbd2",
       "tests_digest": "sha256:c341704cb6cd25817265205d36d4529597ecaa99db34a357435a59b39f3adcea"
+    },
+    "wasm32": {
+      "id": "uuid-wasm/cmp",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "uuid-wasm/cmp",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8c1b7648a3402a0bde47ef0c80423cefc7ce324b53553d40c6c78f5cca76d83a",
+        "code_bytes": 443,
+        "export": "cmp",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "a",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "b",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "order",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:dce419d387cae3f44ca060d998d1848bc60b6da7baa6263391edee086d77d3ee",
+        "wasm32/code.hex": "sha256:6140504bb88da84d0daf6671f2430fb837c601cef383ab74032dfaa2808c6c3d",
+        "wasm32/spec.json": "sha256:7931aa7df196148c55cdbcc12db7de91037ffbeeb355de72576416d8e9224073",
+        "wasm32/tests/public.json": "sha256:e254ca815b0e0b66c98535f0cd0bf497c7e502800193e9959854bbf7d08ce2c9"
+      },
+      "bundle_digest": "sha256:063a6a9c14735af52cfb1c304dfe2a4f5c3513157d8a6bba39ee5c0755c36322",
+      "tests_digest": "sha256:04d38ff34192f4304a8f23c9bfe7adac65ca2ace0b6f1a4e7913ade9b103d340"
     }
   }
 }

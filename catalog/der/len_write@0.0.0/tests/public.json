@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_5",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "val": 5,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "out": "05aaaaaa"
+      }
+    },
+    {
+      "name": "long1_128",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "val": 128,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "out": "8180aaaa"
+      }
+    },
+    {
+      "name": "long2_256",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "val": 256,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "out": "820100aa"
+      }
+    },
+    {
+      "name": "long3",
+      "buffers": {
+        "out": "aaaaaaaaaa"
+      },
+      "params": {
+        "val": 66051,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 5
+        },
+        "out_len": 5
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "out": "83010203aa"
+      }
+    },
+    {
+      "name": "long4",
+      "buffers": {
+        "out": "aaaaaaaaaa"
+      },
+      "params": {
+        "val": 16909060,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 5
+        },
+        "out_len": 5
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "out": "8401020304"
+      }
+    },
+    {
+      "name": "too_short",
+      "buffers": {
+        "out": "aaaa"
+      },
+      "params": {
+        "val": 256,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 2
+        },
+        "out_len": 2
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaa"
+      }
+    }
+  ]
+}

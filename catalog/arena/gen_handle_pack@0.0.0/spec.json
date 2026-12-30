@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "ok": {
+      "op": "and",
+      "args": [
+        { "op": "ule", "a": { "op": "param", "name": "idx" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffff" } },
+        { "op": "uge", "a": { "op": "param", "name": "gen" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+        { "op": "ule", "a": { "op": "param", "name": "gen" }, "b": { "op": "lit", "sort": "u64", "v": "0x7fffffff" } }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "handle" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "ok" },
+        "then": { "op": "bitor", "a": { "op": "shl", "a": { "op": "param", "name": "gen" }, "b": { "op": "lit", "sort": "u64", "v": 32 } }, "b": { "op": "param", "name": "idx" } },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      }
+    }
+  ]
+}

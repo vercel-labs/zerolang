@@ -1086,7 +1086,7 @@ folder names (use `arm64` uniformly) are forbidden. Existing bundle IDs (`<area>
   the sealed `<path> <sha256>\n` lines sorted by path. `zerolang-manifest-v2` adds a required
   `kind` field (`"routine"`, `"set"`, `"data"`, or `"program"`), prepends `kind <value>\n` before
   the sorted sealed lines in `bundle_digest`, and accepts the unified anatomy layout:
-  `intent.md`, `spec.json` / `specs/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
+  `intent.md`, `spec.json` / `specs/<name>.spec.json` / `specs/(x86_64|aarch64|arm64|wasm32|wasm64)/<name>.spec.json`, `contract.json` / `contracts/<name>.json`,
   `src/(x86_64|aarch64|wasm32)/<name>.hex`, `proof/(x86_64|aarch64|wasm32)/<name>.proof.json`,
   and `tests/public.json` (with optional author scripts `tests/*.test.ts`, `tests/test_*.py` run via
   `zero test --scripts` using fixed `node --test` and `pytest`/`python3 -m unittest` dispatch).
@@ -1650,6 +1650,42 @@ refused as `cov-empty-target`.
   - Every unverified report sets `whole_image_verified: false`, `whole_run_complete: false`,
     `unverified: true`, and `verification_subject_digest: null`, never seals with an evaluator
     key, and refuses `--require-sealed` fail-closed (`cov-unverified-cannot-seal`).
+- Phase 1 same-slot in-place ELF64 leaf patching (`zero native-patch-check`, `zero native-patch-apply`,
+  `zero native-patch-revert`; schemas `zerolang-native-patch-check-v1`,
+  `zerolang-native-patch-manifest-v1`, `zerolang-native-patch-receipt-v1`):
+  - Strictly zero code generation: `native-patch-check` is read-only lab equipment that validates
+    an `ET_DYN` PIE `linux-x86_64` or `linux-aarch64` ELF64 target and author-supplied replacement
+    bytes, runs `inspectForeignElf(..., { requireHardening: true })` as a pre-check (never a
+    whole-image verification certificate; `whole_image_verified: false`), enforces single-entry
+    isolation (`target-icf-aliased`, `target-tail-shared`, `target-eh-landing-pad`, `reloc-overlap`,
+    `ifunc-refused`, `elf-non-pie-unsupported`), entry landing-pad preservation
+    (`missing-entry-landing-pad` whenever the original function starts with `endbr64` on x86-64 or
+    `bti*`/`paciasp`/`pacibsp` on AArch64), strict frameless-leaf invariants
+    (`patch-not-frameless-leaf`, `patch-call-forbidden`, `patch-syscall-forbidden`,
+    `patch-cpuid-forbidden`, `patch-indirect-jump-forbidden`, `capacity-overflow`,
+    `arm64-alignment-invalid`), and defaults `arg_contract` to `{ "kind": "opaque-ints" }` (zero
+    pointer facts; any argument dereference is rejected fail-closed unless an explicit buffer
+    contract `"buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64"` with a non-empty
+    `justification` of 8..512 characters is declared via `--signature` + `--contract-justification`,
+    else `arg-contract-justification-required`), and prints a ready-to-commit `proposed_manifest`
+    containing exact `code` (plus trap padding `0xCC` / `brk #0`) and optional in-place `.eh_frame`
+    `DW_CFA_nop` splices pinned to `input_binary_sha256` and `expected_output_sha256`. It writes
+    zero files.
+  - `native-patch-apply --elf <path> --manifest <path> --out <path> [--receipt <path>]` synthesizes
+    zero instructions: it verifies `input_binary_sha256` and `input_binary_bytes`, runs pre-splice
+    hardening, re-runs target isolation (`target-icf-aliased`, `target-tail-shared`), entry
+    landing-pad preservation (`missing-entry-landing-pad`), and argument-contract validation,
+    requires an `"eh_frame_cfa"` splice whenever the target's FDE contains non-NOP `DW_CFA_*`
+    instructions (`eh-frame-cfa-splice-required` otherwise), checks every splice's `expected_hex`,
+    re-verifies the `"code"` splice as a frameless leaf and any `"eh_frame_cfa"` splice as exact
+    `DW_CFA_nop` over the target FDE, places only the author-committed `new_hex` bytes, re-derives
+    `expected_output_sha256` byte-for-byte (`rederivation-mismatch` otherwise), runs post-splice
+    hardening, writes atomically via temp file and `rename(2)`, and emits a reversible receipt with
+    `whole_image_verified: false`, `arg_contract`, and `assurance_tier: "safety-only"`.
+  - `native-patch-revert --elf <path> --manifest <path> --out <path>` verifies
+    `expected_output_sha256` and every splice's `new_hex`, restores every `expected_hex`, verifies
+    `sha256(reverted) === input_binary_sha256`, and writes atomically.
+
 
 
 

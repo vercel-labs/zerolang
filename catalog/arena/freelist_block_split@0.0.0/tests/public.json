@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "split_128_by_32_min16",
+      "buffers": { "hdr_pair": "80000000000000000000000000000000" },
+      "params": { "hdr_pair": { "buffer": "hdr_pair", "offset": 0, "len": 16 }, "req_size": { "u64": "0x20" }, "min_split": { "u64": "0x10" } },
+      "returns": { "rem_or_err": 96 },
+      "post": { "hdr_pair": "21000000000000006000000000000000" }
+    },
+    {
+      "name": "no_split_remainder_too_small",
+      "buffers": { "hdr_pair": "28000000000000000000000000000000" },
+      "params": { "hdr_pair": { "buffer": "hdr_pair", "offset": 0, "len": 16 }, "req_size": { "u64": "0x20" }, "min_split": { "u64": "0x10" } },
+      "returns": { "rem_or_err": 0 },
+      "post": { "hdr_pair": "29000000000000000000000000000000" }
+    },
+    {
+      "name": "exact_fit_allocates_whole",
+      "buffers": { "hdr_pair": "40000000000000000000000000000000" },
+      "params": { "hdr_pair": { "buffer": "hdr_pair", "offset": 0, "len": 16 }, "req_size": { "u64": "0x40" }, "min_split": { "u64": "0x10" } },
+      "returns": { "rem_or_err": 0 },
+      "post": { "hdr_pair": "41000000000000000000000000000000" }
+    },
+    {
+      "name": "too_small_eagain",
+      "buffers": { "hdr_pair": "20000000000000000000000000000000" },
+      "params": { "hdr_pair": { "buffer": "hdr_pair", "offset": 0, "len": 16 }, "req_size": { "u64": "0x40" }, "min_split": { "u64": "0x10" } },
+      "returns": { "rem_or_err": -11 },
+      "post": { "hdr_pair": "20000000000000000000000000000000" }
+    },
+    {
+      "name": "already_live_einval",
+      "buffers": { "hdr_pair": "81000000000000000000000000000000" },
+      "params": { "hdr_pair": { "buffer": "hdr_pair", "offset": 0, "len": 16 }, "req_size": { "u64": "0x20" }, "min_split": { "u64": "0x10" } },
+      "returns": { "rem_or_err": -22 }
+    },
+    {
+      "name": "odd_req_einval",
+      "buffers": { "hdr_pair": "80000000000000000000000000000000" },
+      "params": { "hdr_pair": { "buffer": "hdr_pair", "offset": 0, "len": 16 }, "req_size": { "u64": "0x21" }, "min_split": { "u64": "0x10" } },
+      "returns": { "rem_or_err": -22 }
+    }
+  ]
+}

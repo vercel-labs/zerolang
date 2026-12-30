@@ -1,0 +1,100 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "find_first_sni",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000026162002b0002030400330000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "find_second_sv",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000026162002b0002030400330000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "i32:43"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "find_third_ks",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000026162002b0002030400330000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "i32:51"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "missing_alpn",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000026162002b0002030400330000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "truncated",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "000000056162"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

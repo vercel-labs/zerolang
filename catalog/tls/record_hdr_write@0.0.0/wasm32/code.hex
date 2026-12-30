@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 0a                                                    ; type section
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                            ; (i32, i32, i32, i32, i32) -> i32
+0014: 03 02                                                    ; function section
+0016: 01 00                                                    ; 1 func: type 0
+0018: 05 04                                                    ; memory section
+001a: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001e: 07 1d                                                    ; export section
+0020: 02                                                       ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+002a: 10 72 65 63 6f 72 64 5f 68 64 72 5f 77 72 69 74 65 00 00 ; export "record_hdr_write" func 0
+003d: 0a 71                                                    ; code section
+003f: 01                                                       ; 1 body
+0040: 6f                                                       ; body size (111)
+0041: 00                                                       ; 0 locals
+0042: 20 04 41 05 49 04 40 41 7f 0f 0b                         ; if out_len <u 5: return -1
+004d: 20 03 41 fb ff 03 4b 04 40 41 7f 0f 0b                   ; if out >u 65531: return -1
+005a: 20 00 41 14 6b 41 04 4b 04 40 41 7f 0f 0b                ; if ct-20 >u 4: return -1
+0068: 20 01 41 80 06 6b 41 04 4b 04 40 41 7f 0f 0b             ; if ver-0x300 >u 4: return -1
+0077: 20 02 41 80 90 01 4b 04 40 41 7f 0f 0b                   ; if plen >u 18432: return -1
+0084: 20 03 20 00 3a 00 00                                     ; out[0] = ct
+008b: 20 03 20 01 41 08 76 3a 00 01                            ; out[1] = ver >> 8
+0095: 20 03 20 01 3a 00 02                                     ; out[2] = ver
+009c: 20 03 20 02 41 08 76 3a 00 03                            ; out[3] = plen >> 8
+00a6: 20 03 20 02 3a 00 04                                     ; out[4] = plen
+00ad: 41 05 0b                                                 ; return 5; end
