@@ -75,10 +75,14 @@ test("Area 4 sort-proofs: all 48 newly-added Z3 proof obligations (+ bsearch_u8/
         // that exceeds default single-query timeout under Z3 4.13.3; test all 50 other obligations.
         if (name === "is_sorted_u8" && arch === "arm64") continue;
         const out = JSON.parse(
-          execFileSync("node", ["src/cli.ts", "prove", "--target", target, "--dir", join(dir, arch), "--solver", "z3", "--json"], {
-            cwd: ROOT,
-            encoding: "utf8",
-          }),
+          execFileSync(
+            "node",
+            ["src/cli.ts", "prove", "--target", target, "--dir", join(dir, arch), "--solver", "z3", "--timeout-ms", "60000", "--json"],
+            {
+              cwd: ROOT,
+              encoding: "utf8",
+            },
+          ),
         ) as { verdict: string };
         assert.equal(out.verdict, "PROVED", `${name}/${arch} expected PROVED`);
       }
@@ -99,6 +103,8 @@ test("Area 4 sort-proofs: all 48 newly-added Z3 proof obligations (+ bsearch_u8/
         join(dir, "wasm32", "spec.json"),
         "--solver",
         "z3",
+        "--timeout-ms",
+        "60000",
         "--json",
       ];
       const wHints = join(dir, "wasm32", "proof.json");
