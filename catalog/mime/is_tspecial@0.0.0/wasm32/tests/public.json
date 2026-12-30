@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "dquote",
+      "args": [
+        "i32:34"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "lparen",
+      "args": [
+        "i32:40"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "rparen",
+      "args": [
+        "i32:41"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "comma",
+      "args": [
+        "i32:44"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "slash",
+      "args": [
+        "i32:47"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "colon",
+      "args": [
+        "i32:58"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "semicolon",
+      "args": [
+        "i32:59"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "at",
+      "args": [
+        "i32:64"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "lbracket",
+      "args": [
+        "i32:91"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "backslash",
+      "args": [
+        "i32:92"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "rbracket",
+      "args": [
+        "i32:93"
+      ],
+      "expected": "i32:1"
+    },
+    {
+      "name": "space_not_tspecial",
+      "args": [
+        "i32:32"
+      ],
+      "expected": "i32:0"
+    },
+    {
+      "name": "hyphen_not_tspecial",
+      "args": [
+        "i32:45"
+      ],
+      "expected": "i32:0"
+    },
+    {
+      "name": "plus_not_tspecial",
+      "args": [
+        "i32:43"
+      ],
+      "expected": "i32:0"
+    },
+    {
+      "name": "letter_a_not_tspecial",
+      "args": [
+        "i32:97"
+      ],
+      "expected": "i32:0"
+    },
+    {
+      "name": "underscore_not_tspecial",
+      "args": [
+        "i32:95"
+      ],
+      "expected": "i32:0"
+    }
+  ]
+}
