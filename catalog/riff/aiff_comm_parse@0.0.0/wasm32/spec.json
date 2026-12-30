@@ -124,9 +124,29 @@
         "v": 0
       },
       "len": {
-        "op": "lit",
-        "sort": "u64",
-        "v": 16
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "status"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
       }
     },
     {
