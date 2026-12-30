@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 
+import { verifyElf, type AuthoredRange, type CatalogRange } from "../src/verify/elf.ts";
 import { verifyNativeCloneCallSites } from "../src/verify/native-thread-entry.ts";
+import { parseHexSource } from "../src/verify/parse-hex.ts";
+import { ROOT } from "./harness.ts";
 
 const CODE_BASE = 0x401000;
 
@@ -204,4 +209,193 @@ test("verifyNativeCloneCallSites negative controls refuse data/interior targets,
   });
   assert.equal(negInd.ok, false);
   if (!negInd.ok) assert.equal(negInd.code, "clone-indirect-transfer-forbidden");
+});
+
+function writeU16(buf: Uint8Array, off: number, val: number): void {
+  buf[off] = val & 0xff;
+  buf[off + 1] = (val >>> 8) & 0xff;
+}
+
+function writeU32(buf: Uint8Array, off: number, val: number): void {
+  buf[off] = val & 0xff;
+  buf[off + 1] = (val >>> 8) & 0xff;
+  buf[off + 2] = (val >>> 16) & 0xff;
+  buf[off + 3] = (val >>> 24) & 0xff;
+}
+
+function writeU64(buf: Uint8Array, off: number, val: number): void {
+  writeU32(buf, off, val >>> 0);
+  writeU32(buf, off + 4, Math.floor(val / 0x100000000) >>> 0);
+}
+
+function rel32Le(fromVa: number, insnLen: number, targetVa: number): number[] {
+  const rel = (targetVa - (fromVa + insnLen)) | 0;
+  return [rel & 0xff, (rel >>> 8) & 0xff, (rel >>> 16) & 0xff, (rel >>> 24) & 0xff];
+}
+
+function buildSpawnWorkerPieImage(mainCode: readonly number[]): {
+  readonly image: number[];
+  readonly ranges: readonly AuthoredRange[];
+  readonly catalog: readonly CatalogRange[];
+} {
+  const spawnHex = parseHexSource(readFileSync(join(ROOT, "catalog/sys/spawn_worker@0.0.0/x86_64/code.hex"), "utf8"));
+  const exitHex = parseHexSource(readFileSync(join(ROOT, "catalog/sys/exit@0.0.0/x86_64/code.hex"), "utf8"));
+  assert.equal(spawnHex.ok, true);
+  assert.equal(exitHex.ok, true);
+  const spawnBytes = spawnHex.ok ? spawnHex.source.bytes : [];
+  const exitBytes = exitHex.ok ? exitHex.source.bytes : [];
+  const workerBytes = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+
+  const MAIN_VA = 0x2000;
+  const buf = new Uint8Array(0x2000);
+  buf.fill(0xcc, 0x1000, 0x1500);
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  writeU16(buf, 16, 3); // ET_DYN
+  writeU16(buf, 18, 62); // EM_X86_64
+  writeU32(buf, 20, 1);
+  writeU64(buf, 24, MAIN_VA);
+  writeU64(buf, 32, 64);
+  writeU16(buf, 52, 64);
+  writeU16(buf, 54, 56);
+  writeU16(buf, 56, 4);
+
+  let ph = 64;
+  writeU32(buf, ph, 1); writeU32(buf, ph + 4, 4);
+  writeU64(buf, ph + 8, 0); writeU64(buf, ph + 16, 0); writeU64(buf, ph + 24, 0);
+  writeU64(buf, ph + 32, 64 + 4 * 56); writeU64(buf, ph + 40, 64 + 4 * 56); writeU64(buf, ph + 48, 0x1000);
+  ph += 56;
+  writeU32(buf, ph, 1); writeU32(buf, ph + 4, 5);
+  writeU64(buf, ph + 8, 0x1000); writeU64(buf, ph + 16, MAIN_VA); writeU64(buf, ph + 24, MAIN_VA);
+  writeU64(buf, ph + 32, 0x500); writeU64(buf, ph + 40, 0x500); writeU64(buf, ph + 48, 0x1000);
+  ph += 56;
+  writeU32(buf, ph, 1); writeU32(buf, ph + 4, 6);
+  writeU64(buf, ph + 8, 0x2000); writeU64(buf, ph + 16, 0x4000); writeU64(buf, ph + 24, 0x4000);
+  writeU64(buf, ph + 32, 0); writeU64(buf, ph + 40, 0x1000); writeU64(buf, ph + 48, 0x1000);
+  ph += 56;
+  writeU32(buf, ph, 0x6474e551); writeU32(buf, ph + 4, 6);
+  writeU64(buf, ph + 48, 16);
+
+  // Layout inside RX segment (VA 0x2000 -> file 0x1000):
+  //   0x2000 (file 0x1000, cap 0x100): authored main
+  //   0x2100 (file 0x1100, cap 0x100): authored worker
+  //   0x2200 (file 0x1200, cap 0x200): catalog sys/spawn_worker@0.0.0
+  //   0x2400 (file 0x1400, cap 0x100): catalog sys/exit@0.0.0
+  for (let i = 0; i < mainCode.length; i++) buf[0x1000 + i] = mainCode[i]!;
+  for (let i = 0; i < workerBytes.length; i++) buf[0x1100 + i] = workerBytes[i]!;
+  for (let i = 0; i < spawnBytes.length; i++) buf[0x1200 + i] = spawnBytes[i]!;
+  for (let i = 0; i < exitBytes.length; i++) buf[0x1400 + i] = exitBytes[i]!;
+
+  return {
+    image: Array.from(buf),
+    ranges: [
+      { range_id: "main", file_offset: 0x1000, capacity: 0x100, used_length: mainCode.length, allowed_edges: [] },
+      { range_id: "worker", file_offset: 0x1100, capacity: 0x100, used_length: workerBytes.length, allowed_edges: [] },
+    ],
+    catalog: [
+      {
+        range_id: "cat_spawn_worker",
+        file_offset: 0x1200,
+        capacity: 0x200,
+        used_length: spawnBytes.length,
+        verification_mode: "audited_syscall_primitive",
+        side_effect_class: "syscall:clone",
+      },
+      {
+        range_id: "cat_exit",
+        file_offset: 0x1400,
+        capacity: 0x100,
+        used_length: exitBytes.length,
+        verification_mode: "audited_syscall_primitive",
+        side_effect_class: "syscall:exit",
+      },
+    ],
+  };
+}
+
+test("verifyElf wires verifyNativeCloneCallSites automatically on images linking syscall:clone", () => {
+  const MAIN_VA = 0x2000;
+  const WORKER_VA = 0x2100;
+  const SPAWN_VA = 0x2200;
+  const EXIT_VA = 0x2400;
+
+  const makeMain = (workerTargetVa: number, stackBytes: number): number[] => {
+    const out: number[] = [];
+    // lea rdi, [rip + disp32] (7 bytes)
+    out.push(0x48, 0x8d, 0x3d, ...rel32Le(MAIN_VA + out.length, 7, workerTargetVa));
+    // xor esi, esi (2 bytes)
+    out.push(0x31, 0xf6);
+    // mov edx, imm32 (5 bytes)
+    out.push(0xba, stackBytes & 0xff, (stackBytes >>> 8) & 0xff, (stackBytes >>> 16) & 0xff, (stackBytes >>> 24) & 0xff);
+    // call SPAWN_VA (5 bytes)
+    out.push(0xe8, ...rel32Le(MAIN_VA + out.length, 5, SPAWN_VA));
+    // xor edi, edi; jmp EXIT_VA (7 bytes)
+    out.push(0x31, 0xff);
+    out.push(0xe9, ...rel32Le(MAIN_VA + out.length, 5, EXIT_VA));
+    return out;
+  };
+
+  // 0. Default fail-closed: without checkNativeThreadEntry: true, syscall:clone stays refused by syscallPolicy.
+  const goodImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  const defaultRefused = verifyElf(goodImg.image, {
+    ranges: goodImg.ranges,
+    layout: "standalone",
+    catalog: goodImg.catalog,
+  });
+  assert.equal(defaultRefused.ok, false, "default verifyElf without checkNativeThreadEntry must stay fail-closed on clone");
+  assert.equal(defaultRefused.code, "elf-syscall");
+
+  // 1a. Even with checkNativeThreadEntry: true, single-threaded alloc-liveness stays fail-closed on clone unless opted out.
+  const allocStillClosed = verifyElf(goodImg.image, {
+    ranges: goodImg.ranges,
+    layout: "standalone",
+    catalog: goodImg.catalog,
+    checkNativeThreadEntry: true,
+  });
+  assert.equal(allocStillClosed.ok, false, "single-threaded alloc-liveness must stay fail-closed on clone");
+  assert.equal(allocStillClosed.code, "alloc-unsafe-syscall");
+
+  // 1b. Positive: with checkNativeThreadEntry: true and single-threaded alloc-liveness disabled,
+  //     verified worker entry VA (0x2100) + valid 16384-byte stack passes verifyElf.
+  const goodRes = verifyElf(goodImg.image, {
+    ranges: goodImg.ranges,
+    layout: "standalone",
+    catalog: goodImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(goodRes.ok, true, goodRes.ok ? "" : `${goodRes.code}: ${goodRes.message}`);
+
+  // 2. Negative: unverified interior worker target (WORKER_VA + 1) fails closed in verifyElf.
+  const badTargetImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA + 1, 16384));
+  const badTargetRes = verifyElf(badTargetImg.image, {
+    ranges: badTargetImg.ranges,
+    layout: "standalone",
+    catalog: badTargetImg.catalog,
+    checkNativeThreadEntry: true,
+  });
+  assert.equal(badTargetRes.ok, false, "unverified interior worker target must be refused by verifyElf");
+  assert.equal(badTargetRes.code, "clone-unverified-worker-entry");
+
+  // 3. Negative: raw syscall:* catalog primitive (EXIT_VA) is NOT a valid worker entry VA.
+  const syscallWorkerImg = buildSpawnWorkerPieImage(makeMain(EXIT_VA, 16384));
+  const syscallWorkerRes = verifyElf(syscallWorkerImg.image, {
+    ranges: syscallWorkerImg.ranges,
+    layout: "standalone",
+    catalog: syscallWorkerImg.catalog,
+    checkNativeThreadEntry: true,
+  });
+  assert.equal(syscallWorkerRes.ok, false, "syscall:* span must not be admitted as a worker target");
+  assert.equal(syscallWorkerRes.code, "clone-unverified-worker-entry");
+
+  // 4. Negative: invalid stack_bytes (< 4096) fails closed in verifyElf.
+  const badStackImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 1024));
+  const badStackRes = verifyElf(badStackImg.image, {
+    ranges: badStackImg.ranges,
+    layout: "standalone",
+    catalog: badStackImg.catalog,
+    checkNativeThreadEntry: true,
+  });
+  assert.equal(badStackRes.ok, false, "invalid stack_bytes must be refused by verifyElf");
+  assert.equal(badStackRes.code, "clone-invalid-stack-bytes");
 });

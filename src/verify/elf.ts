@@ -66,6 +66,7 @@ import {
   type SyscallSite,
   type SyscallSpan,
 } from "./syscalls.ts";
+import { verifyNativeCloneCallSites } from "./native-thread-entry.ts";
 
 export {
   ENVELOPE_PROVED_SYSCALLS,
@@ -697,6 +698,12 @@ export type ElfVerifyOptions = {
    * images using audited `catalog/sys/mmap*` and `catalog/sys/munmap` primitives.
    */
   checkAllocLiveness?: boolean;
+  /**
+   * Static `clone` / `spawn_worker` worker-entry and stack-bounds pass
+   * (`src/verify/native-thread-entry.ts`). Runs automatically whenever an image contains an
+   * audited `syscall:clone` catalog range unless explicitly disabled (`false`).
+   */
+  checkNativeThreadEntry?: boolean;
 };
 
 export type SegmentFacts = {
@@ -3434,6 +3441,66 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
+  // When opt-in `checkNativeThreadEntry: true` is set on an image linking audited `syscall:clone`
+  // primitives, statically prove every non-clone executable span's worker entry VA and stack size
+  // BEFORE `syscallPolicy` so verified clone spans have their controlled worker target proved
+  // while default callers remain fail-closed (`FB2-04` / `P3.2`).
+  let verifiedCloneCallSites = false;
+  const runCloneEntryCheck = (requireAudited: boolean): ElfVerifyResult | null => {
+    if (arch.id !== "linux-x86_64" && arch.id !== "linux-aarch64") return null;
+    const spawnWorkerEntryVas: number[] = [];
+    const verifiedWorkerEntryVas: number[] = [];
+    let allSpawnAudited = true;
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.bytes.length === 0) continue;
+      if (sp.kind === "catalog" && sp.side_effect_class === "syscall:clone") {
+        spawnWorkerEntryVas.push(sp.vaddr);
+        if (sp.audited !== true) allSpawnAudited = false;
+      } else if (
+        sp.kind === "authored" ||
+        (sp.kind === "catalog" &&
+          (sp.side_effect_class === undefined ||
+            sp.side_effect_class === null ||
+            !sp.side_effect_class.startsWith("syscall:")))
+      ) {
+        verifiedWorkerEntryVas.push(sp.vaddr);
+      }
+    }
+    if (spawnWorkerEntryVas.length === 0) return null;
+    if (requireAudited && !allSpawnAudited) return null;
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding" || sp.bytes.length === 0) continue;
+      if (sp.kind === "catalog" && sp.side_effect_class === "syscall:clone") continue;
+      const cloneRes = verifyNativeCloneCallSites({
+        arch: arch.id,
+        bytes: sp.bytes,
+        codeBaseVa: sp.vaddr,
+        spawnWorkerEntryVas,
+        verifiedWorkerEntryVas,
+      });
+      if (!cloneRes.ok) {
+        return {
+          ...base,
+          code: cloneRes.code,
+          message: cloneRes.message,
+          offset: sp.file_offset + cloneRes.offset,
+          bytesHex: null,
+          violatedInvariant: "native thread entry",
+        };
+      }
+    }
+    if (allSpawnAudited) {
+      verifiedCloneCallSites = true;
+    }
+    return null;
+  };
+  if (options.checkNativeThreadEntry === true) {
+    const preCloneFail = runCloneEntryCheck(true);
+    if (preCloneFail !== null) return preCloneFail;
+  }
+
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
@@ -3447,6 +3514,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           certifiedIndirectJumpOffsets.size > 0 ? certifiedIndirectJumpOffsets : undefined,
           decodeMemo,
           layout === "standalone",
+          verifiedCloneCallSites,
         )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
@@ -3500,6 +3568,14 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         };
       }
     }
+  }
+
+  // Defense-in-depth: even when `checkNativeThreadEntry` wasn't explicitly opted in (e.g., when
+  // `allowedSyscalls` or a custom policy permitted `clone`), still enforce verified worker entry
+  // and stack bounds on every span calling `spawn_worker` unless explicitly disabled (`false`).
+  if (options.checkNativeThreadEntry !== false && !verifiedCloneCallSites) {
+    const postCloneFail = runCloneEntryCheck(false);
+    if (postCloneFail !== null) return postCloneFail;
   }
 
   // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across

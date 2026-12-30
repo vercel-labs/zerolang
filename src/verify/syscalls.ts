@@ -902,9 +902,10 @@ function isAuditedReturnSafeBody(
   insns: readonly DecodedInsn[],
   span: SyscallSpan,
   arch: ArchDescriptor,
+  verifiedCloneCallSites: boolean = false,
 ): boolean {
   if (span.side_effect_class === "syscall:clone") {
-    return false;
+    return verifiedCloneCallSites === true && span.audited === true;
   }
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
@@ -1326,6 +1327,7 @@ function analyzeAuthoredSyscalls(
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
   decodeMemo?: SpanDecodeMemo,
   standaloneMode: boolean = false,
+  verifiedCloneCallSites: boolean = false,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1774,7 +1776,7 @@ function analyzeAuthoredSyscalls(
           hasEntryPoint.has(item.span.span_id) === false;
       } else {
         if (isTrustedSpan(item.span)) {
-          if (isAuditedReturnSafeBody(item.insns, item.span, arch) === false) {
+          if (isAuditedReturnSafeBody(item.insns, item.span, arch, verifiedCloneCallSites) === false) {
             return {
               provedBySpan,
               globalBlockReason:
@@ -2162,6 +2164,7 @@ export function syscallPolicy(
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
   decodeMemo?: SpanDecodeMemo,
   standaloneMode: boolean = false,
+  verifiedCloneCallSites: boolean = false,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -2206,6 +2209,7 @@ export function syscallPolicy(
       certifiedIndirectJumpOffsets,
       decodeMemo,
       standaloneMode,
+      verifiedCloneCallSites,
     );
   if (analysis.globalBlockReason !== null) {
     return {
