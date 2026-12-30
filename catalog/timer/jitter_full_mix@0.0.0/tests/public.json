@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_delay",
+      "params": {
+        "delay": 0,
+        "mix": 65535
+      },
+      "returns": {
+        "jittered": 0
+      }
+    },
+    {
+      "name": "zero_mix",
+      "params": {
+        "delay": 1000,
+        "mix": 0
+      },
+      "returns": {
+        "jittered": 0
+      }
+    },
+    {
+      "name": "half",
+      "params": {
+        "delay": 1000,
+        "mix": 32768
+      },
+      "returns": {
+        "jittered": 500
+      }
+    },
+    {
+      "name": "quarter",
+      "params": {
+        "delay": 1000,
+        "mix": 16384
+      },
+      "returns": {
+        "jittered": 250
+      }
+    },
+    {
+      "name": "max_mix",
+      "params": {
+        "delay": 65536,
+        "mix": 65535
+      },
+      "returns": {
+        "jittered": 65535
+      }
+    },
+    {
+      "name": "high_bits_masked",
+      "params": {
+        "delay": 1000,
+        "mix": 305430528
+      },
+      "returns": {
+        "jittered": 500
+      }
+    }
+  ]
+}

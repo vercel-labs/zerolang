@@ -13,3 +13,9 @@ Return saturating remaining nanoseconds until `deadline`: `deadline - now` when 
 
 - ABI: `x0 = now` (`u64`), `x1 = deadline` (`u64`) -> `x0 = rem` (`u64`).
 - Edge cases: `now < deadline`->`deadline - now`; `now == deadline`->`0`; `now > deadline`->`0`.
+
+## wasm32
+
+Return saturating remaining nanoseconds (`deadline - now` when `deadline > now`, else `0`).
+
+- ABI: `(now: i64, deadline: i64) -> rem: i64`.

@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "allow_basic",
+      "params": {
+        "tokens": 5,
+        "capacity": 10,
+        "refill": 3,
+        "cost": 4
+      },
+      "returns": {
+        "rem": 4
+      }
+    },
+    {
+      "name": "clamped_cap",
+      "params": {
+        "tokens": 8,
+        "capacity": 10,
+        "refill": 5,
+        "cost": 3
+      },
+      "returns": {
+        "rem": 7
+      }
+    },
+    {
+      "name": "exact_zero",
+      "params": {
+        "tokens": 2,
+        "capacity": 10,
+        "refill": 3,
+        "cost": 5
+      },
+      "returns": {
+        "rem": 0
+      }
+    },
+    {
+      "name": "denied",
+      "params": {
+        "tokens": 2,
+        "capacity": 10,
+        "refill": 2,
+        "cost": 5
+      },
+      "returns": {
+        "rem": -1
+      }
+    },
+    {
+      "name": "cap_limits_refill",
+      "params": {
+        "tokens": 0,
+        "capacity": 5,
+        "refill": 100,
+        "cost": 6
+      },
+      "returns": {
+        "rem": -1
+      }
+    },
+    {
+      "name": "max_bounds",
+      "params": {
+        "tokens": 2147483647,
+        "capacity": 2147483647,
+        "refill": 2147483647,
+        "cost": 1
+      },
+      "returns": {
+        "rem": 2147483646
+      }
+    }
+  ]
+}
