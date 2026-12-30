@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "fd_2_high_offset", "mem_writes": [{ "offset": 65535, "hex": "32" }], "steps": [{ "args": ["i32:65535", "i32:1"], "expected": "i32:1" }] },
+    { "name": "fd_10", "mem_writes": [{ "offset": 16, "hex": "3130" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:1" }] },
+    { "name": "alpha_bad", "mem_writes": [{ "offset": 16, "hex": "3261" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] }
+  ]
+}

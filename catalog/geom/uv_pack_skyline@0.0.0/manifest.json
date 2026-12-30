@@ -379,10 +379,12 @@
       "proof_notes": "Verified arm64 bit-exact 2D UV atlas shelf packer (Tier 1).",
       "files": {
         "arm64/code.hex": "sha256:d2c9aa021910dd97a9a52fbef4b028276afc5afedbc2403da6b84ead0581e50a",
+        "arm64/proof.json": "sha256:2436d8c38f7d38d2a09f883a78a338dbab636fbbf38ff52929fb2187297e03af",
+        "arm64/spec.json": "sha256:febae3eeeed970f12ff8c68f37a9b8a9e6e65df7260d98bacc74147ab7bebc51",
         "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
         "tests/public.json": "sha256:6b71b0f0fe0e11f511fb73dc0a95b1330b678081da38f7ead559fca796e21466"
       },
-      "bundle_digest": "sha256:a36a510973de8f2ca127a96890c950fa035f0a3d9ed53542f538e60c4db2024d",
+      "bundle_digest": "sha256:3af88c589250ad507836f27652175a329364cbaa719154e0f99941c8e3e05bcb",
       "tests_digest": "sha256:7b7a009069defbf784b472bfc06ec2449e81c2d816654122a4b4f10e2f27acce"
     },
     "wasm32": {
@@ -449,9 +451,11 @@
       "files": {
         "intent.md": "sha256:f8b849854a50ea6793adb8b82262b5bb4e21e58a744a8981bd7f5473c0e85f45",
         "wasm32/code.hex": "sha256:0ee60fc9a471a8f62c251290778bb1f404da59257b14649491392aa22aa806ca",
+        "wasm32/proof.json": "sha256:f62f8a703b1c5da3100374c6ecafaf2fbff110c45e68a0c4979aa40eefe057ac",
+        "wasm32/spec.json": "sha256:ed7091b080a2bf03c6b2c8171532ef9f63740f6807c318016bdcbcdb1d817d75",
         "wasm32/tests/public.json": "sha256:f61c1cc04667982a77a67ea468e46d38f28806506316a5c9606c272383b468b3"
       },
-      "bundle_digest": "sha256:ff2facd1a2c3b354d44eaab0c27ad5f7d83a410baddf25b3011733ef62dc1d94",
+      "bundle_digest": "sha256:f286381718078eec2c50b02ba760f173b33fb4d53d5f5bdf5ab6917beac11876",
       "tests_digest": "sha256:243486875c8129f58e7bed0b9e2d422222b6e0da5a4b5842f5d3af2f49c73438"
     }
   }
