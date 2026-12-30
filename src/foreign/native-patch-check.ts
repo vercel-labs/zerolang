@@ -1,0 +1,608 @@
+/**
+ * Read-only Phase 1 native binary patch checker and manifest proposer (`zero native-patch-check`).
+ *
+ * Strictly lab equipment under `AGENTS.md`: decodes the input ELF64 binary and the
+ * author-supplied replacement bytes, checks container hardening (`inspectForeignElf`),
+ * enforces the Phase 1 ELF refusal matrix and single-entry / frameless-leaf invariants,
+ * inspects `.eh_frame` FDEs for EH landing pads (LSDA) or non-NOP CFA instructions, and
+ * prints a ready-to-commit `zerolang-native-patch-manifest-v1` with exact `expected_hex`,
+ * `new_hex`, and `expected_output_sha256`. It writes zero files and modifies zero bytes.
+ *
+ * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/`.
+ */
+import { archById, archNormalizeReg, trapByteAt, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import { verifyLeaf } from "../verify/index.ts";
+import type { LeafProfile } from "../verify/isa-profile.ts";
+import { resolveForeignAbiContext } from "./abi.ts";
+import {
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  resolveElfSymbol,
+  type ElfSymbolEntry,
+  type ParsedForeignElf,
+} from "./elf-symbols.ts";
+import { inspectForeignElf, type InspectElfHardeningFailure } from "./inspect-elf.ts";
+import {
+  NATIVE_PATCH_CHECK_SCHEMA,
+  NATIVE_PATCH_MANIFEST_SCHEMA,
+  bytesToHexLower,
+  computeExpectedOutputDigest,
+  formatHexVa,
+  hashBinaryBytes,
+  inspectEhFrameFdeForTarget,
+  type NativePatchManifest,
+  type NativePatchSplice,
+} from "./native-patch-manifest.ts";
+import type { ForeignTargetId } from "./subject.ts";
+
+const MAX_SIBLING_SCAN_SYMBOLS = 4096;
+const MAX_SIBLING_DECODE_BYTES = 16_384;
+
+export type NativePatchCheckOptions = {
+  symbol: string;
+  symbolVa?: number | null;
+  replacementBytes: readonly number[];
+  expectedTarget?: ForeignTargetId | null;
+  abi?: string | null;
+  profile?: LeafProfile | null;
+};
+
+export type NativePatchCheckSuccess = {
+  schema: "zerolang-native-patch-check-v1";
+  ok: true;
+  code: "checked";
+  message: string;
+  whole_image_verified: false;
+  pre_hardening_ok: true;
+  assurance_tier: "safety-only";
+  target: ForeignTargetId;
+  elf_type: "ET_DYN";
+  input_binary_sha256: string;
+  input_binary_bytes: number;
+  expected_output_sha256: string;
+  target_symbol: {
+    name: string;
+    vaddr: string;
+    file_offset: number;
+    size: number;
+    binding: "local" | "global" | "weak" | "other";
+  };
+  replacement: {
+    bytes: number;
+    pad_bytes: number;
+    instruction_count: number;
+    profile: string;
+    abi: string;
+    stack_bytes: 0;
+    calls: 0;
+  };
+  eh_frame: {
+    fde_found: boolean;
+    cfa_updated: boolean;
+  };
+  verification_subject_digest: string;
+  proposed_manifest: NativePatchManifest;
+};
+
+export type NativePatchCheckFailure = {
+  schema: "zerolang-native-patch-check-v1";
+  ok: false;
+  code: string;
+  message: string;
+  whole_image_verified: false;
+  offset?: number;
+  bytes_hex?: string;
+  failed_checks?: InspectElfHardeningFailure[];
+  candidates?: string[];
+};
+
+export type NativePatchCheckResult = NativePatchCheckSuccess | NativePatchCheckFailure;
+
+export type FramelessLeafCheckResult =
+  | {
+      ok: true;
+      instructionCount: number;
+      profileId: string;
+      abiId: string;
+    }
+  | {
+      ok: false;
+      code: string;
+      message: string;
+      offset?: number;
+      bytes_hex?: string;
+    };
+
+function failCheck(
+  code: string,
+  message: string,
+  extra?: {
+    offset?: number;
+    bytes_hex?: string;
+    failed_checks?: InspectElfHardeningFailure[];
+    candidates?: string[];
+  },
+): NativePatchCheckFailure {
+  return {
+    schema: NATIVE_PATCH_CHECK_SCHEMA,
+    ok: false,
+    code,
+    message,
+    whole_image_verified: false,
+    offset: extra !== undefined ? extra.offset : undefined,
+    bytes_hex: extra !== undefined ? extra.bytes_hex : undefined,
+    failed_checks: extra !== undefined ? extra.failed_checks : undefined,
+    candidates: extra !== undefined ? extra.candidates : undefined,
+  };
+}
+
+function isSyscallInsn(insn: DecodedInsn): boolean {
+  if (insn.opClass === "syscall") return true;
+  const n = insn.opName;
+  return n === "syscall" || n === "sysenter" || n === "svc" || n === "hvc" || n === "smc";
+}
+
+function isCpuidInsn(insn: DecodedInsn): boolean {
+  return insn.opName === "cpuid" || insn.bytesHex === "0f a2";
+}
+
+function modifiesStackPointer(arch: ArchDescriptor, insn: DecodedInsn): boolean {
+  if (insn.stackDelta !== 0) return true;
+  const n = insn.opName;
+  if (n === "push" || n === "pop" || n === "enter" || n === "leave") return true;
+  const spName = arch.stackReg;
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const reg = archNormalizeReg(arch, insn.writesRegs[i] as string);
+    if (reg === spName) return true;
+  }
+  return false;
+}
+
+/**
+ * Verifies that `replacementBytes` is a valid, dual-decoder-clean, strictly frameless leaf
+ * function (zero `SP` modification, zero calls, zero syscalls, zero `cpuid`, zero indirect
+ * jumps) under `profile` and `abi`.
+ *
+ * Shared by `checkNativePatch` and `applyNativePatch` so `apply` always re-verifies
+ * author-committed code bytes fail-closed.
+ */
+export function verifyFramelessLeafReplacement(
+  arch: ArchDescriptor,
+  replacementBytes: readonly number[],
+  slotSize: number,
+  profile: LeafProfile,
+  abiArg: string | null,
+): FramelessLeafCheckResult {
+  if (replacementBytes.length === 0) {
+    return { ok: false, code: "empty-replacement", message: "replacement bytes must be non-empty" };
+  }
+  if (replacementBytes.length > slotSize) {
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: `replacement is ${String(replacementBytes.length)} bytes, exceeding same-slot capacity ${String(slotSize)} bytes`,
+    };
+  }
+  if (arch.insnAlign > 1) {
+    if (replacementBytes.length % arch.insnAlign !== 0 || slotSize % arch.insnAlign !== 0) {
+      return {
+        ok: false,
+        code: "arm64-alignment-invalid",
+        message: `${arch.id} replacement (${String(replacementBytes.length)} B) and slot (${String(slotSize)} B) must be multiples of ${String(arch.insnAlign)} bytes`,
+      };
+    }
+  }
+
+  const decoded = decodeForArch(arch, replacementBytes, slotSize);
+  if (decoded.ok === false) {
+    return {
+      ok: false,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytes_hex: decoded.bytesHex,
+    };
+  }
+
+  const xcheck = crossCheckForArch(arch, replacementBytes, decoded.insns);
+  if (xcheck.ok === false) {
+    const first = xcheck.disagreements.length > 0 ? xcheck.disagreements[0] : undefined;
+    if (first !== undefined) {
+      return {
+        ok: false,
+        code: "decoder-disagreement",
+        message: `dual-decoder disagreement at offset ${String(first.offset)} on ${first.field} (ours=${String(first.ours)}, oracle=${String(first.oracle)})`,
+        offset: first.offset,
+      };
+    }
+    return {
+      ok: false,
+      code: xcheck.code,
+      message: xcheck.message,
+    };
+  }
+
+  // Enforce strict Phase 1 frameless leaf-only invariants before full leaf verification.
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i] as DecodedInsn;
+    if (isSyscallInsn(insn)) {
+      return {
+        ok: false,
+        code: "patch-syscall-forbidden",
+        message: `syscall instruction (${insn.opName}) is forbidden in native patches`,
+        offset: insn.offset,
+        bytes_hex: insn.bytesHex,
+      };
+    }
+    if (isCpuidInsn(insn)) {
+      return {
+        ok: false,
+        code: "patch-cpuid-forbidden",
+        message: "per-call cpuid is forbidden in native patches",
+        offset: insn.offset,
+        bytes_hex: insn.bytesHex,
+      };
+    }
+    if (insn.branchKind === "call" || insn.opClass === "call") {
+      return {
+        ok: false,
+        code: "patch-call-forbidden",
+        message: `Phase 1 leaf-only patch forbids call instruction (${insn.opName}) at offset ${String(insn.offset)}`,
+        offset: insn.offset,
+        bytes_hex: insn.bytesHex,
+      };
+    }
+    if (insn.branchKind === "jmp" && insn.branchTarget === null) {
+      return {
+        ok: false,
+        code: "patch-indirect-jump-forbidden",
+        message: `Phase 1 leaf-only patch forbids indirect jump (${insn.opName}) at offset ${String(insn.offset)}`,
+        offset: insn.offset,
+        bytes_hex: insn.bytesHex,
+      };
+    }
+    if (modifiesStackPointer(arch, insn)) {
+      return {
+        ok: false,
+        code: "patch-not-frameless-leaf",
+        message: `Phase 1 leaf-only patch forbids stack-pointer modification (${insn.opName}) at offset ${String(insn.offset)}`,
+        offset: insn.offset,
+        bytes_hex: insn.bytesHex,
+      };
+    }
+  }
+
+  const effectiveProfile: LeafProfile = {
+    ...profile,
+    maxLeafBytes: Math.max(profile.maxLeafBytes, slotSize),
+  };
+  const abiCtx = resolveForeignAbiContext({
+    abi: abiArg ?? (arch.id === "linux-aarch64" ? "aapcs64" : "sysv"),
+    target: arch.id,
+    signature: null,
+    callerStackBytes: 0,
+    profile: effectiveProfile,
+    hasExplicitContract: false,
+  });
+  if (abiCtx.ok === false) {
+    return { ok: false, code: abiCtx.code, message: abiCtx.message };
+  }
+
+  const verified = verifyLeaf(
+    replacementBytes,
+    effectiveProfile,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    abiCtx.verifyCtx,
+  );
+  if (verified.ok === false) {
+    return {
+      ok: false,
+      code: verified.code,
+      message: verified.message,
+      offset: verified.offset !== null ? verified.offset : undefined,
+      bytes_hex: verified.bytesHex !== null ? verified.bytesHex : undefined,
+    };
+  }
+  if (verified.facts === null || verified.facts.stackBytes !== 0 || verified.facts.calls !== 0) {
+    return {
+      ok: false,
+      code: "patch-not-frameless-leaf",
+      message: "Phase 1 leaf-only patch requires verified stackBytes === 0 and calls === 0",
+    };
+  }
+
+  return {
+    ok: true,
+    instructionCount: decoded.insns.length,
+    profileId: effectiveProfile.id,
+    abiId: abiCtx.spec.id,
+  };
+}
+
+/**
+ * Checks whether any other symbol aliases `targetVa` (ICF) or overlaps `(targetVa, targetEnd)`
+ * (tail-sharing / interior entry).
+ */
+function checkTargetSymbolIsolation(
+  elfBytes: Uint8Array,
+  parsed: ParsedForeignElf,
+  arch: ArchDescriptor,
+  targetName: string,
+  targetVa: number,
+  targetSize: number,
+): { ok: true } | { ok: false; code: string; message: string } {
+  const targetEnd = targetVa + targetSize;
+
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (!s.executable || s.size <= 0) continue;
+    if (s.vaddr === targetVa) {
+      if (s.name !== targetName) {
+        return {
+          ok: false,
+          code: "target-icf-aliased",
+          message: `symbol "${targetName}" shares vaddr ${formatHexVa(targetVa)} with distinct symbol "${s.name}" (ICF alias)`,
+        };
+      }
+      continue;
+    }
+    const sEnd = s.vaddr + s.size;
+    if (s.vaddr < targetEnd && targetVa < sEnd) {
+      return {
+        ok: false,
+        code: "target-tail-shared",
+        message: `symbol "${s.name}" [${formatHexVa(s.vaddr)}, ${formatHexVa(sEnd)}) overlaps target "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
+      };
+    }
+  }
+
+  // Bounded sibling scan: refuse if any external executable symbol jumps or calls into the
+  // interior `(targetVa, targetEnd)` of the target slot.
+  let scanned = 0;
+  for (let i = 0; i < parsed.symbols.length && scanned < MAX_SIBLING_SCAN_SYMBOLS; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (!s.executable || s.size <= 0 || s.fileOffset === null) continue;
+    if (s.vaddr === targetVa) continue;
+    if (s.size > MAX_SIBLING_DECODE_BYTES || s.fileOffset + s.size > elfBytes.length) continue;
+    scanned += 1;
+    const slice: number[] = [];
+    for (let k = 0; k < s.size; k++) slice.push(elfBytes[s.fileOffset + k] as number);
+    const dec = decodeForArch(arch, slice, MAX_SIBLING_DECODE_BYTES);
+    if (dec.ok === false) continue;
+    for (let j = 0; j < dec.insns.length; j++) {
+      const insn = dec.insns[j] as DecodedInsn;
+      if (insn.branchTarget === null) continue;
+      const destVa = s.vaddr + insn.branchTarget;
+      if (destVa > targetVa && destVa < targetEnd) {
+        return {
+          ok: false,
+          code: "target-tail-shared",
+          message: `sibling "${s.name}" branches to interior address ${formatHexVa(destVa)} inside "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
+        };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
+ * Runs all Phase 1 read-only checks on `elfBytes` + `options.replacementBytes` and returns
+ * a structured report containing an author-committable `proposed_manifest`.
+ */
+export function checkNativePatch(
+  elfBytes: Uint8Array,
+  options: NativePatchCheckOptions,
+): NativePatchCheckResult {
+  // 1. Pre-check container hardening (`inspect-elf --require-hardening` is a pre/post check,
+  //    never a whole-image verification certificate).
+  const preInspect = inspectForeignElf(elfBytes, {
+    expectedTarget: options.expectedTarget ?? null,
+    requireHardening: true,
+    maxSymbols: 0,
+  });
+  if (preInspect.ok === false) {
+    return failCheck(preInspect.code, preInspect.message, {
+      failed_checks: "failed_checks" in preInspect ? preInspect.failed_checks : undefined,
+      candidates: "candidates" in preInspect ? preInspect.candidates : undefined,
+    });
+  }
+
+  // 2. Phase 1 ELF Refusal Matrix: support ET_DYN PIE first; refuse ET_EXEC explicitly.
+  if (preInspect.elf_type !== "ET_DYN") {
+    return failCheck(
+      "elf-non-pie-unsupported",
+      `Phase 1 native patching requires ET_DYN PIE ELF64 (got ${preInspect.elf_type}); ET_EXEC is lifted in Phase 5`,
+    );
+  }
+
+  const parsedRes = parseForeignElf(elfBytes);
+  if (parsedRes.ok === false) {
+    return failCheck(parsedRes.code, parsedRes.message, {
+      candidates: parsedRes.candidates,
+    });
+  }
+  const parsed = parsedRes.elf;
+  const arch = archById(parsed.target);
+  if (arch === null) {
+    return failCheck("unsupported-target", `unsupported ELF target ${parsed.target}`);
+  }
+
+  // 3. Resolve target symbol (enforces IFUNC refusal, relocation overlap refusal, uniqueness).
+  const resolvedRes = resolveElfSymbol(
+    elfBytes,
+    parsed,
+    options.symbol,
+    options.symbolVa ?? null,
+  );
+  if (resolvedRes.ok === false) {
+    return failCheck(resolvedRes.code, resolvedRes.message, {
+      candidates: resolvedRes.candidates,
+    });
+  }
+  const resolved = resolvedRes.resolved;
+
+  // 4. Single-entry target isolation checks (ICF, tail sharing, sibling interior branches).
+  const iso = checkTargetSymbolIsolation(
+    elfBytes,
+    parsed,
+    arch,
+    resolved.symbol,
+    resolved.vaddr,
+    resolved.size,
+  );
+  if (iso.ok === false) {
+    return failCheck(iso.code, iso.message);
+  }
+
+  // 5. Inspect `.eh_frame` FDE for EH landing pads (LSDA) and non-NOP CFA instructions.
+  const fde = inspectEhFrameFdeForTarget(elfBytes, resolved.vaddr, resolved.size);
+  if (fde.ok === false) {
+    return failCheck(fde.code, fde.message);
+  }
+  if (fde.found && fde.hasLsda) {
+    return failCheck(
+      "target-eh-landing-pad",
+      `target "${resolved.symbol}" FDE carries an exception-handling LSDA; refused fail-closed`,
+    );
+  }
+
+  // 6. Verify replacement bytes as a strictly frameless leaf fitting in the target slot.
+  const profile = options.profile ?? defaultProfileForArch(arch);
+  const leafCheck = verifyFramelessLeafReplacement(
+    arch,
+    options.replacementBytes,
+    resolved.size,
+    profile,
+    options.abi ?? null,
+  );
+  if (leafCheck.ok === false) {
+    return failCheck(leafCheck.code, leafCheck.message, {
+      offset: leafCheck.offset,
+      bytes_hex: leafCheck.bytes_hex,
+    });
+  }
+
+  // 7. Build proposed splices (replacement + trap padding, plus optional .eh_frame DW_CFA_nop).
+  const paddedNewCode: number[] = [];
+  for (let i = 0; i < options.replacementBytes.length; i++) {
+    paddedNewCode.push((options.replacementBytes[i] as number) & 0xff);
+  }
+  for (let i = options.replacementBytes.length; i < resolved.size; i++) {
+    paddedNewCode.push(trapByteAt(arch, i));
+  }
+  const padBytes = resolved.size - options.replacementBytes.length;
+
+  const splices: NativePatchSplice[] = [
+    {
+      label: "code",
+      kind: "code",
+      file_offset: resolved.fileOffset,
+      vaddr: formatHexVa(resolved.vaddr),
+      length: resolved.size,
+      expected_hex: bytesToHexLower(resolved.codeBytes),
+      new_hex: bytesToHexLower(paddedNewCode),
+    },
+  ];
+
+  let cfaUpdated = false;
+  if (fde.found && !fde.allNop && fde.cfaLength > 0) {
+    const nopBytes: number[] = [];
+    for (let i = 0; i < fde.cfaLength; i++) nopBytes.push(0);
+    splices.push({
+      label: "eh_frame_cfa",
+      kind: "eh_frame_cfa",
+      file_offset: fde.cfaFileOffset,
+      vaddr: formatHexVa(fde.cfaVaddr),
+      length: fde.cfaLength,
+      expected_hex: bytesToHexLower(fde.cfaBytes),
+      new_hex: bytesToHexLower(nopBytes),
+    });
+    cfaUpdated = true;
+  }
+
+  const inputSha = hashBinaryBytes(elfBytes);
+  const outDigestRes = computeExpectedOutputDigest(elfBytes, splices);
+  if (outDigestRes.ok === false) {
+    return failCheck("manifest-proposal-failed", outDigestRes.message);
+  }
+
+  const proposedManifest: NativePatchManifest = {
+    schema: NATIVE_PATCH_MANIFEST_SCHEMA,
+    target: parsed.target,
+    container: "elf64",
+    placement: "in-place",
+    target_symbol: resolved.symbol,
+    target_vaddr: formatHexVa(resolved.vaddr),
+    profile: leafCheck.profileId,
+    abi: leafCheck.abiId,
+    assurance_tier: "safety-only",
+    input_binary_sha256: inputSha,
+    input_binary_bytes: elfBytes.length,
+    expected_output_sha256: outDigestRes.sha256,
+    expected_output_bytes: elfBytes.length,
+    splices,
+  };
+
+  const provenance = buildSymbolSubjectAndProvenance(resolved, {
+    profileId: leafCheck.profileId,
+    abiId: leafCheck.abiId,
+    signatureId: null,
+    callerStackBytes: 0,
+    contractSha256: null,
+    verifiedCallees: [],
+  });
+
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
+  return {
+    schema: NATIVE_PATCH_CHECK_SCHEMA,
+    ok: true,
+    code: "checked",
+    message: `verified Phase 1 same-slot in-place leaf replacement for "${resolved.symbol}" (${String(options.replacementBytes.length)}/${String(resolved.size)} B)`,
+    whole_image_verified: false,
+    pre_hardening_ok: true,
+    assurance_tier: "safety-only",
+    target: parsed.target,
+    elf_type: "ET_DYN",
+    input_binary_sha256: inputSha,
+    input_binary_bytes: elfBytes.length,
+    expected_output_sha256: outDigestRes.sha256,
+    target_symbol: {
+      name: resolved.symbol,
+      vaddr: formatHexVa(resolved.vaddr),
+      file_offset: resolved.fileOffset,
+      size: resolved.size,
+      binding: symbolBinding,
+    },
+    replacement: {
+      bytes: options.replacementBytes.length,
+      pad_bytes: padBytes,
+      instruction_count: leafCheck.instructionCount,
+      profile: leafCheck.profileId,
+      abi: leafCheck.abiId,
+      stack_bytes: 0,
+      calls: 0,
+    },
+    eh_frame: {
+      fde_found: fde.found,
+      cfa_updated: cfaUpdated,
+    },
+    verification_subject_digest: provenance.subject.verification_subject_digest,
+    proposed_manifest: proposedManifest,
+  };
+}

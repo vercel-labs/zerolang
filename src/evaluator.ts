@@ -143,7 +143,20 @@ import {
   inspectForeignElf,
 } from "./foreign/inspect-elf.ts";
 import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
+import { checkNativePatch } from "./foreign/native-patch-check.ts";
+import {
+  applyNativePatch,
+  revertNativePatch,
+  writeBytesAtomic,
+} from "./foreign/native-patch-apply.ts";
+import {
+  MAX_NATIVE_PATCH_MANIFEST_BYTES,
+  MAX_NATIVE_PATCH_SPLICE_BYTES,
+  parseNativePatchManifestJson,
+  readManifestFileBounded,
+} from "./foreign/native-patch-manifest.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
+import { arm64ProfileById } from "./verify/isa-arm64.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
@@ -3982,6 +3995,266 @@ function wasmPatchCheckCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function nativePatchCheckCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const symbolArg = flagValue(args, "--symbol");
+  const symbolVaArg = flagValue(args, "--symbol-va");
+  const replArg = flagValue(args, "--replacement");
+  const hexArg = flagValue(args, "--hex");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const abiArg = flagValue(args, "--abi");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("native-patch-check needs --elf <path>");
+  }
+  if (symbolArg === null || symbolArg.length === 0) {
+    return usageError("native-patch-check needs --symbol <name>");
+  }
+  if ((replArg === null && hexArg === null) || (replArg !== null && hexArg !== null)) {
+    return usageError("native-patch-check needs exactly one of --replacement <hex-file> or --hex \"<bytes>\"");
+  }
+
+  let expectedTarget: ForeignTargetId | null = null;
+  if (targetArg !== null) {
+    if (targetArg !== "linux-x86_64" && targetArg !== "linux-aarch64") {
+      return usageError(`native-patch-check --target must be linux-x86_64 or linux-aarch64 (got "${targetArg}")`);
+    }
+    expectedTarget = targetArg;
+  }
+
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    symbolVa = parseNonNegativeInt(symbolVaArg);
+    if (symbolVa === null) {
+      return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+    }
+  }
+
+  let replacementBytes: number[];
+  if (replArg !== null) {
+    const replRead = readRegularTextFileBounded(replArg, MAX_NATIVE_PATCH_SPLICE_BYTES * 8);
+    if (replRead.ok === false) {
+      const detail =
+        replRead.kind === "too-large" ? `exceeds ${String(MAX_NATIVE_PATCH_SPLICE_BYTES * 8)} bytes` : replRead.detail;
+      return usageError(`cannot read --replacement file "${replArg}": ${detail}`);
+    }
+    const hexParsed = parseHexInput(replRead.text);
+    if (hexParsed.ok === false) {
+      const obj = { ok: false, code: hexParsed.error.code, message: hexParsed.error.message };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    replacementBytes = hexParsed.bytes;
+  } else {
+    const hexParsed = parseHexInput(hexArg as string);
+    if (hexParsed.ok === false) {
+      const obj = { ok: false, code: hexParsed.error.code, message: hexParsed.error.message };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    replacementBytes = hexParsed.bytes;
+  }
+
+  const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(elfRead.detail);
+  }
+
+  let profile: LeafProfile | null = null;
+  if (profileArg !== null) {
+    const p = profileById(profileArg) ?? arm64ProfileById(profileArg);
+    if (p === null) {
+      return usageError(`unknown --profile: ${profileArg}`);
+    }
+    profile = p;
+  }
+
+  const report = checkNativePatch(elfRead.bytes, {
+    symbol: symbolArg,
+    symbolVa,
+    replacementBytes,
+    expectedTarget,
+    profile,
+    abi: abiArg,
+  });
+  process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function nativePatchApplyCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const manifestArg = flagValue(args, "--manifest");
+  const outArg = flagValue(args, "--out");
+  const receiptArg = flagValue(args, "--receipt");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("native-patch-apply needs --elf <path>");
+  }
+  if (manifestArg === null || manifestArg.length === 0) {
+    return usageError("native-patch-apply needs --manifest <path>");
+  }
+  if (outArg === null || outArg.length === 0) {
+    return usageError("native-patch-apply needs --out <path>");
+  }
+
+  const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(elfRead.detail);
+  }
+
+  const manRead = readManifestFileBounded(manifestArg, MAX_NATIVE_PATCH_MANIFEST_BYTES);
+  if (manRead.ok === false) {
+    if (manRead.kind === "too-large") {
+      const obj = { ok: false, code: "manifest-too-large", message: manRead.detail };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(manRead.detail);
+  }
+
+  const parsedMan = parseNativePatchManifestJson(manRead.text);
+  if (parsedMan.ok === false) {
+    const obj = { ok: false, code: parsedMan.code, message: parsedMan.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const applied = applyNativePatch(elfRead.bytes, parsedMan.manifest);
+  if (applied.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(applied) : JSON.stringify(applied, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const writeRes = writeBytesAtomic(outArg, applied.outputBytes, 0o755);
+  if (writeRes.ok === false) {
+    return usageError(writeRes.detail);
+  }
+
+  if (receiptArg !== null && receiptArg.length > 0) {
+    const receiptBytes = Buffer.from(JSON.stringify(applied.receipt, null, 2) + "\n", "utf8");
+    const recWrite = writeBytesAtomic(receiptArg, receiptBytes, 0o644);
+    if (recWrite.ok === false) {
+      return usageError(recWrite.detail);
+    }
+  }
+
+  const payload = {
+    ok: true,
+    code: applied.code,
+    message: applied.message,
+    out: outArg,
+    receipt_path: receiptArg,
+    receipt: applied.receipt,
+  };
+  process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
+  return EXIT_OK;
+}
+
+function nativePatchRevertCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const manifestArg = flagValue(args, "--manifest");
+  const outArg = flagValue(args, "--out");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("native-patch-revert needs --elf <path>");
+  }
+  if (manifestArg === null || manifestArg.length === 0) {
+    return usageError("native-patch-revert needs --manifest <path>");
+  }
+  if (outArg === null || outArg.length === 0) {
+    return usageError("native-patch-revert needs --out <path>");
+  }
+
+  const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(elfRead.detail);
+  }
+
+  const manRead = readManifestFileBounded(manifestArg, MAX_NATIVE_PATCH_MANIFEST_BYTES);
+  if (manRead.ok === false) {
+    if (manRead.kind === "too-large") {
+      const obj = { ok: false, code: "manifest-too-large", message: manRead.detail };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(manRead.detail);
+  }
+
+  const parsedMan = parseNativePatchManifestJson(manRead.text);
+  if (parsedMan.ok === false) {
+    const obj = { ok: false, code: parsedMan.code, message: parsedMan.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const reverted = revertNativePatch(elfRead.bytes, parsedMan.manifest);
+  if (reverted.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(reverted) : JSON.stringify(reverted, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const writeRes = writeBytesAtomic(outArg, reverted.revertedBytes, 0o755);
+  if (writeRes.ok === false) {
+    return usageError(writeRes.detail);
+  }
+
+  const payload = {
+    ok: true,
+    code: reverted.code,
+    message: reverted.message,
+    out: outArg,
+    bytes: reverted.bytes,
+    input_binary_sha256: reverted.input_binary_sha256,
+    patched_binary_sha256: reverted.patched_binary_sha256,
+    manifest_sha256: reverted.manifest_sha256,
+  };
+  process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
+  return EXIT_OK;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
 export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify",
@@ -3989,6 +4262,9 @@ export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify-leaf",
   "infer-contract",
   "symbols",
+  "native-patch-check",
+  "native-patch-apply",
+  "native-patch-revert",
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
@@ -4052,6 +4328,15 @@ export function runEvaluator(argv: readonly string[]): number {
   }
   if (command === "inspect-elf") {
     return inspectElfCommand(args.slice(1));
+  }
+  if (command === "native-patch-check") {
+    return nativePatchCheckCommand(args.slice(1));
+  }
+  if (command === "native-patch-apply") {
+    return nativePatchApplyCommand(args.slice(1));
+  }
+  if (command === "native-patch-revert") {
+    return nativePatchRevertCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {
