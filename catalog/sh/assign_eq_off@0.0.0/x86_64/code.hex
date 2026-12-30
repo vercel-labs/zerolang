@@ -1,0 +1,33 @@
+; sh/assign_eq_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = offset of '=' after valid POSIX NAME ([A-Za-z_][A-Za-z0-9_]*=), or -1
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 72 41                ; jb fail (0x47)
+0006: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0009: 3c 5f                ; cmp al, 0x5f
+000b: 74 0a                ; je start_ok (0x17)
+000d: 83 c8 20             ; or eax, 0x20
+0010: 83 e8 61             ; sub eax, 0x61
+0013: 3c 19                ; cmp al, 25
+0015: 77 30                ; ja fail (0x47)
+0017: 31 c9                ; start_ok: xor ecx, ecx
+0019: ff c1                ; inc ecx
+001b: 48 39 f1             ; loop: cmp rcx, rsi
+001e: 73 27                ; jae fail (0x47)
+0020: 0f b6 04 0f          ; movzx eax, byte ptr [rdi + rcx]
+0024: 3c 3d                ; cmp al, 0x3d
+0026: 74 1b                ; je found (0x43)
+0028: 3c 5f                ; cmp al, 0x5f
+002a: 74 12                ; je next (0x3e)
+002c: 8d 50 d0             ; lea edx, [rax - 0x30]
+002f: 83 fa 09             ; cmp edx, 9
+0032: 76 0a                ; jbe next (0x3e)
+0034: 83 c8 20             ; or eax, 0x20
+0037: 83 e8 61             ; sub eax, 0x61
+003a: 3c 19                ; cmp al, 25
+003c: 77 09                ; ja fail (0x47)
+003e: 48 ff c1             ; next: inc rcx
+0041: eb d8                ; jmp loop (0x1b)
+0043: 48 89 c8             ; found: mov rax, rcx
+0046: c3                   ; ret
+0047: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+004e: c3                   ; ret
