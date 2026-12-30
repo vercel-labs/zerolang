@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "base": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+    "cur": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+    "end": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 16 } },
+    "mask": { "op": "sub", "a": { "op": "param", "name": "align" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+    "sum": { "op": "add", "a": { "op": "let", "name": "cur" }, "b": { "op": "let", "name": "mask" } },
+    "aligned": { "op": "bitand", "a": { "op": "let", "name": "sum" }, "b": { "op": "bitxor", "a": { "op": "let", "name": "mask" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" } } },
+    "next": { "op": "add", "a": { "op": "let", "name": "aligned" }, "b": { "op": "param", "name": "size" } },
+    "off": { "op": "sub", "a": { "op": "let", "name": "aligned" }, "b": { "op": "let", "name": "base" } },
+    "ok": {
+      "op": "and",
+      "args": [
+        { "op": "ne", "a": { "op": "param", "name": "align" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        { "op": "eq", "a": { "op": "bitand", "a": { "op": "param", "name": "align" }, "b": { "op": "let", "name": "mask" } }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        { "op": "uge", "a": { "op": "let", "name": "cur" }, "b": { "op": "let", "name": "base" } },
+        { "op": "uge", "a": { "op": "let", "name": "end" }, "b": { "op": "let", "name": "cur" } },
+        { "op": "uge", "a": { "op": "let", "name": "sum" }, "b": { "op": "let", "name": "cur" } },
+        { "op": "uge", "a": { "op": "let", "name": "next" }, "b": { "op": "let", "name": "aligned" } },
+        { "op": "ule", "a": { "op": "let", "name": "next" }, "b": { "op": "let", "name": "end" } },
+        { "op": "ne", "a": { "op": "let", "name": "off" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" } }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "offset_or_err" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "ok" },
+        "then": { "op": "let", "name": "off" },
+        "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" }
+      }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "load_u64", "mem": "post", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "ok" },
+        "then": { "op": "let", "name": "next" },
+        "else": { "op": "let", "name": "cur" }
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "arena",
+      "off": { "op": "lit", "sort": "u64", "v": 8 },
+      "len": { "op": "lit", "sort": "u64", "v": 8 }
+    }
+  ]
+}

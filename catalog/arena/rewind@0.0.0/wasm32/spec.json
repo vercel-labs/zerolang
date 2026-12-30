@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "arena", "kind": "ptr", "elem": "u8", "access": "readwrite", "fixed_span": 24, "nullable": false },
+    { "name": "saved_offset", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "status", "sort": "u64" }
+  ],
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "arena" }, "b": { "op": "lit", "sort": "u64", "v": 65512 } }
+  ],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "status" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+              "b": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 0 } }
+            },
+            {
+              "op": "ule",
+              "a": { "op": "param", "name": "saved_offset" },
+              "b": {
+                "op": "sub",
+                "a": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+                "b": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 0 } }
+              }
+            }
+          ]
+        },
+        "then": { "op": "lit", "sort": "u64", "v": 0 },
+        "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffea" }
+      }
+    },
+    {
+      "op": "eq",
+      "a": { "op": "load_u64", "mem": "post", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": { "op": "result", "name": "status" },
+          "b": { "op": "lit", "sort": "u64", "v": 0 }
+        },
+        "then": {
+          "op": "add",
+          "a": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+          "b": { "op": "param", "name": "saved_offset" }
+        },
+        "else": { "op": "load_u64", "mem": "pre", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } }
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "arena",
+      "off": { "op": "lit", "sort": "u64", "v": 8 },
+      "len": { "op": "lit", "sort": "u64", "v": 8 }
+    }
+  ]
+}
