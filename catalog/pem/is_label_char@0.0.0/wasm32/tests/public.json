@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "alpha_A", "steps": [{ "args": ["i32:65"], "expected": "i32:1" }] },
+    { "name": "tilde", "steps": [{ "args": ["i32:126"], "expected": "i32:1" }] },
+    { "name": "hyphen_bad", "steps": [{ "args": ["i32:45"], "expected": "i32:0" }] },
+    { "name": "space_bad", "steps": [{ "args": ["i32:32"], "expected": "i32:0" }] }
+  ]
+}

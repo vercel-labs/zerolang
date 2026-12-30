@@ -1,0 +1,102 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "arr",
+      "kind": "ptr",
+      "elem": "u64",
+      "access": "read",
+      "span_param": "count",
+      "nullable": false
+    },
+    {
+      "name": "count",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "target",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "index",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "count"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 8192
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "arr"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65536
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "param",
+          "name": "arr"
+        },
+        "b": {
+          "op": "mul",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "param",
+              "name": "count"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          }
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65536
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "index"
+      },
+      "b": {
+        "op": "param",
+        "name": "count"
+      }
+    }
+  ]
+}

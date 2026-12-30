@@ -117,11 +117,16 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
 
   for (let i = 0; i < input.ranges.length; i++) {
     const r = input.ranges[i]!;
-    if (r.range_id.trim().length === 0) {
+    if (
+      r.range_id.trim().length === 0 ||
+      r.range_id === "__proto__" ||
+      r.range_id === "constructor" ||
+      r.range_id === "prototype"
+    ) {
       violations.push({
         code: "invalid-range-id",
         range_id: r.range_id,
-        message: `empty range_id at index ${String(i)}`,
+        message: `invalid or reserved range_id '${r.range_id}' at index ${String(i)}`,
       });
       continue;
     }
@@ -288,8 +293,9 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
       for (let i = 0; i < edges.length; i++) {
         const calleeSet = perRangeAxes.get(edges[i]!.to_range);
         if (calleeSet === undefined) continue;
-        for (const ax of Array.from(callerSet)) {
-          if (!calleeSet.has(ax)) {
+        for (let a = 0; a < ALL_LINKING_AXES.length; a++) {
+          const ax = ALL_LINKING_AXES[a]!;
+          if (callerSet.has(ax) && !calleeSet.has(ax)) {
             callerSet.delete(ax);
           }
         }
@@ -301,12 +307,14 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
     }
   }
 
-  const perRangeRecord: Record<string, readonly LinkingAxis[]> = Object.create(null) as Record<
-    string,
-    readonly LinkingAxis[]
-  >;
+  const perRangeRecord: Record<string, readonly LinkingAxis[]> = {};
   for (const [id, set] of perRangeAxes.entries()) {
-    perRangeRecord[id] = ALL_LINKING_AXES.filter((a) => set.has(a));
+    const axes: LinkingAxis[] = [];
+    for (let a = 0; a < ALL_LINKING_AXES.length; a++) {
+      const ax = ALL_LINKING_AXES[a]!;
+      if (set.has(ax)) axes.push(ax);
+    }
+    perRangeRecord[id] = axes;
   }
 
   const ok = violations.length === 0;

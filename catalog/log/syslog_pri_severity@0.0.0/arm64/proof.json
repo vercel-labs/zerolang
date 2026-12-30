@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "pri": "x0"
+  },
+  "ret_bindings": {
+    "severity": "x0"
+  },
+  "invariants": []
+}

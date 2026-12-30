@@ -1,0 +1,150 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "x",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "pow2",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": {
+          "op": "param",
+          "name": "x"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "pow2"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "else": {
+        "op": "ite",
+        "cond": {
+          "op": "ugt",
+          "a": {
+            "op": "param",
+            "name": "x"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0x8000000000000000"
+          }
+        },
+        "then": {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "pow2"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "else": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ne",
+              "a": {
+                "op": "result",
+                "name": "pow2"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "result",
+                  "name": "pow2"
+                },
+                "b": {
+                  "op": "sub",
+                  "a": {
+                    "op": "result",
+                    "name": "pow2"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "uge",
+              "a": {
+                "op": "result",
+                "name": "pow2"
+              },
+              "b": {
+                "op": "param",
+                "name": "x"
+              }
+            },
+            {
+              "op": "ult",
+              "a": {
+                "op": "lshr",
+                "a": {
+                  "op": "result",
+                  "name": "pow2"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "x"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

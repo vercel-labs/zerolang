@@ -115,6 +115,63 @@
       },
       "bundle_digest": "sha256:ffe5c651b761ccd60631366bc09e721b73e5b5e97769a69a8948e7699c0fdca4",
       "tests_digest": "sha256:9f98deac1ee3ef19e234af0e91cf3eb346aa7c69b70d61fdf10485834375e5eb"
+    },
+    "wasm32": {
+      "id": "rng-wasm/sample_disk",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "rng-wasm/sample_disk",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c8b2305e200aeee4db9e8d953c2c92d0656d67a9c35196761b0ab38698a8399e",
+        "code_bytes": 390,
+        "export": "sample_disk",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "consts",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "u",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:2ec2d12c60a7aac4cb406e51019025209bc347372f4faa10b71958ae13b91436",
+        "wasm32/code.hex": "sha256:c195aa0990dd64077d4d15b9c5abce0b20dae870aba53ff7032aa9dd22c885da",
+        "wasm32/tests/public.json": "sha256:24a7146130ef8d06b31b4009c0d4c101cb36f7daaf24086d1dc24be182cbac29"
+      },
+      "bundle_digest": "sha256:694f4946effa69bd652476bbd66768812f9aca8d2a7e6f2d0f33f8cc18568133",
+      "tests_digest": "sha256:05d13fa5c12fb120d1beab2762bfc43c45f85e7ebe8650b86cbc4a7561902363"
     }
   }
 }
