@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 19                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 0c 69 73 5f 6b 77 5f 73 65 6c 65 63 74 00 00                               ; export "is_kw_select" func 0
+0036: 0a 7e                                                                      ; code section
+0038: 01                                                                         ; 1 body
+0039: 7c                                                                         ; body size (124)
+003a: 01 01 7f                                                                   ; local 2: i32 c
+003d: 20 00 41 f9 ff 03 4b 04 40 41 00 0f 0b                                     ; if buf >u 65529: return 0
+004a: 20 01 41 06 49 04 40 41 00 0f 0b                                           ; if len <u 6: return 0
+0055: 20 00 28 00 00 41 a0 c0 80 81 02 72 41 f3 ca b1 ab 06 47 04 40 41 00 0f 0b ; !="sele" -> 0
+006e: 20 00 2f 00 04 41 a0 c0 00 72 41 e3 e8 01 47 04 40 41 00 0f 0b             ; !="ct" -> 0
+0083: 20 01 41 06 46 04 40 41 01 0f 0b                                           ; if len == 6: return 1
+008e: 20 00 2d 00 06 22 02 41 20 72 41 e1 00 6b 41 19 4b                         ; !alpha
+009f: 20 02 41 30 6b 41 09 4b 71                                                 ; & !digit
+00a8: 20 02 41 df 00 47 71                                                       ; & !'_'
+00af: 20 02 41 24 47 71 0b                                                       ; & !'$'; end

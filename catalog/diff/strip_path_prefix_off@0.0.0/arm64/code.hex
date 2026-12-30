@@ -1,0 +1,21 @@
+; diff-arm64/strip_path_prefix_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = path, x1 = len, x2 = p -> x0 = offset after p-th '/' (0..len-1), or -1
+0000: 21 02 00 b4 ; cbz x1, fail
+0004: c2 01 00 b4 ; cbz x2, ret0
+0008: 03 00 80 d2 ; movz x3, #0
+000c: 7f 00 01 eb ; loop: cmp x3, x1
+0010: a2 01 00 54 ; b.hs fail
+0014: 04 68 63 38 ; ldrb w4, [x0, x3]
+0018: 63 04 00 91 ; add x3, x3, #1
+001c: 9f bc 00 71 ; cmp w4, #0x2f
+0020: 61 ff ff 54 ; b.ne loop
+0024: 42 04 00 d1 ; sub x2, x2, #1
+0028: 22 ff ff b5 ; cbnz x2, loop
+002c: 7f 00 01 eb ; cmp x3, x1
+0030: a2 00 00 54 ; b.hs fail
+0034: e0 03 03 aa ; mov x0, x3
+0038: c0 03 5f d6 ; ret
+003c: 00 00 80 d2 ; ret0: movz x0, #0
+0040: c0 03 5f d6 ; ret
+0044: 00 00 80 92 ; fail: movn x0, #0
+0048: c0 03 5f d6 ; ret

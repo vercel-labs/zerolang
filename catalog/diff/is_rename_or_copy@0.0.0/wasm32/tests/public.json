@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "rename_from",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "72656e616d652066726f6d206f6c642e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:18"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rename_to",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "72656e616d6520746f206e65772e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "copy_from",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "636f70792066726f6d207372632e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:16"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "copy_to",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "636f707920746f206473742e7473"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "short_copy_to",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "636f707920746f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "short_rename_from",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "72656e616d652066726f6d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "similarity_index",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "73696d696c617269747920696e64657820393825"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:20"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

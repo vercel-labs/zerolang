@@ -1,0 +1,19 @@
+; gzip/deflate_stored_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = LEN (0..65535) if valid RFC 1951 §3.2.4 stored block header with 5+LEN<=len, else -1
+0000: 48 83 fe 05       ; cmp rsi, 5
+0004: 72 24             ; jb fail
+0006: 0f b6 07          ; movzx eax, byte ptr [rdi]
+0009: 83 e0 06          ; and eax, 6
+000c: 75 1c             ; jnz fail
+000e: 0f b7 47 01       ; movzx eax, word ptr [rdi + 1]
+0012: 0f b7 4f 03       ; movzx ecx, word ptr [rdi + 3]
+0016: 31 c1             ; xor ecx, eax
+0018: 81 f9 ff ff 00 00 ; cmp ecx, 0xffff
+001e: 75 0a             ; jne fail
+0020: 48 8d 50 05       ; lea rdx, [rax + 5]
+0024: 48 39 f2          ; cmp rdx, rsi
+0027: 77 01             ; ja fail
+0029: c3                ; ret
+002a: 31 c0             ; fail: xor eax, eax
+002c: 48 ff c8          ; dec rax
+002f: c3                ; ret

@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; func 0 -> type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 page min=1 max=1
+001b: 07 1a                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0d 6c 7a 34 5f 68 61 73 5f 6d 61 67 69 63 00 00    ; export "lz4_has_magic" func 0
+0037: 0a 1b                                              ; code section
+0039: 01 19                                              ; 1 body
+003b: 00                                                 ; 0 locals
+003c: 20 01 41 07 49 04 40 41 00 0f 0b                   ; if len <u 7 return 0
+0047: 20 00 28 00 00 41 84 c4 b4 c2 01 46 0b             ; return load_u32(buf) == 0x184d2204; end

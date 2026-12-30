@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "masked_small_6", "buffers": { "buf": "818501020304" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "is_client": 1 } },
+    { "name": "unmasked_rejected", "buffers": { "buf": "810501020304" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "is_client": 0 } },
+    { "name": "masked_16bit_short_7", "buffers": { "buf": "82fe0100010203" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_client": 0 } },
+    { "name": "masked_16bit_8", "buffers": { "buf": "82fe010001020304" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_client": 1 } }
+  ]
+}

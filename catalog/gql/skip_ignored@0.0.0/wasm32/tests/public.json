@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ws_commas", "mem_writes": [{ "offset": 16, "hex": "202c090d0a7175657279" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:5" }] },
+    { "name": "all_commas", "mem_writes": [{ "offset": 16, "hex": "2c2c2c" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:3" }] },
+    { "name": "stop_at_hash", "mem_writes": [{ "offset": 16, "hex": "232063" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] }
+  ]
+}

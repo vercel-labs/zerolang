@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "eq",
+      "steps": [
+        {
+          "args": [
+            "i32:61"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lt",
+      "steps": [
+        {
+          "args": [
+            "i32:60"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "gt",
+      "steps": [
+        {
+          "args": [
+            "i32:62"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bang",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "plus",
+      "steps": [
+        {
+          "args": [
+            "i32:43"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pipe",
+      "steps": [
+        {
+          "args": [
+            "i32:124"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde",
+      "steps": [
+        {
+          "args": [
+            "i32:126"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "a",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lparen",
+      "steps": [
+        {
+          "args": [
+            "i32:40"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

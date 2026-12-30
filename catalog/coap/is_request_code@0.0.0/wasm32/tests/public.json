@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "get_1",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "delete_4",
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ipatch_7",
+      "steps": [
+        {
+          "args": [
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "undefined_8",
+      "steps": [
+        {
+          "args": [
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "resp_2_05",
+      "steps": [
+        {
+          "args": [
+            "i32:69"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

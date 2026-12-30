@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; func 0 -> type 0
+0014: 05 04                                                          ; memory section
+0016: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001a: 07 1d                                                          ; export section
+001c: 02                                                             ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0026: 10 63 6c 6f 73 65 5f 63 6f 64 65 5f 76 61 6c 69 64 00 00       ; export "close_code_valid" func 0
+0039: 0a 22                                                          ; code section
+003b: 01                                                             ; 1 body
+003c: 20                                                             ; body size
+003d: 00                                                             ; 0 locals
+003e: 20 00 41 e8 07 6b 41 03 4d                                     ; (code - 1000) <=u 3
+0047: 20 00 41 ef 07 6b 41 07 4d 72                                  ; || (code - 1007) <=u 7
+0051: 20 00 41 b8 17 6b 41 cf 0f 4d 72 0b                            ; || (code - 3000) <=u 1999; end

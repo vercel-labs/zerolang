@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "just_crlf",
+      "buffers": {
+        "buf": "0d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "lf_only",
+      "buffers": {
+        "buf": "4f4b0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "ehlo_crlf",
+      "buffers": {
+        "buf": "45484c4f20610d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "cr_only",
+      "buffers": {
+        "buf": "4f4b0d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

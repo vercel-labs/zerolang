@@ -1,0 +1,162 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "prefix_only",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3062"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "simple",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "30623131303130313130"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "with_sep",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3062313031305f30313031"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "digit_2_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3062313032"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "leading_u",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "30625f31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "trailing_u",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3062315f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "double_u",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3062315f5f30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "high_mem_exact_64k",
+      "mem_writes": [
+        {
+          "offset": 65526,
+          "hex": "30623131303130313130"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65526",
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

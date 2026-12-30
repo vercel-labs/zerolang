@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 63 6c 6f 73 65 5f 70 61 79 6c 6f 61 64 5f 63 6f 64 65 00 00 ; export "close_payload_code" func 0
+003c: 0a 62                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 60                                                             ; body size
+0040: 01 01 7f                                                       ; local: code(2) : i32
+0043: 20 01 45 04 40 41 00 0f 0b                                     ; if len == 0 return 0
+004c: 20 01 41 02 49 20 01 41 fd 00 4b 72 04 40 41 7f 0f 0b          ; if len <u 2 || len >u 125 return -1
+005e: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                         ; if buf >u 65534 return -1
+006b: 20 00 2d 00 00 41 08 74 20 00 2d 00 01 72 22 02                ; code = (b0<<8)|b1
+007b: 41 e8 07 6b 41 03 4d                                           ; (code-1000) <=u 3
+0082: 20 02 41 ef 07 6b 41 07 4d 72                                  ; || (code-1007) <=u 7
+008c: 20 02 41 b8 17 6b 41 cf 0f 4d 72                               ; || (code-3000) <=u 1999
+0097: 04 40 20 02 0f 0b 41 7f 0b                                     ; if valid return code else -1; end

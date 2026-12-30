@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "inside",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:15",
+            "i64:25",
+            "i64:10",
+            "i64:20",
+            "i64:100",
+            "i64:50"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "top_left_inclusive",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:10",
+            "i64:20",
+            "i64:10",
+            "i64:20",
+            "i64:10",
+            "i64:10"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "right_edge_exclusive",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:20",
+            "i64:25",
+            "i64:10",
+            "i64:20",
+            "i64:10",
+            "i64:10"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "negative_coords_inside",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-5",
+            "i64:-2",
+            "i64:-10",
+            "i64:-10",
+            "i64:10",
+            "i64:10"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "zero_width",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:10",
+            "i64:20",
+            "i64:10",
+            "i64:20",
+            "i64:0",
+            "i64:10"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

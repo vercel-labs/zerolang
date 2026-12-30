@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "a",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "b",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "tol",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "ok",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ok"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "a"
+              },
+              "b": {
+                "op": "param",
+                "name": "b"
+              }
+            },
+            "then": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "a"
+              },
+              "b": {
+                "op": "param",
+                "name": "b"
+              }
+            },
+            "else": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "b"
+              },
+              "b": {
+                "op": "param",
+                "name": "a"
+              }
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "tol"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

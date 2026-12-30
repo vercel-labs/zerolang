@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "and_and", "buffers": { "b": "262620" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "olen": 2 } },
+    { "name": "clobber", "buffers": { "b": "3e7c" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "olen": 2 } },
+    { "name": "single_pipe", "buffers": { "b": "7c20" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "olen": 1 } },
+    { "name": "lparen", "buffers": { "b": "2861" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "olen": 1 } },
+    { "name": "word_zero", "buffers": { "b": "6563686f" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "olen": 0 } }
+  ]
+}

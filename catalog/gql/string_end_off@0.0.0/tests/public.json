@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_str", "buffers": { "b": "2222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "end_off": 1 } },
+    { "name": "escaped_quote", "buffers": { "b": "22615c226222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "end_off": 5 } },
+    { "name": "block_prefix_err", "buffers": { "b": "222222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "end_off": -1 } },
+    { "name": "raw_lf_err", "buffers": { "b": "22610a6222" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "end_off": -1 } }
+  ]
+}

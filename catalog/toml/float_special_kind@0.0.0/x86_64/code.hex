@@ -1,0 +1,34 @@
+; toml/float_special_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 (+inf/inf), 2 (-inf), 3 (+nan/nan), 4 (-nan), 0 other
+0000: 31 d2          ; xor edx, edx
+0002: 48 83 fe 03    ; cmp rsi, 3
+0006: 75 0e          ; jne try4
+0008: 0f b7 07       ; movzx eax, word ptr [rdi]
+000b: 0f b6 4f 02    ; movzx ecx, byte ptr [rdi + 2]
+000f: c1 e1 10       ; shl ecx, 16
+0012: 09 c8          ; or eax, ecx
+0014: eb 23          ; jmp chk
+0016: 48 83 fe 04    ; try4: cmp rsi, 4
+001a: 75 39          ; jne ret_zero
+001c: 0f b6 07       ; movzx eax, byte ptr [rdi]
+001f: 3c 2b          ; cmp al, 0x2b
+0021: 74 09          ; je load4
+0023: 3c 2d          ; cmp al, 0x2d
+0025: 75 2e          ; jne ret_zero
+0027: ba 01 00 00 00 ; mov edx, 1
+002c: 0f b7 47 01    ; load4: movzx eax, word ptr [rdi + 1]
+0030: 0f b6 4f 03    ; movzx ecx, byte ptr [rdi + 3]
+0034: c1 e1 10       ; shl ecx, 16
+0037: 09 c8          ; or eax, ecx
+0039: 3d 69 6e 66 00 ; chk: cmp eax, 0x00666e69
+003e: 75 07          ; jne try_nan
+0040: 83 e2 01       ; and edx, 1
+0043: 8d 42 01       ; lea eax, [rdx + 1]
+0046: c3             ; ret
+0047: 3d 6e 61 6e 00 ; try_nan: cmp eax, 0x006e616e
+004c: 75 07          ; jne ret_zero
+004e: 83 e2 01       ; and edx, 1
+0051: 8d 42 03       ; lea eax, [rdx + 3]
+0054: c3             ; ret
+0055: 31 c0          ; ret_zero: xor eax, eax
+0057: c3             ; ret

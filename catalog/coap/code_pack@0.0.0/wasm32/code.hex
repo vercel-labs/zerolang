@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 07 0d                                                          ; export section
+0017: 01                                                             ; 1 export
+0018: 09 63 6f 64 65 5f 70 61 63 6b 00 00                            ; export "code_pack" func 0
+0024: 0a 12                                                          ; code section
+0026: 01                                                             ; 1 body
+0027: 10                                                             ; body size
+0028: 00                                                             ; 0 locals
+0029: 20 00 41 07 71 41 05 74 20 01 41 1f 71 72                      ; ((cls & 7) << 5) | (detail & 31)
+0037: 0b                                                             ; end

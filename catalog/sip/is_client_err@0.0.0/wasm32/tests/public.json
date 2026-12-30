@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "code_399",
+      "steps": [
+        {
+          "args": [
+            "i32:399"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "code_400",
+      "steps": [
+        {
+          "args": [
+            "i32:400"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "code_486",
+      "steps": [
+        {
+          "args": [
+            "i32:486"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "code_499",
+      "steps": [
+        {
+          "args": [
+            "i32:499"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "code_500",
+      "steps": [
+        {
+          "args": [
+            "i32:500"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

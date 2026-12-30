@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_len",
+      "buffers": {
+        "dst": "deadbeef"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "val": 170
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "deadbeef"
+      }
+    },
+    {
+      "name": "fill_zero",
+      "buffers": {
+        "dst": "deadbeef"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4,
+        "val": 0
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "00000000"
+      }
+    },
+    {
+      "name": "fill_aa",
+      "buffers": {
+        "dst": "0000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "val": 170
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "aaaaaaaaaa"
+      }
+    },
+    {
+      "name": "fill_ff_one",
+      "buffers": {
+        "dst": "12"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "val": 255
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "ff"
+      }
+    }
+  ]
+}

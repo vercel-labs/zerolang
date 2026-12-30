@@ -1,0 +1,58 @@
+; diff-arm64/is_file_mode_line (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = line, x1 = len -> x0 = 1 ("old mode "/"new mode "), 2 ("new file mode "), 3 ("deleted file mode "), else 0
+0000: 3f 24 00 f1 ; cmp x1, #9
+0004: a3 06 00 54 ; b.lo ret0
+0008: 02 00 40 b9 ; ldr w2, [x0, #0]
+000c: e3 8d 8d 52 ; movz w3, #0x6c6f
+0010: 83 0c a4 72 ; movk w3, #0x2064, lsl #16
+0014: 5f 00 03 6b ; cmp w2, w3 ; "old "
+0018: 40 04 00 54 ; b.eq set_k1
+001c: c3 ad 8c 52 ; movz w3, #0x656e
+0020: e3 0e a4 72 ; movk w3, #0x2077, lsl #16
+0024: 5f 00 03 6b ; cmp w2, w3 ; "new "
+0028: 61 01 00 54 ; b.ne chk_del
+002c: 04 04 40 b9 ; ldr w4, [x0, #4]
+0030: c3 2c 8d 52 ; movz w3, #0x6966
+0034: 83 ad ac 72 ; movk w3, #0x656c, lsl #16
+0038: 9f 00 03 6b ; cmp w4, w3 ; "file"
+003c: 21 03 00 54 ; b.ne set_k1
+0040: 3f 38 00 f1 ; cmp x1, #14
+0044: a3 04 00 54 ; b.lo ret0
+0048: 04 01 80 d2 ; movz x4, #8
+004c: 45 00 80 d2 ; movz x5, #2
+0050: 16 00 00 14 ; b chk_tail
+0054: 3f 48 00 f1 ; chk_del: cmp x1, #18
+0058: 03 04 00 54 ; b.lo ret0
+005c: 83 ac 8c 52 ; movz w3, #0x6564
+0060: 83 ad ac 72 ; movk w3, #0x656c, lsl #16
+0064: 5f 00 03 6b ; cmp w2, w3 ; "dele"
+0068: 81 03 00 54 ; b.ne ret0
+006c: 02 04 40 b9 ; ldr w2, [x0, #4]
+0070: 83 ae 8c 52 ; movz w3, #0x6574
+0074: 83 0c a4 72 ; movk w3, #0x2064, lsl #16
+0078: 5f 00 03 6b ; cmp w2, w3 ; "ted "
+007c: e1 02 00 54 ; b.ne ret0
+0080: 02 08 40 b9 ; ldr w2, [x0, #8]
+0084: c3 2c 8d 52 ; movz w3, #0x6966
+0088: 83 ad ac 72 ; movk w3, #0x656c, lsl #16
+008c: 5f 00 03 6b ; cmp w2, w3 ; "file"
+0090: 41 02 00 54 ; b.ne ret0
+0094: 84 01 80 d2 ; movz x4, #12
+0098: 65 00 80 d2 ; movz x5, #3
+009c: 03 00 00 14 ; b chk_tail
+00a0: 64 00 80 d2 ; set_k1: movz x4, #3
+00a4: 25 00 80 d2 ; movz x5, #1
+00a8: 02 68 64 b8 ; chk_tail: ldr w2, [x0, x4]
+00ac: 03 a4 8d 52 ; movz w3, #0x6d20
+00b0: e3 8d ac 72 ; movk w3, #0x646f, lsl #16
+00b4: 5f 00 03 6b ; cmp w2, w3 ; " mod"
+00b8: 01 01 00 54 ; b.ne ret0
+00bc: 84 10 00 91 ; add x4, x4, #4
+00c0: 02 68 64 78 ; ldrh w2, [x0, x4]
+00c4: a3 0c 84 52 ; movz w3, #0x2065
+00c8: 5f 00 03 6b ; cmp w2, w3 ; "e "
+00cc: 61 00 00 54 ; b.ne ret0
+00d0: e0 03 05 aa ; mov x0, x5
+00d4: c0 03 5f d6 ; ret
+00d8: 00 00 80 d2 ; ret0: movz x0, #0
+00dc: c0 03 5f d6 ; ret

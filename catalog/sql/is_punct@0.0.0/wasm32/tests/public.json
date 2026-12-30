@@ -1,0 +1,104 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "lp",
+      "steps": [
+        {
+          "args": [
+            "i32:40"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rp",
+      "steps": [
+        {
+          "args": [
+            "i32:41"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "comma",
+      "steps": [
+        {
+          "args": [
+            "i32:44"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dot",
+      "steps": [
+        {
+          "args": [
+            "i32:46"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "colon",
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "semi",
+      "steps": [
+        {
+          "args": [
+            "i32:59"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "qmark",
+      "steps": [
+        {
+          "args": [
+            "i32:63"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "eq",
+      "steps": [
+        {
+          "args": [
+            "i32:61"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "a",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 16                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 09 73 66 6e 74 5f 6b 69 6e 64 00 00                ; export "sfnt_kind" func 0
+0033: 0a 4c                                              ; code section (76 bytes)
+0035: 01                                                 ; 1 body
+0036: 4a                                                 ; body size (74 bytes)
+0037: 01 01 7f                                           ; 1 i32 local: 2=w
+003a: 20 01 41 0c 49 04 40 41 00 0f 0b                   ; if len <u 12 -> 0
+0045: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b             ; if buf >u 61440 -> 0
+0052: 20 00 28 00 00 22 02 41 80 02 46 04 40 41 01 0f 0b ; if 00 01 00 00 -> 1
+0063: 20 02 41 cf a8 d1 fa 04 46 04 40 41 02 0f 0b       ; if "OTTO" -> 2
+0072: 41 03 41 00 20 02 41 f4 e4 d5 ab 06 46 1b          ; select(3, 0, "true")
+0080: 0b                                                 ; end

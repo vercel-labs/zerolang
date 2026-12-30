@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 06                                                       ; type section
+000a: 01 60 01 7f 01 7f                                           ; (i32) -> i32
+0010: 03 02                                                       ; function section
+0012: 01 00                                                       ; 1 func: type 0
+0014: 05 04                                                       ; memory section
+0016: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001a: 07 1e                                                       ; export section
+001c: 02                                                          ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0026: 11 70 67 70 5f 6f 6c 64 5f 6c 65 6e 5f 62 79 74 65 73 00 00 ; export "pgp_old_len_bytes" func 0
+003a: 0a 3c                                                       ; code section (60 bytes)
+003c: 01                                                          ; 1 body
+003d: 3a                                                          ; body size (58 bytes)
+003e: 01 01 7f                                                    ; 1 i32 local: 1=lt
+0041: 20 00 41 84 01 49 20 00 41 bf 01 4b 72 04 40 41 7f 0f 0b    ; if b0<0x84 || b0>0xbf -> -1
+0054: 20 00 41 03 71 22 01 41 03 46 04 40 41 00 0f 0b             ; lt = b0 & 3; if lt == 3 -> 0
+0064: 20 01 45 04 40 41 01 0f 0b                                  ; if lt == 0 -> 1
+006d: 41 02 41 04 20 01 41 01 46 1b                               ; select(2, 4, lt == 1)
+0077: 0b                                                          ; end

@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "cinfo0_256",
+      "buffers": {},
+      "params": {
+        "cmf": 8
+      },
+      "returns": {
+        "window_bytes": 256
+      }
+    },
+    {
+      "name": "cinfo1_512",
+      "buffers": {},
+      "params": {
+        "cmf": 24
+      },
+      "returns": {
+        "window_bytes": 512
+      }
+    },
+    {
+      "name": "cinfo4_4k",
+      "buffers": {},
+      "params": {
+        "cmf": 72
+      },
+      "returns": {
+        "window_bytes": 4096
+      }
+    },
+    {
+      "name": "cinfo7_32k",
+      "buffers": {},
+      "params": {
+        "cmf": 120
+      },
+      "returns": {
+        "window_bytes": 32768
+      }
+    },
+    {
+      "name": "bad_cinfo8",
+      "buffers": {},
+      "params": {
+        "cmf": 136
+      },
+      "returns": {
+        "window_bytes": 0
+      }
+    },
+    {
+      "name": "bad_cm9",
+      "buffers": {},
+      "params": {
+        "cmf": 121
+      },
+      "returns": {
+        "window_bytes": 0
+      }
+    },
+    {
+      "name": "zero",
+      "buffers": {},
+      "params": {
+        "cmf": 0
+      },
+      "returns": {
+        "window_bytes": 0
+      }
+    },
+    {
+      "name": "ff",
+      "buffers": {},
+      "params": {
+        "cmf": 255
+      },
+      "returns": {
+        "window_bytes": 0
+      }
+    }
+  ]
+}

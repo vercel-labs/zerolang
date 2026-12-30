@@ -1,0 +1,75 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_1",
+      "params": {
+        "line_len": 1,
+        "is_cmd": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "min_2",
+      "params": {
+        "line_len": 2,
+        "is_cmd": 0
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "cmd_512",
+      "params": {
+        "line_len": 512,
+        "is_cmd": 1
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "cmd_513",
+      "params": {
+        "line_len": 513,
+        "is_cmd": 1
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "txt_513",
+      "params": {
+        "line_len": 513,
+        "is_cmd": 0
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "txt_1000",
+      "params": {
+        "line_len": 1000,
+        "is_cmd": 0
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "txt_1001",
+      "params": {
+        "line_len": 1001,
+        "is_cmd": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

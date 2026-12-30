@@ -1,0 +1,178 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "val",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "delta",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "lo",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "hi",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "clamped",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "clamped"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "bitxor",
+            "a": {
+              "op": "param",
+              "name": "hi"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0x8000000000000000"
+            }
+          },
+          "b": {
+            "op": "bitxor",
+            "a": {
+              "op": "ite",
+              "cond": {
+                "op": "ult",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "val"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "delta"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "0x8000000000000000"
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "param",
+                    "name": "lo"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "0x8000000000000000"
+                  }
+                }
+              },
+              "then": {
+                "op": "param",
+                "name": "lo"
+              },
+              "else": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "delta"
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0x8000000000000000"
+            }
+          }
+        },
+        "then": {
+          "op": "param",
+          "name": "hi"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "bitxor",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "delta"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0x8000000000000000"
+              }
+            },
+            "b": {
+              "op": "bitxor",
+              "a": {
+                "op": "param",
+                "name": "lo"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0x8000000000000000"
+              }
+            }
+          },
+          "then": {
+            "op": "param",
+            "name": "lo"
+          },
+          "else": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "val"
+            },
+            "b": {
+              "op": "param",
+              "name": "delta"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

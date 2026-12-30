@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                         ; magic \0asm
+0004: 01 00 00 00                         ; version 1
+0008: 01 06                               ; type section
+000a: 01 60 01 7f 01 7f                   ; (i32) -> i32
+0010: 03 02                               ; function section
+0012: 01 00                               ; 1 func: type 0
+0014: 05 04                               ; memory section
+0016: 01 01 01 01                         ; 1 mem: min=1 max=1
+001a: 07 16                               ; export section
+001c: 02                                  ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00          ; export "memory" mem 0
+0026: 09 76 36 5f 69 73 5f 6e 64 70 00 00 ; export "v6_is_ndp" func 0
+0032: 0a 0d                               ; code section (13 bytes)
+0034: 01                                  ; 1 body
+0035: 0b                                  ; body size (11 bytes)
+0036: 00                                  ; 0 locals
+0037: 20 00 41 85 01 6b 41 04 4d          ; (t - 133) <=u 4
+0040: 0b                                  ; end

@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "rename_from",
+      "buffers": {
+        "line": "72656e616d652066726f6d206f6c642e7473"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "rename_to",
+      "buffers": {
+        "line": "72656e616d6520746f206e65772e7473"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "copy_from",
+      "buffers": {
+        "line": "636f70792066726f6d207372632e7473"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "copy_to",
+      "buffers": {
+        "line": "636f707920746f206473742e7473"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "short_copy_to",
+      "buffers": {
+        "line": "636f707920746f"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "short_rename_from",
+      "buffers": {
+        "line": "72656e616d652066726f6d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "similarity_index",
+      "buffers": {
+        "line": "73696d696c617269747920696e64657820393825"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}
