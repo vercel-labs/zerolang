@@ -1,0 +1,29 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "one_byte_0x7f",
+      "mem_writes": [{ "offset": 16, "hex": "00000000" }],
+      "steps": [{ "args": ["i32:127", "i32:16", "i32:4"], "expected": "i32:1" }],
+      "mem_checks": [{ "offset": 16, "hex": "7f000000" }]
+    },
+    {
+      "name": "four_bytes_max_0x0fffffff",
+      "mem_writes": [{ "offset": 16, "hex": "00000000" }],
+      "steps": [{ "args": ["i32:268435455", "i32:16", "i32:4"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 16, "hex": "ffffff7f" }]
+    },
+    {
+      "name": "overflow_val_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaa" }],
+      "steps": [{ "args": ["i32:268435456", "i32:16", "i32:4"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "aaaaaaaa" }]
+    },
+    {
+      "name": "short_out_buf_fails_closed",
+      "mem_writes": [{ "offset": 16, "hex": "aa" }],
+      "steps": [{ "args": ["i32:128", "i32:16", "i32:1"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "aa" }]
+    }
+  ]
+}

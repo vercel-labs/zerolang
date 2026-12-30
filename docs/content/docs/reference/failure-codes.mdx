@@ -162,6 +162,7 @@ and the trust rules are on [`zero catalog search`](/docs/cli/verifier-and-catalo
 | `elf-relocation` | <Num>1</Num> | A section holds relocations |
 | `elf-stack` | <Num>1</Num> | `PT_GNU_STACK` is missing or requests an executable stack |
 | `elf-wx` | <Num>1</Num> | A segment is writable and executable, or not readable |
+| `hardening-failed` | <Num>1</Num> | `zero inspect-elf --require-hardening` inspected an ELF64 image that failed one or more container hardening checks, listing them in `message`, `failed_checks`, and `container.hardening_failed_checks` |
 | `elf-guard-gap` | <Num>1</Num> | `--require-guard-gaps` is set and adjacent loadable segments lack a 4 KiB unmapped gap |
 | `elf-cet` | <Num>1</Num> | `--cet required` is set and the image is not an x86-64 CET image (`PT_GNU_PROPERTY` lacks IBT+SHSTK, entry lacks `endbr64`, or the image is AArch64) |
 | `elf-bti-pac` | <Num>1</Num> | AArch64 BTI/PAC policy check (`btiPac: "required"` in `verifyElf`) fails (`PT_GNU_PROPERTY` lacks BTI/PAC, entry or indirect target lacks a BTI landing pad, or an undeclared interior `bti` is present) |

@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_timestamp",
+      "buffers": { "dst": "000000000000000000000000" },
+      "params": { "ms": 0, "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "dst_len": 12 },
+      "returns": { "written": 12 },
+      "post": { "dst": "30303a30303a30302c303030" }
+    },
+    {
+      "name": "one_hour_23m_45s_678ms",
+      "buffers": { "dst": "000000000000000000000000" },
+      "params": { "ms": 5025678, "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "dst_len": 12 },
+      "returns": { "written": 12 },
+      "post": { "dst": "30313a32333a34352c363738" }
+    },
+    {
+      "name": "max_99h_59m_59s_999ms",
+      "buffers": { "dst": "000000000000000000000000" },
+      "params": { "ms": 359999999, "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "dst_len": 12 },
+      "returns": { "written": 12 },
+      "post": { "dst": "39393a35393a35392c393939" }
+    },
+    {
+      "name": "overflow_360000000_fails_closed",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaaaaaaaaaa" },
+      "params": { "ms": 360000000, "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "dst_len": 12 },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "short_buffer_fails_closed",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaaaaaaaa" },
+      "params": { "ms": 1000, "dst": { "buffer": "dst", "offset": 0, "len": 11 }, "dst_len": 11 },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

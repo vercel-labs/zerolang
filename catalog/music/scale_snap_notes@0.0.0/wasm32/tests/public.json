@@ -1,0 +1,23 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "c_major_snap_tie_down",
+      "mem_writes": [{ "offset": 16, "hex": "3c3d3e3f4246" }],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:0", "i32:2741"], "expected": "i32:6" }],
+      "mem_checks": [{ "offset": 16, "hex": "3c3c3e3e4145" }]
+    },
+    {
+      "name": "d_minor_pentatonic_snap_up_and_down",
+      "mem_writes": [{ "offset": 16, "hex": "00013e3f407f" }],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:2", "i32:1193"], "expected": "i32:6" }],
+      "mem_checks": [{ "offset": 16, "hex": "00003e3e417f" }]
+    },
+    {
+      "name": "note_gt_127_fails_closed_atomic",
+      "mem_writes": [{ "offset": 16, "hex": "3d80" }],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:0", "i32:2741"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "3d80" }]
+    }
+  ]
+}

@@ -1,0 +1,54 @@
+0000: 53                   ; push rbx
+0001: 41 54                ; push r12
+0003: 48 81 fe 00 04 00 00 ; cmp rsi,0x400
+000a: 0f 87 81 00 00 00    ; ja 0x91
+0010: 48 83 fa 04          ; cmp rdx,0x4
+0014: 77 7b                ; ja 0x91
+0016: 48 39 d6             ; cmp rsi,rdx
+0019: 72 76                ; jb 0x91
+001b: 48 85 d2             ; test rdx,rdx
+001e: 74 6a                ; je 0x8a
+0020: 45 31 c9             ; xor r9d,r9d
+0023: 45 31 d2             ; xor r10d,r10d
+0026: 45 31 db             ; xor r11d,r11d
+0029: 45 31 e4             ; xor r12d,r12d
+002c: 45 31 c0             ; xor r8d,r8d
+002f: 49 39 f0             ; cmp r8,rsi
+0032: 73 56                ; jae 0x8a
+0034: 42 8b 0c 87          ; mov ecx,DWORD PTR [rdi+r8*4]
+0038: 49 39 d0             ; cmp r8,rdx
+003b: 72 3c                ; jb 0x79
+003d: 44 89 c8             ; mov eax,r9d
+0040: 48 83 fa 01          ; cmp rdx,0x1
+0044: 74 2d                ; je 0x73
+0046: 01 c0                ; add eax,eax
+0048: 44 29 d0             ; sub eax,r10d
+004b: 48 83 fa 02          ; cmp rdx,0x2
+004f: 74 22                ; je 0x73
+0051: 44 89 c8             ; mov eax,r9d
+0054: 44 29 d0             ; sub eax,r10d
+0057: 6b c0 03             ; imul eax,eax,0x3
+005a: 44 01 d8             ; add eax,r11d
+005d: 48 83 fa 03          ; cmp rdx,0x3
+0061: 74 10                ; je 0x73
+0063: 43 8d 04 19          ; lea eax,[r9+r11*1]
+0067: c1 e0 02             ; shl eax,0x2
+006a: 41 6b da 06          ; imul ebx,r10d,0x6
+006e: 29 d8                ; sub eax,ebx
+0070: 44 29 e0             ; sub eax,r12d
+0073: 01 c1                ; add ecx,eax
+0075: 42 89 0c 87          ; mov DWORD PTR [rdi+r8*4],ecx
+0079: 45 89 dc             ; mov r12d,r11d
+007c: 45 89 d3             ; mov r11d,r10d
+007f: 45 89 ca             ; mov r10d,r9d
+0082: 41 89 c9             ; mov r9d,ecx
+0085: 49 ff c0             ; inc r8
+0088: eb a5                ; jmp 0x2f
+008a: 48 89 f0             ; mov rax,rsi
+008d: 41 5c                ; pop r12
+008f: 5b                   ; pop rbx
+0090: c3                   ; ret
+0091: 48 c7 c0 ff ff ff ff ; mov rax,-1
+0098: 41 5c                ; pop r12
+009a: 5b                   ; pop rbx
+009b: c3                   ; ret
