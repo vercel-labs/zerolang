@@ -20,11 +20,16 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "
 import { asArr, asBool, asObj, asString, canonicalJsonValue, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
 import { resolveV3BundleContext } from "../../catalog/layout.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
+import {
+  type AssurancePolicyDecision,
+  type DeployablePolicyId,
+} from "../../verify/assurance-policy.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import {
   verifyProofReceiptSeal,
   type ProofSealPayload,
 } from "./attestation.ts";
+import { evaluateProofReceiptPolicy } from "./policy-adapter.ts";
 import {
   checkCompleteVcs,
   extractPathCoverage,
@@ -47,6 +52,14 @@ const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_N
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
 
+export function isDeployablePolicyId(value: string): value is DeployablePolicyId {
+  return (
+    value === "local-replay" ||
+    value === "conditional-release" ||
+    value === "deployed-execution"
+  );
+}
+
 export type VerifyReceiptOptions = {
   receiptPath: string;
   hexPath: string | null;
@@ -59,6 +72,10 @@ export type VerifyReceiptOptions = {
   disallowCacheHit: boolean;
   allowConditional?: boolean;
   expectedStatementId?: string | null;
+  policy?: DeployablePolicyId | null;
+  requireFunctional?: boolean;
+  requireConstantTime?: boolean;
+  requireSecretErasure?: boolean;
 };
 
 export type VerifyReceiptResult =
@@ -81,12 +98,14 @@ export type VerifyReceiptResult =
       solved_query_set_sha256: string | null;
       statement_id: string;
       seal_verified: true;
+      policy_decision?: AssurancePolicyDecision;
     }
   | {
       ok: false;
       schema: string;
       code: string;
       message: string;
+      policy_decision?: AssurancePolicyDecision;
     };
 
 function asNum(v: JsonValue | null): number | null {
@@ -583,7 +602,37 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     }
   }
 
-  return {
+  let policyDecision: AssurancePolicyDecision | undefined = undefined;
+  if (opts.policy !== undefined && opts.policy !== null) {
+    if (!isDeployablePolicyId(opts.policy)) {
+      return fail(
+        "verify-receipt-invalid-policy",
+        `--policy must be one of local-replay, conditional-release, deployed-execution; got '${String(opts.policy)}'`,
+      );
+    }
+    const decision = evaluateProofReceiptPolicy(opts.policy, recRead.text, {
+      evaluatorKey,
+      compiledSolverPinVerified: solverProvenance === "compiled_pin",
+      requireFunctional: opts.requireFunctional === true,
+      requireConstantTime: opts.requireConstantTime === true,
+      requireSecretErasure: opts.requireSecretErasure === true,
+    });
+    if (!decision.ok) {
+      const reasons = decision.failures
+        .map((f) => `${f.code}(${f.axis}): ${f.detail}`)
+        .join("; ");
+      return {
+        ok: false,
+        schema: VERIFY_RECEIPT_REPORT_SCHEMA,
+        code: "verify-receipt-policy-failed",
+        message: `receipt failed assurance policy '${opts.policy}': ${reasons}`,
+        policy_decision: decision,
+      };
+    }
+    policyDecision = decision;
+  }
+
+  const okResult: VerifyReceiptResult = {
     ok: true,
     schema: VERIFY_RECEIPT_REPORT_SCHEMA,
     code: "ok",
@@ -603,4 +652,8 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     statement_id: statementId,
     seal_verified: true,
   };
+  if (policyDecision !== undefined) {
+    okResult.policy_decision = policyDecision;
+  }
+  return okResult;
 }
