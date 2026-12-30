@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.21.0
+
+<!-- release:start -->
+
+### Catalog
+
+- New verified media routines on x86-64, arm64 and wasm32: audio containers, 3D math and meshes, physics, and image effects
+- New std lib routines for byte order, varints, random numbers, big numbers, URLs and logging
+- Every new routine ships with Z3 proofs on all 3 architectures
+
+### Verify and prove more code
+
+- Verifier and prover hardening from the assurance work, with fixes for defects found in review
+- Security fixes across the CLI and verifier
+
+<!-- release:end -->
+
 ## 0.20.0
 
 <!-- release:start -->
