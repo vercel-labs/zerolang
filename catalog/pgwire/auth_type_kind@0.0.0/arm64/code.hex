@@ -1,0 +1,27 @@
+; pgwire-arm64/auth_type_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (u32) -> x0 = 1=Ok(0), 2=Cleartext(3), 3=MD5(5), 4=SASL(10), 5=SASLCont(11), 6=SASLFinal(12), else 0
+0000: a0 01 00 34 ; cbz w0, ret1 (0034)
+0004: 1f 0c 00 71 ; cmp w0, #3
+0008: a0 01 00 54 ; b.eq ret2 (003c)
+000c: 1f 14 00 71 ; cmp w0, #5
+0010: a0 01 00 54 ; b.eq ret3 (0044)
+0014: 1f 28 00 71 ; cmp w0, #10
+0018: a0 01 00 54 ; b.eq ret4 (004c)
+001c: 1f 2c 00 71 ; cmp w0, #11
+0020: a0 01 00 54 ; b.eq ret5 (0054)
+0024: 1f 30 00 71 ; cmp w0, #12
+0028: a0 01 00 54 ; b.eq ret6 (005c)
+002c: 00 00 80 d2 ; movz x0, #0
+0030: c0 03 5f d6 ; ret
+0034: 20 00 80 d2 ; ret1: movz x0, #1
+0038: c0 03 5f d6 ; ret
+003c: 40 00 80 d2 ; ret2: movz x0, #2
+0040: c0 03 5f d6 ; ret
+0044: 60 00 80 d2 ; ret3: movz x0, #3
+0048: c0 03 5f d6 ; ret
+004c: 80 00 80 d2 ; ret4: movz x0, #4
+0050: c0 03 5f d6 ; ret
+0054: a0 00 80 d2 ; ret5: movz x0, #5
+0058: c0 03 5f d6 ; ret
+005c: c0 00 80 d2 ; ret6: movz x0, #6
+0060: c0 03 5f d6 ; ret

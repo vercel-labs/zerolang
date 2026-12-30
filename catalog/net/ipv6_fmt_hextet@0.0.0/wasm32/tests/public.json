@@ -1,0 +1,245 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "30a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "31a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "nine",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "39a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "ten_a",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "61a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "fifteen_f",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:15"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "66a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "sixteen_10",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:16"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "3130a5a5"
+        }
+      ]
+    },
+    {
+      "name": "db8",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3512"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "646238a5"
+        }
+      ]
+    },
+    {
+      "name": "2001",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8193"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "32303031"
+        }
+      ]
+    },
+    {
+      "name": "fe80",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:65152"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "66653830"
+        }
+      ]
+    },
+    {
+      "name": "ffff",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:65535"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "66666666"
+        }
+      ]
+    }
+  ]
+}

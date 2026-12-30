@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; function section
+0014: 01 00                                                                      ; func 0 -> type 0
+0016: 05 04                                                                      ; memory section
+0018: 01 01 01 01                                                                ; 1 memory, min=1, max=1 page
+001c: 07 1c                                                                      ; export section
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; "memory" -> mem 0
+0028: 0f 70 61 65 74 68 5f 70 72 65 64 69 63 74 6f 72 00 00                      ; "paeth_predictor" -> func 0
+003a: 0a 60                                                                      ; code section
+003c: 01                                                                         ; 1 body
+003d: 5e                                                                         ; body size
+003e: 01 03 7f                                                                   ; 3 i32 locals (pa, pb, pc)
+0041: 20 01 20 02 6b 21 03                                                       ; pa = b - c
+0048: 20 00 20 02 6b 21 04                                                       ; pb = a - c
+004f: 20 03 20 04 6a 21 05                                                       ; pc = pa + pb
+0056: 41 00 20 03 6b 20 03 20 03 41 00 48 1b 21 03                               ; pa = abs(pa)
+0065: 41 00 20 04 6b 20 04 20 04 41 00 48 1b 21 04                               ; pb = abs(pb)
+0074: 41 00 20 05 6b 20 05 20 05 41 00 48 1b 21 05                               ; pc = abs(pc)
+0083: 20 00 20 01 20 02 20 04 20 05 4c 1b 20 03 20 04 4c 20 03 20 05 4c 71 1b 0b ; select(a, select(b, c, pb<=pc), pa<=pb && pa<=pc)

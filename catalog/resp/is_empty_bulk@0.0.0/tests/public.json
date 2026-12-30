@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty_bulk", "buffers": { "buf": "24300d0a0d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "is_empty": 1 } },
+    { "name": "short_5", "buffers": { "buf": "24300d0a0d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "is_empty": 0 } },
+    { "name": "nonempty_bulk", "buffers": { "buf": "24310d0a610d0a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_empty": 0 } }
+  ]
+}

@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 07 12                                                          ; export section
+0018: 01                                                             ; 1 export
+0019: 0e 72 67 62 5f 6c 75 6d 61 5f 62 74 37 30 39 00 00             ; export "rgb_luma_bt709" func 0
+002a: 0a 19                                                          ; code section
+002c: 01                                                             ; 1 body
+002d: 17                                                             ; body size
+002e: 00                                                             ; 0 locals
+002f: 20 00 41 36 6c                                                 ; 54 * r
+0034: 20 01 41 b7 01 6c 6a                                           ; + 183 * g
+003b: 20 02 41 13 6c 6a                                              ; + 19 * b
+0041: 41 08 76                                                       ; result >>u 8
+0044: 0b                                                             ; end

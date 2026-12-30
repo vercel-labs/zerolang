@@ -1,0 +1,178 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "val": 0
+      },
+      "returns": {
+        "elen": 1
+      }
+    },
+    {
+      "name": "pos_127",
+      "params": {
+        "val": 127
+      },
+      "returns": {
+        "elen": 1
+      }
+    },
+    {
+      "name": "pos_128",
+      "params": {
+        "val": 128
+      },
+      "returns": {
+        "elen": 2
+      }
+    },
+    {
+      "name": "pos_255",
+      "params": {
+        "val": 255
+      },
+      "returns": {
+        "elen": 2
+      }
+    },
+    {
+      "name": "pos_256",
+      "params": {
+        "val": 256
+      },
+      "returns": {
+        "elen": 3
+      }
+    },
+    {
+      "name": "pos_65536",
+      "params": {
+        "val": 65536
+      },
+      "returns": {
+        "elen": 5
+      }
+    },
+    {
+      "name": "pos_2p32",
+      "params": {
+        "val": 4294967296
+      },
+      "returns": {
+        "elen": 9
+      }
+    },
+    {
+      "name": "neg_1",
+      "params": {
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "elen": 1
+      }
+    },
+    {
+      "name": "neg_32",
+      "params": {
+        "val": {
+          "u64": "18446744073709551584"
+        }
+      },
+      "returns": {
+        "elen": 1
+      }
+    },
+    {
+      "name": "neg_33",
+      "params": {
+        "val": {
+          "u64": "18446744073709551583"
+        }
+      },
+      "returns": {
+        "elen": 2
+      }
+    },
+    {
+      "name": "neg_128",
+      "params": {
+        "val": {
+          "u64": "18446744073709551488"
+        }
+      },
+      "returns": {
+        "elen": 2
+      }
+    },
+    {
+      "name": "neg_129",
+      "params": {
+        "val": {
+          "u64": "18446744073709551487"
+        }
+      },
+      "returns": {
+        "elen": 3
+      }
+    },
+    {
+      "name": "neg_32768",
+      "params": {
+        "val": {
+          "u64": "18446744073709518848"
+        }
+      },
+      "returns": {
+        "elen": 3
+      }
+    },
+    {
+      "name": "neg_32769",
+      "params": {
+        "val": {
+          "u64": "18446744073709518847"
+        }
+      },
+      "returns": {
+        "elen": 5
+      }
+    },
+    {
+      "name": "neg_2p31",
+      "params": {
+        "val": {
+          "u64": "18446744071562067968"
+        }
+      },
+      "returns": {
+        "elen": 5
+      }
+    },
+    {
+      "name": "neg_2p31_m1",
+      "params": {
+        "val": {
+          "u64": "18446744071562067967"
+        }
+      },
+      "returns": {
+        "elen": 9
+      }
+    },
+    {
+      "name": "i64_min",
+      "params": {
+        "val": {
+          "u64": "9223372036854775808"
+        }
+      },
+      "returns": {
+        "elen": 9
+      }
+    }
+  ]
+}

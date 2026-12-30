@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 08                                     ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                   ; (i32, i32, i32) -> i32
+0012: 03 02                                     ; function section
+0014: 01 00                                     ; 1 func: type 0
+0016: 05 04                                     ; memory section
+0018: 01 01 01 01                               ; 1 mem: min=1 max=1
+001c: 07 18                                     ; export section
+001e: 02                                        ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0028: 0b 62 61 74 63 68 5f 63 6c 61 6d 70 00 00 ; export "batch_clamp" func 0
+0036: 0a 1a                                     ; code section (26 bytes)
+0038: 01                                        ; 1 body
+0039: 18                                        ; body size (24 bytes)
+003a: 01 01 7f                                  ; 1 i32 local: 3=m
+003d: 20 00 20 01 20 00 20 01 49 1b 22 03       ; m = min(avail, want)
+0049: 20 02 20 03 20 02 49 1b                   ; min(m, limit)
+0051: 0b                                        ; end

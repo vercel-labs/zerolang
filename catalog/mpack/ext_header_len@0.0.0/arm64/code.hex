@@ -1,0 +1,21 @@
+; mpack-arm64/ext_header_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b (0..255) -> x0 = ext header byte length (2, 3, 4, 6, else 0)
+0000: 1f 1c 03 f1 ; cmp x0, #0xc7
+0004: 40 01 00 54 ; b.eq ret3
+0008: 1f 20 03 f1 ; cmp x0, #0xc8
+000c: 40 01 00 54 ; b.eq ret4
+0010: 1f 24 03 f1 ; cmp x0, #0xc9
+0014: 40 01 00 54 ; b.eq ret6
+0018: 01 50 03 d1 ; sub x1, x0, #0xd4
+001c: 3f 10 00 f1 ; cmp x1, #4
+0020: 29 01 00 54 ; b.ls ret2
+0024: 00 00 80 d2 ; mov x0, #0
+0028: c0 03 5f d6 ; ret
+002c: 60 00 80 d2 ; ret3: mov x0, #3
+0030: c0 03 5f d6 ; ret
+0034: 80 00 80 d2 ; ret4: mov x0, #4
+0038: c0 03 5f d6 ; ret
+003c: c0 00 80 d2 ; ret6: mov x0, #6
+0040: c0 03 5f d6 ; ret
+0044: 40 00 80 d2 ; ret2: mov x0, #2
+0048: c0 03 5f d6 ; ret

@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "A_to_a",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:97"
+        }
+      ]
+    },
+    {
+      "name": "Z_to_z",
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:122"
+        }
+      ]
+    },
+    {
+      "name": "M_to_m",
+      "steps": [
+        {
+          "args": [
+            "i32:77"
+          ],
+          "expected": "i32:109"
+        }
+      ]
+    },
+    {
+      "name": "already_lower",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:97"
+        }
+      ]
+    },
+    {
+      "name": "at_unchanged",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:64"
+        }
+      ]
+    },
+    {
+      "name": "bracket_unchanged",
+      "steps": [
+        {
+          "args": [
+            "i32:91"
+          ],
+          "expected": "i32:91"
+        }
+      ]
+    },
+    {
+      "name": "digit_unchanged",
+      "steps": [
+        {
+          "args": [
+            "i32:55"
+          ],
+          "expected": "i32:55"
+        }
+      ]
+    },
+    {
+      "name": "high_bits_masked",
+      "steps": [
+        {
+          "args": [
+            "i32:14593346"
+          ],
+          "expected": "i32:98"
+        }
+      ]
+    }
+  ]
+}

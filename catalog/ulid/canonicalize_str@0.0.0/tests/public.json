@@ -1,0 +1,230 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "already_canonical",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "303141525a334e44454b54535634525246465136394735464156"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "dst": "303141525a334e44454b54535634525246465136394735464156"
+      }
+    },
+    {
+      "name": "lowercase_fold",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "303161727a336e64656b74737634727266667136396735666176"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "dst": "303141525a334e44454b54535634525246465136394735464156"
+      }
+    },
+    {
+      "name": "crockford_ilo_map",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "6f4961727a336e64656b747376347272666671363967356c4f4c"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "dst": "303141525a334e44454b54535634525246465136394735313031"
+      }
+    },
+    {
+      "name": "first_char_O_to_0",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "4f30303030303030303030303030303030303030303030303030"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "dst": "3030303030303030303030303030303030303030303030303030"
+      }
+    },
+    {
+      "name": "first_char_L_to_1",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "6c30303030303030303030303030303030303030303030303030"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "dst": "3130303030303030303030303030303030303030303030303030"
+      }
+    },
+    {
+      "name": "reject_first_8_atomic",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "3830303030303030303030303030303030303030303030303030"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "reject_U_atomic",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "303141525a334e44454b54535634525246465136394735464155"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "reject_u_atomic",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "303141525a334e44454b54535634525246465136394735464175"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+      }
+    },
+    {
+      "name": "reject_dash_atomic",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5",
+        "src": "303141525a334e44454b5453563452524646513639473546412d"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 26
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 26
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "dst": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+      }
+    }
+  ]
+}

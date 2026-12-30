@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "valid_greet", "mem_writes": [{ "offset": 16, "hex": "2f706b672e477265657465722f53617948656c6c6f" }], "steps": [{ "args": ["i32:16", "i32:21"], "expected": "i32:1" }] },
+    { "name": "high_offset_65532", "mem_writes": [{ "offset": 65532, "hex": "2f612f62" }], "steps": [{ "args": ["i32:65532", "i32:4"], "expected": "i32:1" }] },
+    { "name": "empty_service", "mem_writes": [{ "offset": 16, "hex": "2f2f6263" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] },
+    { "name": "extra_slash", "mem_writes": [{ "offset": 16, "hex": "2f612f622f63" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "space_in_method", "mem_writes": [{ "offset": 16, "hex": "2f612f622063" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "overwrite_aa",
+      "buffers": {
+        "buf": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "buf": "ffffffffffffffffffffffffffffffffffffffff"
+      }
+    },
+    {
+      "name": "unaligned_canary",
+      "buffers": {
+        "buf": "5adeadbeefdeadbeefdeadbeefdeadbeefdeadbeefa5"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 1,
+          "len": 20
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "buf": "5affffffffffffffffffffffffffffffffffffffffa5"
+      }
+    }
+  ]
+}

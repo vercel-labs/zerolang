@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "none",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bit0_from0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bit0_from3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "multi_from0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:164",
+            "i32:0"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "multi_from3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:164",
+            "i32:3"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "multi_from6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:164",
+            "i32:6"
+          ],
+          "expected": "i32:7"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bit7_from7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128",
+            "i32:7"
+          ],
+          "expected": "i32:7"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "all_from4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

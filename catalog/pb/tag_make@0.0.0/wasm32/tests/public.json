@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "f1_w0",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "f2_w2",
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:2"
+          ],
+          "expected": "i32:18"
+        }
+      ]
+    },
+    {
+      "name": "max",
+      "steps": [
+        {
+          "args": [
+            "i32:536870911",
+            "i32:5"
+          ],
+          "expected": "i32:-3"
+        }
+      ]
+    }
+  ]
+}

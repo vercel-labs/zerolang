@@ -1,0 +1,17 @@
+; h2-arm64/is_end_headers (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hdr, x1 = len -> x0 = 1 if len >= 9 and hdr[3] in {1, 5, 9} and (hdr[4] & 4), else 0
+0000: 3f 24 00 f1 ; cmp x1, #9
+0004: 83 01 00 54 ; b.lo ret0 (0034)
+0008: 02 0c 40 39 ; ldrb w2, [x0, #3]
+000c: 5f 04 00 71 ; cmp w2, #1
+0010: a0 00 00 54 ; b.eq chk (0024)
+0014: 5f 14 00 71 ; cmp w2, #5
+0018: 60 00 00 54 ; b.eq chk (0024)
+001c: 5f 24 00 71 ; cmp w2, #9
+0020: a1 00 00 54 ; b.ne ret0 (0034)
+0024: 00 10 40 39 ; chk: ldrb w0, [x0, #4]
+0028: 00 7c 02 53 ; lsr w0, w0, #2
+002c: 00 00 00 12 ; and w0, w0, #1
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 d2 ; ret0: movz x0, #0
+0038: c0 03 5f d6 ; ret

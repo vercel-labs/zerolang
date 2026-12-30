@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 19                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0c 61 6e 73 69 5f 63 73 69 5f 6c 65 6e 00 00                   ; export "ansi_csi_len" func 0
+0036: 0a c5 01                                                       ; code section
+0039: 01                                                             ; 1 body
+003a: c2 01                                                          ; body size
+003c: 01 04 7f                                                       ; 4 i32 locals: 2=i, 3=c, 4=phase (0=param,1=interm), 5=addr
+003f: 20 01 41 03 49 04 40 41 00 0f 0b                               ; if len <u 3 return 0
+004a: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if len >u 65536 return 0
+0057: 20 00 41 fd ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65533 return 0
+0064: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if buf + len >u 65536 return 0
+0074: 20 00 2d 00 00 41 1b 47 04 40 41 00 0f 0b                      ; if buf[0] != 0x1b return 0
+0082: 20 00 2d 00 01 41 db 00 47 04 40 41 00 0f 0b                   ; if buf[1] != '[' return 0
+0091: 41 02 21 02                                                    ; i = 2
+0095: 02 40 03 40                                                    ; block $done; loop $L
+0099: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+00a0: 20 00 20 02 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b          ; addr = buf + i; if addr >=u 65536 return 0
+00b2: 20 05 2d 00 00 22 03                                           ; c = mem[addr]
+00b9: 41 c0 00 6b 41 3e 4d 04 40 20 02 41 01 6a 0f 0b                ; if c-0x40 <=u 0x3e (final 0x40..0x7e) return i + 1
+00c9: 20 03 41 30 6b 41 0f 4d 04 40                                  ; if c in 0x30..0x3f (param)
+00d3: 20 04 04 40 41 00 0f 0b                                        ; if phase != 0 return 0
+00db: 05                                                             ; else
+00dc: 20 03 41 20 6b 41 0f 4d 04 40                                  ; if c in 0x20..0x2f (interm)
+00e6: 41 01 21 04                                                    ; phase = 1
+00ea: 05 41 00 0f 0b 0b                                              ; else return 0
+00f0: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
+00f9: 0b 0b                                                          ; end loop; end block
+00fb: 41 00                                                          ; result 0
+00fd: 0b                                                             ; end

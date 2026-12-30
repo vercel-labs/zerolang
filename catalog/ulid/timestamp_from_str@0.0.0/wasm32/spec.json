@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "src",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "read",
+      "fixed_span": 10,
+      "nullable": false
+    }
+  ],
+  "returns": [
+    {
+      "name": "ts_ms",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "src"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65526
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    }
+  ]
+}

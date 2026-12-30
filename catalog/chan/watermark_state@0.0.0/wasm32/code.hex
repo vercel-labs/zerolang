@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 1c                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 0f 77 61 74 65 72 6d 61 72 6b 5f 73 74 61 74 65 00 00 ; export "watermark_state" func 0
+003a: 0a 24                                                 ; code section (36 bytes)
+003c: 01                                                    ; 1 body
+003d: 22                                                    ; body size (34 bytes)
+003e: 00                                                    ; 0 locals
+003f: 20 01 20 02 4b 04 40 41 03 0f 0b                      ; if low >u high return 3
+004a: 20 00 20 02 4f 04 40 41 02 0f 0b                      ; if used >=u high return 2
+0055: 41 00 41 01 20 00 20 01 4d 1b                         ; select(0, 1, used <=u low)
+005f: 0b                                                    ; end

@@ -1,0 +1,14 @@
+; bson/elem_is_deprecated (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = 1 if deprecated BSON v1.1 type (0x06, 0x0c, 0x0e, 0x0f), else 0
+0000: 83 ff 06       ; cmp edi, 6
+0003: 74 12          ; je ret1
+0005: 83 ff 0c       ; cmp edi, 12
+0008: 74 0d          ; je ret1
+000a: 83 ff 0e       ; cmp edi, 14
+000d: 74 08          ; je ret1
+000f: 83 ff 0f       ; cmp edi, 15
+0012: 74 03          ; je ret1
+0014: 31 c0          ; xor eax, eax
+0016: c3             ; ret
+0017: b8 01 00 00 00 ; ret1: mov eax, 1
+001c: c3             ; ret

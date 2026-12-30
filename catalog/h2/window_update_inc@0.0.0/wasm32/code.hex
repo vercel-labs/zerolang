@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1e                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 11 77 69 6e 64 6f 77 5f 75 70 64 61 74 65 5f 69 6e 63 00 00    ; export "window_update_inc" func 0
+003b: 0a 4d                                                          ; code section
+003d: 01                                                             ; 1 body
+003e: 4b                                                             ; body size
+003f: 01 01 7f                                                       ; local: inc(2) : i32
+0042: 20 01 41 04 47 04 40 41 7f 0f 0b                               ; if len != 4 return -1
+004d: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b                         ; if payload >u 65532 return -1
+005a: 20 00 2d 00 00 41 ff 00 71 41 18 74 20 00 2d 00 01 41 10 74 72 ; ((b0&0x7f)<<24)|(b1<<16)
+006f: 20 00 2d 00 02 41 08 74 72 20 00 2d 00 03 72 22 02             ; |(b2<<8)|b3 -> inc
+0080: 45 04 40 41 7f 0f 0b                                           ; if inc == 0 return -1
+0087: 20 02 0b                                                       ; return inc; end

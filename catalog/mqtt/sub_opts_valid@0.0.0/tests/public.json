@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "qos0_plain",
+      "params": {
+        "opt": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "qos2_nl_rap_rh2",
+      "params": {
+        "opt": 46
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "qos3_bad",
+      "params": {
+        "opt": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "rh3_bad",
+      "params": {
+        "opt": 48
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "reserved_bit6",
+      "params": {
+        "opt": 64
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "reserved_bit7",
+      "params": {
+        "opt": 128
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

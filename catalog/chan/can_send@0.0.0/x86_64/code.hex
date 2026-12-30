@@ -1,0 +1,14 @@
+; chan/can_send (linux-x86_64, zerolang-leaf-v1)
+; rdi = head, rsi = tail, rdx = cap, rcx = closed (u32) -> rax = 1 if open and used < cap, else 0
+0000: 85 c9          ; test ecx, ecx
+0002: 75 12          ; jne ret0
+0004: 85 d2          ; test edx, edx
+0006: 74 0e          ; je ret0
+0008: 89 f0          ; mov eax, esi
+000a: 29 f8          ; sub eax, edi
+000c: 39 d0          ; cmp eax, edx
+000e: 73 06          ; jae ret0
+0010: b8 01 00 00 00 ; mov eax, 1
+0015: c3             ; ret
+0016: 31 c0          ; ret0: xor eax, eax
+0018: c3             ; ret

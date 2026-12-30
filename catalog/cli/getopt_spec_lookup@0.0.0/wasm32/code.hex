@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                        ; (i32, i32, i32) -> i32
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 1f                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 12 67 65 74 6f 70 74 5f 73 70 65 63 5f 6c 6f 6f 6b 75 70 00 00 ; export "getopt_spec_lookup" func 0
+003d: 0a ca 01                                                       ; code section
+0040: 01                                                             ; 1 body
+0041: c7 01                                                          ; body size
+0043: 01 03 7f                                                       ; 3 i32 locals: 3=i, 4=addr, 5=a2
+0046: 20 02 41 3a 46 04 40 41 7f 0f 0b                               ; if flag == ':' return -1
+0051: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if len >u 65536 return -1
+005e: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if optstr >u 65536 return -1
+006b: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if optstr + len >u 65536 return -1
+007b: 02 40 03 40                                                    ; block $done; loop $L
+007f: 20 03 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+0086: 20 00 20 03 6a 22 04 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr = optstr + i; if addr >=u 65536 return -1
+0098: 20 04 2d 00 00 20 02 46 04 40                                  ; if mem[addr] == flag
+00a2: 20 03 41 01 6a 20 01 49 04 40                                  ; if i + 1 <u len
+00ac: 20 04 41 01 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b          ; a2 = addr + 1; if a2 >=u 65536 return -1
+00be: 20 05 2d 00 00 41 3a 46 04 40                                  ; if mem[a2] == ':'
+00c8: 20 03 41 02 6a 20 01 49 04 40                                  ; if i + 2 <u len
+00d2: 20 04 41 02 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b          ; a2 = addr + 2; if a2 >=u 65536 return -1
+00e4: 20 05 2d 00 00 41 3a 46 04 40 41 02 0f 0b                      ; if mem[a2] == ':' return 2
+00f2: 0b                                                             ; end if i+2<len
+00f3: 41 01 0f 0b                                                    ; return 1; end if mem[a2]==':'
+00f7: 0b                                                             ; end if i+1<len
+00f8: 41 00 0f 0b                                                    ; return 0; end if match
+00fc: 20 03 41 01 6a 21 03 0c 00                                     ; i++; br $L
+0105: 0b 0b                                                          ; end loop; end block
+0107: 41 7f                                                          ; result -1
+0109: 0b                                                             ; end

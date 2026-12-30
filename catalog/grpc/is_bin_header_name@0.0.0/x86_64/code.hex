@@ -1,0 +1,32 @@
+; grpc/is_bin_header_name (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if len >= 5 and buf[len-4..len) == "-bin", else 0
+0000: 48 83 fe 05    ; cmp rsi, 5
+0004: 72 47          ; jb ret0 (004d)
+0006: 48 8d 4e fc    ; lea rcx, [rsi - 4]
+000a: 48 39 f1       ; cmp rcx, rsi
+000d: 73 3e          ; jae ret0 (004d)
+000f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0013: 3c 2d          ; cmp al, 0x2d
+0015: 75 36          ; jne ret0 (004d)
+0017: 48 ff c1       ; inc rcx
+001a: 48 39 f1       ; cmp rcx, rsi
+001d: 73 2e          ; jae ret0 (004d)
+001f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0023: 3c 62          ; cmp al, 0x62
+0025: 75 26          ; jne ret0 (004d)
+0027: 48 ff c1       ; inc rcx
+002a: 48 39 f1       ; cmp rcx, rsi
+002d: 73 1e          ; jae ret0 (004d)
+002f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0033: 3c 69          ; cmp al, 0x69
+0035: 75 16          ; jne ret0 (004d)
+0037: 48 ff c1       ; inc rcx
+003a: 48 39 f1       ; cmp rcx, rsi
+003d: 73 0e          ; jae ret0 (004d)
+003f: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0043: 3c 6e          ; cmp al, 0x6e
+0045: 75 06          ; jne ret0 (004d)
+0047: b8 01 00 00 00 ; mov eax, 1
+004c: c3             ; ret
+004d: 31 c0          ; ret0: xor eax, eax
+004f: c3             ; ret

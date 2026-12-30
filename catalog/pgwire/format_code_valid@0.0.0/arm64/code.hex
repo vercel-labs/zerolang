@@ -1,0 +1,8 @@
+; pgwire-arm64/format_code_valid (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = code (0..65535) -> x0 = 1 if PG v3 format code (0=text, 1=binary), else 0
+0000: 1f 04 00 71 ; cmp w0, #1
+0004: 69 00 00 54 ; b.ls ret1 (0010)
+0008: 00 00 80 d2 ; movz x0, #0
+000c: c0 03 5f d6 ; ret
+0010: 20 00 80 d2 ; ret1: movz x0, #1
+0014: c0 03 5f d6 ; ret

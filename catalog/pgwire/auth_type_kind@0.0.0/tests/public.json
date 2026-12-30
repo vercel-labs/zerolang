@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "ok_0", "params": { "code": 0 }, "returns": { "kind": 1 } },
+    { "name": "cleartext_3", "params": { "code": 3 }, "returns": { "kind": 2 } },
+    { "name": "md5_5", "params": { "code": 5 }, "returns": { "kind": 3 } },
+    { "name": "sasl_10", "params": { "code": 10 }, "returns": { "kind": 4 } },
+    { "name": "sasl_cont_11", "params": { "code": 11 }, "returns": { "kind": 5 } },
+    { "name": "sasl_final_12", "params": { "code": 12 }, "returns": { "kind": 6 } },
+    { "name": "unknown_99", "params": { "code": 99 }, "returns": { "kind": 0 } }
+  ]
+}

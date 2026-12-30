@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:7ffffe92f82a408d15aeb419f167b7af2c201fa83ec6530ef74448a95d34ad63",
       "tests_digest": "sha256:89f561bb336bb4707491aa35a17e176e77604fc6fd54633fc45f69be611be370"
+    },
+    "wasm32": {
+      "id": "png-wasm/has_signature",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "png-wasm/has_signature",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e3a67cb3e0a5de4602774f430641ddb1e19be71917ea615f7aa0bb9c4da61dca",
+        "code_bytes": 110,
+        "export": "has_signature",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:503a680d823ad401df172f6ac8d7a0af2abe8ab43ae0571661e879c27627636c",
+        "wasm32/code.hex": "sha256:0b97cdc385bc5b9d2619bf6c9526e90659055dc3cbc9f09385dc3efcb91d7374",
+        "wasm32/spec.json": "sha256:19e3961ed7313cadb5c6ae48eb47ce708c6d797e918bf4809c5101b0d169ecef",
+        "wasm32/tests/public.json": "sha256:309929821fcca6bfe84e3e8907c25fb4c3c6c3102e834e03d47999ee99861880"
+      },
+      "bundle_digest": "sha256:5968642db37b0a1b66a06f2507faca9b4276ea1e48389d4ebad1d5b5ad779f79",
+      "tests_digest": "sha256:927901d9c702420b78bcf06c06fadad512bbb1bee20eb7513861d8991dc507af"
     }
   }
 }

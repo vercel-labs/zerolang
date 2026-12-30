@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "vlen": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "vlen": 1
+      }
+    },
+    {
+      "name": "two",
+      "buffers": {
+        "buf": "9601"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "vlen": 2
+      }
+    },
+    {
+      "name": "max_u32",
+      "buffers": {
+        "buf": "ffffffff0f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "vlen": 5
+      }
+    },
+    {
+      "name": "overflow_u32",
+      "buffers": {
+        "buf": "ffffffff10"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "vlen": 0
+      }
+    },
+    {
+      "name": "truncated",
+      "buffers": {
+        "buf": "8080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "vlen": 0
+      }
+    }
+  ]
+}

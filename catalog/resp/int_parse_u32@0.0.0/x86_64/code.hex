@@ -1,0 +1,37 @@
+; resp/int_parse_u32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = parsed non-negative RESP integer ":<1..9 digits>\r\n" (0..999999999), or -1
+0000: 48 83 fe 04 ; cmp rsi, 4
+0004: 72 4a       ; jb fail (0050)
+0006: 0f b6 07    ; movzx eax, byte ptr [rdi]
+0009: 3c 3a       ; cmp al, 0x3a
+000b: 75 43       ; jne fail (0050)
+000d: 31 c9       ; xor ecx, ecx
+000f: ff c1       ; inc ecx
+0011: 31 d2       ; xor edx, edx
+0013: 48 39 f1    ; loop: cmp rcx, rsi
+0016: 73 38       ; jae fail (0050)
+0018: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+001c: 83 e8 30    ; sub eax, 0x30
+001f: 3c 09       ; cmp al, 9
+0021: 77 10       ; ja chk_crlf (0033)
+0023: 48 83 f9 0a ; cmp rcx, 10
+0027: 73 27       ; jae fail (0050)
+0029: 6b d2 0a    ; imul edx, edx, 10
+002c: 01 c2       ; add edx, eax
+002e: 48 ff c1    ; inc rcx
+0031: eb e0       ; jmp loop (0013)
+0033: 48 83 f9 01 ; chk_crlf: cmp rcx, 1
+0037: 74 17       ; je fail (0050)
+0039: 3c dd       ; cmp al, 0xdd
+003b: 75 13       ; jne fail (0050)
+003d: 48 ff c1    ; inc rcx
+0040: 48 39 f1    ; cmp rcx, rsi
+0043: 73 0b       ; jae fail (0050)
+0045: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0049: 3c 0a       ; cmp al, 0x0a
+004b: 75 03       ; jne fail (0050)
+004d: 89 d0       ; mov eax, edx
+004f: c3          ; ret
+0050: 31 c0       ; fail: xor eax, eax
+0052: 48 ff c8    ; dec rax
+0055: c3          ; ret
