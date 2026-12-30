@@ -1,0 +1,279 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "pcap",
+  "name": "pkt_caplen_le",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "pcap/pkt_caplen_le",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "pcap/pkt_caplen_le",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:3006efb102050bb88efd117c3ef9bceca4c0420179abba25f48c0d3add0965fa",
+        "code_bytes": 16,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "buf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "caplen",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:cc73018a1b56eb2afcd993dcf7b501f61b689a91966fa1ee25be86c7328c4fe6",
+        "spec.json": "sha256:755234f1fea0f46d7608d3e1b54d01c435dc1158b1dbd4850a2396a9680e943d",
+        "tests/public.json": "sha256:5c01942b18a1ace00b67e593c3e38d8c6147335404c628cddd0d94b7ee290827",
+        "x86_64/code.hex": "sha256:9681da8850ca0d2abafd5ebf7997564465a35373e63461981ef3060e7e5a4ae3"
+      },
+      "bundle_digest": "sha256:91778f6b5f5608cdc0d8c8d31ab41fa4e7c9a09361d610340e356419a9c96bad",
+      "tests_digest": "sha256:21ce3b765ff3c1e2cefea4efd5933b548f39c189b174f4af7cdf0bcdeb4186b5"
+    },
+    "arm64": {
+      "id": "pcap-arm64/pkt_caplen_le",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "pcap-arm64/pkt_caplen_le",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ecdb798afc96c4a14ec46300a87dc1f41fcbc29dd0499b5e029ce28c7d5b8974",
+        "code_bytes": 24,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "buf",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_input_bytes"
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "caplen",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 4294967295
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:fe1c7eb4b2260a6c0886b47c0b4b7cf925ba8ba82942760179edfe0c2239cbea",
+        "intent.md": "sha256:cc73018a1b56eb2afcd993dcf7b501f61b689a91966fa1ee25be86c7328c4fe6",
+        "spec.json": "sha256:755234f1fea0f46d7608d3e1b54d01c435dc1158b1dbd4850a2396a9680e943d",
+        "tests/public.json": "sha256:5c01942b18a1ace00b67e593c3e38d8c6147335404c628cddd0d94b7ee290827"
+      },
+      "bundle_digest": "sha256:dfaa31081f46397f89d852fb933b160a008bad00c07b50f5965fe2bc3c6f1393",
+      "tests_digest": "sha256:21ce3b765ff3c1e2cefea4efd5933b548f39c189b174f4af7cdf0bcdeb4186b5"
+    },
+    "wasm32": {
+      "id": "pcap-wasm/pkt_caplen_le",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "pcap-wasm/pkt_caplen_le",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:9391f6a522c141f25a26b1275f86a85b17df45f487f91a7ba8380b4b8e8baa30",
+        "code_bytes": 119,
+        "export": "pkt_caplen_le",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "caplen",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:cc73018a1b56eb2afcd993dcf7b501f61b689a91966fa1ee25be86c7328c4fe6",
+        "wasm32/code.hex": "sha256:7cd01445cf3adf9f26ff997e2286cbea540a279e5c6223f5c7875de07b88c3cb",
+        "wasm32/spec.json": "sha256:ce24621a3579638fff48f748238ddf3eddc41403c1a6e46fed49262fbd34a546",
+        "wasm32/tests/public.json": "sha256:893afde4a9f6889aff18dd4d1e52f83c8523882c6d23ef7e5624741a6feb5453"
+      },
+      "bundle_digest": "sha256:11aff10e0b89d57cd5b5bd1d8852441a093e3ca9f795ae0791663b4c95b1b866",
+      "tests_digest": "sha256:2842297cc0b0ff1c2851534387e7ea2e4e3de071fced0bf5af87165e07780a8e"
+    }
+  }
+}

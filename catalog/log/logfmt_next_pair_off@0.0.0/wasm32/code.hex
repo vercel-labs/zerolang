@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; func 0 -> type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 21                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 14 6c 6f 67 66 6d 74 5f 6e 65 78 74 5f 70 61 69 72 5f 6f 66 66 00 00       ; export "logfmt_next_pair_off" func 0
+003e: 0a 88 01                                                                   ; code section (136 bytes)
+0041: 01                                                                         ; 1 body
+0042: 85 01                                                                      ; body size (133 bytes)
+0044: 01 04 7f                                                                   ; locals: i (2), b (3), mode (4), esc (5)
+0047: 02 40                                                                      ; block $done
+0049: 03 40                                                                      ; loop $loop
+004b: 20 02 20 01 4f 0d 01                                                       ; if i >=u len br $done
+0052: 20 00 20 02 6a 2d 00 00 21 03                                              ; b = line[i]
+005c: 20 04 41 02 46 04 40                                                       ; if mode == 2 (skipping ws)
+0063: 20 03 41 20 47 20 03 41 09 47 71 0d 02                                     ; if b != ' ' && b != '\t' br $done
+0070: 05                                                                         ; else
+0071: 20 05 04 40                                                                ; if esc != 0
+0075: 41 00 21 05                                                                ; esc = 0
+0079: 05                                                                         ; else
+007a: 20 04 04 40                                                                ; if mode != 0 (in_quote)
+007e: 20 03 41 dc 00 46 04 40 41 01 21 05                                        ; if b == '\\' esc = 1
+008a: 05                                                                         ; else
+008b: 20 03 41 22 46 04 40 41 00 21 04 0b                                        ; if b == '"' mode = 0
+0097: 0b                                                                         ; end if (b == '\\')
+0098: 05                                                                         ; else (unquoted)
+0099: 20 03 41 22 46 04 40 41 01 21 04                                           ; if b == '"' mode = 1
+00a4: 05                                                                         ; else
+00a5: 20 03 41 20 46 20 03 41 09 46 72 04 40 41 02 21 04 0b                      ; if b == ' ' || b == '\t' mode = 2
+00b7: 0b                                                                         ; end if (b == '"')
+00b8: 0b                                                                         ; end if (mode != 0)
+00b9: 0b                                                                         ; end if (esc != 0)
+00ba: 0b                                                                         ; end if (mode == 2)
+00bb: 20 02 41 01 6a 21 02                                                       ; i += 1
+00c2: 0c 00                                                                      ; br $loop
+00c4: 0b                                                                         ; end loop
+00c5: 0b                                                                         ; end block
+00c6: 20 02 0b                                                                   ; return i; end

@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 19                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 0c 70 6b 74 5f 6d 73 67 5f 74 79 70 65 00 00                               ; export "pkt_msg_type" func 0
+0036: 0a 68                                                                      ; code section
+0038: 01                                                                         ; 1 body
+0039: 66                                                                         ; body size (102)
+003a: 01 02 7f                                                                   ; 2 i32 locals: 2=plen, 3=pad
+003d: 20 00 41 fa ff 03 4b 04 40 41 7f 0f 0b                                     ; if buf >u 65530: return -1
+004a: 20 01 41 06 49 04 40 41 7f 0f 0b                                           ; if len <u 6: return -1
+0055: 20 00 2f 00 00 04 40 41 7f 0f 0b                                           ; if buf[0..2] != 0: return -1
+0060: 20 00 2d 00 02 41 08 74 20 00 2d 00 03 72 22 02                            ; plen = be16(buf[2..4])
+0070: 41 0c 49 20 02 41 b8 91 02 4b 72 04 40 41 7f 0f 0b                         ; if plen < 12 || plen > 35000: return -1
+0081: 20 00 2d 00 04 22 03 41 04 49 20 03 41 01 6a 20 02 4f 72 04 40 41 7f 0f 0b ; if pad<4 || pad+1>=plen: return -1
+009a: 20 00 2d 00 05 0b                                                          ; return buf[5]; end

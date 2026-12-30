@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bare_kv",
+      "buffers": { "key": "6c6576656c", "val": "696e666f", "out": "000000000000000000000000" },
+      "params": {
+        "key": { "buffer": "key", "offset": 0, "len": 5 }, "key_len": 5,
+        "val": { "buffer": "val", "offset": 0, "len": 4 }, "val_len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 12 }, "out_cap": 12
+      },
+      "returns": { "written": 10 },
+      "post": { "out": "6c6576656c3d696e666f0000" }
+    },
+    {
+      "name": "quoted_space",
+      "buffers": { "key": "6d7367", "val": "6869207468657265", "out": "00000000000000000000000000000000" },
+      "params": {
+        "key": { "buffer": "key", "offset": 0, "len": 3 }, "key_len": 3,
+        "val": { "buffer": "val", "offset": 0, "len": 8 }, "val_len": 8,
+        "out": { "buffer": "out", "offset": 0, "len": 16 }, "out_cap": 16
+      },
+      "returns": { "written": 14 },
+      "post": { "out": "6d73673d226869207468657265220000" }
+    },
+    {
+      "name": "escaped_quote_bs_nl",
+      "buffers": { "key": "6d", "val": "61225c0a", "out": "000000000000000000000000" },
+      "params": {
+        "key": { "buffer": "key", "offset": 0, "len": 1 }, "key_len": 1,
+        "val": { "buffer": "val", "offset": 0, "len": 4 }, "val_len": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 12 }, "out_cap": 12
+      },
+      "returns": { "written": 11 },
+      "post": { "out": "6d3d22615c225c5c5c6e2200" }
+    },
+    {
+      "name": "empty_val_quoted",
+      "buffers": { "key": "6b", "val": "", "out": "00000000" },
+      "params": {
+        "key": { "buffer": "key", "offset": 0, "len": 1 }, "key_len": 1,
+        "val": { "buffer": "val", "offset": 0, "len": 0 }, "val_len": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_cap": 4
+      },
+      "returns": { "written": 4 },
+      "post": { "out": "6b3d2222" }
+    },
+    {
+      "name": "invalid_key_fails_closed",
+      "buffers": { "key": "612062", "val": "31", "out": "aaaaaaaa" },
+      "params": {
+        "key": { "buffer": "key", "offset": 0, "len": 3 }, "key_len": 3,
+        "val": { "buffer": "val", "offset": 0, "len": 1 }, "val_len": 1,
+        "out": { "buffer": "out", "offset": 0, "len": 4 }, "out_cap": 4
+      },
+      "returns": { "written": -1 },
+      "post": { "out": "aaaaaaaa" }
+    },
+    {
+      "name": "short_out_fails_closed",
+      "buffers": { "key": "6d7367", "val": "6869207468657265", "out": "aaaaaaaaaaaa" },
+      "params": {
+        "key": { "buffer": "key", "offset": 0, "len": 3 }, "key_len": 3,
+        "val": { "buffer": "val", "offset": 0, "len": 8 }, "val_len": 8,
+        "out": { "buffer": "out", "offset": 0, "len": 6 }, "out_cap": 6
+      },
+      "returns": { "written": -1 },
+      "post": { "out": "aaaaaaaaaaaa" }
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pe32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:267"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pe32_plus",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:523"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "rom",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:263"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "invalid_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "invalid_010c",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:268"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

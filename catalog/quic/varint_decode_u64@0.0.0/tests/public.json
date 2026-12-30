@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "rfc_1byte_37", "buffers": { "buf": "25" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 1 }, "len": 1 }, "returns": { "value": 37 } },
+    { "name": "rfc_2byte_15293", "buffers": { "buf": "7bbd" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "value": 15293 } },
+    { "name": "rfc_4byte_494878333", "buffers": { "buf": "9d7f3e7d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "value": 494878333 } },
+    { "name": "rfc_8byte_151288809941952652", "buffers": { "buf": "c2197c5eff14e88c" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "value": { "u64": "151288809941952652" } } },
+    { "name": "truncated_4byte", "buffers": { "buf": "9d7f3e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "value": 0 } },
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "value": 0 } }
+  ]
+}

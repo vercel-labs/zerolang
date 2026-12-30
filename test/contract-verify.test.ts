@@ -1010,6 +1010,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   // all verified under their own v2 contracts and Z3 proofs in `test/catalog-stdlib-jwt.test.ts`.
   { id: "jwt/b64url_decode", code: "capacity-overflow" },
   { id: "jwt/b64url_encode", code: "capacity-overflow" },
+  // Area 31 logging, telemetry & diagnostics (`zerolang-func-v2` / multi-buffer);
+  // all verified under their own contracts by `zero catalog verify --dir`.
+  { id: "log/level_parse", code: "capacity-overflow" },
+  { id: "log/kv_pair_write", code: "capacity-overflow" },
+  { id: "log-arm64/kv_pair_write", code: "illegal-memory-access" },
+  { id: "log/secret_mask_span", code: "illegal-memory-access" },
+  { id: "log-arm64/secret_mask_span", code: "illegal-memory-access" },
   // Stdlib Area 18 (`xml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "xml/escape_byte", code: "capacity-overflow" },
   { id: "xml/ns_split_qname", code: "capacity-overflow" },

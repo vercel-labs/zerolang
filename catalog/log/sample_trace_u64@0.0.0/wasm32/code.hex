@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7e 7e 01 7e                                              ; (i64, i64) -> i64
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; func 0 -> type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 1d                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 10 73 61 6d 70 6c 65 5f 74 72 61 63 65 5f 75 36 34 00 00          ; export "sample_trace_u64" func 0
+003a: 0a 50                                                             ; code section (80 bytes)
+003c: 01                                                                ; 1 body
+003d: 4e                                                                ; body size (78 bytes)
+003e: 00                                                                ; 0 locals
+003f: 20 01 50 04 40 42 00 0f 0b                                        ; if threshold == 0 return 0
+0048: 20 01 42 7f 51 04 40 42 01 0f 0b                                  ; if threshold == UINT64_MAX return 1
+0053: 20 00 20 00 42 1e 88 85 42 b9 cb 93 e7 d1 ed 91 ac bf 7f 7e 21 00 ; x = (x ^ (x >>> 30)) * 0xbf58476d1ce4e5b9
+0069: 20 00 20 00 42 1b 88 85 42 eb a3 c4 99 b1 b7 92 e8 94 7f 7e 21 00 ; x = (x ^ (x >>> 27)) * 0x94d049bb133111eb
+007f: 20 00 20 00 42 1f 88 85                                           ; x ^ (x >>> 31)
+0087: 20 01 54 ad 0b                                                    ; i64.extend_i32_u(mixed <u threshold); end

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "std_query_ok", "buffers": { "pkt": "123401000001000000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_query": 1 } },
+    { "name": "response_rejected", "buffers": { "pkt": "123481800001000100000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_query": 0 } },
+    { "name": "zero_qdcount_rejected", "buffers": { "pkt": "123401000000000000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_query": 0 } },
+    { "name": "update_opcode_rejected", "buffers": { "pkt": "123428000001000000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "is_query": 0 } }
+  ]
+}

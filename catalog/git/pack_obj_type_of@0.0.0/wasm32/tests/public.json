@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "type0_0x00",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "commit_0x15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:21"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "commit_msb_0x9f",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:159"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tree_0x20",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:32"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "blob_0xb3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:179"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "tag_0x47",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:71"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "reserved5_0x50",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:80"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "ofs_delta_0xe0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:224"
+          ],
+          "expected": "i64:6"
+        }
+      ]
+    },
+    {
+      "name": "ref_delta_0xff",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:7"
+        }
+      ]
+    }
+  ]
+}

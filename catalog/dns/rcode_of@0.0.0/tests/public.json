@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "noerror_0", "params": { "flags": 33152 }, "returns": { "rcode": 0 } },
+    { "name": "nxdomain_3", "params": { "flags": 33155 }, "returns": { "rcode": 3 } },
+    { "name": "refused_5", "params": { "flags": 33157 }, "returns": { "rcode": 5 } }
+  ]
+}

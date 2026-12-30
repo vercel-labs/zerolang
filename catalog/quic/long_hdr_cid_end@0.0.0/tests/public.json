@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "dcid_4_scid_2_end_13", "buffers": { "buf": "c00000000104aabbccdd02eeff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "cid_end": 13 } },
+    { "name": "dcid_0_scid_0_end_7", "buffers": { "buf": "c0000000010000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "cid_end": 7 } },
+    { "name": "truncated", "buffers": { "buf": "c00000000104aabbccdd04eeff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "cid_end": -1 } },
+    { "name": "short_hdr", "buffers": { "buf": "40000000010000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "cid_end": -1 } }
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "equal_info", "steps": [{ "args": ["i64:20", "i64:20"], "expected": "i64:1" }] },
+    { "name": "above_error_vs_info", "steps": [{ "args": ["i64:40", "i64:20"], "expected": "i64:1" }] },
+    { "name": "below_debug_vs_info", "steps": [{ "args": ["i64:10", "i64:20"], "expected": "i64:0" }] },
+    { "name": "zero_vs_zero", "steps": [{ "args": ["i64:0", "i64:0"], "expected": "i64:1" }] },
+    { "name": "high_unsigned", "steps": [{ "args": ["i64:-1", "i64:50"], "expected": "i64:1" }] }
+  ]
+}

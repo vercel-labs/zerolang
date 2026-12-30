@@ -1,0 +1,6 @@
+; log/level_filter (linux-x86_64, zerolang-leaf-v1)
+; rdi = event_level (u64), rsi = min_level (u64) -> rax = 1 if event_level >= min_level else 0
+0000: 31 c0       ; xor eax, eax
+0002: 48 39 f7    ; cmp rdi, rsi
+0005: 0f 93 c0    ; setae al
+0008: c3          ; ret

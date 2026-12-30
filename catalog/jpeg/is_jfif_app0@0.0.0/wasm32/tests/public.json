@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_15",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffd8ffe000104a4649460001010000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "valid_jfif",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffd8ffe000104a464946000101000001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "exif_app1_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffd8ffe1001045786966000049492a00"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "non_nul_tag_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffd8ffe000104a464946580101000001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

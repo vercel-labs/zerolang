@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; 1 func: type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 21                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 14 7a 73 74 64 5f 66 72 61 6d 65 5f 68 64 72 5f 70 61 72 73 65 00 00 ; export "zstd_frame_hdr_parse" func 0
+003e: 0a 8c 01                                                             ; code section
+0041: 01                                                                   ; 1 body
+0042: 89 01                                                                ; body size
+0044: 01 01 7f                                                             ; 1 i32 local (2=fhd)
+0047: 20 01 41 05 49 04 40 41 7f 0f 0b                                     ; if len <u 5 return -1
+0052: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; if len >u 65536 return -1
+005f: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b                               ; if buf >u 65531 return -1
+006c: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                      ; if buf + len >u 65536 return -1
+007c: 20 00 28 00 00 41 a8 ea be e9 7f 47 04 40 41 7f 0f 0b                ; if mem32[buf] != 0xfd2fb528 return -1
+008e: 20 00 2d 00 04 22 02 41 08 71 04 40 41 7f 0f 0b                      ; fhd=mem[buf+4]; if (fhd&8)!=0 return -1
+009e: 20 02 41 20 71 04 40 20 02 0f 0b                                     ; if (fhd & 0x20) != 0 return fhd
+00a9: 20 01 41 06 49 04 40 41 7f 0f 0b                                     ; if len <u 6 return -1
+00b4: 20 00 41 fa ff 03 4b 04 40 41 7f 0f 0b                               ; if buf >u 65530 return -1
+00c1: 20 00 2d 00 05 41 08 74 20 02 72                                     ; result (mem[buf+5] << 8) | fhd
+00cc: 0b                                                                   ; end
