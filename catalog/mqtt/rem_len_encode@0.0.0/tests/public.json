@@ -1,0 +1,152 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_1b",
+      "buffers": {
+        "dst": "aa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "cap": 1,
+        "val": 0
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "00"
+      }
+    },
+    {
+      "name": "max_1b",
+      "buffers": {
+        "dst": "aaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "cap": 2,
+        "val": 127
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "7faa"
+      }
+    },
+    {
+      "name": "min_2b",
+      "buffers": {
+        "dst": "aaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "cap": 2,
+        "val": 128
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "8001"
+      }
+    },
+    {
+      "name": "min_3b",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "cap": 3,
+        "val": 16384
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "808001"
+      }
+    },
+    {
+      "name": "max_4b",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "val": 268435455
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "ffffff7f"
+      }
+    },
+    {
+      "name": "cap_too_small",
+      "buffers": {
+        "dst": "aaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "cap": 2,
+        "val": 16384
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aaaa"
+      }
+    },
+    {
+      "name": "overflow_val",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "val": 268435456
+      },
+      "returns": {
+        "written": 0
+      },
+      "post": {
+        "dst": "aaaaaaaa"
+      }
+    }
+  ]
+}

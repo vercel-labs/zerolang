@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 06                                                             ; type section
+000a: 01 60 01 7f 01 7f                                                 ; (i32) -> i32
+0010: 03 02                                                             ; function section
+0012: 01 00                                                             ; 1 func: type 0
+0014: 05 04                                                             ; memory section
+0016: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001a: 07 20                                                             ; export section
+001c: 02                                                                ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0026: 13 63 6f 6e 6e 65 63 74 5f 66 6c 61 67 73 5f 76 61 6c 69 64 00 00 ; export "connect_flags_valid" func 0
+003c: 0a 23                                                             ; code section (35 bytes)
+003e: 01                                                                ; 1 body
+003f: 21                                                                ; body size (33 bytes)
+0040: 00                                                                ; 0 locals
+0041: 20 00 41 01 71 45 20 00 41 18 71 41 18 47 71                      ; ((f&1)==0) & ((f&0x18)!=0x18)
+0050: 20 00 41 04 71 41 00 47 20 00 41 38 71 45 72 71                   ; & (((f&4)!=0) | ((f&0x38)==0))
+0060: 0b                                                                ; end

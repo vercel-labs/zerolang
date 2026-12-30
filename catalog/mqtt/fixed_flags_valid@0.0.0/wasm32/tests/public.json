@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "reserved_type_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "connect_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "connect_bad_flag",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "publish_qos0_retain",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:49"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "publish_qos0_dup_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:56"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "publish_qos1_dup_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "publish_qos3_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:54"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pubrel_0x62_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:98"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "subscribe_0x82_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:130"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "subscribe_0x80_bad",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "unsubscribe_0xa2_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:162"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "pingreq_0xc0_ok",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:192"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
