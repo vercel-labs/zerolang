@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "impulse_center", "args": ["i32:0", "i32:0", "i32:255", "i32:0", "i32:0"], "expected": "i32:96" },
+    { "name": "flat_white", "args": ["i32:255", "i32:255", "i32:255", "i32:255", "i32:255"], "expected": "i32:255" },
+    { "name": "smooth_peak", "args": ["i32:10", "i32:40", "i32:100", "i32:40", "i32:10"], "expected": "i32:59" },
+    { "name": "flat_black", "args": ["i32:0", "i32:0", "i32:0", "i32:0", "i32:0"], "expected": "i32:0" }
+  ]
+}

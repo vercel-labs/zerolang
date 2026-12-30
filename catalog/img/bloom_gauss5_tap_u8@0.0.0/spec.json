@@ -1,0 +1,40 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "sum": {
+      "op": "add",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "add",
+          "a": { "op": "add", "a": { "op": "param", "name": "p0" }, "b": { "op": "param", "name": "p4" } },
+          "b": { "op": "lit", "sort": "u64", "v": 8 }
+        },
+        "b": {
+          "op": "mul",
+          "a": { "op": "add", "a": { "op": "param", "name": "p1" }, "b": { "op": "param", "name": "p3" } },
+          "b": { "op": "lit", "sort": "u64", "v": 4 }
+        }
+      },
+      "b": {
+        "op": "mul",
+        "a": { "op": "param", "name": "p2" },
+        "b": { "op": "lit", "sort": "u64", "v": 6 }
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "out" },
+      "b": { "op": "lshr", "a": { "op": "let", "name": "sum" }, "b": { "op": "lit", "sort": "u64", "v": 4 } }
+    },
+    {
+      "op": "ule",
+      "a": { "op": "result", "name": "out" },
+      "b": { "op": "lit", "sort": "u64", "v": 255 }
+    }
+  ]
+}

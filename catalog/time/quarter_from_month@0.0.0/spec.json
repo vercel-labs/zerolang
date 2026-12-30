@@ -1,0 +1,119 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {},
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "quarter"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "month"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 0
+              }
+            },
+            {
+              "op": "ugt",
+              "a": {
+                "op": "param",
+                "name": "month"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 12
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "month"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 3
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "month"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 6
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 2
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "month"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 9
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 3
+              },
+              "else": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 4
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

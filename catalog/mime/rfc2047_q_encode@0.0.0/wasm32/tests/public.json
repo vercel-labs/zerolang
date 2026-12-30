@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "space_and_utf8_and_qmark", "mem_writes": [{ "offset": 64, "hex": "48656c6c6f20c3a93f" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:16", "i32:9"], "expected": "i32:15" }], "mem_checks": [{ "offset": 16, "hex": "48656c6c6f5f3d43333d41393d3346" }] },
+    { "name": "underscore_escapes", "mem_writes": [{ "offset": 64, "hex": "5f" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:4", "i32:1"], "expected": "i32:3" }], "mem_checks": [{ "offset": 16, "hex": "3d3546" }] },
+    { "name": "overflow_returns_neg1", "mem_writes": [{ "offset": 64, "hex": "3f" }], "steps": [{ "args": ["i32:16", "i32:64", "i32:2", "i32:1"], "expected": "i32:-1" }] }
+  ]
+}

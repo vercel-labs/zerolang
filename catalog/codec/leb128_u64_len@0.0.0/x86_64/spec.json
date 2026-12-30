@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "uge",
+      "a": {
+        "op": "result",
+        "name": "byte_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "byte_len"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 10
+      }
+    }
+  ]
+}

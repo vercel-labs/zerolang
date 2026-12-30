@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "crest_pos", "args": ["i32:16", "i32:0", "i32:0", "i32:1"], "expected": "i32:15728644" },
+    { "name": "trough_neg", "args": ["i32:48", "i32:0", "i32:0", "i32:1"], "expected": "i32:15794172" },
+    { "name": "mid_depth", "args": ["i32:120", "i32:100", "i32:25", "i32:2"], "expected": "i32:12451840" },
+    { "name": "deep_fade_floor", "args": ["i32:500", "i32:600", "i32:10", "i32:0"], "expected": "i32:1048577" }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "star", "params": { "ch": 42 }, "returns": { "is_glob": 1 } },
+    { "name": "qmark", "params": { "ch": 63 }, "returns": { "is_glob": 1 } },
+    { "name": "lbrack", "params": { "ch": 91 }, "returns": { "is_glob": 1 } },
+    { "name": "rbrack_0", "params": { "ch": 93 }, "returns": { "is_glob": 0 } }
+  ]
+}

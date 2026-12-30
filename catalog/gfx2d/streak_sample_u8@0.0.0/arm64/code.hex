@@ -1,0 +1,12 @@
+; arm64 leaf: gfx2d/streak_sample_u8(x0=dst_c, x1=head_c, x2=tail_c, x3=t_q8) -> x0
+0000: 04 20 80 52 ; movz w4, #256
+0004: 84 00 03 4b ; sub w4, w4, w3 (inv_t)
+0008: 21 7c 04 1b ; mul w1, w1, w4 (head_c * inv_t)
+000c: 41 04 03 1b ; madd w1, w2, w3, w1 (+ tail_c * t_q8)
+0010: 21 7c 08 53 ; lsr w1, w1, #8
+0014: 00 00 01 0b ; add w0, w0, w1
+0018: e4 1f 80 52 ; movz w4, #255
+001c: 1f fc 03 71 ; cmp w0, #255
+0020: 80 80 80 1a ; csel w0, w4, w0, hi
+0024: 00 1c 00 12 ; and w0, w0, #0xff
+0028: c0 03 5f d6 ; ret
