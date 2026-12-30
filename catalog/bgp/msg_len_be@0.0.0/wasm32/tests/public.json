@@ -1,0 +1,133 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "min_keepalive_19",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffffffffffffffffffffffffffff001304"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:19"
+          ],
+          "expected": "i32:19"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "typical_open_29",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffffffffffffffffffffffffffff001d01"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:19"
+          ],
+          "expected": "i32:29"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_rfc4271_4096",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffffffffffffffffffffffffffff100002"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:19"
+          ],
+          "expected": "i32:4096"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "too_small_18",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffffffffffffffffffffffffffff001204"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:19"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "too_large_4097",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffffffffffffffffffffffffffff100102"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:19"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "too_short_18b",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "ffffffffffffffffffffffffffffffff0013"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:18"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

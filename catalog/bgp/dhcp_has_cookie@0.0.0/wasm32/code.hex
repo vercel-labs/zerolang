@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 64 68 63 70 5f 68 61 73 5f 63 6f 6f 6b 69 65 00 00 ; export "dhcp_has_cookie" func 0
+0039: 0a 48                                                 ; code section (72 bytes)
+003b: 01                                                    ; 1 body
+003c: 46                                                    ; body size (70 bytes)
+003d: 00                                                    ; 0 locals
+003e: 20 01 41 f0 01 49 04 40 41 00 0f 0b                   ; if len <u 240 -> 0
+004a: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                ; if buf >u 61440 -> 0
+0057: 20 00 2d 00 ec 01 41 e3 00 46                         ; buf[236] == 0x63
+0061: 20 00 2d 00 ed 01 41 82 01 46 71                      ; & buf[237] == 0x82
+006c: 20 00 2d 00 ee 01 41 d3 00 46 71                      ; & buf[238] == 0x53
+0077: 20 00 2d 00 ef 01 41 e3 00 46 71                      ; & buf[239] == 0x63
+0082: 0b                                                    ; end
