@@ -70,6 +70,18 @@
             }
           },
           {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "target_key"
+            }
+          },
+          {
             "op": "ule",
             "a": {
               "op": "reg",
@@ -92,6 +104,62 @@
               "op": "param",
               "name": "cap"
             }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x9",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1024
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "ult",
+                    "a": {
+                      "op": "reg",
+                      "name": "x9",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "cap"
+                    }
+                  },
+                  {
+                    "op": "not",
+                    "x": {
+                      "op": "eq",
+                      "a": {
+                        "op": "load_u8",
+                        "mem": "pre",
+                        "ptr": "states",
+                        "off": {
+                          "op": "reg",
+                          "name": "x9",
+                          "sort": "u64"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u8",
+                        "v": 1
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
           }
         ]
       }

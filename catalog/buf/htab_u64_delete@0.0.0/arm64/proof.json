@@ -31,17 +31,7 @@
         "op": "and",
         "args": [
           {
-            "op": "frame_outside",
-            "ptr": "states",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 0
-            },
-            "len": {
-              "op": "param",
-              "name": "cap"
-            }
+            "op": "mem_unchanged_all"
           },
           {
             "op": "eq",
@@ -101,6 +91,18 @@
             "b": {
               "op": "param",
               "name": "cap"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "target_key"
             }
           }
         ]

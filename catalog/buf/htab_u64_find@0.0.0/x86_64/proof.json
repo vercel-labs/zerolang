@@ -92,6 +92,18 @@
               "op": "param",
               "name": "cap"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "target_key"
+            }
           }
         ]
       }
