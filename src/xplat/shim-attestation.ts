@@ -149,3 +149,76 @@ export function verifyHostShimManifest(repoRoot: string, expected: HostShimManif
 
   return { ok: true, root_sha256: expected.root_sha256 };
 }
+
+/**
+ * Compiled-in release host shim digest manifest (`DEF-17` / `FB2-01` / `P3.2`).
+ * Verified in lockstep against `native/app-template-{linux.c,macos.m,win32.c}` in
+ * `test/xplat-shim-tamper.test.ts`.
+ */
+export const PINNED_HOST_SHIM_MANIFEST: HostShimManifest = {
+  schema: "zerolang-xplat-shim-manifest-v1",
+  root_sha256: "800dde3fa478e7be7f09a23c4bbea9e4f6b79a8b2989ce5d3019d7a9cb6d909c",
+  shims: [
+    {
+      os: "linux",
+      rel_path: "native/app-template-linux.c",
+      bytes: 89597,
+      sha256: "74166b35fd9c79a9f48a9a6c00378e7e3d44a7f0ac7d0680adc9e3329fd8634a",
+    },
+    {
+      os: "macos",
+      rel_path: "native/app-template-macos.m",
+      bytes: 85499,
+      sha256: "9a307d02c6e165d84532eb1c2a3d050a1699515f10baec4f4ae7cfe247984d86",
+    },
+    {
+      os: "win32",
+      rel_path: "native/app-template-win32.c",
+      bytes: 78053,
+      sha256: "97e67ae812aac6081badef4a96bbbde70f89f9152eca18f2e900c44d1be02c8a",
+    },
+  ],
+};
+
+export function hostShimOsForAppTarget(
+  target: "linux-x86_64" | "darwin-aarch64" | "win32-x86_64",
+): HostShimOs {
+  if (target === "linux-x86_64") return "linux";
+  if (target === "darwin-aarch64") return "macos";
+  return "win32";
+}
+
+export function verifyPinnedHostShims(repoRoot: string): HostShimVerifyResult {
+  return verifyHostShimManifest(repoRoot, PINNED_HOST_SHIM_MANIFEST);
+}
+
+/**
+ * Verifies a manifest entry's `source_sha256` (with or without `sha256:` prefix) against
+ * the compiled-in `PINNED_HOST_SHIM_MANIFEST` for `os`.
+ */
+export function verifyPinnedHostShimSourceSha256(
+  os: HostShimOs,
+  sourceSha256: string,
+): HostShimVerifyResult {
+  const expected = PINNED_HOST_SHIM_MANIFEST.shims.find((s) => s.os === os) ?? null;
+  if (expected === null) {
+    return {
+      ok: false,
+      code: "shim-manifest-invalid",
+      os,
+      message: `no compiled-in host shim pin for '${os}'`,
+    };
+  }
+  const normalized = sourceSha256.startsWith("sha256:")
+    ? sourceSha256.slice("sha256:".length)
+    : sourceSha256;
+  if (!HEX64_RE.test(normalized) || normalized !== expected.sha256) {
+    return {
+      ok: false,
+      code: "shim-digest-mismatch",
+      os,
+      message: `host shim source digest for '${os}' (${sourceSha256}) disagrees with compiled-in pin (${expected.sha256})`,
+    };
+  }
+  return { ok: true, root_sha256: PINNED_HOST_SHIM_MANIFEST.root_sha256 };
+}

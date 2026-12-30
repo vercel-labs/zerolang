@@ -31,6 +31,10 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
+import {
+  hostShimOsForAppTarget,
+  verifyPinnedHostShimSourceSha256,
+} from "./shim-attestation.ts";
 
 import {
   HOST_ABI_SEALED,
@@ -2135,6 +2139,7 @@ type RawAppTemplateManifestEntry = {
   filename?: string;
   bytes?: number;
   sha256?: string;
+  source_sha256?: string;
 };
 
 type RawAppTemplateManifest = {
@@ -2327,6 +2332,19 @@ function resolveAppTemplateBytes(opts: {
           code: "app-template-manifest-mismatch",
           message: `bundled template '${resolvedPath}' (${actualSha}, ${String(tplRead.bytes.length)} B) disagrees with manifest pin (${matched.sha256}, ${String(matched.bytes)} B)`,
         };
+      }
+      if (typeof matched.source_sha256 === "string") {
+        const shimCheck = verifyPinnedHostShimSourceSha256(
+          hostShimOsForAppTarget(opts.spec.target),
+          matched.source_sha256,
+        );
+        if (!shimCheck.ok) {
+          return {
+            ok: false,
+            code: "app-template-shim-tampered",
+            message: shimCheck.message,
+          };
+        }
       }
       manifestPinned = true;
     }
