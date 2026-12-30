@@ -75,6 +75,120 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "forall_u64",
+            "var": "k",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "buf",
+                "off": {
+                  "op": "var",
+                  "name": "k"
+                }
+              },
+              "b": {
+                "op": "ite",
+                "cond": {
+                  "op": "ule",
+                  "a": {
+                    "op": "sub",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "buf",
+                      "off": {
+                        "op": "var",
+                        "name": "k"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 97
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 25
+                  }
+                },
+                "then": {
+                  "op": "sub",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "buf",
+                    "off": {
+                      "op": "var",
+                      "name": "k"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 32
+                  }
+                },
+                "else": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "var",
+                    "name": "k"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "k",
+            "lo": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "hi": {
+              "op": "param",
+              "name": "len"
+            },
+            "body": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "buf",
+                "off": {
+                  "op": "var",
+                  "name": "k"
+                }
+              },
+              "b": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "var",
+                  "name": "k"
+                }
+              }
+            }
           }
         ]
       }
