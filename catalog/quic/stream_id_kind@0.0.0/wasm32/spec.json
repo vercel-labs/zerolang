@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "sid",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "kind",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "kind"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "param",
+          "name": "sid"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 3
+        }
+      }
+    }
+  ]
+}
