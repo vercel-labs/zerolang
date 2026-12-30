@@ -1,0 +1,260 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "text",
+      "buffers": {
+        "buf": "68656c6c6f203c612f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "open_tag",
+      "buffers": {
+        "buf": "3c6469763e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "open_ns",
+      "buffers": {
+        "buf": "3c7376673a706174682f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "close_tag",
+      "buffers": {
+        "buf": "3c2f6469763e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "comment",
+      "buffers": {
+        "buf": "3c212d2d206869202d2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "cdata",
+      "buffers": {
+        "buf": "3c215b43444154415b785d5d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "pi",
+      "buffers": {
+        "buf": "3c3f786d6c2076657273696f6e3d22312e30223f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "doctype",
+      "buffers": {
+        "buf": "3c21444f43545950452068746d6c3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "bare_lt_fail",
+      "buffers": {
+        "buf": "3c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "bad_open_fail",
+      "buffers": {
+        "buf": "3c31613e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "bad_close_fail",
+      "buffers": {
+        "buf": "3c2f313e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "bad_comment_fail",
+      "buffers": {
+        "buf": "3c212d78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "bad_cdata_fail",
+      "buffers": {
+        "buf": "3c215b4344415478"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "bad_doc_fail",
+      "buffers": {
+        "buf": "3c21444f43545950453e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "kind": -1
+      }
+    }
+  ]
+}
