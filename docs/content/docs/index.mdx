@@ -2,7 +2,7 @@
 title: Overview
 description: Machine code tools and conventions
 type: overview
-summary: Describe a program in intent.md, have an agent write the machine code, and check the result.
+summary: Work with agents in conversation to produce intent.md, machine code, specs, proofs, and tests, verified by zero.
 related:
   - /docs/install
   - /docs/getting-started
@@ -12,28 +12,33 @@ related:
 ---
 
 zerolang is a set of tools and conventions for writing machine code. It is not a programming
-language. You decide what the program does. An agent writes x86-64, AArch64, or WebAssembly
-bytes directly. `zero` checks the bytes and runs the program.
+language. Developers work with agents by chatting, and every artifact comes out of those
+conversations. An agent writes `intent.md` for developers to read and review, then authors the
+x86-64, AArch64, or WebAssembly bytes, formal spec, proofs, and tests from it. Other agents review
+every pull request adversarially, audit the artifacts against `intent.md` on a regular cadence, and
+raise any flags to the developers. `zero` checks the bytes against the spec and runs the tests.
 
 ## Describe the behavior
 
-Start with `intent.md`. Write down the inputs, outputs, limits, and what happens at the boundaries.
-For a tool that prints line numbers, decide whether blank lines get a number. Give the agent one
-input with a blank line and the output you expect. That decision belongs in the intent and in a test.
+Start by talking through the behavior with an agent: the inputs, outputs, limits, and boundary
+cases. For a tool that prints line numbers, decide whether blank lines get a number and give one
+input with a blank line and the output you expect. The agent writes those decisions into
+`intent.md`, and you read and review `intent.md`. From there, the agent authors the machine code,
+formal spec, proofs, and tests.
 
 [Install zero](/docs/install), [run a first project](/docs/getting-started), or
 [write a program and review the diff](/docs/writing-a-program).
 
 ## Check the result
 
-- `zero verify` checks a project's machine code against the target's rules. It cannot decide
-  whether the program does what you asked.
-- `zero test` reports how many public cases actually ran and passed. Run the program yourself
-  on inputs that matter to you.
-- For a change, read `git diff -- intent.md tests/public.json` and compare the output before and
-  after. Ask another agent to check the implementation against the diff.
-- An optional [proof](/docs/prove) checks a formal spec. Compare the spec with `intent.md`.
-  `zero` never interprets the prose.
+- Developers review `intent.md` and do not review `spec.json` manually. For a change, read
+  `git diff -- intent.md`.
+- Other agents review every pull request adversarially and audit the repository on a regular
+  cadence. They check that the machine code, formal spec, proofs, and tests match `intent.md` and
+  raise any flags to the developers.
+- `zero verify` checks a project's machine code against the target's rules.
+- `zero prove` checks the machine code against `spec.json` with an SMT [proof](/docs/prove).
+- `zero test` runs the test suite and reports how many public cases ran and passed.
 
 ## Four layers of checking and execution
 
@@ -96,8 +101,7 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
 ## Trusted base and current limits
 
 <Callout title="Current limits">
-  `zero` never parses `intent.md`, so people review `spec.json` and `tests/public.json` against
-  `intent.md`. Project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`) do
+  Project commands (`new`, `create`, `write`, `edit`, `verify --project`, `test`) do
   not accept `wasm32` or `wasm64` targets yet (`target-not-implemented`). Prebuilt releases ship
   `guest-exec-linux-x64` only, so AArch64 execution uses the built-in emulator unless `guest-exec`
   is built from source on Linux `aarch64`. `zero coverage` is

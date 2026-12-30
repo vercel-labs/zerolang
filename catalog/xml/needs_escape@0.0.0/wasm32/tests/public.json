@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "plain",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f20776f726c6420313233"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "has_lt",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "61203c2062"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "has_gt",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "61203e2062"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "has_amp",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "522644"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "has_dquote",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7361792022686922"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "has_squote",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "69742773"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "eq_and_slash_ok",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "613d622f633a64"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

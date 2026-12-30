@@ -105,6 +105,19 @@ export {
   type ProveCacheProbeResult,
 } from "./cli.ts";
 export {
+  SPEC_STRENGTH_SCHEMA,
+  buildSpecStrengthQueries,
+  checkHintRetExprSoundness,
+  classifySpecMemoryCoupling,
+  evaluateSpecStrength,
+  type EvaluateSpecStrengthOptions,
+  type SpecMemoryCouplingReport,
+  type SpecStrengthClassification,
+  type SpecStrengthQuery,
+  type SpecStrengthQueryOutcome,
+  type SpecStrengthReport,
+} from "./spec-strength.ts";
+export {
   createExperimentalLspProofHook,
   runExperimentalProveLsp,
   type LspProofHookOptions,

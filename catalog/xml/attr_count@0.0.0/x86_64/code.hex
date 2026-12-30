@@ -1,0 +1,170 @@
+; xml/attr_count (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = attribute count (0..len) of XML start/empty tag, or -1
+; rax=i, ecx=c, r8d=st (1..8), r9d=quote, r10=count
+0000: 48 83 fe 03          ; cmp rsi, 3
+0004: 0f 82 0b 02 00 00    ; jb fail
+000a: 80 3f 3c             ; cmp byte ptr [rdi], 0x3c
+000d: 0f 85 02 02 00 00    ; jne fail
+0013: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi + 1]
+0017: 89 ca                ; mov edx, ecx
+0019: 83 ca 20             ; or edx, 0x20
+001c: 83 ea 61             ; sub edx, 0x61
+001f: 83 fa 19             ; cmp edx, 25
+0022: 76 0e                ; jbe start_ok
+0024: 83 f9 3a             ; cmp ecx, 0x3a
+0027: 74 09                ; je start_ok
+0029: 83 f9 5f             ; cmp ecx, 0x5f
+002c: 0f 85 e3 01 00 00    ; jne fail
+0032: b8 02 00 00 00       ; start_ok: mov eax, 2
+0037: 41 b8 01 00 00 00    ; mov r8d, 1
+003d: 45 31 c9             ; xor r9d, r9d
+0040: 45 31 d2             ; xor r10d, r10d
+0043: 48 39 f0             ; scan: cmp rax, rsi
+0046: 0f 83 c9 01 00 00    ; jae fail
+004c: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+0050: 41 83 f8 06          ; cmp r8d, 6
+0054: 75 1b                ; jne not_qval
+0056: 44 39 c9             ; cmp ecx, r9d
+0059: 75 08                ; jne qv_lt
+005b: 41 b0 07             ; mov r8b, 7
+005e: e9 aa 01 00 00       ; jmp next
+0063: 83 f9 3c             ; qv_lt: cmp ecx, 0x3c
+0066: 0f 84 a9 01 00 00    ; je fail
+006c: e9 9c 01 00 00       ; jmp next
+0071: 41 83 f8 08          ; not_qval: cmp r8d, 8
+0075: 75 0d                ; jne chk_st1
+0077: 83 f9 3e             ; cmp ecx, 0x3e
+007a: 0f 85 95 01 00 00    ; jne fail
+0080: 4c 89 d0             ; ret_cnt: mov rax, r10
+0083: c3                   ; ret
+0084: 41 83 f8 01          ; chk_st1: cmp r8d, 1
+0088: 75 32                ; jne chk_st2
+008a: 83 f9 3e             ; cmp ecx, 0x3e
+008d: 74 f1                ; je ret_cnt
+008f: 83 f9 2f             ; cmp ecx, 0x2f
+0092: 75 08                ; jne s1_ws
+0094: 41 b0 08             ; mov r8b, 8
+0097: e9 71 01 00 00       ; jmp next
+009c: 83 f9 20             ; s1_ws: cmp ecx, 0x20
+009f: 74 13                ; je s1_to2
+00a1: 83 f9 09             ; cmp ecx, 0x09
+00a4: 74 0e                ; je s1_to2
+00a6: 83 f9 0a             ; cmp ecx, 0x0a
+00a9: 74 09                ; je s1_to2
+00ab: 83 f9 0d             ; cmp ecx, 0x0d
+00ae: 0f 85 30 01 00 00    ; jne chk_name_stay
+00b4: 41 b0 02             ; s1_to2: mov r8b, 2
+00b7: e9 51 01 00 00       ; jmp next
+00bc: 41 83 f8 02          ; chk_st2: cmp r8d, 2
+00c0: 75 5c                ; jne chk_st3
+00c2: 83 f9 20             ; cmp ecx, 0x20
+00c5: 0f 84 42 01 00 00    ; je next
+00cb: 83 f9 09             ; cmp ecx, 0x09
+00ce: 0f 84 39 01 00 00    ; je next
+00d4: 83 f9 0a             ; cmp ecx, 0x0a
+00d7: 0f 84 30 01 00 00    ; je next
+00dd: 83 f9 0d             ; cmp ecx, 0x0d
+00e0: 0f 84 27 01 00 00    ; je next
+00e6: 83 f9 3e             ; cmp ecx, 0x3e
+00e9: 74 95                ; je ret_cnt
+00eb: 83 f9 2f             ; cmp ecx, 0x2f
+00ee: 75 08                ; jne s2_attr
+00f0: 41 b0 08             ; mov r8b, 8
+00f3: e9 15 01 00 00       ; jmp next
+00f8: 89 ca                ; s2_attr: mov edx, ecx
+00fa: 83 ca 20             ; or edx, 0x20
+00fd: 83 ea 61             ; sub edx, 0x61
+0100: 83 fa 19             ; cmp edx, 25
+0103: 76 0e                ; jbe s2_to3
+0105: 83 f9 3a             ; cmp ecx, 0x3a
+0108: 74 09                ; je s2_to3
+010a: 83 f9 5f             ; cmp ecx, 0x5f
+010d: 0f 85 02 01 00 00    ; jne fail
+0113: 49 ff c2             ; s2_to3: inc r10
+0116: 41 b0 03             ; mov r8b, 3
+0119: e9 ef 00 00 00       ; jmp next
+011e: 41 83 f8 03          ; chk_st3: cmp r8d, 3
+0122: 75 2d                ; jne chk_st4
+0124: 83 f9 3d             ; cmp ecx, 0x3d
+0127: 75 08                ; jne s3_ws
+0129: 41 b0 05             ; mov r8b, 5
+012c: e9 dc 00 00 00       ; jmp next
+0131: 83 f9 20             ; s3_ws: cmp ecx, 0x20
+0134: 74 13                ; je s3_to4
+0136: 83 f9 09             ; cmp ecx, 0x09
+0139: 74 0e                ; je s3_to4
+013b: 83 f9 0a             ; cmp ecx, 0x0a
+013e: 74 09                ; je s3_to4
+0140: 83 f9 0d             ; cmp ecx, 0x0d
+0143: 0f 85 9b 00 00 00    ; jne chk_name_stay
+0149: 41 b0 04             ; s3_to4: mov r8b, 4
+014c: e9 bc 00 00 00       ; jmp next
+0151: 41 83 f8 04          ; chk_st4: cmp r8d, 4
+0155: 75 35                ; jne chk_st5
+0157: 83 f9 20             ; cmp ecx, 0x20
+015a: 0f 84 ad 00 00 00    ; je next
+0160: 83 f9 09             ; cmp ecx, 0x09
+0163: 0f 84 a4 00 00 00    ; je next
+0169: 83 f9 0a             ; cmp ecx, 0x0a
+016c: 0f 84 9b 00 00 00    ; je next
+0172: 83 f9 0d             ; cmp ecx, 0x0d
+0175: 0f 84 92 00 00 00    ; je next
+017b: 83 f9 3d             ; cmp ecx, 0x3d
+017e: 0f 85 91 00 00 00    ; jne fail
+0184: 41 b0 05             ; mov r8b, 5
+0187: e9 81 00 00 00       ; jmp next
+018c: 41 83 f8 05          ; chk_st5: cmp r8d, 5
+0190: 75 26                ; jne chk_st7
+0192: 83 f9 20             ; cmp ecx, 0x20
+0195: 74 76                ; je next
+0197: 83 f9 09             ; cmp ecx, 0x09
+019a: 74 71                ; je next
+019c: 83 f9 0a             ; cmp ecx, 0x0a
+019f: 74 6c                ; je next
+01a1: 83 f9 0d             ; cmp ecx, 0x0d
+01a4: 74 67                ; je next
+01a6: 83 f9 22             ; cmp ecx, 0x22
+01a9: 74 05                ; je s5_q
+01ab: 83 f9 27             ; cmp ecx, 0x27
+01ae: 75 65                ; jne fail
+01b0: 41 89 c9             ; s5_q: mov r9d, ecx
+01b3: 41 b0 06             ; mov r8b, 6
+01b6: eb 55                ; jmp next
+01b8: 83 f9 20             ; chk_st7: cmp ecx, 0x20
+01bb: 74 1e                ; je s7_to2
+01bd: 83 f9 09             ; cmp ecx, 0x09
+01c0: 74 19                ; je s7_to2
+01c2: 83 f9 0a             ; cmp ecx, 0x0a
+01c5: 74 14                ; je s7_to2
+01c7: 83 f9 0d             ; cmp ecx, 0x0d
+01ca: 74 0f                ; je s7_to2
+01cc: 83 f9 3e             ; cmp ecx, 0x3e
+01cf: 74 0f                ; je ret_cnt2
+01d1: 83 f9 2f             ; cmp ecx, 0x2f
+01d4: 75 3f                ; jne fail
+01d6: 41 b0 08             ; mov r8b, 8
+01d9: eb 32                ; jmp next
+01db: 41 b0 02             ; s7_to2: mov r8b, 2
+01de: eb 2d                ; jmp next
+01e0: 4c 89 d0             ; ret_cnt2: mov rax, r10
+01e3: c3                   ; ret
+01e4: 89 ca                ; chk_name_stay: mov edx, ecx
+01e6: 83 ca 20             ; or edx, 0x20
+01e9: 83 ea 61             ; sub edx, 0x61
+01ec: 83 fa 19             ; cmp edx, 25
+01ef: 76 1c                ; jbe next
+01f1: 8d 51 d0             ; lea edx, [rcx - 0x30]
+01f4: 83 fa 09             ; cmp edx, 9
+01f7: 76 14                ; jbe next
+01f9: 83 f9 2d             ; cmp ecx, 0x2d
+01fc: 74 0f                ; je next
+01fe: 83 f9 2e             ; cmp ecx, 0x2e
+0201: 74 0a                ; je next
+0203: 83 f9 3a             ; cmp ecx, 0x3a
+0206: 74 05                ; je next
+0208: 83 f9 5f             ; cmp ecx, 0x5f
+020b: 75 08                ; jne fail
+020d: 48 ff c0             ; next: inc rax
+0210: e9 2e fe ff ff       ; jmp scan
+0215: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+021c: c3                   ; ret
