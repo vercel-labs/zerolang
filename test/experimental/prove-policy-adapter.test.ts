@@ -12,8 +12,21 @@ import {
   type ProofSubject,
   type SolverProvenance,
 } from "../../src/experimental/prove/attestation.ts";
-import { evaluateProofReceiptPolicy } from "../../src/experimental/prove/policy-adapter.ts";
+import { computeStatementId } from "../../src/experimental/prove/statement.ts";
+import { createEvidenceCacheBundle } from "../../src/experimental/prove/evidence-cache.ts";
+import {
+  createLratBundleReplayer,
+  encodeLratCertificatePayload,
+} from "../../src/experimental/prove/evidence-cache-store.ts";
+import { evaluateProofReceiptPolicy, receiptToAssuranceInput } from "../../src/experimental/prove/policy-adapter.ts";
 import { computeQuerySetDigest, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
+import {
+  CI_ATTESTATION_PROVENANCE,
+  CI_ATTESTATION_SCHEMA,
+  generateEd25519KeyPairPem,
+  signCiAttestation,
+} from "../../src/receipt/ed25519.ts";
+import { computeDimacsCnfSha256 } from "../../src/verify/dimacs-lrat.ts";
 import { runCli } from "../harness.ts";
 
 const TEST_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -734,4 +747,198 @@ test("security regression: wasm32-threads / wasm64-threads taint-only side-chann
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("policy adapter wires live Ed25519 CI attestation graduation and LRAT replay into proof_replayed fail-closed", () => {
+  const prove = runCli([
+    "--experimental=prove", "prove",
+    "--dir", "catalog/crypto/ct_is_zero@0.0.0/x86_64",
+    "--mode", "side-channel",
+    "--solver", "z3",
+  ]);
+  assert.equal(prove.status, 0);
+  const base = JSON.parse(prove.stdout) as Record<string, unknown>;
+  const receiptJson = sealFunctionalFixture(
+    base,
+    { crosscheck: { enabled: true, agreed: 1, disagreed: 0, ineligible: 0 } },
+    TEST_KEY,
+    true,
+  );
+  const rec = JSON.parse(receiptJson) as Record<string, unknown>;
+  const subj = rec.subject as ProofSubject;
+  const sc = rec.side_channel as { checked: boolean; model?: string | null };
+  const stmtId = computeStatementId({
+    target: rec.target as string,
+    profile: rec.profile as string,
+    proof_mode: rec.proof_mode as string,
+    code_sha256: rec.code_sha256 as string,
+    rodata_sha256: (rec.rodata_sha256 as string | null) ?? null,
+    contract_sha256: (rec.contract_sha256 as string | null) ?? null,
+    spec_sha256: rec.spec_sha256 as string,
+    hints_sha256: (rec.hints_sha256 as string | null) ?? null,
+    wasm_func_index: subj.wasm_func_index,
+    fragment_exits: subj.fragment_exits,
+    image_sha256: subj.image_sha256,
+    slice_offset: subj.slice_offset,
+    slice_length: subj.slice_length,
+    side_channel_model: sc.checked ? (sc.model ?? null) : null,
+    concurrency_model: null,
+    blocking_context: null,
+    ownership_partition_sha256: null,
+    rely_guarantee_sha256: null,
+    assumed_callees: null,
+  });
+  const stmtHex = stmtId.replace(/^sha256:/, "");
+
+  const dimacs = "p cnf 1 2\n1 0\n-1 0\n";
+  const goodLrat = "3 0 1 2 0\n";
+  const badLrat = "3 0 1 0\n";
+  const vcDigest = computeDimacsCnfSha256(dimacs).replace(/^sha256:/, "");
+  const buildFp = "b".repeat(64);
+  const toolsLock = "c".repeat(64);
+
+  const bundle = createEvidenceCacheBundle({
+    statement_id: stmtHex,
+    verifier_build_fingerprint: buildFp,
+    tools_lock_sha256: toolsLock,
+    vc_digests: [vcDigest],
+    certificate_kind: "lrat",
+    certificate_payload: encodeLratCertificatePayload(new Map([[vcDigest, goodLrat]])),
+  });
+  const kp = generateEd25519KeyPairPem();
+  const att = signCiAttestation(
+    {
+      schema: CI_ATTESTATION_SCHEMA,
+      provenance: CI_ATTESTATION_PROVENANCE,
+      signer_key_id: kp.keyId,
+      image_sha256: subj.image_sha256,
+      evidence_sha256: `sha256:${bundle.bundle_sha256}`,
+      statement_id: stmtId,
+      signed_at_utc: "2026-12-30T00:00:00Z",
+    },
+    kp.privateKeyPem,
+  );
+  const replayer = createLratBundleReplayer(new Map([[vcDigest, dimacs]]));
+
+  // 1. Positive: valid Ed25519 CI attestation + valid LRAT replay graduates and grants `proof_replayed`.
+  const translated = receiptToAssuranceInput(receiptJson, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+    ciAttestationReplay: {
+      attestation: att,
+      publicKeyPem: kp.publicKeyPem,
+      bundle,
+      expected_verifier_build_fingerprint: buildFp,
+      expected_tools_lock_sha256: toolsLock,
+      expected_vc_digests: [vcDigest],
+      replayer,
+    },
+  });
+  assert.equal(translated.ok, true, translated.ok ? "" : translated.message);
+  if (translated.ok) {
+    assert.ok(
+      translated.input.axes.functional.includes("proof_replayed"),
+      "graduated CI attestation + live LRAT replay must award proof_replayed",
+    );
+  }
+  const decision = evaluateProofReceiptPolicy("deployed-execution", receiptJson, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+    ciAttestationReplay: {
+      attestation: att,
+      publicKeyPem: kp.publicKeyPem,
+      bundle,
+      expected_verifier_build_fingerprint: buildFp,
+      expected_tools_lock_sha256: toolsLock,
+      expected_vc_digests: [vcDigest],
+      replayer,
+    },
+  });
+  assert.equal(decision.ok, true, JSON.stringify(decision.failures));
+
+  // 2. Negative: tampered LRAT certificate fails closed (never falls back to proofReplayed: true).
+  const badBundle = createEvidenceCacheBundle({
+    statement_id: stmtHex,
+    verifier_build_fingerprint: buildFp,
+    tools_lock_sha256: toolsLock,
+    vc_digests: [vcDigest],
+    certificate_kind: "lrat",
+    certificate_payload: encodeLratCertificatePayload(new Map([[vcDigest, badLrat]])),
+  });
+  const badLratAtt = signCiAttestation(
+    {
+      schema: CI_ATTESTATION_SCHEMA,
+      provenance: CI_ATTESTATION_PROVENANCE,
+      signer_key_id: kp.keyId,
+      image_sha256: subj.image_sha256,
+      evidence_sha256: `sha256:${badBundle.bundle_sha256}`,
+      statement_id: stmtId,
+      signed_at_utc: "2026-12-30T00:00:00Z",
+    },
+    kp.privateKeyPem,
+  );
+  const badReplayRes = receiptToAssuranceInput(receiptJson, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    proofReplayed: true,
+    ciAttestationReplay: {
+      attestation: badLratAtt,
+      publicKeyPem: kp.publicKeyPem,
+      bundle: badBundle,
+      expected_verifier_build_fingerprint: buildFp,
+      expected_tools_lock_sha256: toolsLock,
+      expected_vc_digests: [vcDigest],
+      replayer,
+    },
+  });
+  assert.equal(badReplayRes.ok, false, "invalid LRAT certificate must fail closed");
+  if (!badReplayRes.ok) assert.equal(badReplayRes.code, "receipt-ci-attestation-replay-failed");
+
+  // 3. Negative: untrusted Ed25519 key fails closed.
+  const otherKp = generateEd25519KeyPairPem();
+  const wrongKeyRes = evaluateProofReceiptPolicy("deployed-execution", receiptJson, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    compiledSolverPinVerified: true,
+    ciAttestationReplay: {
+      attestation: att,
+      publicKeyPem: otherKp.publicKeyPem,
+      bundle,
+      expected_verifier_build_fingerprint: buildFp,
+      expected_tools_lock_sha256: toolsLock,
+      expected_vc_digests: [vcDigest],
+      replayer,
+    },
+  });
+  assert.equal(wrongKeyRes.ok, false, "untrusted CI Ed25519 key must fail closed");
+
+  // 4. Negative: CI attestation bound to a different image_sha256 fails closed.
+  const wrongImgAtt = signCiAttestation(
+    {
+      schema: CI_ATTESTATION_SCHEMA,
+      provenance: CI_ATTESTATION_PROVENANCE,
+      signer_key_id: kp.keyId,
+      image_sha256: "sha256:" + "f".repeat(64),
+      evidence_sha256: `sha256:${bundle.bundle_sha256}`,
+      statement_id: stmtId,
+      signed_at_utc: "2026-12-30T00:00:00Z",
+    },
+    kp.privateKeyPem,
+  );
+  const wrongImgRes = receiptToAssuranceInput(receiptJson, {
+    evaluatorKey: TEST_KEY,
+    requireFunctional: true,
+    ciAttestationReplay: {
+      attestation: wrongImgAtt,
+      publicKeyPem: kp.publicKeyPem,
+      bundle,
+      expected_verifier_build_fingerprint: buildFp,
+      expected_tools_lock_sha256: toolsLock,
+      expected_vc_digests: [vcDigest],
+      replayer,
+    },
+  });
+  assert.equal(wrongImgRes.ok, false, "CI attestation for different image_sha256 must fail closed");
 });
