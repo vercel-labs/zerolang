@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "eq",
+      "params": {
+        "c": 61
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "lt",
+      "params": {
+        "c": 60
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "gt",
+      "params": {
+        "c": 62
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "bang",
+      "params": {
+        "c": 33
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "plus",
+      "params": {
+        "c": 43
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "pipe",
+      "params": {
+        "c": 124
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "tilde",
+      "params": {
+        "c": 126
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "a",
+      "params": {
+        "c": 97
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "lparen",
+      "params": {
+        "c": 40
+      },
+      "returns": {
+        "match": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "exact",
+      "buffers": {
+        "buf": "2f2a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "note",
+      "buffers": {
+        "buf": "2f2a206869202a2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "other",
+      "buffers": {
+        "buf": "2d2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "match": 0
+      }
+    }
+  ]
+}

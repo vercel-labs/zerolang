@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "single_dash",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "just_dashes",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2d2d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "before_lf",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2d2d20636f6d6d656e740a53454c4543542031"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:19"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "before_crlf",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2d2d20636f6d6d656e740d0a53454c4543542031"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:20"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "to_eof",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "2d2d20656e64206f662066696c65"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:14"
+        }
+      ]
+    },
+    {
+      "name": "not_comment",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "53454c4543542031"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

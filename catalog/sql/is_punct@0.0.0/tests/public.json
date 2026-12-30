@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lp",
+      "params": {
+        "c": 40
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "rp",
+      "params": {
+        "c": 41
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "comma",
+      "params": {
+        "c": 44
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "dot",
+      "params": {
+        "c": 46
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "colon",
+      "params": {
+        "c": 58
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "semi",
+      "params": {
+        "c": 59
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "qmark",
+      "params": {
+        "c": 63
+      },
+      "returns": {
+        "match": 1
+      }
+    },
+    {
+      "name": "eq",
+      "params": {
+        "c": 61
+      },
+      "returns": {
+        "match": 0
+      }
+    },
+    {
+      "name": "a",
+      "params": {
+        "c": 97
+      },
+      "returns": {
+        "match": 0
+      }
+    }
+  ]
+}
