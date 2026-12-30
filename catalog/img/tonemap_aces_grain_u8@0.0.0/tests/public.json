@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "black_zero", "params": { "val": 0, "exposure_q8": 256, "grain_amp": 0, "seed": 0 }, "returns": { "out": 0 } },
+    { "name": "unit_shoulder", "params": { "val": 255, "exposure_q8": 256, "grain_amp": 0, "seed": 0 }, "returns": { "out": 191 } },
+    { "name": "hdr_2x_peak", "params": { "val": 255, "exposure_q8": 512, "grain_amp": 0, "seed": 0 }, "returns": { "out": 255 } },
+    { "name": "mid_with_grain", "params": { "val": 160, "exposure_q8": 320, "grain_amp": 16, "seed": 12345 }, "returns": { "out": 146 } },
+    { "name": "dark_with_grain", "params": { "val": 4, "exposure_q8": 256, "grain_amp": 32, "seed": 7 }, "returns": { "out": 9 } }
+  ]
+}

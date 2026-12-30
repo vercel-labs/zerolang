@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "ascii_and_tab", "mem_writes": [{ "offset": 16, "hex": "48690974686572652021" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:10" }] },
+    { "name": "equals_escapes", "mem_writes": [{ "offset": 16, "hex": "613d62" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:5" }] },
+    { "name": "utf8_and_crlf", "mem_writes": [{ "offset": 16, "hex": "c3a90d0a" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:12" }] }
+  ]
+}

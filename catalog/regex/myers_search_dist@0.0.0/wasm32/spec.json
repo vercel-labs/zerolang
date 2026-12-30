@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "peq",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "pat_len",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "text",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "text_len",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "min_dist",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "min_dist"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "min_dist"
+          },
+          "b": {
+            "op": "param",
+            "name": "pat_len"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "dlessdash_3", "buffers": { "buf": "3c3c2d454f46" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "op_len": 3 } },
+    { "name": "dless_2", "buffers": { "buf": "3c3c454f46" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "op_len": 2 } },
+    { "name": "single_lt_0", "buffers": { "buf": "3c20" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "op_len": 0 } }
+  ]
+}
