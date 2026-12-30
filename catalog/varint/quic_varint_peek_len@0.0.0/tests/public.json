@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "0x00_len1",
+      "params": {
+        "b": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "0x3f_len1",
+      "params": {
+        "b": {
+          "u64": "0x3f"
+        }
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "0x40_len2",
+      "params": {
+        "b": {
+          "u64": "0x40"
+        }
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "0x7f_len2",
+      "params": {
+        "b": {
+          "u64": "0x7f"
+        }
+      },
+      "returns": {
+        "result": 2
+      }
+    },
+    {
+      "name": "0x80_len4",
+      "params": {
+        "b": {
+          "u64": "0x80"
+        }
+      },
+      "returns": {
+        "result": 4
+      }
+    },
+    {
+      "name": "0xc0_len8",
+      "params": {
+        "b": {
+          "u64": "0xc0"
+        }
+      },
+      "returns": {
+        "result": 8
+      }
+    },
+    {
+      "name": "0xff_len8",
+      "params": {
+        "b": {
+          "u64": "0xff"
+        }
+      },
+      "returns": {
+        "result": 8
+      }
+    },
+    {
+      "name": "high_bits_masked",
+      "params": {
+        "b": {
+          "u64": "0x12340080"
+        }
+      },
+      "returns": {
+        "result": 4
+      }
+    }
+  ]
+}

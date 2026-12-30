@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "max_1b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:63"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "min_2b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:64"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "max_2b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16383"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "min_4b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16384"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "max_4b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1073741823"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "min_8b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1073741824"
+          ],
+          "expected": "i64:8"
+        }
+      ]
+    },
+    {
+      "name": "max_8b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4611686018427387903"
+          ],
+          "expected": "i64:8"
+        }
+      ]
+    },
+    {
+      "name": "overflow_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4611686018427387904"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "overflow_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

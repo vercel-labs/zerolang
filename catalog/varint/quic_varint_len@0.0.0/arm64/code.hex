@@ -1,0 +1,18 @@
+0000: 01 fc 46 d3          ; lsr x1, x0, #6        ; 0xD346FC01
+0004: 21 01 00 b4          ; cbz x1, ret1 (-> 0028): +9 insns
+0008: 01 fc 4e d3          ; lsr x1, x0, #14       ; 0xD34EFC01
+000c: 21 01 00 b4          ; cbz x1, ret2 (-> 0030): +9 insns
+0010: 01 fc 5e d3          ; lsr x1, x0, #30       ; 0xD35EFC01
+0014: 21 01 00 b4          ; cbz x1, ret4 (-> 0038): +9 insns
+0018: 01 fc 7e d3          ; lsr x1, x0, #62       ; 0xD37EFC01
+001c: 21 01 00 b4          ; cbz x1, ret8 (-> 0040): +9 insns
+0020: 00 00 80 d2          ; movz x0, #0
+0024: c0 03 5f d6          ; ret
+0028: 20 00 80 d2          ; ret1: movz x0, #1
+002c: c0 03 5f d6          ; ret
+0030: 40 00 80 d2          ; ret2: movz x0, #2
+0034: c0 03 5f d6          ; ret
+0038: 80 00 80 d2          ; ret4: movz x0, #4
+003c: c0 03 5f d6          ; ret
+0040: 00 01 80 d2          ; ret8: movz x0, #8
+0044: c0 03 5f d6          ; ret
