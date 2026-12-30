@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "hours_H", "params": { "u": 72 }, "returns": { "unit": 1 } },
+    { "name": "mins_M", "params": { "u": 77 }, "returns": { "unit": 2 } },
+    { "name": "secs_S", "params": { "u": 83 }, "returns": { "unit": 3 } },
+    { "name": "millis_m", "params": { "u": 109 }, "returns": { "unit": 4 } },
+    { "name": "micros_u", "params": { "u": 117 }, "returns": { "unit": 5 } },
+    { "name": "nanos_n", "params": { "u": 110 }, "returns": { "unit": 6 } },
+    { "name": "invalid_s", "params": { "u": 115 }, "returns": { "unit": 0 } }
+  ]
+}
