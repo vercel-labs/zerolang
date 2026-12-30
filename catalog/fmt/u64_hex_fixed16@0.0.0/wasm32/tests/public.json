@@ -1,0 +1,35 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_lower",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:16", "i64:0", "i32:0"], "expected": "i32:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "30303030303030303030303030303030aa" }]
+    },
+    {
+      "name": "all_nibbles_lower",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:16", "i64:81985529216486895", "i32:0"], "expected": "i32:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "30313233343536373839616263646566aa" }]
+    },
+    {
+      "name": "all_nibbles_upper",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:16", "i64:81985529216486895", "i32:1"], "expected": "i32:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "30313233343536373839414243444546" }]
+    },
+    {
+      "name": "u64_max_upper",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:16", "i64:18446744073709551615", "i32:1"], "expected": "i32:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "46464646464646464646464646464646" }]
+    },
+    {
+      "name": "cap_15_fails",
+      "mem_writes": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }],
+      "steps": [{ "args": ["i32:16", "i32:15", "i64:42", "i32:0"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    }
+  ]
+}

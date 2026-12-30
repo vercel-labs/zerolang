@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "zero", "mem_writes": [], "steps": [{ "args": ["i64:0"], "expected": "i32:1" }], "mem_checks": [] },
+    { "name": "nine", "mem_writes": [], "steps": [{ "args": ["i64:9"], "expected": "i32:1" }], "mem_checks": [] },
+    { "name": "ten", "mem_writes": [], "steps": [{ "args": ["i64:10"], "expected": "i32:2" }], "mem_checks": [] },
+    { "name": "neg_one", "mem_writes": [], "steps": [{ "args": ["i64:-1"], "expected": "i32:2" }], "mem_checks": [] },
+    { "name": "neg_ten", "mem_writes": [], "steps": [{ "args": ["i64:-10"], "expected": "i32:3" }], "mem_checks": [] },
+    { "name": "i64_max", "mem_writes": [], "steps": [{ "args": ["i64:9223372036854775807"], "expected": "i32:19" }], "mem_checks": [] },
+    { "name": "i64_min", "mem_writes": [], "steps": [{ "args": ["i64:-9223372036854775808"], "expected": "i32:20" }], "mem_checks": [] }
+  ]
+}

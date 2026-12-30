@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "params": { "v": 0 }, "returns": { "digits": 1 } },
+    { "name": "seven", "params": { "v": 7 }, "returns": { "digits": 1 } },
+    { "name": "eight", "params": { "v": 8 }, "returns": { "digits": 2 } },
+    { "name": "sixty_three", "params": { "v": 63 }, "returns": { "digits": 2 } },
+    { "name": "sixty_four", "params": { "v": 64 }, "returns": { "digits": 3 } },
+    { "name": "pow2_33_minus_1", "params": { "v": 8589934591 }, "returns": { "digits": 11 } },
+    { "name": "pow2_33", "params": { "v": 8589934592 }, "returns": { "digits": 12 } },
+    { "name": "i64_max", "params": { "v": { "u64": "9223372036854775807" } }, "returns": { "digits": 21 } },
+    { "name": "pow2_63", "params": { "v": { "u64": "9223372036854775808" } }, "returns": { "digits": 22 } },
+    { "name": "u64_max", "params": { "v": { "u64": "18446744073709551615" } }, "returns": { "digits": 22 } }
+  ]
+}

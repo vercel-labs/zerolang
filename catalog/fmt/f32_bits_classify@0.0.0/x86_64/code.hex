@@ -1,0 +1,29 @@
+; fmt/f32_bits_classify (linux-x86_64, zerolang-leaf-v1)
+; rdi = bits (u32) -> rax = class (0..9)
+0000: 89 f8             ; mov eax, edi
+0002: c1 e8 1f          ; shr eax, 31
+0005: 89 f9             ; mov ecx, edi
+0007: c1 e9 17          ; shr ecx, 23
+000a: 81 e1 ff 00 00 00 ; and ecx, 0xff
+0010: 89 fa             ; mov edx, edi
+0012: 81 e2 ff ff 7f 00 ; and edx, 0x7fffff
+0018: 85 c9             ; test ecx, ecx
+001a: 75 08             ; jne not_zero
+001c: 85 d2             ; test edx, edx
+001e: 74 03             ; je done_z
+0020: 83 c0 02          ; add eax, 2
+0023: c3                ; done_z: ret
+0024: 81 f9 ff 00 00 00 ; not_zero: cmp ecx, 0xff
+002a: 74 04             ; je is_max
+002c: 83 c0 04          ; add eax, 4
+002f: c3                ; ret
+0030: 85 d2             ; is_max: test edx, edx
+0032: 75 04             ; jne is_nan
+0034: 83 c0 06          ; add eax, 6
+0037: c3                ; ret
+0038: f7 c2 00 00 40 00 ; is_nan: test edx, 0x400000
+003e: 74 06             ; je is_snan
+0040: b8 08 00 00 00    ; mov eax, 8
+0045: c3                ; ret
+0046: b8 09 00 00 00    ; is_snan: mov eax, 9
+004b: c3                ; ret
