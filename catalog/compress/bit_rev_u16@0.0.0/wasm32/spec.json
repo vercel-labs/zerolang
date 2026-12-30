@@ -1,0 +1,56 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "val",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "nbits",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "reversed",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "reversed"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "reversed"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 32767
+          }
+        }
+      ]
+    }
+  ]
+}
