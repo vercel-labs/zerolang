@@ -1,0 +1,45 @@
+; diff/is_rename_or_copy (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = 1 ("rename from "), 2 ("rename to "), 3 ("copy from "), 4 ("copy to "), else 0
+0000: 31 d2          ; xor edx, edx
+0002: 48 83 fe 08    ; cmp rsi, 8
+0006: 72 6c          ; jb ret0
+0008: 8b 07          ; mov eax, dword ptr [rdi]
+000a: 3d 72 65 6e 61 ; cmp eax, 0x616e6572 ; "rena"
+000f: 75 3a          ; jne chk_copy
+0011: 48 83 fe 0a    ; cmp rsi, 10
+0015: 72 5d          ; jb ret0
+0017: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+001a: 3d 6d 65 20 74 ; cmp eax, 0x7420656d ; "me t"
+001f: 75 0f          ; jne chk_rf
+0021: 0f b7 47 08    ; movzx eax, word ptr [rdi + 8]
+0025: 3d 6f 20 00 00 ; cmp eax, 0x206f ; "o "
+002a: 75 48          ; jne ret0
+002c: 8d 42 02       ; lea eax, [rdx + 2]
+002f: c3             ; ret
+0030: 48 83 fe 0c    ; chk_rf: cmp rsi, 12
+0034: 72 3e          ; jb ret0
+0036: 3d 6d 65 20 66 ; cmp eax, 0x6620656d ; "me f"
+003b: 75 37          ; jne ret0
+003d: 8b 47 08       ; mov eax, dword ptr [rdi + 8]
+0040: 3d 72 6f 6d 20 ; cmp eax, 0x206d6f72 ; "rom "
+0045: 75 2d          ; jne ret0
+0047: 8d 42 01       ; lea eax, [rdx + 1]
+004a: c3             ; ret
+004b: 3d 63 6f 70 79 ; chk_copy: cmp eax, 0x79706f63 ; "copy"
+0050: 75 22          ; jne ret0
+0052: 8b 47 04       ; mov eax, dword ptr [rdi + 4]
+0055: 3d 20 74 6f 20 ; cmp eax, 0x206f7420 ; " to "
+005a: 74 1f          ; je ret4
+005c: 48 83 fe 0a    ; cmp rsi, 10
+0060: 72 12          ; jb ret0
+0062: 3d 20 66 72 6f ; cmp eax, 0x6f726620 ; " fro"
+0067: 75 0b          ; jne ret0
+0069: 0f b7 47 08    ; movzx eax, word ptr [rdi + 8]
+006d: 3d 6d 20 00 00 ; cmp eax, 0x206d ; "m "
+0072: 74 03          ; je ret3
+0074: 31 c0          ; ret0: xor eax, eax
+0076: c3             ; ret
+0077: 8d 42 03       ; ret3: lea eax, [rdx + 3]
+007a: c3             ; ret
+007b: 8d 42 04       ; ret4: lea eax, [rdx + 4]
+007e: c3             ; ret
