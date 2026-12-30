@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "valid_7b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "04224d186440a7"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "valid_longer",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "04224d1860408200000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "too_short_6b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "04224d186440"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "too_short_4b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "04224d18"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "legacy_magic",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "02214c186440a7"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "skippable_magic",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "502a4d1800000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "gzip_magic",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1f8b0800000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

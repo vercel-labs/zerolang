@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; func 0 -> type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 page min=1 max=1
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0e 7a 6c 69 62 5f 63 6d 66 5f 76 61 6c 69 64 00 00 ; export "zlib_cmf_valid" func 0
+0037: 0a 13                                              ; code section
+0039: 01 11                                              ; 1 body
+003b: 00                                                 ; 0 locals
+003c: 20 00 41 ff 00 4d 20 00 41 0f 71 41 08 46 71 0b    ; return cmf<=0x7f && (cmf&0xf)==8; end
