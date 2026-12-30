@@ -1,0 +1,35 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 08                                                                               ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                             ; (i32, i32, i32) -> i32
+0012: 03 02                                                                               ; function section
+0014: 01 00                                                                               ; 1 func: type 0
+0016: 05 04                                                                               ; memory section
+0018: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001c: 07 1c                                                                               ; export section
+001e: 02                                                                                  ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0028: 0f 69 70 76 36 5f 70 61 72 73 65 5f 66 75 6c 6c 00 00                               ; export "ipv6_parse_full" func 0
+003a: 0a df 01                                                                            ; code section
+003d: 01                                                                                  ; 1 body
+003e: dc 01                                                                               ; body size (220)
+0040: 01 05 7f                                                                            ; 5 i32 locals: 3=i, 4=j, 5=acc, 6=b, 7=d
+0043: 20 00 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                              ; if dst >u 65520: return -1
+0050: 20 01 41 d9 ff 03 4b 04 40 41 7f 0f 0b                                              ; if src >u 65497: return -1
+005d: 20 02 41 27 47 04 40 41 7f 0f 0b                                                    ; if len != 39: return -1
+0068: 03 40                                                                               ; loop (insn 21 = 0x15)
+006a: 20 04 41 26 4b 04 40 41 7f 0f 0b                                                    ; if j >u 38: return -1
+0075: 20 01 20 04 6a 2d 00 00 21 06 20 04 41 01 6a 21 04                                  ; b = src[j++]
+0086: 20 06 41 30 6b 22 07 41 0a 49 04 40 05                                              ; d = b - '0'; if d <u 10: {} else
+0093: 20 06 41 20 72 41 e1 00 6b 22 07 41 06 4f 04 40 41 7f 0f 0b 20 07 41 0a 6a 21 07 0b ; d=(b|32)-'a'; if d>=6 ret -1; d+=10
+00af: 20 05 41 04 74 20 07 6a 21 05                                                       ; acc = (acc << 4) + d
+00b9: 20 03 41 01 71 04 40                                                                ; if (i & 1) != 0:
+00c0: 20 03 41 01 76 22 07 41 0f 4b 04 40 41 7f 0f 0b                                     ; d = i >>u 1; if d >u 15: return -1
+00d0: 20 00 20 07 6a 20 05 3a 00 00                                                       ; dst[d] = acc
+00da: 20 07 41 0f 47 20 07 41 01 71 71 04 40                                              ; if d != 15 && (d & 1):
+00e7: 20 04 41 26 4b 04 40 41 7f 0f 0b                                                    ; if j >u 38: return -1
+00f2: 20 01 20 04 6a 2d 00 00 41 3a 47 04 40 41 7f 0f 0b                                  ; if src[j] != ':': return -1
+0103: 20 04 41 01 6a 21 04 0b 0b                                                          ; j++
+010c: 20 03 41 01 6a 22 03 41 20 49 0d 00                                                 ; i++; br_if 0 (i <u 32)
+0118: 0b                                                                                  ; end loop
+0119: 41 10 0b                                                                            ; return 16; end
