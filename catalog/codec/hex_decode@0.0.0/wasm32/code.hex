@@ -10,22 +10,25 @@
 001e: 02                                                                                     ; 2 exports
 001f: 06 6d 65 6d 6f 72 79 02 00                                                             ; export "memory" mem 0
 0028: 0a 68 65 78 5f 64 65 63 6f 64 65 00 00                                                 ; export "hex_decode" func 0
-0035: 0a be 01                                                                               ; code section
+0035: 0a fb 01                                                                               ; code section
 0038: 01                                                                                     ; 1 body
-0039: bb 01                                                                                  ; body size
-003b: 01 05 7f                                                                               ; 5 i32 locals: 3=i, 4=s, 5=c, 6=hi, 7=lo
-003e: 20 02 41 80 80 01 4b 04 40 41 6a 0f 0b                                                 ; if out_len >u 16384 return -22
-004b: 20 01 41 80 80 02 4b 04 40 41 6a 0f 0b                                                 ; if src >u 32768 return -22
-0058: 20 00 41 80 80 02 4b 04 40 41 6a 0f 0b                                                 ; if dst >u 32768 return -22
-0065: 02 40 03 40                                                                            ; block $done; loop $L
-0069: 20 03 20 02 4f 0d 01                                                                   ; br_if $done (i >=u out_len)
-0070: 20 01 20 03 41 01 74 6a 21 04                                                          ; s = src + i*2
-007a: 20 04 2d 00 00 22 05 41 30 6b 22 06 41 09 4d 04 40 05                                  ; c = s[0]; if c-'0' <=u 9 hi=c-'0' else
-008c: 20 05 41 20 72 41 e1 00 6b 22 06 41 05 4d 04 40 20 06 41 0a 6a 21 06 05 41 6a 0f 0b 0b ; else hex or -22
-00a9: 20 04 2d 00 01 22 05 41 30 6b 22 07 41 09 4d 04 40 05                                  ; c = s[1]; if c-'0' <=u 9 lo=c-'0' else
-00bb: 20 05 41 20 72 41 e1 00 6b 22 07 41 05 4d 04 40 20 07 41 0a 6a 21 07 05 41 6a 0f 0b 0b ; else hex or -22
-00d8: 20 00 20 03 6a 20 06 41 04 74 20 07 72 3a 00 00                                        ; dst[i] = (hi << 4) | lo
-00e8: 20 03 41 01 6a 21 03 0c 00                                                             ; i++; br $L
-00f1: 0b 0b                                                                                  ; end loop; end block
-00f3: 20 02                                                                                  ; result out_len
-00f5: 0b                                                                                     ; end
+0039: f8 01                                                                                  ; body size
+003b: 01 06 7f                                                                               ; 6 i32 locals: 3=i, 4=s, 5=c, 6=hi, 7=lo, 8=da
+003e: 20 02 41 80 80 02 4b 04 40 41 6a 0f 0b                                                 ; if out_len >u 32768 return -22
+004b: 20 01 41 80 80 04 4b 04 40 41 6a 0f 0b                                                 ; if src >u 65536 return -22
+0058: 20 00 41 80 80 04 4b 04 40 41 6a 0f 0b                                                 ; if dst >u 65536 return -22
+0065: 20 01 20 02 41 01 74 6a 41 80 80 04 4b 04 40 41 6a 0f 0b                               ; if src + out_len*2 >u 65536 return -22
+0078: 20 00 20 02 6a 41 80 80 04 4b 04 40 41 6a 0f 0b                                        ; if dst + out_len >u 65536 return -22
+0088: 02 40 03 40                                                                            ; block $done; loop $L
+008c: 20 03 20 02 4f 0d 01                                                                   ; br_if $done (i >=u out_len)
+0093: 20 01 20 03 41 01 74 6a 22 04 41 fe ff 03 4b 04 40 41 6a 0f 0b                         ; s = src + i*2; if s >u 65534 return -22
+00a8: 20 04 2d 00 00 22 05 41 30 6b 22 06 41 09 4d 04 40 05                                  ; c = s[0]; if c-'0' <=u 9 hi=c-'0' else
+00ba: 20 05 41 20 72 41 e1 00 6b 22 06 41 05 4d 04 40 20 06 41 0a 6a 21 06 05 41 6a 0f 0b 0b ; else hex or -22
+00d7: 20 04 2d 00 01 22 05 41 30 6b 22 07 41 09 4d 04 40 05                                  ; c = s[1]; if c-'0' <=u 9 lo=c-'0' else
+00e9: 20 05 41 20 72 41 e1 00 6b 22 07 41 05 4d 04 40 20 07 41 0a 6a 21 07 05 41 6a 0f 0b 0b ; else hex or -22
+0106: 20 00 20 03 6a 22 08 41 80 80 04 4f 04 40 41 6a 0f 0b                                  ; da = dst + i; if da >=u 65536 return -22
+0118: 20 08 20 06 41 04 74 20 07 72 3a 00 00                                                 ; mem[da] = (hi << 4) | lo
+0125: 20 03 41 01 6a 21 03 0c 00                                                             ; i++; br $L
+012e: 0b 0b                                                                                  ; end loop; end block
+0130: 20 02                                                                                  ; result out_len
+0132: 0b                                                                                     ; end

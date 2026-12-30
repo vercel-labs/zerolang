@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { DEFAULT_LIMITS as GUEST_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
   VAL_I32,
@@ -164,4 +165,142 @@ test("Stdlib Area 14 (codec): LEB128, ZigZag, Ascii85, Quoted-Printable, and Per
   assert.equal(Buffer.from(qp.mem.slice(64, 67)).toString("ascii"), "=3D");
   assert.equal(asI32(qp.call([i32Val(64), i32Val(0x41)])), 1);
   assert.equal(qp.mem[64], 0x41);
+});
+
+function x64GuestAvailable(): boolean {
+  const probe = runGuest({
+    code: Uint8Array.from([0x31, 0xc0, 0xc3]),
+    stdin: new Uint8Array(0),
+    limits: GUEST_LIMITS,
+    maxInput: 4096,
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: false,
+    targetArch: "linux-x86_64",
+  });
+  return probe.error === "" && probe.run.outcome === "returned";
+}
+
+function runNativeBufLen(name: string, arch: "x86_64" | "arm64", input: Uint8Array): bigint {
+  const hex = readFileSync(join(CODEC_DIR, `${name}@0.0.0`, arch, "code.hex"), "utf8");
+  const parsed = parseHexInput(hex);
+  if (!parsed.ok) throw new Error(`${name}/${arch} parse failed: ${parsed.error.message}`);
+  const reply = runGuest({
+    code: Uint8Array.from(parsed.bytes),
+    stdin: input,
+    limits: GUEST_LIMITS,
+    maxInput: Math.max(4096, input.length),
+    trace: false,
+    maxSteps: 0,
+    unverified: true,
+    requireNamespaces: false,
+    targetArch: arch === "arm64" ? "linux-aarch64" : "linux-x86_64",
+  });
+  assert.equal(reply.error, "", `${name}/${arch} guest error: ${reply.error}: ${reply.detail}`);
+  assert.equal(reply.run.outcome, "returned", `${name}/${arch} outcome: ${reply.run.outcome}`);
+  return BigInt(reply.run.result);
+}
+
+test("Stdlib Area 14 (codec): full 64 KiB wasm32 bounds (len >= 32768, high offsets, OOB fail-closed) with x86_64/arm64 parity", () => {
+  const hasX64 = x64GuestAvailable();
+
+  // 1. csv_needs_quoting: len=32768 with delimiter at last byte, len=32768 clean, len=40000, high offsets (>32768), and OOB fail-closed
+  const csv = loadWasm("csv_needs_quoting");
+  const buf32kClean = new Uint8Array(32768).fill(0x61); // 'a' * 32768
+  const buf32kComma = new Uint8Array(32768).fill(0x61);
+  buf32kComma[32767] = 0x2c; // ',' at index 32767
+  const buf32kQuote = new Uint8Array(32768).fill(0x61);
+  buf32kQuote[32767] = 0x22; // '"' at index 32767
+  const buf32kNl = new Uint8Array(32768).fill(0x61);
+  buf32kNl[32767] = 0x0a; // '\n' at index 32767
+
+  for (const [label, sample, exp] of [
+    ["32k_clean", buf32kClean, 0],
+    ["32k_comma_end", buf32kComma, 1],
+    ["32k_quote_end", buf32kQuote, 1],
+    ["32k_nl_end", buf32kNl, 1],
+  ] as const) {
+    // Test at both offset 0 and high offset 32768 (covering bytes 32768..65535) in wasm32
+    csv.mem.set(sample, 0);
+    assert.equal(asI32(csv.call([i32Val(0), i32Val(sample.length)])), exp, `wasm32 off=0 ${label}`);
+    csv.mem.set(sample, 32768);
+    assert.equal(asI32(csv.call([i32Val(32768), i32Val(sample.length)])), exp, `wasm32 off=32768 ${label}`);
+
+    // Cross-check against arm64 at full 32768 bytes
+    assert.equal(runNativeBufLen("csv_needs_quoting", "arm64", sample), BigInt(exp), `arm64 ${label}`);
+  }
+
+  // 3-arch parity at max leaf-helper input (4096 B) including high wasm32 offset 61440..65535
+  const buf4kClean = new Uint8Array(4096).fill(0x61);
+  const buf4kComma = new Uint8Array(4096).fill(0x61);
+  buf4kComma[4095] = 0x2c;
+  const buf4kCr = new Uint8Array(4096).fill(0x61);
+  buf4kCr[4095] = 0x0d;
+  for (const [label, sample, exp] of [
+    ["4k_clean", buf4kClean, 0],
+    ["4k_comma_end", buf4kComma, 1],
+    ["4k_cr_end", buf4kCr, 1],
+  ] as const) {
+    csv.mem.set(sample, 61440);
+    assert.equal(asI32(csv.call([i32Val(61440), i32Val(sample.length)])), exp, `wasm32 off=61440 ${label}`);
+    assert.equal(runNativeBufLen("csv_needs_quoting", "arm64", sample), BigInt(exp), `arm64 ${label}`);
+    if (hasX64) {
+      assert.equal(runNativeBufLen("csv_needs_quoting", "x86_64", sample), BigInt(exp), `x86_64 ${label}`);
+    }
+  }
+
+  // High-offset small fields (> 32768) and len = 40000 in wasm32
+  csv.mem.fill(0x61, 0, 65536);
+  assert.equal(asI32(csv.call([i32Val(0), i32Val(40000)])), 0, "wasm32 len=40000 clean");
+  csv.mem[39999] = 0x0d; // '\r'
+  assert.equal(asI32(csv.call([i32Val(0), i32Val(40000)])), 1, "wasm32 len=40000 CR at end");
+  csv.mem[65535] = 0x2c;
+  assert.equal(asI32(csv.call([i32Val(40000), i32Val(25536)])), 1, "wasm32 off=40000..65535 comma");
+
+  // Genuinely out-of-bounds calls fail closed (return 1 = quoting needed)
+  assert.equal(asI32(csv.call([i32Val(60000), i32Val(6000)])), 1, "wasm32 OOB buf+len>65536 fails closed");
+  assert.equal(asI32(csv.call([i32Val(0), i32Val(65537)])), 1, "wasm32 OOB len>65536 fails closed");
+  assert.equal(asI32(csv.call([i32Val(65537), i32Val(1)])), 1, "wasm32 OOB buf>65536 fails closed");
+
+  // 2. Other full-64KiB wasm32 codec routines at high offsets (> 32768) and OOB fail-closed
+  const printable = loadWasm("ascii_is_printable");
+  printable.mem.fill(0x41, 40000, 40016);
+  assert.equal(asI32(printable.call([i32Val(40000), i32Val(16)])), 1);
+  printable.mem[40015] = 0x0a;
+  assert.equal(asI32(printable.call([i32Val(40000), i32Val(16)])), 0);
+  assert.equal(asI32(printable.call([i32Val(60000), i32Val(6000)])), 0);
+
+  const hexVal = loadWasm("hex_is_valid");
+  hexVal.mem.set(Buffer.from("deadBEEF", "ascii"), 40000);
+  assert.equal(asI32(hexVal.call([i32Val(40000), i32Val(8)])), 1);
+  assert.equal(asI32(hexVal.call([i32Val(60000), i32Val(6000)])), 0);
+
+  const b32Val = loadWasm("b32_is_valid");
+  b32Val.mem.set(Buffer.from("MZXW6YTB", "ascii"), 40000);
+  assert.equal(asI32(b32Val.call([i32Val(40000), i32Val(8)])), 1);
+  assert.equal(asI32(b32Val.call([i32Val(60000), i32Val(6000)])), 0);
+
+  const utf8Cnt = loadWasm("utf8_count_codepoints");
+  utf8Cnt.mem.fill(0x41, 0, 40000);
+  assert.equal(asI32(utf8Cnt.call([i32Val(0), i32Val(40000)])), 40000);
+  assert.equal(asI32(utf8Cnt.call([i32Val(60000), i32Val(6000)])), 0);
+
+  const hexEnc = loadWasm("hex_encode");
+  hexEnc.mem.set(Buffer.from([0xde, 0xad, 0xbe, 0xef]), 40000);
+  assert.equal(asI32(hexEnc.call([i32Val(50000), i32Val(40000), i32Val(4)])), 8);
+  assert.equal(Buffer.from(hexEnc.mem.slice(50000, 50008)).toString("ascii"), "deadbeef");
+  assert.equal(asI32(hexEnc.call([i32Val(65530), i32Val(40000), i32Val(4)])), 0);
+
+  const hexDec = loadWasm("hex_decode");
+  hexDec.mem.set(Buffer.from("deadbeef", "ascii"), 50000);
+  assert.equal(asI32(hexDec.call([i32Val(40000), i32Val(50000), i32Val(4)])), 4);
+  assert.equal(Buffer.from(hexDec.mem.slice(40000, 40004)).toString("hex"), "deadbeef");
+  assert.equal(asI32(hexDec.call([i32Val(40000), i32Val(65530), i32Val(4)])), -22);
+
+  const lebDec = loadWasm("leb128_decode_u64");
+  lebDec.mem.set(Buffer.from([0xe5, 0x8e, 0x26]), 50000);
+  assert.equal(asI32(lebDec.call([i32Val(40000), i32Val(50000), i32Val(3)])), 3);
+  assert.equal(new DataView(lebDec.mem.buffer, lebDec.mem.byteOffset + 40000, 8).getBigUint64(0, true), 624485n);
+  assert.equal(asI32(lebDec.call([i32Val(40000), i32Val(65535), i32Val(3)])), -22);
 });

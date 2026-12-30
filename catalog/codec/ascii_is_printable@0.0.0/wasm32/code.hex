@@ -10,16 +10,18 @@
 001d: 02                                                             ; 2 exports
 001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
 0027: 12 61 73 63 69 69 5f 69 73 5f 70 72 69 6e 74 61 62 6c 65 00 00 ; export "ascii_is_printable" func 0
-003c: 0a 4d                                                          ; code section
+003c: 0a 6c                                                          ; code section
 003e: 01                                                             ; 1 body
-003f: 4b                                                             ; body size
-0040: 01 01 7f                                                       ; 1 i32 local: 2=i
-0043: 20 01 41 ff ff 01 4b 04 40 41 00 0f 0b                         ; if len >u 32767 return 0
-0050: 20 00 41 80 80 02 4b 04 40 41 00 0f 0b                         ; if buf >u 32768 return 0
-005d: 02 40 03 40                                                    ; block $done; loop $L
-0061: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
-0068: 20 00 20 02 6a 2d 00 00 41 20 6b 41 de 00 4b 04 40 41 00 0f 0b ; if (buf[i] - 0x20) >u 94 return 0
-007d: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
-0086: 0b 0b                                                          ; end loop; end block
-0088: 41 01                                                          ; result 1
-008a: 0b                                                             ; end
+003f: 6a                                                             ; body size
+0040: 01 02 7f                                                       ; 2 i32 locals: 2=i, 3=addr
+0043: 20 01 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if len >u 65536 return 0
+0050: 20 00 41 80 80 04 4b 04 40 41 00 0f 0b                         ; if buf >u 65536 return 0
+005d: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 00 0f 0b                ; if buf + len >u 65536 return 0
+006d: 02 40 03 40                                                    ; block $done; loop $L
+0071: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+0078: 20 00 20 02 6a 22 03 41 80 80 04 4f 04 40 41 00 0f 0b          ; addr = buf + i; if addr >=u 65536 return 0
+008a: 20 03 2d 00 00 41 20 6b 41 de 00 4b 04 40 41 00 0f 0b          ; if (mem[addr] - 0x20) >u 94 return 0
+009c: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
+00a5: 0b 0b                                                          ; end loop; end block
+00a7: 41 01                                                          ; result 1
+00a9: 0b                                                             ; end
