@@ -1,0 +1,297 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "outer",
+      "offset": "0x89",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "param",
+                "name": "n_states"
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 200
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "prog"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_states"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local3",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "anchor_flags"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "n_states"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "n_states"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "prog"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 65024
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_states"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "inner",
+      "offset": "0x9c",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "param",
+                "name": "n_states"
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          }
+        },
+        "b": {
+          "op": "sub",
+          "a": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "param",
+              "name": "n_states"
+            }
+          },
+          "b": {
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            }
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "prog"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_states"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local3",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "anchor_flags"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "n_states"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "n_states"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 64
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "prog"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 65024
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_states"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_states"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

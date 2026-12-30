@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "path_assign", "buffers": { "buf": "504154483d2f62696e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "is_assign": 1 } },
+    { "name": "empty_rhs", "buffers": { "buf": "5f313d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_assign": 1 } },
+    { "name": "leading_eq", "buffers": { "buf": "3d31" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "is_assign": 0 } },
+    { "name": "leading_digit", "buffers": { "buf": "313d32" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_assign": 0 } },
+    { "name": "no_eq", "buffers": { "buf": "464f4f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "is_assign": 0 } }
+  ]
+}

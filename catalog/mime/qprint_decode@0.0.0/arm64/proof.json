@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": { "dst": "x0", "src": "x1", "len": "x2" },
+  "ret_bindings": { "written": "x0" },
+  "invariants": [
+    {
+      "label": "dec_loop",
+      "offset": "0x10",
+      "ranking": { "op": "sub", "a": { "op": "param", "name": "len" }, "b": { "op": "reg", "name": "x3", "sort": "u64" } },
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "frame_outside", "ptr": "dst", "off": { "op": "lit", "sort": "u64", "v": 0 }, "len": { "op": "param", "name": "len" } },
+          { "op": "eq", "a": { "op": "reg", "name": "x0", "sort": "u64" }, "b": { "op": "param", "name": "dst" } },
+          { "op": "eq", "a": { "op": "reg", "name": "x1", "sort": "u64" }, "b": { "op": "param", "name": "src" } },
+          { "op": "eq", "a": { "op": "reg", "name": "x2", "sort": "u64" }, "b": { "op": "param", "name": "len" } },
+          { "op": "ule", "a": { "op": "reg", "name": "x3", "sort": "u64" }, "b": { "op": "param", "name": "len" } },
+          { "op": "ule", "a": { "op": "reg", "name": "x4", "sort": "u64" }, "b": { "op": "reg", "name": "x3", "sort": "u64" } },
+          { "op": "ule", "a": { "op": "reg", "name": "x5", "sort": "u64" }, "b": { "op": "lit", "sort": "u64", "v": 3 } }
+        ]
+      }
+    }
+  ]
+}

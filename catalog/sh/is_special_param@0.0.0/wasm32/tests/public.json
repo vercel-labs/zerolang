@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "at", "steps": [{ "args": ["i32:64"], "expected": "i32:1" }] },
+    { "name": "qmark", "steps": [{ "args": ["i32:63"], "expected": "i32:1" }] },
+    { "name": "dollar", "steps": [{ "args": ["i32:36"], "expected": "i32:1" }] },
+    { "name": "zero", "steps": [{ "args": ["i32:48"], "expected": "i32:1" }] },
+    { "name": "one_0", "steps": [{ "args": ["i32:49"], "expected": "i32:0" }] }
+  ]
+}

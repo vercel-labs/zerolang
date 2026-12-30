@@ -389,10 +389,12 @@
       "proof_notes": "Verified arm64 Botsch-Kobbelt isotropic remeshing edge classifier (Tier 2).",
       "files": {
         "arm64/code.hex": "sha256:cf8b0976809f1b9d9225cabea073face780f1170564c19ad32f94879de30aadd",
+        "arm64/proof.json": "sha256:bd0d84564840028b95dcbfbc6f204d1110ed2c8d9c2689e800f704f3f6a44e65",
+        "arm64/spec.json": "sha256:2445b8b7e5e373aa4195e0ebfd8e7badba27e1303577de9490a3441315bf4bfb",
         "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
         "tests/public.json": "sha256:2aa6f0eb18727085609be136fb41ab83cbde7ba6e5f84348643eeb97c607807b"
       },
-      "bundle_digest": "sha256:bb4141b1f9bcd157140d20be678dbbd08b34334960bf902162769a5b431e5b4a",
+      "bundle_digest": "sha256:812f9ed5a4c82fa7aa1fc3eb1d1a7cbe255b63c1cb57b426818a3f49d90a86b2",
       "tests_digest": "sha256:0f23a06f58ec2da5fdacf65431fdfe41ba7fee420e64c53e17da0d6821ceeea1"
     },
     "wasm32": {
@@ -454,9 +456,11 @@
       "files": {
         "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
         "wasm32/code.hex": "sha256:2ca84f23363898914aee5cd07a5de13784847fe4d8d3445d71fca8ab14a8ecf9",
+        "wasm32/proof.json": "sha256:2f937d0090d5a80e8e4faa5c2a57bf13030c471a8e7b93afa556e91b4c42f5a8",
+        "wasm32/spec.json": "sha256:102e34047f5dbbdc60dd984baf0c0ddaa3bc4ef8ed73ca4028607c50dc889dba",
         "wasm32/tests/public.json": "sha256:8535bda802c680357b89b299106cdf97e475766fa26d87ef25fcd56afe3572af"
       },
-      "bundle_digest": "sha256:b9cde69dd81bc63819a55d5bdd94d323a68634b7df45daaa34b79ae59d58afa8",
+      "bundle_digest": "sha256:2265cbf89bb3e1a1744d6f7ce2a652a6b3a88da135d6ced5e032ab71fee54002",
       "tests_digest": "sha256:48e27158f50a8e54e56692bb268543bf45a5777594047a73e9738554201a8259"
     }
   }

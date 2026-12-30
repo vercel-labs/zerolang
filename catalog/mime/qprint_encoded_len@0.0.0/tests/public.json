@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "b": "" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "out_len": 0 } },
+    { "name": "ascii_and_tab", "buffers": { "b": "48690974686572652021" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "out_len": 10 } },
+    { "name": "equals_escapes", "buffers": { "b": "613d62" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "out_len": 5 } },
+    { "name": "utf8_and_crlf", "buffers": { "b": "c3a90d0a" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "out_len": 12 } }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "result"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "ugt",
+              "a": {
+                "op": "bitxor",
+                "a": {
+                  "op": "param",
+                  "name": "lo"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "0x8000000000000000"
+                }
+              },
+              "b": {
+                "op": "bitxor",
+                "a": {
+                  "op": "param",
+                  "name": "hi"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "0x8000000000000000"
+                }
+              }
+            },
+            {
+              "op": "ult",
+              "a": {
+                "op": "bitxor",
+                "a": {
+                  "op": "param",
+                  "name": "x"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "0x8000000000000000"
+                }
+              },
+              "b": {
+                "op": "bitxor",
+                "a": {
+                  "op": "param",
+                  "name": "lo"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "0x8000000000000000"
+                }
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "param",
+          "name": "lo"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ugt",
+            "a": {
+              "op": "bitxor",
+              "a": {
+                "op": "param",
+                "name": "x"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0x8000000000000000"
+              }
+            },
+            "b": {
+              "op": "bitxor",
+              "a": {
+                "op": "param",
+                "name": "hi"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0x8000000000000000"
+              }
+            }
+          },
+          "then": {
+            "op": "param",
+            "name": "hi"
+          },
+          "else": {
+            "op": "param",
+            "name": "x"
+          }
+        }
+      }
+    }
+  ]
+}

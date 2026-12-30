@@ -135,7 +135,7 @@
           {
             "id": "geom/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:a9628f7f10133cad8792e958fb01c297a383ebcec155d15984d55635cc74ca62"
+            "bundle_digest": "sha256:b38dc320ea2f0806fb1e8fc66b0e325926be3cfedd0d80e5e88de8f43fbcce45"
           }
         ]
       },
@@ -145,7 +145,7 @@
         "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67",
         "x86_64/code.hex": "sha256:b010f6ff8c0fb6fe54b8b55405d691d67433796a8ec16484074c6f39c1953c69"
       },
-      "bundle_digest": "sha256:823beb37b6a8380b6c7d14007298eccb6d416ffc71dd5c4dc6fc136f4bc9674f",
+      "bundle_digest": "sha256:ee59f56a3aa3b3fc51b23e541f98bf2638df9a56507f1171d3720cba74310660",
       "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
     },
     "arm64": {
@@ -310,7 +310,7 @@
           {
             "id": "geom-arm64/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:c73d488eb86e58c403baa36032062e7bea7933779ef37a47ef5eb677463fb33d"
+            "bundle_digest": "sha256:80a4f81e7e66fbe7ee11f0cdd83aec87ebf8637e10c230d6aaf4d16a67e17106"
           }
         ]
       },
@@ -320,7 +320,7 @@
         "intent.md": "sha256:0bec4230c5b82fa01d7e52db27ce36b1c7cf3dd2dcf59bdd72fa59b6242a8dd4",
         "tests/public.json": "sha256:66a74e2e94dcef6faa06c28f0af1e78af73b3bd225a7494c2b9e7dfe925c9d67"
       },
-      "bundle_digest": "sha256:54d83f0a19bbf43aa489917d609ede701003d2a23245c2f22d1e5b19d19b43fc",
+      "bundle_digest": "sha256:cc6ac3938089fac5d690b303011eacc71a6798b773993a65f60e5a850f59c8f1",
       "tests_digest": "sha256:2af293001f3289aa4afbc5e2182ed618deaae9df22b3998ee1ceb61ee540aa40"
     },
     "wasm32": {
@@ -374,7 +374,7 @@
           {
             "id": "geom-wasm/orient3d_exact",
             "version": "0.0.0",
-            "bundle_digest": "sha256:5d990e664181ab3e415a6f0d790010947b8f4c382180a60a5f6e77d559421e03"
+            "bundle_digest": "sha256:a4e2eeda886a22fef008a7b4ee8503ab68eab5d1387a15a0f95682ab95b612f0"
           }
         ]
       },
@@ -384,7 +384,7 @@
         "wasm32/code.hex": "sha256:9e1d6da8ac62ed6e765bdd64f6858410edfa303b3e8a83ce88394037014d0294",
         "wasm32/tests/public.json": "sha256:79ed81c93f436bad9c7e602e380d71c0f0a05ed6f3e7fa7c3a3f34b2fd6a2f26"
       },
-      "bundle_digest": "sha256:a58fa618205f4a32e41424b34c4e5894312891818fdde0bf26ad9e59d0a4fbaa",
+      "bundle_digest": "sha256:78a6efeaee2143051c4d81c8a452d8c0cd7e086130e02b088c3fcf9ab6a46f55",
       "tests_digest": "sha256:69f973b071fad393648709dc8f053be61501632d0d8d6582a35680d939e1a04f"
     }
   }

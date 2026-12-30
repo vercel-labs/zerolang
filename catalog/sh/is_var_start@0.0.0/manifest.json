@@ -1,0 +1,233 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sh",
+  "name": "is_var_start",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sh/is_var_start",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sh/is_var_start",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:76a8c56b6653119100ca974ad39b245797d34b059e0e60153e27e451c147f2e8",
+        "code_bytes": 27,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "ch",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "valid",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:cbf191be20ba42699b812efc0b6832edbf7e262c8fe9b8af73df0cdb360325bc",
+        "spec.json": "sha256:1da2b0dec55081e0298b052be7a2fe7e29f9edbe23f1ead4c09125a4566dfcf8",
+        "tests/public.json": "sha256:8358ef3fa9b20bee1f3459e5f2925385e830a3fa8c736a805c3288ecd1f03930",
+        "x86_64/code.hex": "sha256:758632f0979970dded51746a4ffe56ffce5f91c82dac504ac01e85f30250c569"
+      },
+      "bundle_digest": "sha256:78b57938e74abf09a088c3f8952c426a3aab44860e354295c3e52e00bf490812",
+      "tests_digest": "sha256:b1b5078f9dfcffd3e084474a870b75edae430fe23cb77af00fb84fd5f261f74d"
+    },
+    "arm64": {
+      "id": "sh-arm64/is_var_start",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sh-arm64/is_var_start",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:c3df3c7ba022d4df9b0506d867b63780204efb77217efa64a7277cdae0458ed1",
+        "code_bytes": 40,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "ch",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 255
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "valid",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:030514c65c75f748ea1432c0ed0b33ebb4179fd0d7b58a25542e90c0a9f623a8",
+        "intent.md": "sha256:cbf191be20ba42699b812efc0b6832edbf7e262c8fe9b8af73df0cdb360325bc",
+        "spec.json": "sha256:1da2b0dec55081e0298b052be7a2fe7e29f9edbe23f1ead4c09125a4566dfcf8",
+        "tests/public.json": "sha256:8358ef3fa9b20bee1f3459e5f2925385e830a3fa8c736a805c3288ecd1f03930"
+      },
+      "bundle_digest": "sha256:a48478be73fd7a3e4d679367148dc0f168f11ddca1ea0e26314e1f4ee355454d",
+      "tests_digest": "sha256:b1b5078f9dfcffd3e084474a870b75edae430fe23cb77af00fb84fd5f261f74d"
+    },
+    "wasm32": {
+      "id": "sh-wasm/is_var_start",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sh-wasm/is_var_start",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:86ab206d8e3ea2371669c73020577222512001fd9fad5a33545cebe56f1afdd3",
+        "code_bytes": 78,
+        "export": "is_var_start",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "ch",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:cbf191be20ba42699b812efc0b6832edbf7e262c8fe9b8af73df0cdb360325bc",
+        "wasm32/code.hex": "sha256:61992a022068f8335bb7335e87d163e886d5225daa9c05fad9723f522e81e484",
+        "wasm32/spec.json": "sha256:6cf31f82975d1d750b56d062c2edb11a99ec71e614237f41b5b45c393850b1c5",
+        "wasm32/tests/public.json": "sha256:949eab99ba7d1c2839ee9ae04c61ac2f2ff95134d01da2cc4228c5180b38d39f"
+      },
+      "bundle_digest": "sha256:e4fc72a2d929327c8254b78762ca8d99fb3747d7fb7473153c7b812e76bf4618",
+      "tests_digest": "sha256:62d6aa0549379f64e622ade63ff7c2342f314acf0785de6b61a57c1d6b36d37d"
+    }
+  }
+}
