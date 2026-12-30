@@ -113,12 +113,20 @@ export function evaluateWasmLifecycleGate(
   }
 
   const m = dec.module;
+  const importedFuncCount = m.imports.filter((imp) => imp.desc.kind === "func").length;
   const hasStart = m.start !== null;
-  if (hasStart) {
-    if (policy.verified_start_func_index === undefined || policy.verified_start_func_index !== m.start) {
+  if (m.start !== null) {
+    if (
+      policy.verified_start_func_index === undefined ||
+      policy.verified_start_func_index !== m.start ||
+      m.start < importedFuncCount
+    ) {
       violations.push({
         code: "wasm-unverified-start-function",
-        message: `module defines start function ${String(m.start)} without matching verified_start_func_index`,
+        message:
+          m.start < importedFuncCount
+            ? `module start function ${String(m.start)} targets an imported host function`
+            : `module defines start function ${String(m.start)} without matching verified_start_func_index`,
       });
     }
   }

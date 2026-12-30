@@ -9673,8 +9673,8 @@ export function verifyWasmModuleLeaf(
     race_freedom: raceFreedomField,
     ownership_partition: ownershipPartitionField,
     race_freedom_assumptions: raceFreedomAssumptionsField,
-    ...(lifecycleGateField !== undefined ? { lifecycle_gate: lifecycleGateField } : {}),
-    ...(roMem1Field !== undefined ? { rodata_memory1: roMem1Field } : {}),
+    lifecycle_gate: lifecycleGateField,
+    rodata_memory1: roMem1Field,
   };
   if (finalAssumptions !== undefined) finalOut.assumptions = finalAssumptions;
   return finalOut;
