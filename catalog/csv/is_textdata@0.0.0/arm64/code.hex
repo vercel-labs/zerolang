@@ -1,0 +1,13 @@
+; csv-arm64/is_textdata (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if RFC 4180 §2 TEXTDATA (0x20..0x7e excluding '"' and ','), else 0
+0000: 01 80 00 51 ; sub w1, w0, #0x20
+0004: 3f 78 01 71 ; cmp w1, #0x5e
+0008: e8 00 00 54 ; b.hi ret0 (0024)
+000c: 1f 88 00 71 ; cmp w0, #0x22
+0010: a0 00 00 54 ; b.eq ret0 (0024)
+0014: 1f b0 00 71 ; cmp w0, #0x2c
+0018: 60 00 00 54 ; b.eq ret0 (0024)
+001c: 20 00 80 d2 ; movz x0, #1
+0020: c0 03 5f d6 ; ret
+0024: 00 00 80 d2 ; ret0: movz x0, #0
+0028: c0 03 5f d6 ; ret

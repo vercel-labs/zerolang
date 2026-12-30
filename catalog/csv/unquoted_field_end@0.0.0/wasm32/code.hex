@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 12 75 6e 71 75 6f 74 65 64 5f 66 69 65 6c 64 5f 65 6e 64 00 00 ; export "unquoted_field_end" func 0
+003c: 0a 77                                                          ; code section
+003e: 01                                                             ; 1 body
+003f: 75                                                             ; body size
+0040: 01 03 7f                                                       ; locals: p(2), stop(3), ch(4) : i32
+0043: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if buf >u 65536 return -1
+0050: 20 01 41 80 80 04 20 00 6b 4b 04 40 41 7f 0f 0b                ; if len >u 65536-buf return -1
+0060: 20 00 20 01 6a 22 03 41 80 80 04 4b 04 40 41 7f 0f 0b          ; stop = buf+len; guard <= 65536
+0072: 20 00 21 02                                                    ; p = buf
+0076: 02 40 03 40                                                    ; block; loop
+007a: 20 02 20 03 4f 0d 01                                           ; if p >=u stop break
+0081: 20 02 2d 00 00 22 04 41 22 46 04 40 41 7f 0f 0b                ; ch=*p; if ch=='"' return -1
+0091: 20 04 41 2c 46 20 04 41 0a 46 72 20 04 41 0d 46 72 0d 01       ; if ch in {',', LF, CR} break
+00a4: 20 02 41 01 6a 21 02 0c 00                                     ; p++; continue
+00ad: 0b 0b                                                          ; end loop; end block
+00af: 20 02 20 00 6b 0b                                              ; return p - buf; end

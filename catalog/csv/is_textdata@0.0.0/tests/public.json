@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "sp_0x20", "params": { "ch": 32 }, "returns": { "valid": 1 } },
+    { "name": "tilde_0x7e", "params": { "ch": 126 }, "returns": { "valid": 1 } },
+    { "name": "dquote_0x22", "params": { "ch": 34 }, "returns": { "valid": 0 } },
+    { "name": "comma_0x2c", "params": { "ch": 44 }, "returns": { "valid": 0 } },
+    { "name": "lf_0x0a", "params": { "ch": 10 }, "returns": { "valid": 0 } }
+  ]
+}
