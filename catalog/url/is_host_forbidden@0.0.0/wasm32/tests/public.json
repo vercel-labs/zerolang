@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "nul", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "space", "steps": [{ "args": ["i32:32"], "expected": "i32:1" }] },
+    { "name": "slash", "steps": [{ "args": ["i32:47"], "expected": "i32:1" }] },
+    { "name": "at_sign", "steps": [{ "args": ["i32:64"], "expected": "i32:1" }] },
+    { "name": "lbracket", "steps": [{ "args": ["i32:91"], "expected": "i32:1" }] },
+    { "name": "pipe", "steps": [{ "args": ["i32:124"], "expected": "i32:1" }] },
+    { "name": "alpha_a_ok", "steps": [{ "args": ["i32:97"], "expected": "i32:0" }] },
+    { "name": "dot_ok", "steps": [{ "args": ["i32:46"], "expected": "i32:0" }] }
+  ]
+}

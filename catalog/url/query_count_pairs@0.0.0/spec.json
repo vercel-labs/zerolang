@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "amp_count",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": { "op": "lit", "sort": "u64", "v": 1 },
+      "step": {
+        "op": "ite",
+        "cond": { "op": "eq", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 38 } },
+        "then": { "op": "add", "a": { "op": "acc" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+        "else": { "op": "acc" }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "count" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "eq", "a": { "op": "param", "name": "len" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        "then": { "op": "lit", "sort": "u64", "v": 0 },
+        "else": { "op": "fold_at", "name": "amp_count", "index": { "op": "param", "name": "len" } }
+      }
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+; rat/rat_norm_sign (linux-x86_64, zerolang-leaf-v1)
+; rdi=sign_n, rsi=sign_d, rdx=is_zero_n, rcx=is_zero_d -> rax = -1:invalid, 0:zero, 1:pos, 2:neg
+0000: 89 f8          ; mov eax, edi
+0002: 09 f0          ; or eax, esi
+0004: 09 d0          ; or eax, edx
+0006: 09 c8          ; or eax, ecx
+0008: 83 f8 01       ; cmp eax, 1
+000b: 77 1b          ; ja fail
+000d: 85 c9          ; test ecx, ecx
+000f: 75 17          ; jnz fail
+0011: 85 d2          ; test edx, edx
+0013: 75 10          ; jnz ret0
+0015: 39 f7          ; cmp edi, esi
+0017: 74 06          ; je ret1
+0019: b8 02 00 00 00 ; mov eax, 2
+001e: c3             ; ret
+001f: b8 01 00 00 00 ; ret1: mov eax, 1
+0024: c3             ; ret
+0025: 31 c0          ; ret0: xor eax, eax
+0027: c3             ; ret
+0028: 31 c0          ; fail: xor eax, eax
+002a: 48 ff c8       ; dec rax
+002d: c3             ; ret

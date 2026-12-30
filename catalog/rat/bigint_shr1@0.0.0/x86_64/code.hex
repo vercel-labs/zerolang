@@ -1,0 +1,23 @@
+; rat/bigint_shr1 (linux-x86_64, zerolang-leaf-v1)
+; rdi=a, rsi=dst, rdx=len, rcx=cin -> rax = shifted-out LSB (0|1) or -1
+0000: 48 83 f9 01    ; cmp rcx, 1
+0004: 77 2f          ; ja fail
+0006: 48 89 c8       ; mov rax, rcx
+0009: 48 85 d2       ; test rdx, rdx
+000c: 74 26          ; jz done
+000e: 49 89 d0       ; mov r8, rdx
+0011: 49 ff c8       ; loop: dec r8
+0014: 46 0f b6 0c 07 ; movzx r9d, byte ptr [rdi + r8]
+0019: 45 89 ca       ; mov r10d, r9d
+001c: 41 d1 ea       ; shr r10d, 1
+001f: c1 e0 07       ; shl eax, 7
+0022: 41 09 c2       ; or r10d, eax
+0025: 46 88 14 06    ; mov byte ptr [rsi + r8], r10b
+0029: 44 89 c8       ; mov eax, r9d
+002c: 83 e0 01       ; and eax, 1
+002f: 4d 85 c0       ; test r8, r8
+0032: 75 dd          ; jnz loop
+0034: c3             ; done: ret
+0035: 31 c0          ; fail: xor eax, eax
+0037: 48 ff c8       ; dec rax
+003a: c3             ; ret

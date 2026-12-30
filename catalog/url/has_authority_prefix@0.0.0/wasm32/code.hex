@@ -1,0 +1,22 @@
+; url-wasm/has_authority_prefix (wasm32-core, zerolang-wasm32-leaf-v1)
+; (buf: i32, len: i32) -> i32
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; func section
+0013: 01 00                                                                ; func 0 -> type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 21                                                                ; export section (33B)
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory"
+0027: 14 68 61 73 5f 61 75 74 68 6f 72 69 74 79 5f 70 72 65 66 69 78 00 00 ; export "has_authority_prefix"
+003e: 0a 20                                                                ; code section (32B)
+0040: 01                                                                   ; 1 body
+0041: 1e                                                                   ; body size (30B)
+0042: 00                                                                   ; 0 extra locals
+0043: 20 01 41 02 49 04 40 41 00 0f 0b                                     ; if (len <u 2) return 0
+004e: 20 00 2d 00 00 41 2f 46                                              ; buf[0] == '/'
+0056: 20 00 2d 00 01 41 2f 46 71                                           ; & (buf[1] == '/')
+005f: 0b                                                                   ; end

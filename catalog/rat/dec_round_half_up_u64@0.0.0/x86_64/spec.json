@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "inc"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "div"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "rem"
+              },
+              "b": {
+                "op": "param",
+                "name": "div"
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "rem"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "div"
+              },
+              "b": {
+                "op": "param",
+                "name": "rem"
+              }
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      }
+    }
+  ]
+}

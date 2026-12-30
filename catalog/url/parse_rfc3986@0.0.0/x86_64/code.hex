@@ -1,0 +1,159 @@
+; url/parse_rfc3986 (linux-x86_64, zerolang-func-v2)
+; rdi = uri (span len), rsi = len, rdx = out_spans (const 40, align 4) -> rax = presence mask (0..15)
+0000: 31 c0                ; xor eax, eax
+0002: 31 c9                ; xor ecx, ecx
+0004: 83 f9 28             ; zero_loop: cmp ecx, 40
+0007: 73 08                ; jae zero_done (0x11)
+0009: 88 04 0a             ; mov byte ptr [rdx + rcx], al
+000c: 48 ff c1             ; inc rcx
+000f: eb f3                ; jmp zero_loop (0x04)
+0011: 31 c9                ; zero_done: xor ecx, ecx
+0013: 45 31 c9             ; xor r9d, r9d
+0016: 41 b8 01 00 00 00    ; mov r8d, 1
+001c: 48 85 f6             ; test rsi, rsi
+001f: 0f 84 0d 02 00 00    ; je done (0x232)
+0025: 44 0f b6 17          ; movzx r10d, byte ptr [rdi]
+0029: 41 83 ca 20          ; or r10d, 0x20
+002d: 41 83 ea 61          ; sub r10d, 0x61
+0031: 41 83 fa 19          ; cmp r10d, 25
+0035: 77 03                ; ja loop (0x3a)
+0037: 45 31 c0             ; xor r8d, r8d
+003a: 48 39 f1             ; loop: cmp rcx, rsi
+003d: 0f 83 7f 01 00 00    ; jae finalize (0x1c2)
+0043: 44 0f b6 14 0f       ; movzx r10d, byte ptr [rdi + rcx]
+0048: 41 83 f8 00          ; cmp r8d, 0
+004c: 75 6a                ; jne st1 (0xb8)
+004e: 41 83 fa 3a          ; cmp r10d, 0x3a
+0052: 75 15                ; jne st0_chk_sc (0x69)
+0054: 89 4a 04             ; mov dword ptr [rdx + 4], ecx
+0057: 83 c8 01             ; or eax, 1
+005a: 41 b8 01 00 00 00    ; mov r8d, 1
+0060: 4c 8d 49 01          ; lea r9, [rcx + 1]
+0064: e9 51 01 00 00       ; jmp next (0x1ba)
+0069: 45 89 d3             ; st0_chk_sc: mov r11d, r10d
+006c: 41 83 cb 20          ; or r11d, 0x20
+0070: 41 83 eb 61          ; sub r11d, 0x61
+0074: 41 83 fb 19          ; cmp r11d, 25
+0078: 0f 86 3c 01 00 00    ; jbe next (0x1ba)
+007e: 45 89 d3             ; mov r11d, r10d
+0081: 41 83 eb 30          ; sub r11d, 0x30
+0085: 41 83 fb 09          ; cmp r11d, 9
+0089: 0f 86 2b 01 00 00    ; jbe next (0x1ba)
+008f: 41 83 fa 2b          ; cmp r10d, 0x2b
+0093: 0f 84 21 01 00 00    ; je next (0x1ba)
+0099: 41 83 fa 2d          ; cmp r10d, 0x2d
+009d: 0f 84 17 01 00 00    ; je next (0x1ba)
+00a3: 41 83 fa 2e          ; cmp r10d, 0x2e
+00a7: 0f 84 0d 01 00 00    ; je next (0x1ba)
+00ad: 41 b8 03 00 00 00    ; mov r8d, 3
+00b3: e9 8a 00 00 00       ; jmp st3_body (0x142)
+00b8: 41 83 f8 01          ; st1: cmp r8d, 1
+00bc: 75 1f                ; jne st2 (0xdd)
+00be: 41 83 fa 2f          ; cmp r10d, 0x2f
+00c2: 75 0b                ; jne st1_path (0xcf)
+00c4: 41 b8 02 00 00 00    ; mov r8d, 2
+00ca: e9 eb 00 00 00       ; jmp next (0x1ba)
+00cf: 49 89 c9             ; st1_path: mov r9, rcx
+00d2: 41 b8 03 00 00 00    ; mov r8d, 3
+00d8: e9 65 00 00 00       ; jmp st3_body (0x142)
+00dd: 41 83 f8 02          ; st2: cmp r8d, 2
+00e1: 75 27                ; jne st6 (0x10a)
+00e3: 41 83 fa 2f          ; cmp r10d, 0x2f
+00e7: 75 16                ; jne st2_path (0xff)
+00e9: 83 c8 02             ; or eax, 2
+00ec: 4c 8d 49 01          ; lea r9, [rcx + 1]
+00f0: 44 89 4a 08          ; mov dword ptr [rdx + 8], r9d
+00f4: 41 b8 06 00 00 00    ; mov r8d, 6
+00fa: e9 bb 00 00 00       ; jmp next (0x1ba)
+00ff: 41 b8 03 00 00 00    ; st2_path: mov r8d, 3
+0105: e9 38 00 00 00       ; jmp st3_body (0x142)
+010a: 41 83 f8 06          ; st6: cmp r8d, 6
+010e: 75 2c                ; jne st3 (0x13c)
+0110: 41 83 fa 2f          ; cmp r10d, 0x2f
+0114: 74 11                ; je st6_end_auth (0x127)
+0116: 41 83 fa 3f          ; cmp r10d, 0x3f
+011a: 74 0b                ; je st6_end_auth (0x127)
+011c: 41 83 fa 23          ; cmp r10d, 0x23
+0120: 74 05                ; je st6_end_auth (0x127)
+0122: e9 93 00 00 00       ; jmp next (0x1ba)
+0127: 49 89 cb             ; st6_end_auth: mov r11, rcx
+012a: 4d 29 cb             ; sub r11, r9
+012d: 44 89 5a 0c          ; mov dword ptr [rdx + 12], r11d
+0131: 49 89 c9             ; mov r9, rcx
+0134: 41 b8 03 00 00 00    ; mov r8d, 3
+013a: eb 06                ; jmp st3_body (0x142)
+013c: 41 83 f8 03          ; st3: cmp r8d, 3
+0140: 75 51                ; jne st4 (0x193)
+0142: 41 83 fa 3f          ; st3_body: cmp r10d, 0x3f
+0146: 75 24                ; jne st3_chk_hash (0x16c)
+0148: 44 89 4a 10          ; mov dword ptr [rdx + 16], r9d
+014c: 49 89 cb             ; mov r11, rcx
+014f: 4d 29 cb             ; sub r11, r9
+0152: 44 89 5a 14          ; mov dword ptr [rdx + 20], r11d
+0156: 83 c8 04             ; or eax, 4
+0159: 4c 8d 49 01          ; lea r9, [rcx + 1]
+015d: 44 89 4a 18          ; mov dword ptr [rdx + 24], r9d
+0161: 41 b8 04 00 00 00    ; mov r8d, 4
+0167: e9 4e 00 00 00       ; jmp next (0x1ba)
+016c: 41 83 fa 23          ; st3_chk_hash: cmp r10d, 0x23
+0170: 75 48                ; jne next (0x1ba)
+0172: 44 89 4a 10          ; mov dword ptr [rdx + 16], r9d
+0176: 49 89 cb             ; mov r11, rcx
+0179: 4d 29 cb             ; sub r11, r9
+017c: 44 89 5a 14          ; mov dword ptr [rdx + 20], r11d
+0180: 83 c8 08             ; or eax, 8
+0183: 4c 8d 49 01          ; lea r9, [rcx + 1]
+0187: 44 89 4a 20          ; mov dword ptr [rdx + 32], r9d
+018b: 41 b8 05 00 00 00    ; mov r8d, 5
+0191: eb 27                ; jmp next (0x1ba)
+0193: 41 83 f8 04          ; st4: cmp r8d, 4
+0197: 75 21                ; jne next (0x1ba)
+0199: 41 83 fa 23          ; cmp r10d, 0x23
+019d: 75 1b                ; jne next (0x1ba)
+019f: 49 89 cb             ; mov r11, rcx
+01a2: 4d 29 cb             ; sub r11, r9
+01a5: 44 89 5a 1c          ; mov dword ptr [rdx + 28], r11d
+01a9: 83 c8 08             ; or eax, 8
+01ac: 4c 8d 49 01          ; lea r9, [rcx + 1]
+01b0: 44 89 4a 20          ; mov dword ptr [rdx + 32], r9d
+01b4: 41 b8 05 00 00 00    ; mov r8d, 5
+01ba: 48 ff c1             ; next: inc rcx
+01bd: e9 78 fe ff ff       ; jmp loop (0x3a)
+01c2: 41 83 f8 00          ; finalize: cmp r8d, 0
+01c6: 75 05                ; jne fin1 (0x1cd)
+01c8: 89 72 14             ; mov dword ptr [rdx + 20], esi
+01cb: eb 65                ; jmp done (0x232)
+01cd: 41 83 f8 01          ; fin1: cmp r8d, 1
+01d1: 75 05                ; jne fin2 (0x1d8)
+01d3: 89 72 10             ; mov dword ptr [rdx + 16], esi
+01d6: eb 5a                ; jmp done (0x232)
+01d8: 41 83 f8 02          ; fin2: cmp r8d, 2
+01dc: 75 0d                ; jne fin6 (0x1eb)
+01de: 44 89 4a 10          ; mov dword ptr [rdx + 16], r9d
+01e2: c7 42 14 01 00 00 00 ; mov dword ptr [rdx + 20], 1
+01e9: eb 47                ; jmp done (0x232)
+01eb: 41 83 f8 06          ; fin6: cmp r8d, 6
+01ef: 75 0f                ; jne fin3 (0x200)
+01f1: 49 89 f3             ; mov r11, rsi
+01f4: 4d 29 cb             ; sub r11, r9
+01f7: 44 89 5a 0c          ; mov dword ptr [rdx + 12], r11d
+01fb: 89 72 10             ; mov dword ptr [rdx + 16], esi
+01fe: eb 32                ; jmp done (0x232)
+0200: 41 83 f8 03          ; fin3: cmp r8d, 3
+0204: 75 10                ; jne fin4 (0x216)
+0206: 44 89 4a 10          ; mov dword ptr [rdx + 16], r9d
+020a: 49 89 f3             ; mov r11, rsi
+020d: 4d 29 cb             ; sub r11, r9
+0210: 44 89 5a 14          ; mov dword ptr [rdx + 20], r11d
+0214: eb 1c                ; jmp done (0x232)
+0216: 41 83 f8 04          ; fin4: cmp r8d, 4
+021a: 75 0c                ; jne fin5 (0x228)
+021c: 49 89 f3             ; mov r11, rsi
+021f: 4d 29 cb             ; sub r11, r9
+0222: 44 89 5a 1c          ; mov dword ptr [rdx + 28], r11d
+0226: eb 0a                ; jmp done (0x232)
+0228: 49 89 f3             ; fin5: mov r11, rsi
+022b: 4d 29 cb             ; sub r11, r9
+022e: 44 89 5a 24          ; mov dword ptr [rdx + 36], r11d
+0232: 83 e0 0f             ; done: and eax, 0x0f
+0235: c3                   ; ret

@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7f 01 7e                               ; (i32) -> i64
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 05 04                                           ; memory section
+0016: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001a: 07 1a                                           ; export section
+001c: 02                                              ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0026: 0d 64 65 63 5f 70 6f 77 31 30 5f 75 36 34 00 00 ; export "dec_pow10_u64" func 0
+0036: 0a 3e                                           ; code section
+0038: 01                                              ; 1 body
+0039: 3c                                              ; body size (60)
+003a: 02 01 7f 01 7e                                  ; locals: 1=i (i32), 2=acc (i64)
+003f: 20 00 41 13 4b 04 40 42 00 0f 0b                ; if exp >u 19: return 0
+004a: 20 00 45 04 40 42 01 0f 0b                      ; if exp == 0: return 1
+0053: 42 01 21 02                                     ; acc = 1
+0057: 03 40                                           ; loop
+0059: 20 02 20 02 42 02 86 7c 42 01 86 21 02          ; acc = (acc + (acc << 2)) << 1
+0066: 20 01 41 01 6a 22 01 20 00 49 0d 00             ; i += 1; br_if (i <u exp)
+0072: 0b                                              ; end loop
+0073: 20 02 0b                                        ; return acc; end

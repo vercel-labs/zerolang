@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_plus_zero",
+      "params": {
+        "e1": 1073741824,
+        "e2": 1073741824
+      },
+      "returns": {
+        "exp": 1073741824
+      }
+    },
+    {
+      "name": "pos_plus_neg",
+      "params": {
+        "e1": 1073741924,
+        "e2": 1073741784
+      },
+      "returns": {
+        "exp": 1073741884
+      }
+    },
+    {
+      "name": "min_valid",
+      "params": {
+        "e1": 0,
+        "e2": 1073741824
+      },
+      "returns": {
+        "exp": 0
+      }
+    },
+    {
+      "name": "max_valid",
+      "params": {
+        "e1": 1073741824,
+        "e2": 2147483647
+      },
+      "returns": {
+        "exp": 2147483647
+      }
+    },
+    {
+      "name": "underflow",
+      "params": {
+        "e1": 100,
+        "e2": 100
+      },
+      "returns": {
+        "exp": -1
+      }
+    },
+    {
+      "name": "overflow",
+      "params": {
+        "e1": 2147483647,
+        "e2": 1073741825
+      },
+      "returns": {
+        "exp": -2
+      }
+    }
+  ]
+}

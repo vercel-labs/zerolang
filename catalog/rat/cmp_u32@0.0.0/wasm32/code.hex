@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                         ; magic \0asm
+0004: 01 00 00 00                         ; version 1
+0008: 01 09                               ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f          ; (i32, i32, i32, i32) -> i32
+0013: 03 02                               ; function section
+0015: 01 00                               ; 1 func: type 0
+0017: 05 04                               ; memory section
+0019: 01 01 01 01                         ; 1 mem: min=1 max=1
+001d: 07 14                               ; export section
+001f: 02                                  ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00          ; export "memory" mem 0
+0029: 07 63 6d 70 5f 75 33 32 00 00       ; export "cmp_u32" func 0
+0033: 0a 42                               ; code section
+0035: 01                                  ; 1 body
+0036: 40                                  ; body size (64)
+0037: 01 02 7e                            ; 2 i64 locals: 4=lhs, 5=rhs
+003a: 20 01 45 04 40 41 00 0f 0b          ; if d1 == 0: return 0
+0043: 20 03 45 04 40 41 00 0f 0b          ; if d2 == 0: return 0
+004c: 20 00 ad 20 03 ad 7e 21 04          ; lhs = u64(n1) * u64(d2)
+0055: 20 02 ad 20 01 ad 7e 21 05          ; rhs = u64(n2) * u64(d1)
+005e: 20 04 20 05 54 04 40 41 01 0f 0b    ; if lhs <u rhs: return 1
+0069: 20 04 20 05 51 04 40 41 02 0f 0b    ; if lhs == rhs: return 2
+0074: 41 03 0b                            ; return 3; end

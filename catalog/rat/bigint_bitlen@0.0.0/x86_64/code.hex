@@ -1,0 +1,26 @@
+; rat/bigint_bitlen (linux-x86_64, zerolang-leaf-v1)
+; rdi=a, rsi=len -> rax = exact bit length (0..8*len) of little-endian unsigned BigInt
+0000: 31 c9          ; xor ecx, ecx
+0002: 31 c0          ; xor eax, eax
+0004: 48 39 f1       ; loop: cmp rcx, rsi
+0007: 73 35          ; jae done
+0009: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+000d: 85 d2          ; test edx, edx
+000f: 74 28          ; jz next
+0011: 45 31 c0       ; xor r8d, r8d
+0014: 83 fa 10       ; cmp edx, 16
+0017: 72 07          ; jb s2
+0019: c1 ea 04       ; shr edx, 4
+001c: 41 83 c0 04    ; add r8d, 4
+0020: 83 fa 04       ; s2: cmp edx, 4
+0023: 72 07          ; jb s1
+0025: c1 ea 02       ; shr edx, 2
+0028: 41 83 c0 02    ; add r8d, 2
+002c: 83 fa 02       ; s1: cmp edx, 2
+002f: 72 03          ; jb set_best
+0031: 41 ff c0       ; inc r8d
+0034: 49 8d 44 c8 01 ; set_best: lea rax, [r8 + rcx*8 + 1]
+0039: 48 ff c1       ; next: inc rcx
+003c: eb c6          ; jmp loop
+003e: 25 ff ff ff 7f ; done: and eax, 0x7fffffff
+0043: c3             ; ret

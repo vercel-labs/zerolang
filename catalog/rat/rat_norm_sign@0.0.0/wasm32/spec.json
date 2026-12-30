@@ -1,0 +1,210 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "sign_n"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "sign_d"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "is_zero_n"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "is_zero_d"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "sign"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "ugt",
+              "a": {
+                "op": "param",
+                "name": "sign_n"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            {
+              "op": "ugt",
+              "a": {
+                "op": "param",
+                "name": "sign_d"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            {
+              "op": "ugt",
+              "a": {
+                "op": "param",
+                "name": "is_zero_n"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            {
+              "op": "ugt",
+              "a": {
+                "op": "param",
+                "name": "is_zero_d"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "is_zero_d"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": "0xffffffff"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "is_zero_n"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "sign_n"
+              },
+              "b": {
+                "op": "param",
+                "name": "sign_d"
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            },
+            "else": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 2
+            }
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "sign_n",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "sign_d",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "is_zero_n",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "is_zero_d",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "sign",
+      "sort": "u32"
+    }
+  ]
+}

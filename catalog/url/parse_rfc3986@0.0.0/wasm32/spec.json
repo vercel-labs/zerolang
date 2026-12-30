@@ -1,0 +1,17 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "uri", "kind": "int", "sort": "u32" },
+    { "name": "len", "kind": "int", "sort": "u32" },
+    { "name": "out_spans", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [{ "name": "mask", "sort": "u32" }],
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "len" }, "b": { "op": "lit", "sort": "u32", "v": 4096 } },
+    { "op": "ule", "a": { "op": "param", "name": "uri" }, "b": { "op": "sub", "a": { "op": "lit", "sort": "u32", "v": 65536 }, "b": { "op": "param", "name": "len" } } },
+    { "op": "ule", "a": { "op": "param", "name": "out_spans" }, "b": { "op": "lit", "sort": "u32", "v": 65496 } }
+  ],
+  "ensures": [
+    { "op": "ule", "a": { "op": "result", "name": "mask" }, "b": { "op": "lit", "sort": "u32", "v": 15 } }
+  ]
+}

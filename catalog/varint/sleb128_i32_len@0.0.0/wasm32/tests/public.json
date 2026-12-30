@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "pos_63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:63"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "neg_64",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967232"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "pos_64",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:64"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "neg_65",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967231"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "pos_8191",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:8191"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "neg_8192",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294959104"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "pos_8192",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:8192"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "i32_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2147483647"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "i32_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2147483648"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+; rat/dec_round_half_down_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi=rem, rsi=div -> rax = 1 if rem > div - rem, 0 if rem <= div - rem, -1 if div==0 or rem>=div
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 19          ; jz fail
+0005: 48 39 f7       ; cmp rdi, rsi
+0008: 73 14          ; jae fail
+000a: 48 89 f0       ; mov rax, rsi
+000d: 48 29 f8       ; sub rax, rdi
+0010: 48 39 c7       ; cmp rdi, rax
+0013: 76 06          ; jbe ret0
+0015: b8 01 00 00 00 ; mov eax, 1
+001a: c3             ; ret
+001b: 31 c0          ; ret0: xor eax, eax
+001d: c3             ; ret
+001e: 31 c0          ; fail: xor eax, eax
+0020: 48 ff c8       ; dec rax
+0023: c3             ; ret

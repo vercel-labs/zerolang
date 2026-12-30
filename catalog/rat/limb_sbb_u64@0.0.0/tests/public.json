@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "no_borrow",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 250,
+        "b": 100,
+        "bin": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "bout": 0
+      },
+      "post": {
+        "out": "9500000000000000"
+      }
+    },
+    {
+      "name": "borrow_from_ab",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 0,
+        "b": 1,
+        "bin": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "bout": 1
+      },
+      "post": {
+        "out": "ffffffffffffffff"
+      }
+    },
+    {
+      "name": "borrow_from_bin",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 5,
+        "b": 5,
+        "bin": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "bout": 1
+      },
+      "post": {
+        "out": "ffffffffffffffff"
+      }
+    },
+    {
+      "name": "bad_bin_2",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 1,
+        "b": 1,
+        "bin": 2,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "out_len": 8
+      },
+      "returns": {
+        "bout": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "short_out_7",
+      "buffers": {
+        "out": "aaaaaaaaaaaaaa"
+      },
+      "params": {
+        "a": 1,
+        "b": 1,
+        "bin": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 7
+        },
+        "out_len": 7
+      },
+      "returns": {
+        "bout": -1
+      },
+      "post": {
+        "out": "aaaaaaaaaaaaaa"
+      }
+    }
+  ]
+}
