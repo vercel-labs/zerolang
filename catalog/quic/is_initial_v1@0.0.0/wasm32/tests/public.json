@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "valid_initial_v1", "mem_writes": [{ "offset": 16, "hex": "c30000000104aabbccdd02eeff" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i32:1" }] },
+    { "name": "min_initial_high_offset", "mem_writes": [{ "offset": 65529, "hex": "c0000000010000" }], "steps": [{ "args": ["i32:65529", "i32:7"], "expected": "i32:1" }] },
+    { "name": "handshake_not_initial", "mem_writes": [{ "offset": 16, "hex": "e3000000010000" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
+    { "name": "truncated_scid", "mem_writes": [{ "offset": 16, "hex": "c0000000010004aa" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] }
+  ]
+}

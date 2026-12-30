@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "valid_initial_v1", "buffers": { "buf": "c30000000104aabbccdd02eeff" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "is_initial": 1 } },
+    { "name": "handshake_not_initial", "buffers": { "buf": "e3000000010000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_initial": 0 } },
+    { "name": "v2_not_v1", "buffers": { "buf": "c06b3343cf0000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "is_initial": 0 } },
+    { "name": "truncated_scid", "buffers": { "buf": "c0000000010004aa" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "is_initial": 0 } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "pn_1", "steps": [{ "args": ["i32:192"], "expected": "i32:1" }] },
+    { "name": "pn_2", "steps": [{ "args": ["i32:193"], "expected": "i32:2" }] },
+    { "name": "pn_3", "steps": [{ "args": ["i32:194"], "expected": "i32:3" }] },
+    { "name": "pn_4", "steps": [{ "args": ["i32:195"], "expected": "i32:4" }] }
+  ]
+}

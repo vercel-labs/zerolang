@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "valid_stun_binding", "mem_writes": [{ "offset": 16, "hex": "000100002112a4420102030405060708090a0b0c" }], "steps": [{ "args": ["i32:16", "i32:20"], "expected": "i32:1" }] },
+    { "name": "short_19", "mem_writes": [{ "offset": 16, "hex": "000100002112a4420102030405060708090a0b" }], "steps": [{ "args": ["i32:16", "i32:19"], "expected": "i32:0" }] },
+    { "name": "bad_top_bits", "mem_writes": [{ "offset": 16, "hex": "400100002112a4420102030405060708090a0b0c" }], "steps": [{ "args": ["i32:16", "i32:20"], "expected": "i32:0" }] },
+    { "name": "high_offset_65516", "mem_writes": [{ "offset": 65516, "hex": "000100002112a4420102030405060708090a0b0c" }], "steps": [{ "args": ["i32:65516", "i32:20"], "expected": "i32:1" }] }
+  ]
+}
