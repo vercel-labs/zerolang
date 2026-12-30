@@ -1,0 +1,24 @@
+; fmt-arm64/u64_oct_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = v (u64) -> x0 = exact number of octal digits (1..22) required to format v
+0000: 21 00 80 d2 ; mov x1, #1
+0004: 02 fc 61 d3 ; lsr x2, x0, #33
+0008: 62 00 00 b4 ; cbz x2, s15
+000c: e0 03 02 aa ; mov x0, x2
+0010: 21 2c 00 91 ; add x1, x1, #11
+0014: 02 fc 4f d3 ; s15: lsr x2, x0, #15
+0018: 62 00 00 b4 ; cbz x2, s9
+001c: e0 03 02 aa ; mov x0, x2
+0020: 21 14 00 91 ; add x1, x1, #5
+0024: 02 fc 49 d3 ; s9: lsr x2, x0, #9
+0028: 62 00 00 b4 ; cbz x2, s3a
+002c: e0 03 02 aa ; mov x0, x2
+0030: 21 0c 00 91 ; add x1, x1, #3
+0034: 02 fc 43 d3 ; s3a: lsr x2, x0, #3
+0038: 62 00 00 b4 ; cbz x2, s3b
+003c: e0 03 02 aa ; mov x0, x2
+0040: 21 04 00 91 ; add x1, x1, #1
+0044: 02 fc 43 d3 ; s3b: lsr x2, x0, #3
+0048: 42 00 00 b4 ; cbz x2, done
+004c: 21 04 00 91 ; add x1, x1, #1
+0050: e0 03 01 aa ; done: mov x0, x1
+0054: c0 03 5f d6 ; ret

@@ -1,0 +1,15 @@
+; fmt-arm64/digit_to_ascii (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = d (0..255), x1 = upper (u64) -> x0 = ASCII char or -1
+0000: 1f 8c 00 f1 ; cmp x0, #35
+0004: 48 01 00 54 ; b.hi fail
+0008: 1f 24 00 f1 ; cmp x0, #9
+000c: 68 00 00 54 ; b.hi alpha
+0010: 00 c0 00 91 ; add x0, x0, #0x30
+0014: c0 03 5f d6 ; ret
+0018: 61 00 00 b5 ; alpha: cbnz x1, upper
+001c: 00 5c 01 91 ; add x0, x0, #0x57
+0020: c0 03 5f d6 ; ret
+0024: 00 dc 00 91 ; upper: add x0, x0, #0x37
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 92 ; fail: movn x0, #0
+0030: c0 03 5f d6 ; ret

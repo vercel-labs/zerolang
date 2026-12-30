@@ -1,0 +1,71 @@
+; fmt/u64_dec_len (linux-x86_64, zerolang-func-v2)
+; rdi = v (u64) -> rax = exact number of decimal digits (1..20)
+0000: b8 01 00 00 00                ; mov eax, 1
+0005: 48 83 ff 0a                   ; cmp rdi, 10
+0009: 0f 82 5c 01 00 00             ; jb done
+000f: 83 c0 01                      ; add eax, 1
+0012: 48 83 ff 64                   ; cmp rdi, 100
+0016: 0f 82 4f 01 00 00             ; jb done
+001c: 83 c0 01                      ; add eax, 1
+001f: 48 81 ff e8 03 00 00          ; cmp rdi, 1000
+0026: 0f 82 3f 01 00 00             ; jb done
+002c: 83 c0 01                      ; add eax, 1
+002f: 48 81 ff 10 27 00 00          ; cmp rdi, 10000
+0036: 0f 82 2f 01 00 00             ; jb done
+003c: 83 c0 01                      ; add eax, 1
+003f: 48 81 ff a0 86 01 00          ; cmp rdi, 100000
+0046: 0f 82 1f 01 00 00             ; jb done
+004c: 83 c0 01                      ; add eax, 1
+004f: 48 81 ff 40 42 0f 00          ; cmp rdi, 1000000
+0056: 0f 82 0f 01 00 00             ; jb done
+005c: 83 c0 01                      ; add eax, 1
+005f: 48 81 ff 80 96 98 00          ; cmp rdi, 10000000
+0066: 0f 82 ff 00 00 00             ; jb done
+006c: 83 c0 01                      ; add eax, 1
+006f: 48 81 ff 00 e1 f5 05          ; cmp rdi, 100000000
+0076: 0f 82 ef 00 00 00             ; jb done
+007c: 83 c0 01                      ; add eax, 1
+007f: 48 81 ff 00 ca 9a 3b          ; cmp rdi, 1000000000
+0086: 0f 82 df 00 00 00             ; jb done
+008c: 83 c0 01                      ; add eax, 1
+008f: 48 b9 00 e4 0b 54 02 00 00 00 ; movabs rcx, 10000000000
+0099: 48 39 cf                      ; cmp rdi, rcx
+009c: 0f 82 c9 00 00 00             ; jb done
+00a2: 83 c0 01                      ; add eax, 1
+00a5: 48 b9 00 e8 76 48 17 00 00 00 ; movabs rcx, 100000000000
+00af: 48 39 cf                      ; cmp rdi, rcx
+00b2: 0f 82 b3 00 00 00             ; jb done
+00b8: 83 c0 01                      ; add eax, 1
+00bb: 48 b9 00 10 a5 d4 e8 00 00 00 ; movabs rcx, 1000000000000
+00c5: 48 39 cf                      ; cmp rdi, rcx
+00c8: 0f 82 9d 00 00 00             ; jb done
+00ce: 83 c0 01                      ; add eax, 1
+00d1: 48 b9 00 a0 72 4e 18 09 00 00 ; movabs rcx, 10000000000000
+00db: 48 39 cf                      ; cmp rdi, rcx
+00de: 0f 82 87 00 00 00             ; jb done
+00e4: 83 c0 01                      ; add eax, 1
+00e7: 48 b9 00 40 7a 10 f3 5a 00 00 ; movabs rcx, 100000000000000
+00f1: 48 39 cf                      ; cmp rdi, rcx
+00f4: 0f 82 71 00 00 00             ; jb done
+00fa: 83 c0 01                      ; add eax, 1
+00fd: 48 b9 00 80 c6 a4 7e 8d 03 00 ; movabs rcx, 1000000000000000
+0107: 48 39 cf                      ; cmp rdi, rcx
+010a: 0f 82 5b 00 00 00             ; jb done
+0110: 83 c0 01                      ; add eax, 1
+0113: 48 b9 00 00 c1 6f f2 86 23 00 ; movabs rcx, 10000000000000000
+011d: 48 39 cf                      ; cmp rdi, rcx
+0120: 0f 82 45 00 00 00             ; jb done
+0126: 83 c0 01                      ; add eax, 1
+0129: 48 b9 00 00 8a 5d 78 45 63 01 ; movabs rcx, 100000000000000000
+0133: 48 39 cf                      ; cmp rdi, rcx
+0136: 0f 82 2f 00 00 00             ; jb done
+013c: 83 c0 01                      ; add eax, 1
+013f: 48 b9 00 00 64 a7 b3 b6 e0 0d ; movabs rcx, 1000000000000000000
+0149: 48 39 cf                      ; cmp rdi, rcx
+014c: 0f 82 19 00 00 00             ; jb done
+0152: 83 c0 01                      ; add eax, 1
+0155: 48 b9 00 00 e8 89 04 23 c7 8a ; movabs rcx, 10000000000000000000
+015f: 48 39 cf                      ; cmp rdi, rcx
+0162: 0f 82 03 00 00 00             ; jb done
+0168: 83 c0 01                      ; add eax, 1
+016b: c3                            ; done: ret

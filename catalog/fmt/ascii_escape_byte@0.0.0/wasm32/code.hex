@@ -1,0 +1,43 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 08                                                       ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                     ; (i32, i32, i32) -> i32
+0012: 03 02                                                       ; function section
+0014: 01 00                                                       ; 1 func: type 0
+0016: 05 04                                                       ; memory section
+0018: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001c: 07 1e                                                       ; export section
+001e: 02                                                          ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0028: 11 61 73 63 69 69 5f 65 73 63 61 70 65 5f 62 79 74 65 00 00 ; export "ascii_escape_byte" func 0
+003c: 0a 89 02                                                    ; code section (265 bytes)
+003f: 01                                                          ; 1 body
+0040: 86 02                                                       ; body size (262 bytes)
+0042: 01 02 7f                                                    ; 2 i32 locals: 3=esc, 4=n
+0045: 41 00 21 03                                                 ; esc = 0
+0049: 41 ee 00 20 03 20 02 41 0a 46 1b 21 03                      ; '\n' -> 'n'
+0056: 41 f2 00 20 03 20 02 41 0d 46 1b 21 03                      ; '\r' -> 'r'
+0063: 41 f4 00 20 03 20 02 41 09 46 1b 21 03                      ; '\t' -> 't'
+0070: 41 dc 00 20 03 20 02 41 dc 00 46 1b 21 03                   ; '\\' -> '\\'
+007e: 41 22 20 03 20 02 41 22 46 1b 21 03                         ; '"'  -> '"'
+008a: 20 03 04 40                                                 ; if esc != 0
+008e: 20 01 41 02 49 04 40 41 7f 0f 0b                            ;   if cap <u 2 return -1
+0099: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                      ;   if dst >u 65534 return -1
+00a6: 20 00 41 dc 00 3a 00 00                                     ;   dst[0] = '\\'
+00ae: 20 00 20 03 3a 00 01                                        ;   dst[1] = esc
+00b5: 41 02 0f                                                    ;   return 2
+00b8: 0b                                                          ; end if
+00b9: 20 02 41 20 6b 41 de 00 4d 04 40                            ; if (ch - 0x20) <=u 0x5e
+00c4: 20 01 41 01 49 04 40 41 7f 0f 0b                            ;   if cap <u 1 return -1
+00cf: 20 00 41 ff ff 03 4b 04 40 41 7f 0f 0b                      ;   if dst >u 65535 return -1
+00dc: 20 00 20 02 3a 00 00                                        ;   dst[0] = ch
+00e3: 41 01 0f                                                    ;   return 1
+00e6: 0b                                                          ; end if
+00e7: 20 01 41 04 49 04 40 41 7f 0f 0b                            ; if cap <u 4 return -1
+00f2: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b                      ; if dst >u 65532 return -1
+00ff: 20 00 41 dc 00 3a 00 00                                     ; dst[0] = '\\'
+0107: 20 00 41 f8 00 3a 00 01                                     ; dst[1] = 'x'
+010f: 20 00 20 02 41 04 76 22 04 41 30 6a 20 04 41 d7 00 6a 20 04 41 09 4d 1b 3a 00 02 ; dst[2] = hex(ch >> 4)
+012a: 20 00 20 02 41 0f 71 22 04 41 30 6a 20 04 41 d7 00 6a 20 04 41 09 4d 1b 3a 00 03 ; dst[3] = hex(ch & 15)
+0145: 41 04                                                       ; i32.const 4
+0147: 0b                                                          ; end
