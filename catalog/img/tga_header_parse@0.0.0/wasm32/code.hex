@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7e                                                 ; (i32, i32) -> i64
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; func 0 -> type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 page min=1 max=1
+001b: 07 1d                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 10 74 67 61 5f 68 65 61 64 65 72 5f 70 61 72 73 65 00 00             ; export "tga_header_parse" func 0
+003a: 0a a7 01                                                             ; code section
+003d: 01 a4 01                                                             ; 1 body
+0040: 01 04 7f                                                             ; 4 i32 locals: 2=itype, 3=depth, 4=w, 5=h
+0043: 20 01 41 12 49 04 40 42 7f 0f 0b                                     ; if len <u 18 return -1
+004e: 20 00 2d 00 01 04 40 42 7f 0f 0b                                     ; color_map_type != 0 -> -1
+0059: 20 00 2d 00 02 21 02 20 00 2d 00 10 21 03                            ; itype, depth
+0067: 20 02 41 02 46 20 02 41 0a 46 72 04 40 20 03 41 18 47 20 03 41 20 47 71 04 40 42 7f 0f 0b 05 20 02 41 03 46 20 02 41 0b 46 72 04 40 20 03 41 08 47 04 40 42 7f 0f 0b 05 42 7f 0f 0b 0b ; validate itype+depth
+00a4: 20 00 2f 00 0c 22 04 45 20 00 2f 00 0e 22 05 45 72 04 40 42 7f 0f 0b ; w==0 || h==0 -> -1
+00bb: 20 00 2d 00 11 41 05 76 41 01 71 ad 42 30 86 20 03 ad 42 28 86 84 20 02 ad 42 20 86 84 20 05 ad 42 10 86 84 20 04 ad 84 0b ; pack u64; end

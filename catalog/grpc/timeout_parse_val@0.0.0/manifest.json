@@ -103,9 +103,11 @@
       "files": {
         "intent.md": "sha256:9466bea60ed1b813dacb8ed8b246f622dd9c0bc135241b04a06d446fa09b28a3",
         "tests/public.json": "sha256:c2bf3716d9dd93f1c7bb35cdf229c9191e880a657e0455323cf49d7d95c6d1b7",
-        "x86_64/code.hex": "sha256:487c27bddc2c9881fdd73061019f3bb16d87d095db22dd07bca09605f97a24f4"
+        "x86_64/code.hex": "sha256:487c27bddc2c9881fdd73061019f3bb16d87d095db22dd07bca09605f97a24f4",
+        "x86_64/proof.json": "sha256:67474cd8daefb2845360c7e765d5fbe2f564e2ca00b8429eb7f27f2afeea5b79",
+        "x86_64/spec.json": "sha256:3ba697eaa78d5ef7a26244f3f0f8f751a79ea03946db54813640b45929336d3f"
       },
-      "bundle_digest": "sha256:9c65ae6ddef37879675f1e6a7b29d4253df8bead0715b314d2c9903ed06d3612",
+      "bundle_digest": "sha256:49e5971bbff62a4746cdd0e2a53ac22969785f9ebca947829f8748aa5311d6ea",
       "tests_digest": "sha256:97a5f212c38b698e81d46f5705296ed76af0ed19504265bb534d8140789866d7"
     },
     "arm64": {
@@ -220,11 +222,13 @@
         }
       },
       "files": {
+        "arm64/code.hex": "sha256:5514845ce6cb721b0eef166d172920662e425f918548ac0bc2c8d5a42a8d3183",
+        "arm64/proof.json": "sha256:684c36994471f0ed93ffaec3d8b1b40944b928450522fe958ecd169af1ec8205",
+        "arm64/spec.json": "sha256:3ba697eaa78d5ef7a26244f3f0f8f751a79ea03946db54813640b45929336d3f",
         "intent.md": "sha256:9466bea60ed1b813dacb8ed8b246f622dd9c0bc135241b04a06d446fa09b28a3",
-        "tests/public.json": "sha256:c2bf3716d9dd93f1c7bb35cdf229c9191e880a657e0455323cf49d7d95c6d1b7",
-        "arm64/code.hex": "sha256:5514845ce6cb721b0eef166d172920662e425f918548ac0bc2c8d5a42a8d3183"
+        "tests/public.json": "sha256:c2bf3716d9dd93f1c7bb35cdf229c9191e880a657e0455323cf49d7d95c6d1b7"
       },
-      "bundle_digest": "sha256:43c1e2d1e7d9add11aa4ecd6e6c09d425c63831fef16c1c0788378ed2579bebf",
+      "bundle_digest": "sha256:2467bf65e8fa080828124746d11df43f8fc06e00ee9d7635e7db71d88251151b",
       "tests_digest": "sha256:97a5f212c38b698e81d46f5705296ed76af0ed19504265bb534d8140789866d7"
     },
     "wasm32": {

@@ -1,0 +1,58 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "event_level",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "min_level",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "allowed",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "allowed"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "param",
+            "name": "event_level"
+          },
+          "b": {
+            "op": "param",
+            "name": "min_level"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "pt",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "size",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "pt"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "size"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "pt"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 2
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "pt"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 5
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 12
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "pt"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 10
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "pt"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 13
+                }
+              }
+            ]
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 8
+          },
+          "else": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "six_primaries_and_grays",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000000000000000000000000000"
+        },
+        {
+          "offset": 48,
+          "hex": "000000ffffff808080ff000000ff000000ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "008080ff80808080804c55ff962c151dff6b"
+        }
+      ]
+    },
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

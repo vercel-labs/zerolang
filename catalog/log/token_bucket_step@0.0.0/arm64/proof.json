@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "tokens": "x0",
+    "capacity": "x1",
+    "refill": "x2",
+    "cost": "x3"
+  },
+  "ret_bindings": {
+    "remaining": "x0"
+  },
+  "invariants": []
+}

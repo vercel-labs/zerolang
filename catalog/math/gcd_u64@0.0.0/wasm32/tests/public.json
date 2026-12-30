@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "both_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "zero_and_n",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:42"
+          ],
+          "expected": "i64:42"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "n_and_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:99",
+            "i64:0"
+          ],
+          "expected": "i64:99"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "classic_48_18",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:48",
+            "i64:18"
+          ],
+          "expected": "i64:6"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "powers_of_two",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:4611686018427387904"
+          ],
+          "expected": "i64:4611686018427387904"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "fibonacci_f93_f92_worst_case",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-6246583658587674878",
+            "i64:7540113804746346429"
+          ],
+          "expected": "i64:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_u64_pair",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

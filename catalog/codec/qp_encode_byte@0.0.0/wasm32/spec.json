@@ -1,0 +1,441 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "dst",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "write",
+      "fixed_span": 3,
+      "nullable": false
+    },
+    {
+      "name": "byte",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "written",
+      "sort": "u32"
+    }
+  ],
+  "lets": {},
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "dst"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65533
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "byte"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "dst",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 33
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 126
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 61
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "written"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 33
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 126
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 61
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 3
+        }
+      }
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "and",
+        "args": [
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "byte"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 33
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "byte"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 126
+            }
+          },
+          {
+            "op": "ne",
+            "a": {
+              "op": "param",
+              "name": "byte"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 61
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "post",
+          "ptr": "dst",
+          "off": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "b": {
+          "op": "trunc",
+          "target": "u8",
+          "x": {
+            "op": "param",
+            "name": "byte"
+          }
+        }
+      },
+      "else": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "dst",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 61
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "dst",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "ult",
+                "a": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "param",
+                      "name": "byte"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 4
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 10
+                }
+              },
+              "then": {
+                "op": "add",
+                "a": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "param",
+                      "name": "byte"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 4
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 48
+                }
+              },
+              "else": {
+                "op": "add",
+                "a": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "param",
+                      "name": "byte"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 4
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 55
+                }
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "dst",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 2
+              }
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "ult",
+                "a": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "param",
+                      "name": "byte"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 15
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 10
+                }
+              },
+              "then": {
+                "op": "add",
+                "a": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "param",
+                      "name": "byte"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 15
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 48
+                }
+              },
+              "else": {
+                "op": "add",
+                "a": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "param",
+                      "name": "byte"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 15
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 55
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

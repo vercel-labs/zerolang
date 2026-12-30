@@ -186,6 +186,55 @@
       },
       "bundle_digest": "sha256:fe470f010ba534d272c4355b43cb107768a81b0b2c8fbcbe5549349bd582dc0e",
       "tests_digest": "sha256:3d4a3f3b58b7fa11d28111fb9b64955129cff69df25d3c731cb6800e9cfe9078"
+    },
+    "wasm32": {
+      "id": "math-wasm/bit_reverse_u64",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/bit_reverse_u64",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:33ab7954633199a6c7177518627d879b224b7f751c76ea9360e46580c0a5976d",
+        "code_bytes": 115,
+        "export": "bit_reverse_u64",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "x",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "reversed",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 64
+        }
+      },
+      "files": {
+        "intent.md": "sha256:2c9cd47f5be016bb8f6b3a5dacecbf0087adb5e9994fdbe643ba034656c4edf6",
+        "wasm32/code.hex": "sha256:c267606d5bc9b4ef5a952db6a6cf28d43e79fcf2ec87ec9622f3704bee964457",
+        "wasm32/proof.json": "sha256:fd76becad8f0c80937b5894d5e7e0f957909d9f6e4ac7fc8ce37fb9a9023942b",
+        "wasm32/spec.json": "sha256:3ccf2d21ab3800e4f999c7be6bb5d48f51687cd8f62017079d2917890310b26a",
+        "wasm32/tests/public.json": "sha256:33c58cef20fe331275244e442df4ecc15d0437e37dfd13975e7304c8d2f86c9a"
+      },
+      "bundle_digest": "sha256:72d8ba7dedbd9acc645c85d6db47d2ecd49863db7e7f7633513a4f2ab4be7f4a",
+      "tests_digest": "sha256:ceba9e7cfe674ccd59f7434793734aea4925f8781aba1cec84dccd0dbb4cf087"
     }
   }
 }

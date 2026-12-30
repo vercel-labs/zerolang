@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bang",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dollar",
+      "steps": [
+        {
+          "args": [
+            "i32:36"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "amp",
+      "steps": [
+        {
+          "args": [
+            "i32:38"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "squote",
+      "steps": [
+        {
+          "args": [
+            "i32:39"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "comma",
+      "steps": [
+        {
+          "args": [
+            "i32:44"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "semi",
+      "steps": [
+        {
+          "args": [
+            "i32:59"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "eq",
+      "steps": [
+        {
+          "args": [
+            "i32:61"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "percent_no",
+      "steps": [
+        {
+          "args": [
+            "i32:37"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hyphen_no",
+      "steps": [
+        {
+          "args": [
+            "i32:45"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "colon_no",
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

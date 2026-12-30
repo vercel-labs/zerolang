@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "at_start", "buffers": { "b": "2d2d2d2d2d424547494e20434552542d2d2d2d2d" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 20 }, "len": 20 }, "returns": { "off": 0 } },
+    { "name": "after_preamble", "buffers": { "b": "68690a2d2d2d2d2d424547494e204b4559" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 17 }, "len": 17 }, "returns": { "off": 3 } },
+    { "name": "mid_line_ignored", "buffers": { "b": "782d2d2d2d2d424547494e204b" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "off": -1 } },
+    { "name": "absent", "buffers": { "b": "68656c6c6f" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "off": -1 } }
+  ]
+}

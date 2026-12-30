@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "in_range",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:5",
+            "i64:-10",
+            "i64:10"
+          ],
+          "expected": "i64:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "below_lo",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-50",
+            "i64:-10",
+            "i64:10"
+          ],
+          "expected": "i64:-10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "above_hi",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:50",
+            "i64:-10",
+            "i64:10"
+          ],
+          "expected": "i64:10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "inverted_bounds",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:5",
+            "i64:10",
+            "i64:-10"
+          ],
+          "expected": "i64:10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "min_to_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:-1",
+            "i64:9223372036854775807"
+          ],
+          "expected": "i64:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_to_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807",
+            "i64:-9223372036854775808",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
