@@ -1,0 +1,159 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "mask": "x0"
+  },
+  "ret_bindings": {
+    "last": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x08",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 64
+        },
+        "b": {
+          "op": "reg",
+          "name": "x3",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "mask"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 64
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x2",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 64
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "ult",
+                    "a": {
+                      "op": "reg",
+                      "name": "x2",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "reg",
+                      "name": "x3",
+                      "sort": "u64"
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "lshr",
+                        "a": {
+                          "op": "param",
+                          "name": "mask"
+                        },
+                        "b": {
+                          "op": "reg",
+                          "name": "x2",
+                          "sort": "u64"
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 1
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 1
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "mask"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 0
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x2",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 64
+                }
+              }
+            ]
+          },
+          {
+            "op": "mem_unchanged_all"
+          }
+        ]
+      }
+    }
+  ]
+}

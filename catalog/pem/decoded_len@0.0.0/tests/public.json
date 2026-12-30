@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "b": "" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "out_len": 0 } },
+    { "name": "pad2_crlf", "buffers": { "b": "5a673d3d0d0a" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "out_len": 1 } },
+    { "name": "pad1", "buffers": { "b": "5a6d383d" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "out_len": 2 } },
+    { "name": "two_lines", "buffers": { "b": "5a6d39760a5a6d383d" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "out_len": 5 } },
+    { "name": "bad_mod4", "buffers": { "b": "5a6d39" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "out_len": -1 } },
+    { "name": "data_after_pad", "buffers": { "b": "5a673d61" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "out_len": -1 } }
+  ]
+}

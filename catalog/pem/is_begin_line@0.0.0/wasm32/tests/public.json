@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "begin_cert", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d424547494e2043455254" }], "steps": [{ "args": ["i32:16", "i32:15"], "expected": "i32:1" }] },
+    { "name": "too_short", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d424547494e" }], "steps": [{ "args": ["i32:16", "i32:10"], "expected": "i32:0" }] },
+    { "name": "end_line", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d2d454e442043455254" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i32:0" }] }
+  ]
+}

@@ -130,6 +130,68 @@
       },
       "bundle_digest": "sha256:f091acaf40c43a1bc45484997a86f83a40bc0f4b8f9b509df95b133926e14308",
       "tests_digest": "sha256:f479199a8daf59c8a655eae527f39f58831038b5ec615667f1c050d8f5257f81"
+    },
+    "wasm32": {
+      "id": "rng-wasm/sobol_2d",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "rng-wasm/sobol_2d",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:3b6eeab1b19a9bb0399746c75d125fc8089cd73833e4a03c81ad4b0bb3fe9eac",
+        "code_bytes": 286,
+        "export": "sobol_2d",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "seed",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "index",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "dir_table",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 32
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3acc7065bcf52ac09f58de2292208265e494101ecfff8224460bc4fb30fe77c4",
+        "wasm32/code.hex": "sha256:7ab3d11bd266327f6571e14eae53701a76c66a8aeaba540dafa263e4bdaab0da",
+        "wasm32/tests/public.json": "sha256:9a69f7b3d778da9315fc09c99b13bc7aff31d6b535c96ff8911c8ad267579b5b"
+      },
+      "bundle_digest": "sha256:9671a658af041e39ecb18a4174d9277db7a02a2e35444c62f298be8e3f4cd655",
+      "tests_digest": "sha256:094e123360a8bbf5bf427eaa912832370a6c12a7b8fa18578732aed804874930"
     }
   }
 }
