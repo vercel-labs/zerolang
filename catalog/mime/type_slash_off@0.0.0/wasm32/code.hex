@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (buf: i32, len: i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1b                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0e 74 79 70 65 5f 73 6c 61 73 68 5f 6f 66 66 00 00    ; export "type_slash_off" func 0
+0038: 0a c5 01                                              ; code section (197 bytes)
+003b: 01                                                    ; 1 body
+003c: c2 01                                                 ; body size (194 bytes)
+003e: 01 05 7f                                              ; 5 i32 locals: 2=i, 3=slash, 4=sub_cnt, 5=p, 6=c
+0041: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if len >u 65536 return -1
+004e: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b       ; if buf >u 65536 - len return -1
+005e: 02 40 03 40                                           ; block $done; loop $L
+0062: 20 02 20 01 4f 0d 01                                  ; if i >=u len br $done
+0069: 20 00 20 02 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = buf + i; guard < 65536
+007b: 20 05 2d 00 00 22 06                                  ; c = u8[p]
+0082: 41 3b 46 20 06 41 20 46 72 20 06 41 09 46 72 0d 01    ; if c==';' || c==' ' || c=='\t' br $done
+0093: 20 06 41 2f 46 04 40                                  ; if c == '/'
+009a: 20 02 45 20 03 72 04 40 41 7f 0f 0b                   ; if i==0 || slash!=0 return -1
+00a6: 20 02 21 03                                           ; slash = i
+00aa: 05                                                    ; else
+00ab: 20 06 41 2b 47 20 06 41 df 00 47 71 20 06 41 2d 6b 41 01 4b 71 20 06 41 30 6b 41 09 4b 71 20 06 41 20 72 41 e1 00 6b 41 19 4b 71 04 40 41 7f 0f 0b ; if !tchar return -1
+00dc: 20 03 04 40 20 04 41 01 6a 21 04 0b                   ; if slash != 0: sub_cnt += 1
+00e8: 0b                                                    ; end if
+00e9: 20 02 41 01 6a 21 02 0c 00 0b 0b                      ; i += 1; br $L; end; end
+00f4: 20 04 45 04 40 41 7f 0f 0b                            ; if sub_cnt == 0 return -1
+00fd: 20 03 0b                                              ; return slash; end

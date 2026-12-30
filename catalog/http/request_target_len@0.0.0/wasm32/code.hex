@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 07                                                                               ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                ; (i32, i32) -> i32
+0011: 03 02                                                                               ; function section
+0013: 01 00                                                                               ; 1 func: type 0
+0015: 05 04                                                                               ; memory section
+0017: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001b: 07 1f                                                                               ; export section
+001d: 02                                                                                  ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0027: 12 72 65 71 75 65 73 74 5f 74 61 72 67 65 74 5f 6c 65 6e 00 00                      ; export "request_target_len" func 0
+003c: 0a 62                                                                               ; code section
+003e: 01 60                                                                               ; 1 body
+0040: 01 02 7f                                                                            ; 2 i32 locals (2=i, 3=c)
+0043: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                                 ; if len > 4096 ret -1
+004f: 20 00 41 80 e0 03 4b 04 40 41 7f 0f 0b                                              ; if buf > 61440 ret -1
+005c: 02 40 03 40                                                                         ; block $done; loop $scan
+0060: 20 02 20 01 4f 0d 01                                                                ; if i >= len br $done
+0067: 20 00 20 02 6a 2d 00 00 22 03 41 20 46 04 40 20 02 45 04 40 41 7f 0f 0b 20 02 0f 0b ; if c==SP ret i>0?i:-1
+0083: 20 03 41 21 6b 41 de 00 4f 04 40 41 7f 0f 0b                                        ; if c-0x21 >= 0x5e ret -1
+0092: 20 02 41 01 6a 21 02 0c 00 0b 0b                                                    ; i++; br $scan
+009d: 41 7f 0b                                                                            ; ret -1

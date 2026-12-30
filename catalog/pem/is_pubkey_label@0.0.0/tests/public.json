@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "pubkey_ok", "buffers": { "buf": "5055424c4943204b4559" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "is_pubkey": 1 } },
+    { "name": "privkey_rejected", "buffers": { "buf": "50524956415445204b4559" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "is_pubkey": 0 } }
+  ]
+}

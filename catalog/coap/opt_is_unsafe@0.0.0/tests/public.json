@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "if_match_1",
+      "params": {
+        "num": 1
+      },
+      "returns": {
+        "unsafe": 0
+      }
+    },
+    {
+      "name": "uri_host_3",
+      "params": {
+        "num": 3
+      },
+      "returns": {
+        "unsafe": 1
+      }
+    },
+    {
+      "name": "etag_4",
+      "params": {
+        "num": 4
+      },
+      "returns": {
+        "unsafe": 0
+      }
+    },
+    {
+      "name": "uri_port_7",
+      "params": {
+        "num": 7
+      },
+      "returns": {
+        "unsafe": 1
+      }
+    },
+    {
+      "name": "uri_path_11",
+      "params": {
+        "num": 11
+      },
+      "returns": {
+        "unsafe": 1
+      }
+    },
+    {
+      "name": "max_age_14",
+      "params": {
+        "num": 14
+      },
+      "returns": {
+        "unsafe": 1
+      }
+    }
+  ]
+}

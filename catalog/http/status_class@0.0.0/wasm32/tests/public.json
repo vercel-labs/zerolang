@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "c100",
+      "steps": [
+        {
+          "args": [
+            "i32:100"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "c199",
+      "steps": [
+        {
+          "args": [
+            "i32:199"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "c200",
+      "steps": [
+        {
+          "args": [
+            "i32:200"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "c299",
+      "steps": [
+        {
+          "args": [
+            "i32:299"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "c300",
+      "steps": [
+        {
+          "args": [
+            "i32:300"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "c399",
+      "steps": [
+        {
+          "args": [
+            "i32:399"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "c400",
+      "steps": [
+        {
+          "args": [
+            "i32:400"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "c499",
+      "steps": [
+        {
+          "args": [
+            "i32:499"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "c500",
+      "steps": [
+        {
+          "args": [
+            "i32:500"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "c599",
+      "steps": [
+        {
+          "args": [
+            "i32:599"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    }
+  ]
+}

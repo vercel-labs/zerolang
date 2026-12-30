@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (buf: i32, len: i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 70 61 72 61 6d 5f 73 74 61 72 74 5f 6f 66 66 00 00 ; export "param_start_off" func 0
+0039: 0a 57                                                 ; code section (87 bytes)
+003b: 01                                                    ; 1 body
+003c: 55                                                    ; body size (85 bytes)
+003d: 01 02 7f                                              ; 2 i32 locals: 2=i, 3=p
+0040: 20 01 41 80 80 04 4b 04 40 20 01 0f 0b                ; if len >u 65536 return len
+004d: 20 00 41 80 80 04 20 01 6b 4b 04 40 20 01 0f 0b       ; if buf >u 65536 - len return len
+005d: 02 40 03 40                                           ; block $done; loop $L
+0061: 20 02 20 01 4f 0d 01                                  ; if i >=u len br $done
+0068: 20 00 20 02 6a 22 03 41 80 80 04 4f 04 40 20 01 0f 0b ; p = buf + i; if p >=u 65536 return len
+007a: 20 03 2d 00 00 41 3b 46 0d 01                         ; if u8[p] == ';' br $done
+0084: 20 02 41 01 6a 21 02 0c 00 0b 0b                      ; i += 1; br $L; end; end
+008f: 20 02 0b                                              ; return i; end

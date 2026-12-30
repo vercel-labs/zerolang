@@ -25,6 +25,7 @@ test("CI workflow and package.json wire all assurance gates (policy-sinks, env-l
       file: "scripts/soundness-mutate.ts",
       args: ["--target", "src/verify/alloc-liveness.ts", "--test", "test/alloc-liveness.test.ts", "--min-kill-rate", "0.60"],
     },
+    { script: "check:blind-recall", file: "scripts/check-blind-recall.ts" },
   ];
 
   for (let i = 0; i < required.length; i++) {

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "five_dashes", "buffers": { "buf": "2d2d2d2d2d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "valid": 1 } },
+    { "name": "four_dashes", "buffers": { "buf": "2d2d2d2d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "valid": 0 } },
+    { "name": "wrong_fifth", "buffers": { "buf": "2d2d2d2d41" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "valid": 0 } }
+  ]
+}

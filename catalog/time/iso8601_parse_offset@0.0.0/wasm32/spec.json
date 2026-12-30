@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "buf",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "offset_sec",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "result",
+          "name": "offset_sec"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 86400
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 172740
+      }
+    }
+  ]
+}

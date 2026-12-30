@@ -65,7 +65,7 @@ test("Stdlib Area 23 (time-proofs): rfc3339_time_valid native spec evaluates cle
   }
 });
 
-test("Stdlib Area 23 (time-proofs): all 59 sealed Z3 obligations prove live when Z3 is available", (t) => {
+test("Stdlib Area 23 (time-proofs): all 94 sealed Z3 obligations prove live when Z3 is available", (t) => {
   try {
     execFileSync("z3", ["--version"], { stdio: "pipe" });
   } catch {
@@ -126,7 +126,7 @@ test("Stdlib Area 23 (time-proofs): all 59 sealed Z3 obligations prove live when
         proved++;
       }
     }
-    assert.equal(proved, 59, "expected 59 live Z3 proofs across catalog/time");
+    assert.equal(proved, 94, "expected 94 live Z3 proofs across catalog/time");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

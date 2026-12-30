@@ -1,0 +1,215 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "webkit_boundary",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2d2d2d2d5765624b6974466f726d426f756e64617279374d41345957786b54725a75306757"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:37"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "all_punct_bchars",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2728292b5f2c2d2e2f3a3d3f203039415a617a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:19"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "internal_space_ok",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "706172742031"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "trailing_space_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "706172743120"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lone_space_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "semicolon_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6162633b646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "quote_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "61626322646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "at_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "61626340646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "max_70_ok",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "62626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:70"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "over_71_rejected",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:71"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "high_offset_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65531,
+          "hex": "626e645f31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65531",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}
