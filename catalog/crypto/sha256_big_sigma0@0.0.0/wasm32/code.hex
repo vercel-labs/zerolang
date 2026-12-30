@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 07 15                                                          ; export section
+0016: 01                                                             ; 1 export
+0017: 11 73 68 61 32 35 36 5f 62 69 67 5f 73 69 67 6d 61 30 00 00    ; export "sha256_big_sigma0" func 0
+002b: 0a 27                                                          ; code section
+002d: 01                                                             ; 1 body
+002e: 25                                                             ; body size (37)
+002f: 00                                                             ; 0 locals
+0030: 20 00 41 02 76 20 00 41 1e 74 72                               ; ROTR(x, 2)
+003b: 20 00 41 0d 76 20 00 41 13 74 72 73                            ; ^ ROTR(x, 13)
+0047: 20 00 41 16 76 20 00 41 0a 74 72 73 0b                         ; ^ ROTR(x, 22); end

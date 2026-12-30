@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                      ; magic \0asm
+0004: 01 00 00 00                      ; version 1
+0008: 01 07                            ; type section
+000a: 01 60 02 7e 7e 01 7e             ; (i64, i64) -> i64
+0011: 03 02                            ; function section
+0013: 01 00                            ; 1 func: type 0
+0015: 07 0a                            ; export section
+0017: 01                               ; 1 export
+0018: 06 72 6f 74 72 36 34 00 00       ; export "rotr64" func 0
+0021: 0a 12                            ; code section
+0023: 01                               ; 1 body
+0024: 10                               ; body size (16)
+0025: 00                               ; 0 locals
+0026: 20 00 20 01 88                   ; x >>u (r & 63)
+002b: 20 00 42 00 20 01 7d 86          ; x << ((0 - r) & 63)
+0033: 84 0b                            ; i64.or; end
