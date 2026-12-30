@@ -52,6 +52,39 @@ const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_N
 const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
 
+/**
+ * Compiled-in release solver binary SHA-256 digests (`sha256:<64 hex>`), keyed by solver name.
+ * Empty until release solver binaries are pinned directly into the `zero` executable; a receipt
+ * claiming `solver_provenance: "compiled_pin"` NEVER satisfies `deployed-execution` unless every
+ * participating solver binary digest matches an entry here.
+ */
+const COMPILED_RELEASE_SOLVER_PINS: Readonly<Record<string, readonly string[]>> = {
+  z3: [],
+  bitwuzla: [],
+};
+
+function isCompiledReleaseSolverPinVerified(
+  solver: string,
+  primarySha: string | null,
+  secondarySolver: string | null,
+  secondarySha: string | null,
+): boolean {
+  if (solver === "none" || solver === "not_applicable") {
+    return false;
+  }
+  const primaryPins = COMPILED_RELEASE_SOLVER_PINS[solver];
+  if (primaryPins === undefined || primarySha === null || primaryPins.indexOf(primarySha) < 0) {
+    return false;
+  }
+  if (secondarySolver !== null && secondarySolver.length > 0 && secondarySolver !== "none") {
+    const secPins = COMPILED_RELEASE_SOLVER_PINS[secondarySolver];
+    if (secPins === undefined || secondarySha === null || secPins.indexOf(secondarySha) < 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function isDeployablePolicyId(value: string): value is DeployablePolicyId {
   return (
     value === "local-replay" ||
@@ -199,6 +232,16 @@ function fail(code: string, message: string): VerifyReceiptResult {
  * Verifies a sealed `zerolang-proof-receipt-v2` file against its HMAC key and bound artifacts.
  */
 export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceiptResult {
+  const hasAxisRequirement =
+    opts.requireFunctional === true ||
+    opts.requireConstantTime === true ||
+    opts.requireSecretErasure === true;
+  if (hasAxisRequirement && (opts.policy === undefined || opts.policy === null)) {
+    return fail(
+      "verify-receipt-policy-required",
+      "requireFunctional, requireConstantTime, and requireSecretErasure require an explicit policy (local-replay, conditional-release, or deployed-execution)",
+    );
+  }
   const recRead = readBoundedRegularFile(opts.receiptPath, "receipt");
   if (!recRead.ok) return fail(recRead.code, recRead.message);
 
@@ -610,9 +653,15 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
         `--policy must be one of local-replay, conditional-release, deployed-execution; got '${String(opts.policy)}'`,
       );
     }
+    const secondarySolver = asString(objGet(root, "secondary_solver"));
+    const secondarySolverBinSha = asString(objGet(root, "secondary_solver_binary_sha256"));
+    const compiledSolverPinVerified =
+      solverProvenance === "compiled_pin" &&
+      solverTrusted &&
+      isCompiledReleaseSolverPinVerified(solver, solverBinSha, secondarySolver, secondarySolverBinSha);
     const decision = evaluateProofReceiptPolicy(opts.policy, recRead.text, {
       evaluatorKey,
-      compiledSolverPinVerified: solverProvenance === "compiled_pin",
+      compiledSolverPinVerified,
       requireFunctional: opts.requireFunctional === true,
       requireConstantTime: opts.requireConstantTime === true,
       requireSecretErasure: opts.requireSecretErasure === true,

@@ -13,6 +13,7 @@ import {
   type SolverProvenance,
 } from "../../src/experimental/prove/attestation.ts";
 import { computeQuerySetDigest, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
+import { verifyProofReceiptFile } from "../../src/experimental/prove/verify-receipt.ts";
 import { runCli } from "../harness.ts";
 
 const TEST_KEY = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -177,7 +178,17 @@ test("CLI: verify-receipt --policy enforces local-replay, conditional-release, a
     const rCond = runCli(["verify-receipt", "--receipt", recPath, "--dir", routine, "--policy", "conditional-release"]);
     assert.equal(rCond.status, 0, rCond.stdout + rCond.stderr);
 
-    // 4. Negative: deployed-execution --require-ct rejects unattested hardware timing mode.
+    // 4. Positive: deployed-execution --require-secret-erasure passes on static side-channel receipt (no solver required),
+    //    while deployed-execution --require-ct rejects unattested hardware timing mode.
+    const rDepErase = runCli([
+      "verify-receipt", "--receipt", recPath, "--dir", routine, "--policy", "deployed-execution", "--require-secret-erasure",
+    ]);
+    assert.equal(rDepErase.status, 0, rDepErase.stdout + rDepErase.stderr);
+    const jDepErase = JSON.parse(rDepErase.stdout) as { ok: boolean; policy_decision?: { ok: boolean; policy: string } };
+    assert.equal(jDepErase.ok, true);
+    assert.equal(jDepErase.policy_decision?.ok, true);
+    assert.equal(jDepErase.policy_decision?.policy, "deployed-execution");
+
     const rDepCt = runCli([
       "verify-receipt", "--receipt", recPath, "--dir", routine, "--policy", "deployed-execution", "--require-ct",
     ]);
@@ -272,10 +283,12 @@ test("CLI: verify-receipt --policy enforces solver provenance and crosscheck tie
     assert.equal(depSelfPinned.status, 1, depSelfPinned.stdout + depSelfPinned.stderr);
     assert.equal(JSON.parse(depSelfPinned.stdout).code, "verify-receipt-policy-failed");
 
-    // C. compiled_pin + dual-solver crosschecked receipt: passes deployed-execution --require-functional.
-    const recDeployed = join(work, "deployed.json");
+    // C. Security regression: a sealed receipt claiming `solver_provenance: "compiled_pin"` with an
+    //    unverified solver binary digest MUST be refused by deployed-execution (never trusting the
+    //    self-reported provenance label without matching a real compiled-in release solver pin).
+    const recSpoofedPin = join(work, "spoofed-compiled-pin.json");
     writeFileSync(
-      recDeployed,
+      recSpoofedPin,
       buildSealedFunctionalReceipt(base, {
         key: TEST_KEY,
         solverProvenance: "compiled_pin",
@@ -284,15 +297,58 @@ test("CLI: verify-receipt --policy enforces solver provenance and crosscheck tie
       }),
       "utf8",
     );
-    const depOk = runCli([
-      "verify-receipt", "--receipt", recDeployed, "--dir", routine, "--key", keyPath,
+    const depSpoofed = runCli([
+      "verify-receipt", "--receipt", recSpoofedPin, "--dir", routine, "--key", keyPath,
       "--policy", "deployed-execution", "--require-functional",
     ]);
-    assert.equal(depOk.status, 0, depOk.stdout + depOk.stderr);
-    const jDepOk = JSON.parse(depOk.stdout) as { ok: boolean; policy_decision?: { ok: boolean; policy: string } };
-    assert.equal(jDepOk.ok, true);
-    assert.equal(jDepOk.policy_decision?.ok, true);
-    assert.equal(jDepOk.policy_decision?.policy, "deployed-execution");
+    assert.equal(depSpoofed.status, 1, depSpoofed.stdout + depSpoofed.stderr);
+    const jDepSpoofed = JSON.parse(depSpoofed.stdout) as {
+      ok: boolean;
+      code?: string;
+      policy_decision?: { ok: boolean; failures?: Array<{ code: string; detail: string }> };
+    };
+    assert.equal(jDepSpoofed.ok, false);
+    assert.equal(jDepSpoofed.code, "verify-receipt-policy-failed");
+    assert.equal(jDepSpoofed.policy_decision?.ok, false);
+    assert.ok(
+      jDepSpoofed.policy_decision?.failures?.some(
+        (f) => f.code === "forbidden-premise" && f.detail.includes("local_self_pinned"),
+      ),
+      "unverified compiled_pin claim must be downgraded to local_self_pinned and refused by deployed-execution",
+    );
+
+    // D. Programmatic API security regression: passing requireFunctional / requireConstantTime /
+    //    requireSecretErasure directly to verifyProofReceiptFile without an explicit policy MUST
+    //    fail closed with verify-receipt-policy-required instead of silently skipping enforcement.
+    const hexPath = join(process.cwd(), routine, "code.hex");
+    const specPath = join(process.cwd(), "catalog/crypto/ct_is_zero@0.0.0/spec.json");
+    const contractPath = join(process.cwd(), "catalog/crypto/ct_is_zero@0.0.0/manifest.json");
+    const hintsPath = join(process.cwd(), routine, "proof.json");
+    const axisCases: ReadonlyArray<
+      Partial<{ requireFunctional: boolean; requireConstantTime: boolean; requireSecretErasure: boolean }>
+    > = [
+      { requireFunctional: true },
+      { requireConstantTime: true },
+      { requireSecretErasure: true },
+    ];
+    for (let i = 0; i < axisCases.length; i++) {
+      const apiRes = verifyProofReceiptFile({
+        receiptPath: recSelfPinned,
+        hexPath,
+        wasmPath: null,
+        specPath,
+        contractPath,
+        hintsPath,
+        keyPath,
+        requireTrustedSolver: false,
+        disallowCacheHit: false,
+        ...axisCases[i],
+      });
+      assert.equal(apiRes.ok, false, "programmatic axis requirement without policy must fail closed");
+      if (!apiRes.ok) {
+        assert.equal(apiRes.code, "verify-receipt-policy-required");
+      }
+    }
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
