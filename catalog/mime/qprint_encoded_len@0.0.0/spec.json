@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "qp_len",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": { "op": "lit", "sort": "u64", "v": 0 },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            { "op": "eq", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 9 } },
+            {
+              "op": "and",
+              "args": [
+                { "op": "uge", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 32 } },
+                { "op": "ule", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 126 } },
+                { "op": "ne", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 61 } }
+              ]
+            }
+          ]
+        },
+        "then": { "op": "add", "a": { "op": "acc" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+        "else": { "op": "add", "a": { "op": "acc" }, "b": { "op": "lit", "sort": "u64", "v": 3 } }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    { "op": "eq", "a": { "op": "result", "name": "out_len" }, "b": { "op": "fold_at", "name": "qp_len", "index": { "op": "param", "name": "len" } } }
+  ]
+}

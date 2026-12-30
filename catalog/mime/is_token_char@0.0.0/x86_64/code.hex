@@ -1,0 +1,24 @@
+; mime/is_token_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if RFC 2045 §5.1 token char, else 0
+0000: 8d 47 df       ; lea eax, [rdi - 0x21]
+0003: 83 f8 5d       ; cmp eax, 93
+0006: 77 2d          ; ja ret0 (0x35)
+0008: 8d 47 c6       ; lea eax, [rdi - 0x3a]
+000b: 83 f8 06       ; cmp eax, 6
+000e: 76 25          ; jbe ret0 (0x35)
+0010: 8d 47 a5       ; lea eax, [rdi - 0x5b]
+0013: 83 f8 02       ; cmp eax, 2
+0016: 76 1d          ; jbe ret0 (0x35)
+0018: 8d 47 d8       ; lea eax, [rdi - 0x28]
+001b: 83 f8 01       ; cmp eax, 1
+001e: 76 15          ; jbe ret0 (0x35)
+0020: 83 ff 22       ; cmp edi, 0x22
+0023: 74 10          ; je ret0 (0x35)
+0025: 83 ff 2c       ; cmp edi, 0x2c
+0028: 74 0b          ; je ret0 (0x35)
+002a: 83 ff 2f       ; cmp edi, 0x2f
+002d: 74 06          ; je ret0 (0x35)
+002f: b8 01 00 00 00 ; mov eax, 1
+0034: c3             ; ret
+0035: 31 c0          ; ret0: xor eax, eax
+0037: c3             ; ret

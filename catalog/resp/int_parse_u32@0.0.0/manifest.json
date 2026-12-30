@@ -103,9 +103,11 @@
       "files": {
         "intent.md": "sha256:f2c2ce7def0d67c860e0eeb63d813072b822e33502a86502a54206a209f44819",
         "tests/public.json": "sha256:6e3e44d366b8d124e0d2f61e0448359593b2b136049088146fae7f327b08169c",
-        "x86_64/code.hex": "sha256:e86355c993cb5ceeabc1b0fa7bcb06134e0aa9dfd2115c25945b117558d15910"
+        "x86_64/code.hex": "sha256:e86355c993cb5ceeabc1b0fa7bcb06134e0aa9dfd2115c25945b117558d15910",
+        "x86_64/proof.json": "sha256:0bd1dd1aaefc5780ca932aa3d0def6e22515842cc55ffc47cba2ee72395dc83c",
+        "x86_64/spec.json": "sha256:4ba8375733e0265dd362967b26748a0242d7ca2281dc3f4e0683ca26bf3ada4f"
       },
-      "bundle_digest": "sha256:588b38eac80bf36badae30309068282d4e82a01bb3e95ac05a20a082165ab63f",
+      "bundle_digest": "sha256:c9c82acab3c6dbf7782f421183a9e25e6c60080735627997de8290ff27f1144e",
       "tests_digest": "sha256:230b00000647e65893385c834c2945b838980ef1930d6b92dda442e73ba025bf"
     },
     "arm64": {
@@ -220,11 +222,13 @@
         }
       },
       "files": {
+        "arm64/code.hex": "sha256:f80ebef6d65fa9b3d88d0c5b06c59fa90b967901264a71c4485cb751b1a550bd",
+        "arm64/proof.json": "sha256:467d2054d4e6414b0c703596df4a53dd31076731b8587e33d0de29ac574db487",
+        "arm64/spec.json": "sha256:4ba8375733e0265dd362967b26748a0242d7ca2281dc3f4e0683ca26bf3ada4f",
         "intent.md": "sha256:f2c2ce7def0d67c860e0eeb63d813072b822e33502a86502a54206a209f44819",
-        "tests/public.json": "sha256:6e3e44d366b8d124e0d2f61e0448359593b2b136049088146fae7f327b08169c",
-        "arm64/code.hex": "sha256:f80ebef6d65fa9b3d88d0c5b06c59fa90b967901264a71c4485cb751b1a550bd"
+        "tests/public.json": "sha256:6e3e44d366b8d124e0d2f61e0448359593b2b136049088146fae7f327b08169c"
       },
-      "bundle_digest": "sha256:b6b4981d5ac7ee8af7a1ac79ba5d1fe9e1dbad09fa978d9dffa323423f4c7a3f",
+      "bundle_digest": "sha256:81e83c972c506aaad89d8fb3a24167ee744e77a5031470072dc2029690382fb6",
       "tests_digest": "sha256:230b00000647e65893385c834c2945b838980ef1930d6b92dda442e73ba025bf"
     },
     "wasm32": {

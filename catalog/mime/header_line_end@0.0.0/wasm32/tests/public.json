@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "simple_crlf", "mem_writes": [{ "offset": 16, "hex": "5375626a6563743a2068690d0a46726f6d3a2061" }], "steps": [{ "args": ["i32:16", "i32:20"], "expected": "i32:11" }] },
+    { "name": "folded_space", "mem_writes": [{ "offset": 16, "hex": "5375623a20610d0a20620d0a463a2031" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i32:10" }] },
+    { "name": "folded_tab_lf", "mem_writes": [{ "offset": 16, "hex": "533a20610a09620a583a2031" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:7" }] },
+    { "name": "no_newline", "mem_writes": [{ "offset": 16, "hex": "583a2031" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:4" }] }
+  ]
+}
