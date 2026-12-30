@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "323530"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ehlo_multi",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3235302d5354415254544c530d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "final_line",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "323530204f4b0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "err_multi",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3535302d5573657220756e6b6e6f776e0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:18"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bad_digit",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3236302d6261640d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:9"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

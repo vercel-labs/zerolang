@@ -1,0 +1,36 @@
+; ws/payload_len_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = RFC 6455 §5.2 payload length (7-bit, BE 16-bit, or BE 63-bit), else 0
+0000: 48 83 fe 02    ; cmp rsi, 2
+0004: 72 56          ; jb ret0 (005c)
+0006: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+000a: 83 e0 7f       ; and eax, 0x7f
+000d: 83 f8 7e       ; cmp eax, 126
+0010: 74 06          ; je ext16 (0018)
+0012: 83 f8 7f       ; cmp eax, 127
+0015: 74 15          ; je ext64 (002c)
+0017: c3             ; ret
+0018: 48 83 fe 04    ; ext16: cmp rsi, 4
+001c: 72 3e          ; jb ret0 (005c)
+001e: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0022: c1 e0 08       ; shl eax, 8
+0025: 0f b6 4f 03    ; movzx ecx, byte ptr [rdi + 3]
+0029: 09 c8          ; or eax, ecx
+002b: c3             ; ret
+002c: 48 83 fe 0a    ; ext64: cmp rsi, 10
+0030: 72 2a          ; jb ret0 (005c)
+0032: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+0036: 83 f8 7f       ; cmp eax, 0x7f
+0039: 77 21          ; ja ret0 (005c)
+003b: b9 03 00 00 00 ; mov ecx, 3
+0040: 48 83 f9 0a    ; loop: cmp rcx, 10
+0044: 73 15          ; jae done (005b)
+0046: 48 39 f1       ; cmp rcx, rsi
+0049: 73 11          ; jae ret0 (005c)
+004b: 48 c1 e0 08    ; shl rax, 8
+004f: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+0053: 48 09 d0       ; or rax, rdx
+0056: 48 ff c1       ; inc rcx
+0059: eb e5          ; jmp loop (0040)
+005b: c3             ; done: ret
+005c: 31 c0          ; ret0: xor eax, eax
+005e: c3             ; ret

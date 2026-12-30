@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_eq",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "diff_one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "max_eq",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:-1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "max_diff",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:-2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    }
+  ]
+}

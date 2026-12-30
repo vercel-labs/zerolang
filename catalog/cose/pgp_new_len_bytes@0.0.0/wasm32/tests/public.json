@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "one_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "one_191",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:191"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "two_192",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:192"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "two_223",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:223"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "partial_224",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:224"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "partial_254",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:254"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "five_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

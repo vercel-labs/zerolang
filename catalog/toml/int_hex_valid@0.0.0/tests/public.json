@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "prefix_only",
+      "buffers": {
+        "buf": "3078"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "buf": "30786465616462656566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "upper_sep",
+      "buffers": {
+        "buf": "307844455f41445f3039"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "leading_u",
+      "buffers": {
+        "buf": "30785f31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "trailing_u",
+      "buffers": {
+        "buf": "3078315f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "double_u",
+      "buffers": {
+        "buf": "3078315f5f32"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "upper_X_rejected",
+      "buffers": {
+        "buf": "30583161"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_digit",
+      "buffers": {
+        "buf": "30783167"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

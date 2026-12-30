@@ -1,0 +1,22 @@
+; ws/close_code_class (linux-x86_64, zerolang-leaf-v1)
+; rdi = code (0..65535) -> rax = RFC 6455 §7.4 close code class: 1=1000..1015, 2=1016..2999, 3=3000..3999, 4=4000..4999, else 0
+0000: 81 ff e8 03 00 00 ; cmp edi, 1000
+0006: 72 26             ; jb ret_0 (002e)
+0008: 81 ff f7 03 00 00 ; cmp edi, 1015
+000e: 76 21             ; jbe ret_1 (0031)
+0010: 81 ff b7 0b 00 00 ; cmp edi, 2999
+0016: 76 1f             ; jbe ret_2 (0037)
+0018: 81 ff 9f 0f 00 00 ; cmp edi, 3999
+001e: 76 1d             ; jbe ret_3 (003d)
+0020: 81 ff 87 13 00 00 ; cmp edi, 4999
+0026: 77 06             ; ja ret_0 (002e)
+0028: b8 04 00 00 00    ; mov eax, 4
+002d: c3                ; ret
+002e: 31 c0             ; ret_0: xor eax, eax
+0030: c3                ; ret
+0031: b8 01 00 00 00    ; ret_1: mov eax, 1
+0036: c3                ; ret
+0037: b8 02 00 00 00    ; ret_2: mov eax, 2
+003c: c3                ; ret
+003d: b8 03 00 00 00    ; ret_3: mov eax, 3
+0042: c3                ; ret

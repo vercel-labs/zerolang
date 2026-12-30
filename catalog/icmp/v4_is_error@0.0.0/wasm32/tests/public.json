@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "echo_reply_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dest_unreach_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "redirect_5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "echo_req_8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "time_exceeded_11",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:11"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "param_prob_12",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "other_13",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:13"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

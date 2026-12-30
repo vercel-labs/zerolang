@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "midnight",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5a5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "30303a30303a3030"
+        }
+      ]
+    },
+    {
+      "name": "noon",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:12",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "31323a30303a3030"
+        }
+      ]
+    },
+    {
+      "name": "end_of_day",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:23",
+            "i32:59",
+            "i32:59"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "ffffffffffffffff"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "32333a35393a3539"
+        }
+      ]
+    },
+    {
+      "name": "leap_second",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:23",
+            "i32:59",
+            "i32:60"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "5555555555555555"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "32333a35393a3630"
+        }
+      ]
+    },
+    {
+      "name": "single_digits",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7",
+            "i32:8",
+            "i32:9"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "30373a30383a3039"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary_offset_1",
+      "steps": [
+        {
+          "args": [
+            "i32:65",
+            "i32:14",
+            "i32:35",
+            "i32:42"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aa0000000000000000bb"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "aa31343a33353a3432bb"
+        }
+      ]
+    }
+  ]
+}

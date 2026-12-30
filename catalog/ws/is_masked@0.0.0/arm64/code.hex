@@ -1,0 +1,5 @@
+; ws-arm64/is_masked (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = b1 (0..255) -> x0 = 1 if RFC 6455 §5.2 MASK bit ((b1 >> 7) & 1) is set, else 0
+0000: 00 7c 07 53 ; lsr w0, w0, #7
+0004: 00 00 00 12 ; and w0, w0, #1
+0008: c0 03 5f d6 ; ret

@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "none_0x81", "steps": [{ "args": ["i32:129"], "expected": "i32:0" }] },
+    { "name": "rsv1_0xc1", "steps": [{ "args": ["i32:193"], "expected": "i32:4" }] },
+    { "name": "all_0xf2", "steps": [{ "args": ["i32:242"], "expected": "i32:7" }] }
+  ]
+}

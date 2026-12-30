@@ -1,0 +1,14 @@
+; mem/find_ne_byte (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf (read span = rsi), rsi = len, rdx = needle (u8) -> rax = first idx with buf[i] != needle, or -1
+0000: 0f b6 d2             ; movzx edx, dl
+0003: 31 c0                ; xor eax, eax
+0005: 48 39 f0             ; loop: cmp rax, rsi
+0008: 73 0e                ; jae fail
+000a: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi + rax]
+000e: 39 d1                ; cmp ecx, edx
+0010: 75 05                ; jne done
+0012: 48 ff c0             ; inc rax
+0015: eb ee                ; jmp loop
+0017: c3                   ; done: ret
+0018: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+001f: c3                   ; ret

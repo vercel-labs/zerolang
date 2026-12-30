@@ -200,6 +200,73 @@
       },
       "bundle_digest": "sha256:3baa2d3233ccdddc9662bf94eb7ea453eb318dd09c51318696d7fa7495dd246c",
       "tests_digest": "sha256:ebdd9c1d945bb98b552ce335fdb02ad03f2234037e58ccbc9e6aff0c95fda2ac"
+    },
+    "wasm32": {
+      "id": "img-wasm/aa_resolve",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "img-wasm/aa_resolve",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:478f6547fe875dd60a442425e90d1b1f89dbebf84dc2b35e704cf9e1e9eabacf",
+        "code_bytes": 397,
+        "export": "aa_resolve",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "src_hi",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "dst_lo",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "w",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "h",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "scale",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "dst_out",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 4096
+        }
+      },
+      "files": {
+        "intent.md": "sha256:c686330bd5423e28cb17069ed781560f58052c7fbd3be89e0c3a1cf12b7473b4",
+        "wasm32/code.hex": "sha256:318b7b685bd9cf9e136653513862e84990301d62d59fcd22c942ac373884d040",
+        "wasm32/tests/public.json": "sha256:456be67873fbe5e795b2026cf49a408e3bb08a8f54a70efb0ba9a3dc8bdc7ce3"
+      },
+      "bundle_digest": "sha256:e70c1868c0d08bf8e251a4267bd335937326f2cebd25a581ec8dc2faf7e1fd40",
+      "tests_digest": "sha256:e37678faaf6d43579b94a17dab767371b3dac850d564dec0c31e785c08c3698f"
     }
   }
 }

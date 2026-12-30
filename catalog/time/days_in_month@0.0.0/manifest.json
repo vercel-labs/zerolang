@@ -198,6 +198,57 @@
       },
       "bundle_digest": "sha256:fa2ebad124dbca2f98d3921575c8dd04775f332b29aa981a02872c07abc21157",
       "tests_digest": "sha256:57412f44a252725a15ee1e4e9e87ccbdbd770def20d5f48f2c854c58c87d90d9"
+    },
+    "wasm32": {
+      "id": "time-wasm/days_in_month",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/days_in_month",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e88677259dfd7fe88759532fdc6a2091ce3ff6bf3e6f603ccb30e37787eb8ee1",
+        "code_bytes": 142,
+        "export": "days_in_month",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "year",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "month",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "days",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:79d7d89df02eaa3097bbf236658edb40658828aa3dcde1d1555b332347bb6de6",
+        "wasm32/code.hex": "sha256:f6d1fbd717c1e8af80da2aa038dc3727c177a2cd881e935b531e09a4dfb0bce1",
+        "wasm32/tests/public.json": "sha256:6c9f00361159bb23b1784318576726d9532b6d9d9104c32c99ca49036876feeb"
+      },
+      "bundle_digest": "sha256:32a17d194fbe4f20f76f92661d05db33bcbf6d35d08717d06a57419e3eeaa238",
+      "tests_digest": "sha256:8fc1ff34f28038bc3effc237dff8423ff0c0f035e1aaadc0c7cbc9c430c11bbd"
     }
   }
 }

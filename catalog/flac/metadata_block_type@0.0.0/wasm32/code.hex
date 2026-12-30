@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 06                                                             ; type section
+000a: 01 60 01 7f 01 7f                                                 ; (i32) -> i32
+0010: 03 02                                                             ; function section
+0012: 01 00                                                             ; func 0 -> type 0
+0014: 05 04                                                             ; memory section
+0016: 01 01 01 01                                                       ; 1 page min=1 max=1
+001a: 07 20                                                             ; export section
+001c: 02                                                                ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0026: 13 6d 65 74 61 64 61 74 61 5f 62 6c 6f 63 6b 5f 74 79 70 65 00 00 ; export "metadata_block_type" func 0
+003c: 0a 19                                                             ; code section
+003e: 01 17                                                             ; 1 body
+0040: 01 01 7f                                                          ; 1 i32 local: 1=t
+0043: 20 00 41 ff 00 71 22 01 41 06 4b 04 40 41 7f 0f 0b 20 01 0b       ; t = b & 0x7f; return t >u 6 ? -1 : t; end

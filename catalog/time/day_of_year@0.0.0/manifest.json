@@ -216,6 +216,62 @@
       },
       "bundle_digest": "sha256:dd1ab9783425790bcfc98ddf8571efe2aecd8a3522d8f5a568e46b3d52c16584",
       "tests_digest": "sha256:fc2fc5205963ef453b8c5e2992f35dd694b8503e0445e59d0e23aaccc5add95c"
+    },
+    "wasm32": {
+      "id": "time-wasm/day_of_year",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "time-wasm/day_of_year",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:53d224eb28880b39746b8aa46dd213bf2cb41713a372ccf5f9e4881e6a78391b",
+        "code_bytes": 219,
+        "export": "day_of_year",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "year",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "month",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "day",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "doy",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:2c19ad472c380ebe430eacf7b00c32ee14523654aed73772c7020b0b7e7286b4",
+        "wasm32/code.hex": "sha256:85c8d834de0a9e1a1301c457be869b9cb5877f1af6e9116a98dbac4be20996cc",
+        "wasm32/tests/public.json": "sha256:d6afc1ed005e2656e4dd18cc3f3b8dda55b1b7cccc082b9bec50b27f3e324d1a"
+      },
+      "bundle_digest": "sha256:fb528729584ef9a641c82579b137a137e87de82a2d10029ad5659cde8beac86e",
+      "tests_digest": "sha256:1cdd499eba00fe2cf9d1862611346fd940c354a785cbd2be92d37f031bb0ffbd"
     }
   }
 }

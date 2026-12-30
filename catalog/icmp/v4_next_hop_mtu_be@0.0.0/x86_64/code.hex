@@ -1,0 +1,19 @@
+; icmp/v4_next_hop_mtu_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = big-endian u16 Next-Hop MTU at buf[6..8] if len >= 8, type == 3, code == 4, else -1
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 24          ; jb fail
+0006: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0009: 83 f8 03       ; cmp eax, 3
+000c: 75 1c          ; jne fail
+000e: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0012: 83 f8 04       ; cmp eax, 4
+0015: 75 13          ; jne fail
+0017: 0f b6 47 06    ; movzx eax, byte ptr [rdi + 6]
+001b: c1 e0 08       ; shl eax, 8
+001e: 0f b6 4f 07    ; movzx ecx, byte ptr [rdi + 7]
+0022: 09 c8          ; or eax, ecx
+0024: 25 ff ff 00 00 ; and eax, 0xffff
+0029: c3             ; ret
+002a: 31 c0          ; fail: xor eax, eax
+002c: 48 ff c8       ; dec rax
+002f: c3             ; ret

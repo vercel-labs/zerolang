@@ -1,0 +1,111 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "identical_4b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "102030ff"
+        },
+        {
+          "offset": 32,
+          "hex": "102030ff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:4"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "diff_1_2_3",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0a141e"
+        },
+        {
+          "offset": 32,
+          "hex": "0b1221"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:3"
+          ],
+          "expected": "i64:14"
+        }
+      ]
+    },
+    {
+      "name": "max_contrast_2b",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00ff"
+        },
+        {
+          "offset": 32,
+          "hex": "ff00"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:2"
+          ],
+          "expected": "i64:130050"
+        }
+      ]
+    },
+    {
+      "name": "rgb_pixel_err",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "804020"
+        },
+        {
+          "offset": 32,
+          "hex": "7c461a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:3"
+          ],
+          "expected": "i64:88"
+        }
+      ]
+    }
+  ]
+}

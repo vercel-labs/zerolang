@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lt0_1b",
+      "params": {
+        "b0": 132
+      },
+      "returns": {
+        "nbytes": 1
+      }
+    },
+    {
+      "name": "lt1_2b",
+      "params": {
+        "b0": 153
+      },
+      "returns": {
+        "nbytes": 2
+      }
+    },
+    {
+      "name": "lt2_4b",
+      "params": {
+        "b0": 154
+      },
+      "returns": {
+        "nbytes": 4
+      }
+    },
+    {
+      "name": "lt3_indet",
+      "params": {
+        "b0": 155
+      },
+      "returns": {
+        "nbytes": 0
+      }
+    },
+    {
+      "name": "old_tag0",
+      "params": {
+        "b0": 128
+      },
+      "returns": {
+        "nbytes": -1
+      }
+    },
+    {
+      "name": "new_fmt",
+      "params": {
+        "b0": 193
+      },
+      "returns": {
+        "nbytes": -1
+      }
+    }
+  ]
+}

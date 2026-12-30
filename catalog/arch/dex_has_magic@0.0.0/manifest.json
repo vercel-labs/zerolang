@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:979e7c90add8dc58864051b1af764151241952d5e69bf44c512baabe04ac1ac0",
       "tests_digest": "sha256:00f51db092c23ec50bbfc6280bdb4cc64a5fb46cb066672a3b1c1ba92f381088"
+    },
+    "wasm32": {
+      "id": "arch-wasm/dex_has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arch-wasm/dex_has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:7d49f6e1ef84ef12c088ff8f5cf476d68a71382cf16ca8aa21b3cf8571956d6b",
+        "code_bytes": 141,
+        "export": "dex_has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8ad369a3f12089cd54f98a36066fe6f60834a0839c2bea9bd11e628f05335745",
+        "wasm32/code.hex": "sha256:7dfd58fe0287dfc240b227465753028785b222c910be292b45264d6c6507014a",
+        "wasm32/spec.json": "sha256:6a62b0ef96d5612acc8dedd5d8a957f0abc2a95789de177ebaba781616d34356",
+        "wasm32/tests/public.json": "sha256:7f2f1a1331303b8311f391f3bb3b925a6dce5f47f7f6d10614db7040a020c5ae"
+      },
+      "bundle_digest": "sha256:e9803eea97b5a97463bb8f3356cdb1b175a9f6812074c8578e69d0767fc99733",
+      "tests_digest": "sha256:36350f68ba44ed2907e6e735a496cfe39534a26cb7dd351dbb78cbd4bc7ef3a9"
     }
   }
 }

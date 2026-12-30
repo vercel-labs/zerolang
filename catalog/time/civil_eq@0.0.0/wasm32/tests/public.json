@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "equal_2024_02_29",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "e8070000020000001d000000"
+        },
+        {
+          "offset": 96,
+          "hex": "e8070000020000001d000000"
+        }
+      ]
+    },
+    {
+      "name": "diff_year",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "e8070000020000001d000000"
+        },
+        {
+          "offset": 96,
+          "hex": "e9070000020000001d000000"
+        }
+      ]
+    },
+    {
+      "name": "diff_month",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "e8070000020000001d000000"
+        },
+        {
+          "offset": 96,
+          "hex": "e8070000030000001d000000"
+        }
+      ]
+    },
+    {
+      "name": "diff_day",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "e8070000020000001d000000"
+        },
+        {
+          "offset": 96,
+          "hex": "e8070000020000001c000000"
+        }
+      ]
+    }
+  ]
+}

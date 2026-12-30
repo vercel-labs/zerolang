@@ -220,6 +220,59 @@
       },
       "bundle_digest": "sha256:239bb059ec934f5b3a19442d4c7fe64beb687c7a9fa1e96b1b0c70b08a3fa745",
       "tests_digest": "sha256:6bd27fef1b30e7ff37369705767fce0c445518c6f7177e8dfe34c5265aa7096b"
+    },
+    "wasm32": {
+      "id": "tap-wasm/line_kind",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "tap-wasm/line_kind",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:7736ce9f0287a6df40b9076ac91c127fb873017971025519709064d8eda457c6",
+        "code_bytes": 327,
+        "export": "line_kind",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "kind",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:09fa73773b94642e0430aa68bee262bc62378730f320a1c08f65be95c4614889",
+        "wasm32/code.hex": "sha256:7445af1e4a2331a526de7523c75fc74497687c74fc345aa92809081cb59eb35c",
+        "wasm32/spec.json": "sha256:f03701b2c01e105bfa390c8949ea8be4654391320650eb9fe24b92dca04c1517",
+        "wasm32/tests/public.json": "sha256:e2fe3b337c709b47fdce3763ce0f9bf4fe5b269040dead47b1aed7c05e638666"
+      },
+      "bundle_digest": "sha256:c91c65114cf25fc976e0129756ff24fb0d91666b9ecfc4f42566ef1fc44ef748",
+      "tests_digest": "sha256:b613334bf1f831fc7865e50e64c8345e20e113878f76b7c6bd25fd6b071fea72"
     }
   }
 }

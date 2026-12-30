@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "valid" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            { "op": "and", "args": [{ "op": "uge", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 65 } }, { "op": "ule", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 90 } }] },
+            { "op": "and", "args": [{ "op": "uge", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 97 } }, { "op": "ule", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 122 } }] },
+            { "op": "and", "args": [{ "op": "uge", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 48 } }, { "op": "ule", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 57 } }] },
+            { "op": "eq", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 95 } }
+          ]
+        },
+        "then": { "op": "lit", "sort": "u64", "v": 1 },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      }
+    }
+  ]
+}

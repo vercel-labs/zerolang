@@ -1,0 +1,13 @@
+0000: 48 39 f7             ; cmp rdi, rsi
+0003: 72 08                ; jb b_gt_a (-> 000d)
+0005: 48 89 f8             ; mov rax, rdi
+0008: 48 29 f0             ; sub rax, rsi
+000b: eb 06                ; jmp chk_tol (-> 0013)
+000d: 48 89 f0             ; b_gt_a: mov rax, rsi
+0010: 48 29 f8             ; sub rax, rdi
+0013: 48 39 d0             ; chk_tol: cmp rax, rdx
+0016: 77 06                ; ja ret_zero (-> 001e)
+0018: b8 01 00 00 00       ; mov eax, 1
+001d: c3                   ; ret
+001e: 31 c0                ; ret_zero: xor eax, eax
+0020: c3                   ; ret

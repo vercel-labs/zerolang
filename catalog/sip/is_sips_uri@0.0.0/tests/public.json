@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_4",
+      "buffers": {
+        "buf": "73697073"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "lower_sips",
+      "buffers": {
+        "buf": "736970733a626f624062696c6f78692e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "upper_sips",
+      "buffers": {
+        "buf": "534950533a616c6963654061746c616e74612e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 22
+        },
+        "len": 22
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "plain_sip_rejected",
+      "buffers": {
+        "buf": "7369703a626f624062696c6f78692e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "https_rejected",
+      "buffers": {
+        "buf": "68747470733a2f2f6578616d706c652e636f6d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

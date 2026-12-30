@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 16                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 09 63 69 76 69 6c 5f 63 6d 70 00 00                      ; export "civil_cmp" func 0
+0033: 0a 79                                                    ; code section
+0035: 01                                                       ; 1 body
+0036: 77                                                       ; body size
+0037: 01 02 7f                                                 ; 2 i32 locals: 2=x, 3=y
+003a: 20 00 41 f4 ff 03 4b 04 40 41 00 0f 0b                   ; if a >u 65524 return 0
+0047: 20 01 41 f4 ff 03 4b 04 40 41 00 0f 0b                   ; if b >u 65524 return 0
+0054: 20 00 28 02 00 22 02 20 01 28 02 00 22 03 47 04 40       ; if a.y != b.y
+0065: 41 7f 41 01 20 02 20 03 49 1b 0f 0b                      ; return (a.y <u b.y) ? -1 : 1
+0071: 20 00 28 02 04 22 02 20 01 28 02 04 22 03 47 04 40       ; if a.m != b.m
+0082: 41 7f 41 01 20 02 20 03 49 1b 0f 0b                      ; return (a.m <u b.m) ? -1 : 1
+008e: 20 00 28 02 08 22 02 20 01 28 02 08 22 03 47 04 40       ; if a.d != b.d
+009f: 41 7f 41 01 20 02 20 03 49 1b 0f 0b                      ; return (a.d <u b.d) ? -1 : 1
+00ab: 41 00                                                    ; result 0
+00ad: 0b                                                       ; end

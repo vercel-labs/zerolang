@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bit7_clear",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "old_tag0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "old_tag6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:153"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "old_tag15",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:191"
+          ],
+          "expected": "i32:15"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "new_tag0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:192"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "new_tag18",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:210"
+          ],
+          "expected": "i32:18"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "new_tag63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:63"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -217,11 +217,73 @@
       "proof_notes": "- Oracle verification: matches scalar Gram-Schmidt orthogonalization and handedness sign across right-handed, left-handed, and degenerate zero-tangent vertices (`max_err=1.19e-7`). - Latency on Apple M1 (paired with `geom-arm64/mesh_tangents_accum`, 65,536 vertices, 130,050 triangles, 40 randomized interleaved pairs, A/A calibration `1.0006×` CI95 `[0.9910, 1.0103]`): 1.15× faster than safe Rust (`rustc -C opt-level=3`, CI95 `[1.15, 1.15]`) and 1.46× faster than `clang -O3 -fno-math-errno` C (CI95 `[1.46, 1.46]`).",
       "files": {
         "arm64/code.hex": "sha256:f0f9f5e78e5ba950f7e916df7a0601c2c3f7134d4e3a921bb7245c9961c9e10e",
-        "intent.md": "sha256:0bd3fddf47183cb8694cd0cf0c1fde2ab15f2cc12d3eaf0d778f31d97f80dca3",
+        "intent.md": "sha256:1e49ef4d4c590a780cd14840c7a96a4d9656d5cadd33cc7b3d476417a06b83bc",
         "tests/public.json": "sha256:fa1e68e779225d8a1d9827bd9c22015afe3bc32a6ffe05aab4c6ffe8c46d0943"
       },
-      "bundle_digest": "sha256:b20867a663fe064f462bf090fc7c13cbdd4871087958320f7bc2df954c1f1b54",
+      "bundle_digest": "sha256:63fefc150affd4a4fa82fd8ce80ac650ce3be5edcb4a43ac5c9f469c9d6a54f3",
       "tests_digest": "sha256:67908c2e99b68441d31bb78e28c8313391763f81b223a04a7001fe725bca3a97"
+    },
+    "wasm32": {
+      "id": "geom-wasm/mesh_tangents_ortho",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/mesh_tangents_ortho",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:32d6520c2e5f013935f64f7b065e2b4c25333333cdc9ef15a19288640b455668",
+        "code_bytes": 500,
+        "export": "mesh_tangents_ortho",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "normals",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "tan_bitan",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "tangents_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "n_verts",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "err",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 170
+        }
+      },
+      "files": {
+        "intent.md": "sha256:1e49ef4d4c590a780cd14840c7a96a4d9656d5cadd33cc7b3d476417a06b83bc",
+        "wasm32/code.hex": "sha256:d1abfa1679405470f957f84583bd935659edff5474e4cb62af4d62fbb3c753e6",
+        "wasm32/tests/public.json": "sha256:267c43fba27c59a250ccb7bebc41f3345cce00d7224cbdab1b7b5bec065747c8"
+      },
+      "bundle_digest": "sha256:0e9bedbf995fc11f02626e5ac43fef580053275d8c57e41353c836ef4b717c4a",
+      "tests_digest": "sha256:e27cdc085ac2e5abf00f097f53056a2856e901431e1992452d34ddeb0e3a2860"
     }
   }
 }

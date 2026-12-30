@@ -266,6 +266,63 @@
       },
       "bundle_digest": "sha256:1a41f91bb0bc64259ae798e23a68b9bd434814c889eba8d935b74ce07d20b2f9",
       "tests_digest": "sha256:142f46e84ce4b52fb1183664b2a5cdeaf464cb207ca727db3ad5ace6fecdca01"
+    },
+    "wasm32": {
+      "id": "img-wasm/sse_u8",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "img-wasm/sse_u8",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:817a64bf6f43dd5426d54aaf31b76c2850c84d81cfe9a38a4dd4f0949c76b54c",
+        "code_bytes": 183,
+        "export": "sse_u8",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "a",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "b",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "sse",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 65536
+        }
+      },
+      "files": {
+        "intent.md": "sha256:dac7243b108defb0bc64b2e2972580c157c28c323fb1105c2e6bdaf163325099",
+        "wasm32/code.hex": "sha256:dd089affb97001e300e83f95c0babccef9a9de20bc929a394a86bddfbb54ca12",
+        "wasm32/tests/public.json": "sha256:95c366370212577ebd420662ffa0295a5a2be81b6ffe76a0f8c7f44861d38444"
+      },
+      "bundle_digest": "sha256:7269325a6b4e525950151e7e59514b574854a02a1eb379eca22137d19106e147",
+      "tests_digest": "sha256:86a0a692cedca061673e7b68dc547d82f87cb598fb3c00dc7175500926902292"
     }
   }
 }

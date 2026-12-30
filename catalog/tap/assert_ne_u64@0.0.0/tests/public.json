@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_eq",
+      "params": {
+        "actual": 0,
+        "expected": 0
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "diff_one",
+      "params": {
+        "actual": 0,
+        "expected": 1
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "max_eq",
+      "params": {
+        "actual": {
+          "u64": "18446744073709551615"
+        },
+        "expected": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "max_diff",
+      "params": {
+        "actual": {
+          "u64": "18446744073709551615"
+        },
+        "expected": {
+          "u64": "18446744073709551614"
+        }
+      },
+      "returns": {
+        "ok": 1
+      }
+    }
+  ]
+}

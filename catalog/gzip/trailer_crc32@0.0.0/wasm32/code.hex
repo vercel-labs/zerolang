@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; func 0 -> type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 page min=1 max=1
+001b: 07 1a                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0d 74 72 61 69 6c 65 72 5f 63 72 63 33 32 00 00    ; export "trailer_crc32" func 0
+0037: 0a 1a                                              ; code section
+0039: 01 18                                              ; 1 body
+003b: 00                                                 ; 0 locals
+003c: 20 01 41 12 49 04 40 41 00 0f 0b                   ; if len <u 18 return 0
+0047: 20 00 20 01 41 08 6b 6a 28 00 00 0b                ; return load_u32(buf + (len - 8)); end

@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_sec",
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "one_sec",
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:1000000000"
+        }
+      ]
+    },
+    {
+      "name": "one_day_sec",
+      "steps": [
+        {
+          "args": [
+            "i64:86400"
+          ],
+          "expected": "i64:86400000000000"
+        }
+      ]
+    },
+    {
+      "name": "max_exact_sec",
+      "steps": [
+        {
+          "args": [
+            "i64:18446744073"
+          ],
+          "expected": "i64:-709551616"
+        }
+      ]
+    },
+    {
+      "name": "overflow_by_one_saturates",
+      "steps": [
+        {
+          "args": [
+            "i64:18446744074"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "u64_max_saturates",
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

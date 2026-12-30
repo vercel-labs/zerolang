@@ -1,0 +1,181 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "year_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_1",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_4",
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_100",
+      "steps": [
+        {
+          "args": [
+            "i32:100"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_400",
+      "steps": [
+        {
+          "args": [
+            "i32:400"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_1900",
+      "steps": [
+        {
+          "args": [
+            "i32:1900"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_1999",
+      "steps": [
+        {
+          "args": [
+            "i32:1999"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_2000",
+      "steps": [
+        {
+          "args": [
+            "i32:2000"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_2004",
+      "steps": [
+        {
+          "args": [
+            "i32:2004"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_2023",
+      "steps": [
+        {
+          "args": [
+            "i32:2023"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_2024",
+      "steps": [
+        {
+          "args": [
+            "i32:2024"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_2100",
+      "steps": [
+        {
+          "args": [
+            "i32:2100"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_2400",
+      "steps": [
+        {
+          "args": [
+            "i32:2400"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_9996",
+      "steps": [
+        {
+          "args": [
+            "i32:9996"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "year_9999",
+      "steps": [
+        {
+          "args": [
+            "i32:9999"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "year_u32_max",
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

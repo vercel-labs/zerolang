@@ -1,0 +1,25 @@
+; time/tz_classify_local (linux-x86_64, zerolang-leaf-v1)
+; rdi = local_sec, rsi = trans_utc, rdx = old_off, rcx = new_off -> rax = 0|1|2|3
+0000: 4c 8d 04 16    ; lea r8, [rsi + rdx]
+0004: 4c 8d 0c 0e    ; lea r9, [rsi + rcx]
+0008: 48 39 d1       ; cmp rcx, rdx
+000b: 7e 10          ; jle not_spring
+000d: 4c 39 c7       ; cmp rdi, r8
+0010: 7c 22          ; jl ret0
+0012: 4c 39 cf       ; cmp rdi, r9
+0015: 7d 20          ; jge ret1
+0017: b8 02 00 00 00 ; mov eax, 2
+001c: c3             ; ret
+001d: 74 10          ; not_spring: je no_change
+001f: 4c 39 cf       ; cmp rdi, r9
+0022: 7c 10          ; jl ret0
+0024: 4c 39 c7       ; cmp rdi, r8
+0027: 7d 0e          ; jge ret1
+0029: b8 03 00 00 00 ; mov eax, 3
+002e: c3             ; ret
+002f: 4c 39 c7       ; no_change: cmp rdi, r8
+0032: 7d 03          ; jge ret1
+0034: 31 c0          ; ret0: xor eax, eax
+0036: c3             ; ret
+0037: b8 01 00 00 00 ; ret1: mov eax, 1
+003c: c3             ; ret

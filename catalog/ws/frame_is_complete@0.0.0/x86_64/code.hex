@@ -1,0 +1,43 @@
+; ws/frame_is_complete (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if [buf, buf + len) holds a complete RFC 6455 frame (header + payload), else 0
+0000: 48 83 fe 02       ; cmp rsi, 2
+0004: 72 6e             ; jb ret0 (0074)
+0006: 0f b6 4f 01       ; movzx ecx, byte ptr [rdi + 1]
+000a: ba 02 00 00 00    ; mov edx, 2
+000f: 80 f9 7f          ; cmp cl, 0x7f
+0012: 76 03             ; jbe no_mask (0017)
+0014: 83 c2 04          ; add edx, 4
+0017: 83 e1 7f          ; no_mask: and ecx, 0x7f
+001a: 83 f9 7e          ; cmp ecx, 126
+001d: 74 07             ; je ext16 (0026)
+001f: 83 f9 7f          ; cmp ecx, 127
+0022: 74 16             ; je ext64 (003a)
+0024: eb 40             ; jmp chk (0066)
+0026: 83 c2 02          ; ext16: add edx, 2
+0029: 48 39 d6          ; cmp rsi, rdx
+002c: 72 46             ; jb ret0 (0074)
+002e: 0f b6 4f 02       ; movzx ecx, byte ptr [rdi + 2]
+0032: c1 e1 08          ; shl ecx, 8
+0035: 0a 4f 03          ; or cl, byte ptr [rdi + 3]
+0038: eb 2c             ; jmp chk (0066)
+003a: 83 c2 08          ; ext64: add edx, 8
+003d: 48 39 d6          ; cmp rsi, rdx
+0040: 72 32             ; jb ret0 (0074)
+0042: 83 7f 02 00       ; cmp dword ptr [rdi + 2], 0
+0046: 75 2c             ; jne ret0 (0074)
+0048: 0f b6 4f 06       ; movzx ecx, byte ptr [rdi + 6]
+004c: c1 e1 08          ; shl ecx, 8
+004f: 0a 4f 07          ; or cl, byte ptr [rdi + 7]
+0052: c1 e1 08          ; shl ecx, 8
+0055: 0a 4f 08          ; or cl, byte ptr [rdi + 8]
+0058: c1 e1 08          ; shl ecx, 8
+005b: 0a 4f 09          ; or cl, byte ptr [rdi + 9]
+005e: 81 f9 f0 ff ff 7f ; cmp ecx, 0x7ffffff0
+0064: 77 0e             ; ja ret0 (0074)
+0066: 48 01 ca          ; chk: add rdx, rcx
+0069: 48 39 d6          ; cmp rsi, rdx
+006c: 72 06             ; jb ret0 (0074)
+006e: b8 01 00 00 00    ; mov eax, 1
+0073: c3                ; ret
+0074: 31 c0             ; ret0: xor eax, eax
+0076: c3                ; ret

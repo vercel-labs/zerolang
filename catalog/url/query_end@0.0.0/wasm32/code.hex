@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 16                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 09 71 75 65 72 79 5f 65 6e 64 00 00                            ; export "query_end" func 0
+0033: 0a 75                                                          ; code section
+0035: 01                                                             ; 1 body
+0036: 73                                                             ; body size
+0037: 01 03 7f                                                       ; 3 i32 locals (2=i, 3=c, 4=addr)
+003a: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if len >u 65536 return -1
+0047: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                         ; if buf >u 65536 return -1
+0054: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                ; if buf + len >u 65536 return -1
+0064: 02 40 03 40                                                    ; block $done; loop $L
+0068: 20 02 20 01 4f 0d 01                                           ; br_if $done (i >=u len)
+006f: 20 00 20 02 6a 22 04 41 80 80 04 4f 04 40 41 7f 0f 0b          ; addr=buf+i; if addr >=u 65536 return -1
+0081: 20 04 2d 00 00 22 03 41 23 46 0d 01                            ; c=mem[addr]; br_if $done (c=='#')
+008d: 20 03 41 21 6b 41 de 00 4f 04 40 41 7f 0f 0b                   ; if (c - 0x21) >=u 0x5e return -1
+009c: 20 02 41 01 6a 21 02 0c 00                                     ; i++; br $L
+00a5: 0b 0b                                                          ; end $L; end $done
+00a7: 20 02                                                          ; result i
+00a9: 0b                                                             ; end

@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "bad_199",
+      "steps": [
+        {
+          "args": [
+            "i32:199"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "syn_200",
+      "steps": [
+        {
+          "args": [
+            "i32:200"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "info_214",
+      "steps": [
+        {
+          "args": [
+            "i32:214"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "conn_220",
+      "steps": [
+        {
+          "args": [
+            "i32:220"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "mail_250",
+      "steps": [
+        {
+          "args": [
+            "i32:250"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "bad_260",
+      "steps": [
+        {
+          "args": [
+            "i32:260"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "data_354",
+      "steps": [
+        {
+          "args": [
+            "i32:354"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "conn_421",
+      "steps": [
+        {
+          "args": [
+            "i32:421"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "syn_501",
+      "steps": [
+        {
+          "args": [
+            "i32:501"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "mail_550",
+      "steps": [
+        {
+          "args": [
+            "i32:550"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "bad_600",
+      "steps": [
+        {
+          "args": [
+            "i32:600"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

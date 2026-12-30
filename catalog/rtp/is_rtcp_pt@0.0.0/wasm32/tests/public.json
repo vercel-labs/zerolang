@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_199",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:199"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sr_200",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:200"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "rr_201",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:201"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sdes_202",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:202"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bye_203",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:203"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "app_204",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:204"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "above_205",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:205"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

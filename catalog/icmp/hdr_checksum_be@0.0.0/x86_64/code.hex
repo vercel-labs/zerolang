@@ -1,0 +1,13 @@
+; icmp/hdr_checksum_be (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = big-endian u16 ICMP checksum at buf[2..4] (0..65535), or -1 if len < 4
+0000: 48 83 fe 04    ; cmp rsi, 4
+0004: 72 13          ; jb fail
+0006: 0f b6 47 02    ; movzx eax, byte ptr [rdi + 2]
+000a: c1 e0 08       ; shl eax, 8
+000d: 0f b6 4f 03    ; movzx ecx, byte ptr [rdi + 3]
+0011: 09 c8          ; or eax, ecx
+0013: 25 ff ff 00 00 ; and eax, 0xffff
+0018: c3             ; ret
+0019: 31 c0          ; fail: xor eax, eax
+001b: 48 ff c8       ; dec rax
+001e: c3             ; ret

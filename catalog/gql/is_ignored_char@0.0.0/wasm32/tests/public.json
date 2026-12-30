@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "comma", "steps": [{ "args": ["i32:44"], "expected": "i32:1" }] },
+    { "name": "tab", "steps": [{ "args": ["i32:9"], "expected": "i32:1" }] },
+    { "name": "hash_no", "steps": [{ "args": ["i32:35"], "expected": "i32:0" }] },
+    { "name": "alpha_no", "steps": [{ "args": ["i32:97"], "expected": "i32:0" }] }
+  ]
+}

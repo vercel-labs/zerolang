@@ -1,0 +1,122 @@
+; time-arm64/posix_tz_parse_offset (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = buf (span x1), x1 = len, x2 = out_off (4 B, align 4) -> x0 = consumed | -1
+; preserve x1, x2; clobber x0, x3..x11, flags
+0000: a1 0e 00 b4 ; cbz x1, fail
+0004: 03 00 80 d2 ; mov x3, #0
+0008: 04 00 80 52 ; mov w4, #0
+000c: 08 00 40 39 ; ldrb w8, [x0]
+0010: 1f b5 00 71 ; cmp w8, #0x2d
+0014: 81 00 00 54 ; b.ne chk_plus
+0018: 24 00 80 52 ; mov w4, #1
+001c: 23 00 80 d2 ; mov x3, #1
+0020: 04 00 00 14 ; b parse_h
+0024: 1f ad 00 71 ; chk_plus: cmp w8, #0x2b
+0028: 41 00 00 54 ; b.ne parse_h
+002c: 23 00 80 d2 ; mov x3, #1
+0030: 7f 00 01 eb ; parse_h: cmp x3, x1
+0034: 02 0d 00 54 ; b.hs fail
+0038: 08 68 63 38 ; ldrb w8, [x0, x3]
+003c: 08 c1 00 51 ; sub w8, w8, #48
+0040: 1f 25 00 71 ; cmp w8, #9
+0044: 88 0c 00 54 ; b.hi fail
+0048: e5 03 08 2a ; mov w5, w8
+004c: 63 04 00 91 ; add x3, x3, #1
+0050: 49 01 80 52 ; mov w9, #10
+0054: 7f 00 01 eb ; cmp x3, x1
+0058: a2 02 00 54 ; b.hs h_done
+005c: 08 68 63 38 ; ldrb w8, [x0, x3]
+0060: 08 c1 00 51 ; sub w8, w8, #48
+0064: 1f 25 00 71 ; cmp w8, #9
+0068: 28 02 00 54 ; b.hi h_done
+006c: a5 20 09 1b ; madd w5, w5, w9, w8
+0070: 63 04 00 91 ; add x3, x3, #1
+0074: 7f 00 01 eb ; cmp x3, x1
+0078: a2 01 00 54 ; b.hs h_done
+007c: 08 68 63 38 ; ldrb w8, [x0, x3]
+0080: 08 c1 00 51 ; sub w8, w8, #48
+0084: 1f 25 00 71 ; cmp w8, #9
+0088: 28 01 00 54 ; b.hi h_done
+008c: a5 20 09 1b ; madd w5, w5, w9, w8
+0090: 63 04 00 91 ; add x3, x3, #1
+0094: 7f 00 01 eb ; cmp x3, x1
+0098: a2 00 00 54 ; b.hs h_done
+009c: 08 68 63 38 ; ldrb w8, [x0, x3]
+00a0: 08 c1 00 51 ; sub w8, w8, #48
+00a4: 1f 25 00 71 ; cmp w8, #9
+00a8: 69 09 00 54 ; b.ls fail
+00ac: bf 9c 02 71 ; h_done: cmp w5, #167
+00b0: 28 09 00 54 ; b.hi fail
+00b4: 06 00 80 52 ; mov w6, #0
+00b8: 07 00 80 52 ; mov w7, #0
+00bc: 7f 00 01 eb ; cmp x3, x1
+00c0: 62 07 00 54 ; b.hs finish
+00c4: 08 68 63 38 ; ldrb w8, [x0, x3]
+00c8: 1f e9 00 71 ; cmp w8, #0x3a
+00cc: 01 07 00 54 ; b.ne finish
+00d0: 63 04 00 91 ; add x3, x3, #1
+00d4: 7f 00 01 eb ; cmp x3, x1
+00d8: e2 07 00 54 ; b.hs fail
+00dc: 08 68 63 38 ; ldrb w8, [x0, x3]
+00e0: 08 c1 00 51 ; sub w8, w8, #48
+00e4: 1f 25 00 71 ; cmp w8, #9
+00e8: 68 07 00 54 ; b.hi fail
+00ec: e6 03 08 2a ; mov w6, w8
+00f0: 63 04 00 91 ; add x3, x3, #1
+00f4: 7f 00 01 eb ; cmp x3, x1
+00f8: a2 01 00 54 ; b.hs m_done
+00fc: 08 68 63 38 ; ldrb w8, [x0, x3]
+0100: 08 c1 00 51 ; sub w8, w8, #48
+0104: 1f 25 00 71 ; cmp w8, #9
+0108: 28 01 00 54 ; b.hi m_done
+010c: c6 20 09 1b ; madd w6, w6, w9, w8
+0110: 63 04 00 91 ; add x3, x3, #1
+0114: 7f 00 01 eb ; cmp x3, x1
+0118: a2 00 00 54 ; b.hs m_done
+011c: 08 68 63 38 ; ldrb w8, [x0, x3]
+0120: 08 c1 00 51 ; sub w8, w8, #48
+0124: 1f 25 00 71 ; cmp w8, #9
+0128: 69 05 00 54 ; b.ls fail
+012c: df ec 00 71 ; m_done: cmp w6, #59
+0130: 28 05 00 54 ; b.hi fail
+0134: 7f 00 01 eb ; cmp x3, x1
+0138: a2 03 00 54 ; b.hs finish
+013c: 08 68 63 38 ; ldrb w8, [x0, x3]
+0140: 1f e9 00 71 ; cmp w8, #0x3a
+0144: 41 03 00 54 ; b.ne finish
+0148: 63 04 00 91 ; add x3, x3, #1
+014c: 7f 00 01 eb ; cmp x3, x1
+0150: 22 04 00 54 ; b.hs fail
+0154: 08 68 63 38 ; ldrb w8, [x0, x3]
+0158: 08 c1 00 51 ; sub w8, w8, #48
+015c: 1f 25 00 71 ; cmp w8, #9
+0160: a8 03 00 54 ; b.hi fail
+0164: e7 03 08 2a ; mov w7, w8
+0168: 63 04 00 91 ; add x3, x3, #1
+016c: 7f 00 01 eb ; cmp x3, x1
+0170: a2 01 00 54 ; b.hs s_done
+0174: 08 68 63 38 ; ldrb w8, [x0, x3]
+0178: 08 c1 00 51 ; sub w8, w8, #48
+017c: 1f 25 00 71 ; cmp w8, #9
+0180: 28 01 00 54 ; b.hi s_done
+0184: e7 20 09 1b ; madd w7, w7, w9, w8
+0188: 63 04 00 91 ; add x3, x3, #1
+018c: 7f 00 01 eb ; cmp x3, x1
+0190: a2 00 00 54 ; b.hs s_done
+0194: 08 68 63 38 ; ldrb w8, [x0, x3]
+0198: 08 c1 00 51 ; sub w8, w8, #48
+019c: 1f 25 00 71 ; cmp w8, #9
+01a0: a9 01 00 54 ; b.ls fail
+01a4: ff ec 00 71 ; s_done: cmp w7, #59
+01a8: 68 01 00 54 ; b.hi fail
+01ac: 0a c2 81 52 ; finish: movz w10, #3600
+01b0: aa 7c 0a 1b ; mul w10, w5, w10
+01b4: 8b 07 80 52 ; movz w11, #60
+01b8: ca 28 0b 1b ; madd w10, w6, w11, w10
+01bc: 4a 01 07 0b ; add w10, w10, w7
+01c0: 44 00 00 35 ; cbnz w4, store_off
+01c4: ea 03 0a 4b ; neg w10, w10
+01c8: 4a 00 00 b9 ; store_off: str w10, [x2]
+01cc: e0 03 03 aa ; mov x0, x3
+01d0: c0 03 5f d6 ; ret
+01d4: 00 00 80 92 ; fail: mov x0, #-1
+01d8: c0 03 5f d6 ; ret

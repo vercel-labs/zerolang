@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7e 7e 01 7e                                           ; (i64, i64) -> i64
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1e                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 11 64 75 72 61 74 69 6f 6e 5f 61 62 73 5f 64 69 66 66 00 00    ; export "duration_abs_diff" func 0
+003b: 0a 14                                                          ; code section
+003d: 01                                                             ; 1 body
+003e: 12                                                             ; body size
+003f: 00                                                             ; 0 locals
+0040: 20 00 20 01 7d                                                 ; a - b
+0045: 20 01 20 00 7d                                                 ; b - a
+004a: 20 00 20 01 5a                                                 ; a >=u b
+004f: 1b                                                             ; select
+0050: 0b                                                             ; end
