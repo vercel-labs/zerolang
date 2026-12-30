@@ -1,0 +1,205 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "p0",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "p1",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "p2",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "t_q14",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "val",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "t_q14"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 16384
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "val"
+      },
+      "b": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "ashr",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "mul",
+                    "a": {
+                      "op": "sub",
+                      "a": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 16384
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q14"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "sub",
+                      "a": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 16384
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q14"
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "sext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "p0"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "mul",
+                  "a": {
+                    "op": "shl",
+                    "a": {
+                      "op": "mul",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 16384
+                        },
+                        "b": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "param",
+                            "name": "t_q14"
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "param",
+                          "name": "t_q14"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 1
+                    }
+                  },
+                  "b": {
+                    "op": "sext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "p1"
+                    }
+                  }
+                }
+              },
+              "b": {
+                "op": "mul",
+                "a": {
+                  "op": "mul",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "t_q14"
+                    }
+                  },
+                  "b": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "t_q14"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "sext",
+                  "target": "u64",
+                  "x": {
+                    "op": "param",
+                    "name": "p2"
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 134217728
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 28
+          }
+        }
+      }
+    }
+  ]
+}

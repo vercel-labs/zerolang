@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "states",
+      "kind": "ptr",
+      "elem": "u8",
+      "access": "write",
+      "span_param": "cap"
+    },
+    {
+      "name": "cap",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "cleared",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "cap"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 512
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "states"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65024
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "cleared"
+      },
+      "b": {
+        "op": "param",
+        "name": "cap"
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "states",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "param",
+        "name": "cap"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "i",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "cap"
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "post",
+          "ptr": "states",
+          "off": {
+            "op": "var",
+            "name": "i"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u8",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

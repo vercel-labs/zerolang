@@ -1,0 +1,20 @@
+; mime/qprint_encoded_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = sum(is_qp_lit(buf[i]) ? 1 : 3)
+0000: 31 c0          ; xor eax, eax
+0002: 31 c9          ; xor ecx, ecx
+0004: 48 39 f1       ; loop: cmp rcx, rsi
+0007: 73 24          ; jae done (0x2d)
+0009: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+000d: 83 fa 09       ; cmp edx, 9
+0010: 74 13          ; je add1 (0x25)
+0012: 83 fa 3d       ; cmp edx, 0x3d
+0015: 74 08          ; je add3 (0x1f)
+0017: 83 ea 20       ; sub edx, 0x20
+001a: 83 fa 5e       ; cmp edx, 94
+001d: 76 06          ; jbe add1 (0x25)
+001f: 48 83 c0 03    ; add3: add rax, 3
+0023: eb 03          ; jmp next (0x28)
+0025: 48 ff c0       ; add1: inc rax
+0028: 48 ff c1       ; next: inc rcx
+002b: eb d7          ; jmp loop (0x04)
+002d: c3             ; done: ret

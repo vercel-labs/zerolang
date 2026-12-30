@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "all_ftext",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": { "op": "lit", "sort": "u64", "v": 1 },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            { "op": "uge", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 33 } },
+            { "op": "ule", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 126 } },
+            { "op": "ne", "a": { "op": "elem" }, "b": { "op": "lit", "sort": "u8", "v": 58 } }
+          ]
+        },
+        "then": { "op": "acc" },
+        "else": { "op": "lit", "sort": "u64", "v": 0 }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "or",
+      "args": [
+        { "op": "eq", "a": { "op": "result", "name": "colon_off" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" } },
+        {
+          "op": "and",
+          "args": [
+            { "op": "uge", "a": { "op": "result", "name": "colon_off" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+            { "op": "ult", "a": { "op": "result", "name": "colon_off" }, "b": { "op": "param", "name": "len" } },
+            { "op": "eq", "a": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "result", "name": "colon_off" } }, "b": { "op": "lit", "sort": "u8", "v": 58 } },
+            { "op": "eq", "a": { "op": "fold_at", "name": "all_ftext", "index": { "op": "result", "name": "colon_off" } }, "b": { "op": "lit", "sort": "u64", "v": 1 } }
+          ]
+        }
+      ]
+    }
+  ]
+}

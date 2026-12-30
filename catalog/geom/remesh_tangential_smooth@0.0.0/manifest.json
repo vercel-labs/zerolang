@@ -375,10 +375,12 @@
       "proof_notes": "Verified arm64 Botsch-Kobbelt tangential Laplacian vertex smoother (Tier 2, 1e-5).",
       "files": {
         "arm64/code.hex": "sha256:0679e8d2fb5c1685340691c9660222d859a48907bf52794c031ea096a36bb943",
+        "arm64/proof.json": "sha256:1c569b114a738f0829737b07fb648a4c6f400b0a764cd73cb06dbb2e60773b8b",
+        "arm64/spec.json": "sha256:b5d392324271ce2dbcde033a4e4aca2b135b42a4f8ce4f65681971569829ca54",
         "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
         "tests/public.json": "sha256:2818f24808de0e6ad6ceefd20835f22e645e9b5e69ac29b15e391ff234741631"
       },
-      "bundle_digest": "sha256:f4d13460dc082f25d62b7136558c0e4179aa73b490ac44185b1479cf555908a1",
+      "bundle_digest": "sha256:06c4b7802395f3b2a8aea63312aa57bd49b44de57436bcfd9570b7c2d6a01ce4",
       "tests_digest": "sha256:9834345d8379620c0a3e839ebcce30984716d017fad70ac1bec81c632884dd1c"
     },
     "wasm32": {
@@ -440,9 +442,11 @@
       "files": {
         "intent.md": "sha256:6be88c3a60fff2e65336188b6569ff5283a4c9acbcb25861c19b3b1968301dfc",
         "wasm32/code.hex": "sha256:04f6ff961b68f9337cd708088231109d351d9d2fcd777c139e80e271be9012f5",
+        "wasm32/proof.json": "sha256:5191f4eaf0d74020bcb0f3d8ca4fb60744ea92c576495fb95d886a916f3ba4dc",
+        "wasm32/spec.json": "sha256:d9cd3106c37cb77de939e1600adc9fc057ac4c2ee06957843444d25fb0693d1c",
         "wasm32/tests/public.json": "sha256:855b92500f3ffebb9b4fd63c69bf4c2e14023e7cb10055d4a2739f4b4f19913a"
       },
-      "bundle_digest": "sha256:1bb482ac61a69dfc9ceba8350f33a317ccac4ef899a17fe75eacebb4a920b43f",
+      "bundle_digest": "sha256:d862b2e054777136c9d5bd7baea375cadd063a2307bc17e24372d9bc9b18fa42",
       "tests_digest": "sha256:4018ebe0044b86380f724f5b181d53c77f0c0f7602a00bf56bba85c2029405c1"
     }
   }

@@ -164,6 +164,9 @@ jobs:
       - name: Check soundness mutation ratchet (alloc-liveness)
         run: pnpm run check:mutation-ratchet
 
+      - name: Check blind soundness recall and Wasm conformance partition
+        run: pnpm run check:blind-recall
+
       - name: Build zero with scriptc --strict
         if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: pnpm run build

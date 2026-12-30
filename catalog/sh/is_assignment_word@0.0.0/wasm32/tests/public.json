@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "path_assign_high_offset", "mem_writes": [{ "offset": 65527, "hex": "504154483d2f62696e" }], "steps": [{ "args": ["i32:65527", "i32:9"], "expected": "i32:1" }] },
+    { "name": "leading_eq", "mem_writes": [{ "offset": 16, "hex": "3d31" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] },
+    { "name": "no_eq", "mem_writes": [{ "offset": 16, "hex": "464f4f" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] }
+  ]
+}

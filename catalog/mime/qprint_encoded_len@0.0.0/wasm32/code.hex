@@ -1,0 +1,28 @@
+; mime-wasm/qprint_encoded_len (wasm32-core, zerolang-wasm32-leaf-v1)
+; (buf: i32, len: i32) -> i32
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; func section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1f                                                          ; export section (31B)
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory"
+0027: 12 71 70 72 69 6e 74 5f 65 6e 63 6f 64 65 64 5f 6c 65 6e 00 00 ; export "qprint_encoded_len"
+003c: 0a 47                                                          ; code section (71B)
+003e: 01                                                             ; 1 body
+003f: 45                                                             ; body size (69B)
+0040: 01 03 7f                                                       ; 3 locals: 2=i, 3=out, 4=c
+0043: 02 40 03 40                                                    ; block $done; loop $scan
+0047: 20 02 20 01 4f 0d 01                                           ; if (i >=u len) br $done
+004e: 20 00 20 02 6a 2d 00 00 21 04                                  ; c = buf[i]
+0058: 20 03 41 01 41 03                                              ; out, 1, 3
+005e: 20 04 41 09 46                                                 ; c == 9
+0063: 20 04 41 20 6b 41 de 00 4d                                     ; (c - 0x20) <=u 94
+006c: 20 04 41 3d 47 71 72                                           ; & (c != '=') | (c == 9)
+0073: 1b 6a 21 03                                                    ; out += select(1, 3, lit)
+0077: 20 02 41 01 6a 21 02                                           ; i += 1
+007e: 0c 00 0b 0b 20 03 0b                                           ; br 0; end; end; result out; end

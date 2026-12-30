@@ -291,10 +291,11 @@
       "proof_notes": "Verified arm64 implementation of geom/sdf_torus@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:18df8d4e04b92368f6fb86b5f6e9cc6eceb549e2481cbcd6dc5441ecd8c19d40",
+        "arm64/spec.json": "sha256:8cebd5f8c54299add2e0c1b1b48f02554368f56f776c6635ba9781d631c57a83",
         "intent.md": "sha256:faf3d9664f9c1e29a7fd04b2df4332464414e095114267f41132e371dad6c79c",
         "tests/public.json": "sha256:41a21343bee949f1e0a2cba410f2e5533c95ca34a2b43e67d44557fbe8ff5d12"
       },
-      "bundle_digest": "sha256:6c39069af15b0e7018517d3d685457bf49c8d8213c5cdf9b0b16d097eb640ace",
+      "bundle_digest": "sha256:52d6135bbe612e5715a301e5fced6382c255ca489d35f0751890af6c1d204934",
       "tests_digest": "sha256:fba824d7734134d53a9998d9dff45cc2d1907b6987d828c9f58277a5f1e1c000"
     },
     "wasm32": {
@@ -346,9 +347,10 @@
       "files": {
         "intent.md": "sha256:faf3d9664f9c1e29a7fd04b2df4332464414e095114267f41132e371dad6c79c",
         "wasm32/code.hex": "sha256:4a0c23fb815c775e4545b566aa04567843f6d2900af7a3942a7200b1026b5ce6",
+        "wasm32/spec.json": "sha256:4221f2bf867fff1d800d6e6f15e37d8096e49ad6f99b7a75741d5b2fe553d24f",
         "wasm32/tests/public.json": "sha256:f5dc7cdc90f6e3713f5377f755f5874c6250840c5a682fa25dd6e9ba2e39fc99"
       },
-      "bundle_digest": "sha256:266bffa382e70f244564f05f100fc688044fd3bb9d84a6df91764b0efec2c552",
+      "bundle_digest": "sha256:60b34f099fc1c33b1f077a94beb44e98f1231e9a04d35fd4cf840b269b9d8fb4",
       "tests_digest": "sha256:2624024fbc6dddfaf734a2101eade31c75c2586e9ff928ffb5e3a4d431cf0779"
     }
   }

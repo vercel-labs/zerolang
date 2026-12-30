@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "dst": "aa", "src": "00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 1 }, "src": { "buffer": "src", "offset": 0, "len": 1 }, "buf_len": 1, "src_len": 0 }, "returns": { "written": 0 }, "post": { "dst": "aa" } },
+    { "name": "ascii_eq_utf8", "buffers": { "dst": "000000000000000000000000", "src": "48693dc3a900000000000000" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 12 }, "src": { "buffer": "src", "offset": 0, "len": 12 }, "buf_len": 12, "src_len": 5 }, "returns": { "written": 11 }, "post": { "dst": "48693d33443d43333d413900" } },
+    { "name": "short_dst_fails_closed", "buffers": { "dst": "00000000", "src": "613d0000" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 4 }, "src": { "buffer": "src", "offset": 0, "len": 4 }, "buf_len": 4, "src_len": 2 }, "returns": { "written": 4 }, "post": { "dst": "613d3344" } },
+    { "name": "overflow_returns_neg1", "buffers": { "dst": "000000", "src": "613d00" }, "params": { "dst": { "buffer": "dst", "offset": 0, "len": 3 }, "src": { "buffer": "src", "offset": 0, "len": 3 }, "buf_len": 3, "src_len": 2 }, "returns": { "written": -1 } }
+  ]
+}
