@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ridged_eroded",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000a03f000020c0ae4701400000003f"
+        },
+        {
+          "offset": 16,
+          "hex": "3333333fcdcc4c3f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:32",
+            "i32:0",
+            "i32:16",
+            "i32:6",
+            "i32:17"
+          ],
+          "expected": "i32:32"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "7aa5963f9f2eb03fecb70ebfd2eed13f"
+        }
+      ]
+    },
+    {
+      "name": "pure_fbm",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000a03f000020c0ae4701400000003f"
+        },
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:32",
+            "i32:0",
+            "i32:16",
+            "i32:4",
+            "i32:17"
+          ],
+          "expected": "i32:32"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "bdf1b33d062d1cbf962f26be8586d53f"
+        }
+      ]
+    }
+  ]
+}

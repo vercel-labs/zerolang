@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "golden_hour_sky",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "cdcc4c3e9a99193ed9ce77bf00000000"
+        },
+        {
+          "offset": 16,
+          "hex": "9a99993ecdcc4c3e17d96ebf00000000"
+        },
+        {
+          "offset": 32,
+          "hex": "000000000000c84317b751380000803f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:48",
+            "i32:0",
+            "i32:16",
+            "i32:32"
+          ],
+          "expected": "i32:48"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "02e3074158e4af40ca14494000000000"
+        }
+      ]
+    },
+    {
+      "name": "aerial_perspective",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "00000000cdcc4cbd77be7fbf00000000"
+        },
+        {
+          "offset": 16,
+          "hex": "9a99993ecdcc4c3e17d96ebf00000000"
+        },
+        {
+          "offset": 32,
+          "hex": "00007a450000fa43acc5a73800000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:48",
+            "i32:0",
+            "i32:16",
+            "i32:32"
+          ],
+          "expected": "i32:48"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 48,
+          "hex": "e953e93e1148af3ec3258b3ea134493f"
+        }
+      ]
+    }
+  ]
+}
