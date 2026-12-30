@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {
+        "buf": "000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {
+        "buf": "010000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x1"
+        }
+      }
+    },
+    {
+      "name": "seq",
+      "buffers": {
+        "buf": "060504030201"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x010203040506"
+        }
+      }
+    },
+    {
+      "name": "max_u48",
+      "buffers": {
+        "buf": "ffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "high_bit",
+      "buffers": {
+        "buf": "000000000080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0x800000000000"
+        }
+      }
+    },
+    {
+      "name": "mac_addr",
+      "buffers": {
+        "buf": "ffeeddccbbaa"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        }
+      },
+      "returns": {
+        "value": {
+          "u64": "0xaabbccddeeff"
+        }
+      }
+    }
+  ]
+}
