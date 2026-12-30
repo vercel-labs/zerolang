@@ -1,0 +1,37 @@
+; jwt-wasm/compact_valid (wasm32-core, zerolang-wasm32-simd-v1)
+; (tok: i32, len: i32) -> i32 (1 if valid 3-segment RFC 7519 compact JWT, else 0)
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; func section
+0013: 01 00                                           ; func 0 -> type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section (26B)
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory"
+0027: 0d 63 6f 6d 70 61 63 74 5f 76 61 6c 69 64 00 00 ; export "compact_valid"
+0037: 0a ad 01                                        ; code section (173B)
+003a: 01                                              ; 1 body
+003b: aa 01                                           ; body size (170B)
+003d: 01 04 7f                                        ; 4 locals: 2=i, 3=seg, 4=dots, 5=c
+0040: 02 40 03 40                                     ; block $done; loop $scan
+0044: 20 02 20 01 4f 0d 01                            ; if (i >=u len) br $done
+004b: 20 00 20 02 6a 2d 00 00 22 05                   ; c = tok[i]
+0055: 41 2e 46 04 40                                  ; if (c == '.')
+005a: 20 03 45 04 40 41 00 0f 0b                      ; if (seg == 0) return 0
+0063: 20 03 41 03 71 41 01 46 04 40 41 00 0f 0b       ; if ((seg & 3) == 1) return 0
+0071: 20 04 41 01 6a 22 04 41 02 4b 04 40 41 00 0f 0b ; if ((dots += 1) >u 2) return 0
+0081: 41 00 21 03                                     ; seg = 0
+0085: 05                                              ; else
+0086: 20 05 41 2d 46 20 05 41 df 00 46 72             ; '-' || '_'
+0092: 20 05 41 30 6b 41 09 4d 72                      ; || digit
+009b: 20 05 41 20 72 41 e1 00 6b 41 19 4d 72          ; || alpha
+00a8: 45 04 40 41 00 0f 0b                            ; if (!b64url) return 0
+00af: 20 03 41 01 6a 21 03 0b                         ; seg += 1; end
+00b7: 20 02 41 01 6a 21 02 0c 00 0b 0b                ; i += 1; br 0; end; end
+00c2: 20 04 41 02 47 04 40 41 00 0f 0b                ; if (dots != 2) return 0
+00cd: 20 03 45 04 40 41 00 0f 0b                      ; if (seg == 0) return 0
+00d6: 20 03 41 03 71 41 01 46 04 40 41 00 0f 0b       ; if ((seg & 3) == 1) return 0
+00e4: 41 01 0b                                        ; return 1; end

@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [{ "name": "raw_len", "kind": "int", "sort": "u32" }],
+  "returns": [{ "name": "enc_len", "sort": "u32" }],
+  "requires": [{ "op": "ule", "a": { "op": "param", "name": "raw_len" }, "b": { "op": "lit", "sort": "u32", "v": 65536 } }],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "enc_len" },
+      "b": {
+        "op": "udiv",
+        "a": { "op": "add", "a": { "op": "mul", "a": { "op": "param", "name": "raw_len" }, "b": { "op": "lit", "sort": "u32", "v": 4 } }, "b": { "op": "lit", "sort": "u32", "v": 2 } },
+        "b": { "op": "lit", "sort": "u32", "v": 3 }
+      }
+    }
+  ]
+}

@@ -1006,6 +1006,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "html/is_void_tag", code: "capacity-overflow" },
   { id: "html/escape_text", code: "capacity-overflow" },
   { id: "html/char_ref_decode", code: "capacity-overflow" },
+  // Stdlib `jwt/` multi-buffer routines (`zerolang-func-v2` / `disjoint_pairs`);
+  // all verified under their own v2 contracts and Z3 proofs in `test/catalog-stdlib-jwt.test.ts`.
+  { id: "jwt/b64url_decode", code: "capacity-overflow" },
+  { id: "jwt/b64url_encode", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
