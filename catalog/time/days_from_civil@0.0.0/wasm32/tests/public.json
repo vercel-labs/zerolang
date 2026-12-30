@@ -1,0 +1,200 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "unix_epoch",
+      "steps": [
+        {
+          "args": [
+            "i32:1970",
+            "i32:1",
+            "i32:1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "day_after_epoch",
+      "steps": [
+        {
+          "args": [
+            "i32:1970",
+            "i32:1",
+            "i32:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "day_before_epoch",
+      "steps": [
+        {
+          "args": [
+            "i32:1969",
+            "i32:12",
+            "i32:31"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "y2k_jan1",
+      "steps": [
+        {
+          "args": [
+            "i32:2000",
+            "i32:1",
+            "i32:1"
+          ],
+          "expected": "i64:10957"
+        }
+      ]
+    },
+    {
+      "name": "y2k_feb29",
+      "steps": [
+        {
+          "args": [
+            "i32:2000",
+            "i32:2",
+            "i32:29"
+          ],
+          "expected": "i64:11016"
+        }
+      ]
+    },
+    {
+      "name": "leap_2024_feb29",
+      "steps": [
+        {
+          "args": [
+            "i32:2024",
+            "i32:2",
+            "i32:29"
+          ],
+          "expected": "i64:19782"
+        }
+      ]
+    },
+    {
+      "name": "date_2026_12_27",
+      "steps": [
+        {
+          "args": [
+            "i32:2026",
+            "i32:12",
+            "i32:27"
+          ],
+          "expected": "i64:20814"
+        }
+      ]
+    },
+    {
+      "name": "century_1900_feb28",
+      "steps": [
+        {
+          "args": [
+            "i32:1900",
+            "i32:2",
+            "i32:28"
+          ],
+          "expected": "i64:-25509"
+        }
+      ]
+    },
+    {
+      "name": "century_1900_mar1",
+      "steps": [
+        {
+          "args": [
+            "i32:1900",
+            "i32:3",
+            "i32:1"
+          ],
+          "expected": "i64:-25508"
+        }
+      ]
+    },
+    {
+      "name": "year_0_mar1",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3",
+            "i32:1"
+          ],
+          "expected": "i64:-719468"
+        }
+      ]
+    },
+    {
+      "name": "year_0_jan1",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1",
+            "i32:1"
+          ],
+          "expected": "i64:-719528"
+        }
+      ]
+    },
+    {
+      "name": "year_0_feb29",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2",
+            "i32:29"
+          ],
+          "expected": "i64:-719469"
+        }
+      ]
+    },
+    {
+      "name": "year_9999_dec31",
+      "steps": [
+        {
+          "args": [
+            "i32:9999",
+            "i32:12",
+            "i32:31"
+          ],
+          "expected": "i64:2932896"
+        }
+      ]
+    },
+    {
+      "name": "gregorian_reform_1582_10_15",
+      "steps": [
+        {
+          "args": [
+            "i32:1582",
+            "i32:10",
+            "i32:15"
+          ],
+          "expected": "i64:-141427"
+        }
+      ]
+    },
+    {
+      "name": "max_supported_year",
+      "steps": [
+        {
+          "args": [
+            "i32:3999999",
+            "i32:12",
+            "i32:31"
+          ],
+          "expected": "i64:1460250471"
+        }
+      ]
+    }
+  ]
+}

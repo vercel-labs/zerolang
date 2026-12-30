@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1a                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0d 73 64 66 5f 72 6f 75 6e 64 5f 62 6f 78 00 00                ; export "sdf_round_box" func 0
+0037: 0a 97 01                                                       ; code section (151 bytes)
+003a: 01                                                             ; 1 body
+003b: 94 01                                                          ; body size (148 bytes)
+003d: 01 06 7d                                                       ; 6 f32 locals: 2..4=qx..qz, 5..7=ox..oz
+0040: 20 00 41 dc ff 03 4b 04 40 41 01 0f 0b                         ; if params >u 65500 -> 1
+004d: 20 01 41 fc ff 03 4b 04 40 41 01 0f 0b                         ; if out >u 65532 -> 1
+005a: 20 00 2a 00 00 8b 20 00 2a 00 10 93 21 02                      ; qx = abs(p.x) - b.x
+0068: 20 00 2a 00 04 8b 20 00 2a 00 14 93 21 03                      ; qy = abs(p.y) - b.y
+0076: 20 00 2a 00 08 8b 20 00 2a 00 18 93 21 04                      ; qz = abs(p.z) - b.z
+0084: 20 02 43 00 00 00 00 97 21 05                                  ; ox = max(qx, 0)
+008e: 20 03 43 00 00 00 00 97 21 06                                  ; oy = max(qy, 0)
+0098: 20 04 43 00 00 00 00 97 21 07                                  ; oz = max(qz, 0)
+00a2: 20 01                                                          ; local.get out
+00a4: 20 02 20 03 97 20 04 97 43 00 00 00 00 96                      ; min(max(max(qx,qy),qz), 0)
+00b2: 20 05 20 05 94 20 06 20 06 94 92 20 07 20 07 94 92 91          ; sqrt(ox^2 + oy^2 + oz^2)
+00c4: 92 20 00 2a 00 20 93 38 00 00                                  ; + - r; f32.store
+00ce: 41 00 0b                                                       ; i32.const 0; end

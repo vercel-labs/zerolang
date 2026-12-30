@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "invalid_doy_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "invalid_doy_366_common",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:366"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "invalid_doy_367_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:367"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "jan_1",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:257"
+        }
+      ]
+    },
+    {
+      "name": "jan_31",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:31"
+          ],
+          "expected": "i32:287"
+        }
+      ]
+    },
+    {
+      "name": "feb_1",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32"
+          ],
+          "expected": "i32:513"
+        }
+      ]
+    },
+    {
+      "name": "feb_28_common",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:59"
+          ],
+          "expected": "i32:540"
+        }
+      ]
+    },
+    {
+      "name": "mar_1_common",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:60"
+          ],
+          "expected": "i32:769"
+        }
+      ]
+    },
+    {
+      "name": "feb_29_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:60"
+          ],
+          "expected": "i32:541"
+        }
+      ]
+    },
+    {
+      "name": "mar_1_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:61"
+          ],
+          "expected": "i32:769"
+        }
+      ]
+    },
+    {
+      "name": "jul_4_common",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:185"
+          ],
+          "expected": "i32:1796"
+        }
+      ]
+    },
+    {
+      "name": "dec_31_common",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:365"
+          ],
+          "expected": "i32:3103"
+        }
+      ]
+    },
+    {
+      "name": "dec_31_leap",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:366"
+          ],
+          "expected": "i32:3103"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,35 @@
+; toml/dotted_bare_key_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = key, rsi = len -> rax = 1 if [A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*, else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 4c          ; jz fail
+0005: 31 c9          ; xor ecx, ecx
+0007: ba 01 00 00 00 ; mov edx, 1
+000c: 48 39 f1       ; loop: cmp rcx, rsi
+000f: 73 36          ; jae end
+0011: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0015: 3c 2e          ; cmp al, 0x2e
+0017: 75 0b          ; jne chk_k
+0019: 85 d2          ; test edx, edx
+001b: 75 34          ; jnz fail
+001d: ba 01 00 00 00 ; mov edx, 1
+0022: eb 1e          ; jmp next
+0024: 3c 2d          ; chk_k: cmp al, 0x2d
+0026: 74 18          ; je ok_k
+0028: 3c 5f          ; cmp al, 0x5f
+002a: 74 14          ; je ok_k
+002c: 44 8d 40 d0    ; lea r8d, [rax - 0x30]
+0030: 41 83 f8 09    ; cmp r8d, 9
+0034: 76 0a          ; jbe ok_k
+0036: 83 c8 20       ; or eax, 0x20
+0039: 83 e8 61       ; sub eax, 0x61
+003c: 3c 19          ; cmp al, 25
+003e: 77 11          ; ja fail
+0040: 31 d2          ; ok_k: xor edx, edx
+0042: 48 ff c1       ; next: inc rcx
+0045: eb c5          ; jmp loop
+0047: 85 d2          ; end: test edx, edx
+0049: 75 06          ; jnz fail
+004b: b8 01 00 00 00 ; mov eax, 1
+0050: c3             ; ret
+0051: 31 c0          ; fail: xor eax, eax
+0053: c3             ; ret

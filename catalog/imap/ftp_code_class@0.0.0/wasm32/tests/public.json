@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_99",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:99"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c100",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:100"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c150_opening",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:150"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c220_ready",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:220"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c331_password",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:331"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c421_closing",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:421"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c530_not_logged_in",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:530"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "c599",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:599"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "above_600",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:600"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:52ad03eb3adeab849393a113d30e0db851b9805624e32770e48e2ff385416862",
       "tests_digest": "sha256:35e488e20b9a9223afa117efc8b1cbbf17f35c3463c3264bcae105b02d4fca92"
+    },
+    "wasm32": {
+      "id": "bmp-wasm/qoi_has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "bmp-wasm/qoi_has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:fcfb26093f2fe88ddc34fd6b09d31da99571e3ab11689f67235c516110fd3287",
+        "code_bytes": 97,
+        "export": "qoi_has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d9e8d868cefa83a7e9164c34102a4948af1ce207f5e49283d96bf6e0659d16e4",
+        "wasm32/code.hex": "sha256:ee5f83b87f6519d4e3f442af73a27fe23c1562bba06b48d899ad5ff15c634364",
+        "wasm32/spec.json": "sha256:b571cf6e46549a9b5f838e7c2a3cb40ed8c37a883d2ba0059074d13c84232ee7",
+        "wasm32/tests/public.json": "sha256:95bcac1b78ec0bbd87cfba8f22425b0580cd04037ab4c339b328fe7971e1bbee"
+      },
+      "bundle_digest": "sha256:e1a1c9fc92668bccc09db6e4fc2db261c0c97c7e66d0d5c5b8daf850e1f23772",
+      "tests_digest": "sha256:f5edbaf9bc1bb5d5553e2f970b9ae0e2f07c8aed76bb78e601b7d85c22be0c59"
     }
   }
 }

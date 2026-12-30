@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 07                                     ; type section
+000a: 01 60 02 7f 7f 01 7f                      ; (i32, i32) -> i32
+0011: 03 02                                     ; function section
+0013: 01 00                                     ; func 0 -> type 0
+0015: 05 04                                     ; memory section
+0017: 01 01 01 01                               ; 1 memory, min=1, max=1 page
+001b: 07 17                                     ; export section
+001d: 02                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                ; "memory" -> mem 0
+0027: 0a 6d 61 67 69 63 5f 6b 69 6e 64 00 00    ; "magic_kind" -> func 0
+0034: 0a 6f                                     ; code section
+0036: 01                                        ; 1 body
+0037: 6d                                        ; body size
+0038: 01 01 7f                                  ; 1 i32 local (mag)
+003b: 20 01 41 08 49 04 40 41 00 0f 0b          ; if len <u 8 return 0
+0046: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b    ; if buf >u 65528 return 0
+0053: 20 00 28 00 00 21 02                      ; mag = u32[buf]
+005a: 41 01 41 02 41 03 41 04 41 05 41 06 41 00 ; 1..6, 0
+0068: 20 02 41 ca fd eb fd 7b 46 1b             ; select(6, 0, mag == 0xbfbafeca)
+0072: 20 02 41 ca fd eb f5 7b 46 1b             ; select(5, ..., mag == 0xbebafeca)
+007c: 20 02 41 fe db eb ff 7c 46 1b             ; select(4, ..., mag == 0xcffaedfe)
+0086: 20 02 41 cf f5 b7 f7 7f 46 1b             ; select(3, ..., mag == 0xfeedfacf)
+0090: 20 02 41 fe db eb f7 7c 46 1b             ; select(2, ..., mag == 0xcefaedfe)
+009a: 20 02 41 ce f5 b7 f7 7f 46 1b 0b          ; select(1, ..., mag == 0xfeedface), end

@@ -1,0 +1,121 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "kind"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "tag"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "tag"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "tag"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 6
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "tag"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 7
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 4
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "tag"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 65534
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 5
+                },
+                "else": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

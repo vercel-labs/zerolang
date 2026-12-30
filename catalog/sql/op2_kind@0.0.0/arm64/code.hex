@@ -1,0 +1,35 @@
+; sql-arm64/op2_kind (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1..7 for <> != <= >= || :: :=, else 0
+0000: 3f 08 00 f1 ; cmp x1, #2
+0004: c3 03 00 54 ; b.lo ret0
+0008: 02 00 40 79 ; ldrh w2, [x0, #0]
+000c: 20 00 80 d2 ; movz x0, #1
+0010: 83 c7 87 52 ; movz w3, #0x3e3c
+0014: 5f 00 03 6b ; cmp w2, w3
+0018: 40 03 00 54 ; b.eq done
+001c: 40 00 80 d2 ; movz x0, #2
+0020: 23 a4 87 52 ; movz w3, #0x3d21
+0024: 5f 00 03 6b ; cmp w2, w3
+0028: c0 02 00 54 ; b.eq done
+002c: 60 00 80 d2 ; movz x0, #3
+0030: 83 a7 87 52 ; movz w3, #0x3d3c
+0034: 5f 00 03 6b ; cmp w2, w3
+0038: 40 02 00 54 ; b.eq done
+003c: 80 00 80 d2 ; movz x0, #4
+0040: c3 a7 87 52 ; movz w3, #0x3d3e
+0044: 5f 00 03 6b ; cmp w2, w3
+0048: c0 01 00 54 ; b.eq done
+004c: a0 00 80 d2 ; movz x0, #5
+0050: 83 8f 8f 52 ; movz w3, #0x7c7c
+0054: 5f 00 03 6b ; cmp w2, w3
+0058: 40 01 00 54 ; b.eq done
+005c: c0 00 80 d2 ; movz x0, #6
+0060: 43 47 87 52 ; movz w3, #0x3a3a
+0064: 5f 00 03 6b ; cmp w2, w3
+0068: c0 00 00 54 ; b.eq done
+006c: e0 00 80 d2 ; movz x0, #7
+0070: 43 a7 87 52 ; movz w3, #0x3d3a
+0074: 5f 00 03 6b ; cmp w2, w3
+0078: 40 00 00 54 ; b.eq done
+007c: 00 00 80 d2 ; ret0: movz x0, #0
+0080: c0 03 5f d6 ; done: ret

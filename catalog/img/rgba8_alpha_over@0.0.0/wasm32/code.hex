@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 0d                                                                                                 ; type section (2 types)
+000a: 02 60 01 7f 01 7f                                                                                     ; type 0: (i32) -> i32
+0010: 60 03 7f 7f 7f 01 7f                                                                                  ; type 1: (i32, i32, i32) -> i32
+0017: 03 03                                                                                                 ; function section
+0019: 02 00 01                                                                                              ; func 0 -> type 0, func 1 -> type 1
+001c: 05 04                                                                                                 ; memory section
+001e: 01 01 01 01                                                                                           ; 1 page min=1 max=1
+0022: 07 1d                                                                                                 ; export section
+0024: 02                                                                                                    ; 2 exports
+0025: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+002e: 10 72 67 62 61 38 5f 61 6c 70 68 61 5f 6f 76 65 72 00 01                                              ; export "rgba8_alpha_over" func 1
+0041: 0a 83 02                                                                                              ; code section
+0044: 02                                                                                                    ; 2 bodies
+0045: 10                                                                                                    ; body 0: div255(v) = (v + (v>>8) + 1) >> 8
+0046: 00                                                                                                    ; 0 locals
+0047: 20 00 20 00 41 08 76 6a 41 01 6a 41 08 76 0b                                                          ; (v + (v>>8) + 1) >> 8; end
+0056: ef 01                                                                                                 ; body 1: rgba8_alpha_over
+0058: 01 05 7f                                                                                              ; 5 i32 locals: 3=i, 4=sp, 5=dp, 6=sa, 7=isa
+005b: 20 02 41 80 80 01 4b 04 40 41 7f 0f 0b                                                                ; if npixels >u 16384 return -1
+0068: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                                              ; guard dst
+007b: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 7f 0f 0b                                              ; guard src
+008e: 41 00 21 03                                                                                           ; i = 0
+0092: 02 40 03 40                                                                                           ; block; loop
+0096: 20 03 20 02 4f 0d 01                                                                                  ; if i >=u npixels break
+009d: 20 01 20 03 41 02 74 6a 22 04 41 fc ff 03 4b 0d 01 20 00 20 03 41 02 74 6a 22 05 41 fc ff 03 4b 0d 01 ; sp, dp <= 65532
+00bf: 20 04 2d 00 03 22 06 41 ff 01 20 06 6b 21 07 1a                                                       ; sa = src[3], isa = 255 - sa
+00cf: 20 05 20 04 2d 00 00 20 06 6c 20 05 2d 00 00 20 07 6c 6a 41 ff 00 6a 10 00 3a 00 00                   ; R
+00eb: 20 05 20 04 2d 00 01 20 06 6c 20 05 2d 00 01 20 07 6c 6a 41 ff 00 6a 10 00 3a 00 01                   ; G
+0107: 20 05 20 04 2d 00 02 20 06 6c 20 05 2d 00 02 20 07 6c 6a 41 ff 00 6a 10 00 3a 00 02                   ; B
+0123: 20 05 20 06 20 05 2d 00 03 20 07 6c 41 ff 00 6a 10 00 6a 3a 00 03                                     ; A
+0139: 20 03 41 01 6a 21 03 0c 00 0b 0b                                                                      ; i++; continue
+0144: 41 00 0b                                                                                              ; return 0; end

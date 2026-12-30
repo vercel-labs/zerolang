@@ -1,0 +1,50 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "fhd": 0
+      },
+      "returns": {
+        "single_seg": 0
+      }
+    },
+    {
+      "name": "bit5_set",
+      "params": {
+        "fhd": 32
+      },
+      "returns": {
+        "single_seg": 1
+      }
+    },
+    {
+      "name": "bit5_clear_hi",
+      "params": {
+        "fhd": 223
+      },
+      "returns": {
+        "single_seg": 0
+      }
+    },
+    {
+      "name": "fcs_and_sseg",
+      "params": {
+        "fhd": 100
+      },
+      "returns": {
+        "single_seg": 1
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "fhd": 255
+      },
+      "returns": {
+        "single_seg": 1
+      }
+    }
+  ]
+}

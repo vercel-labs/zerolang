@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "sq",
+      "steps": [
+        {
+          "args": [
+            "i32:39"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dq",
+      "steps": [
+        {
+          "args": [
+            "i32:34"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bt",
+      "steps": [
+        {
+          "args": [
+            "i32:96"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "a",
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "semi",
+      "steps": [
+        {
+          "args": [
+            "i32:59"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

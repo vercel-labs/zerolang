@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "exact_3b",
+      "buffers": {
+        "buf": "2d3e20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "with_x25519",
+      "buffers": {
+        "buf": "2d3e20583235353139"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "result": 1
+      }
+    },
+    {
+      "name": "no_space",
+      "buffers": {
+        "buf": "2d3e58"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "mac_line",
+      "buffers": {
+        "buf": "2d2d2d20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "short_2",
+      "buffers": {
+        "buf": "2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "result": 0
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": 0
+      }
+    }
+  ]
+}

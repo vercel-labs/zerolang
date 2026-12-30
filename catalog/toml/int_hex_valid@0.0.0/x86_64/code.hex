@@ -1,0 +1,35 @@
+; toml/int_hex_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid TOML v1.0.0 hex int (0x[0-9A-Fa-f](_?[0-9A-Fa-f])*), else 0
+0000: 48 83 fe 03    ; cmp rsi, 3
+0004: 72 52          ; jb fail
+0006: 80 3f 30       ; cmp byte ptr [rdi], 0x30
+0009: 75 4d          ; jne fail
+000b: 80 7f 01 78    ; cmp byte ptr [rdi + 1], 0x78
+000f: 75 47          ; jne fail
+0011: b9 02 00 00 00 ; mov ecx, 2
+0016: ba 01 00 00 00 ; mov edx, 1
+001b: 48 39 f1       ; loop: cmp rcx, rsi
+001e: 73 2e          ; jae end
+0020: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0024: 3c 5f          ; cmp al, 0x5f
+0026: 75 0b          ; jne chk_h
+0028: 85 d2          ; test edx, edx
+002a: 75 2c          ; jnz fail
+002c: ba 01 00 00 00 ; mov edx, 1
+0031: eb 16          ; jmp next
+0033: 44 8d 40 d0    ; chk_h: lea r8d, [rax - 0x30]
+0037: 41 83 f8 09    ; cmp r8d, 9
+003b: 76 0a          ; jbe ok_h
+003d: 83 c8 20       ; or eax, 0x20
+0040: 83 e8 61       ; sub eax, 0x61
+0043: 3c 05          ; cmp al, 5
+0045: 77 11          ; ja fail
+0047: 31 d2          ; ok_h: xor edx, edx
+0049: 48 ff c1       ; next: inc rcx
+004c: eb cd          ; jmp loop
+004e: 85 d2          ; end: test edx, edx
+0050: 75 06          ; jnz fail
+0052: b8 01 00 00 00 ; mov eax, 1
+0057: c3             ; ret
+0058: 31 c0          ; fail: xor eax, eax
+005a: c3             ; ret

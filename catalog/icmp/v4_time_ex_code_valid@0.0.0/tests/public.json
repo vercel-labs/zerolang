@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ttl_0",
+      "params": {
+        "code": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "frag_1",
+      "params": {
+        "code": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_2",
+      "params": {
+        "code": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_255",
+      "params": {
+        "code": 255
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

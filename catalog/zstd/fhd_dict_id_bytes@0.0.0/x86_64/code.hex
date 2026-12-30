@@ -1,0 +1,6 @@
+0000: 89 f8                ; mov eax, edi
+0002: 83 e0 03             ; and eax, 3
+0005: 83 f8 03             ; cmp eax, 3
+0008: 75 05                ; jne done (-> 000f)
+000a: b8 04 00 00 00       ; mov eax, 4
+000f: c3                   ; done: ret

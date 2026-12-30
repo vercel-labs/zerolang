@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mpeg1_fb",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:251"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mpeg1_fa",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:250"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mpeg2_f3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:243"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "mpeg25_e3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:227"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "reserved_eb",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:235"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_sync_00",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_sync_df",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:223"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

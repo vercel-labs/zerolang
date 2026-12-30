@@ -1,0 +1,49 @@
+; toml/local_time_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if HH:MM:SS[.frac] (00..23, 00..59, 00..60), else 0
+0000: 48 83 fe 08    ; cmp rsi, 8
+0004: 72 77          ; jb fail
+0006: 80 7f 02 3a    ; cmp byte ptr [rdi + 2], 0x3a
+000a: 75 71          ; jne fail
+000c: 80 7f 05 3a    ; cmp byte ptr [rdi + 5], 0x3a
+0010: 75 6b          ; jne fail
+0012: 31 c9          ; xor ecx, ecx
+0014: 0f b6 04 0f    ; p_loop: movzx eax, byte ptr [rdi + rcx]
+0018: 2c 30          ; sub al, 0x30
+001a: 3c 09          ; cmp al, 9
+001c: 77 5f          ; ja fail
+001e: 0f b6 54 0f 01 ; movzx edx, byte ptr [rdi + rcx + 1]
+0023: 80 ea 30       ; sub dl, 0x30
+0026: 80 fa 09       ; cmp dl, 9
+0029: 77 52          ; ja fail
+002b: 6b c0 0a       ; imul eax, eax, 10
+002e: 01 d0          ; add eax, edx
+0030: ba 17 00 00 00 ; mov edx, 23
+0035: 85 c9          ; test ecx, ecx
+0037: 74 0c          ; jz chk_lim
+0039: ba 3b 00 00 00 ; mov edx, 59
+003e: 83 f9 03       ; cmp ecx, 3
+0041: 74 02          ; je chk_lim
+0043: ff c2          ; inc edx
+0045: 39 d0          ; chk_lim: cmp eax, edx
+0047: 77 34          ; ja fail
+0049: 83 c1 03       ; add ecx, 3
+004c: 83 f9 07       ; cmp ecx, 7
+004f: 72 c3          ; jb p_loop
+0051: 48 83 fe 08    ; cmp rsi, 8
+0055: 74 20          ; je ok
+0057: 48 83 fe 0a    ; cmp rsi, 10
+005b: 72 20          ; jb fail
+005d: 80 7f 08 2e    ; cmp byte ptr [rdi + 8], 0x2e
+0061: 75 1a          ; jne fail
+0063: 48 39 f1       ; f_loop: cmp rcx, rsi
+0066: 73 0f          ; jae ok
+0068: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+006c: 2c 30          ; sub al, 0x30
+006e: 3c 09          ; cmp al, 9
+0070: 77 0b          ; ja fail
+0072: 48 ff c1       ; inc rcx
+0075: eb ec          ; jmp f_loop
+0077: b8 01 00 00 00 ; ok: mov eax, 1
+007c: c3             ; ret
+007d: 31 c0          ; fail: xor eax, eax
+007f: c3             ; ret

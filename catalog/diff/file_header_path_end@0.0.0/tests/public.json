@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "minus_path_only",
+      "buffers": {
+        "line": "2d2d2d20612f7372632f6d61696e2e7473"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 17
+        },
+        "len": 17
+      },
+      "returns": {
+        "end_off": 17
+      }
+    },
+    {
+      "name": "plus_path_with_tab_ts",
+      "buffers": {
+        "line": "2b2b2b20622f666f6f2e6309323032362d30312d30312030303a30303a3030"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 31
+        },
+        "len": 31
+      },
+      "returns": {
+        "end_off": 11
+      }
+    },
+    {
+      "name": "minus_path_with_crlf",
+      "buffers": {
+        "line": "2d2d2d202f6465762f6e756c6c0d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "end_off": 13
+      }
+    },
+    {
+      "name": "empty_path_after_prefix",
+      "buffers": {
+        "line": "2d2d2d200932303236"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "not_file_header",
+      "buffers": {
+        "line": "64696666202d2d67697420612f7820622f78"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "short_prefix",
+      "buffers": {
+        "line": "2d2d2d20"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

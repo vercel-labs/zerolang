@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "lparen",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:40"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "lt",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:60"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "lbrack",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:91"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "rbrace",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:125"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "slash",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "percent",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:37"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "hash_regular",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:35"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sp_not_delim",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

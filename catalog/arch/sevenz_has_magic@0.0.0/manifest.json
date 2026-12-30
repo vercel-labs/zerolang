@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:359e542365593219c9da852d99a9782b105e74e3fccc37846024f892ebdcc109",
       "tests_digest": "sha256:5bd7a3a520b207bc7926f982a77b3c89ca8323a2bce5ba8592fbfb86361b8c0f"
+    },
+    "wasm32": {
+      "id": "arch-wasm/sevenz_has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "arch-wasm/sevenz_has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:13cea8b25b509aa104d955a1182cf0c9bbe9de52332ef95e7828be3ee857ad8e",
+        "code_bytes": 110,
+        "export": "sevenz_has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:57069a99ea1cc9959cc01a70036e4b83386952ff542f71b2ba2659a5cbf2a302",
+        "wasm32/code.hex": "sha256:94d023749a2b18deb5cdb2cb8369ec5c178b3cf94d73e0206b23f93b540279d2",
+        "wasm32/spec.json": "sha256:bc1952ebfd5851002092e0922c983844991e9ed46ba5e8cefc08143764d30639",
+        "wasm32/tests/public.json": "sha256:cf08161a8cd51802e101dd57de8711c2224d38e0289ca86d2aac99c52fc0c26f"
+      },
+      "bundle_digest": "sha256:ea009289f7e5f88a0515e9dc46708283754f26ef6474024c8c79899e01c0aa24",
+      "tests_digest": "sha256:6507e1ab978110b838f7f4e7e18432b47071c9c24cf9bea103309941afdc85c8"
     }
   }
 }

@@ -1,0 +1,49 @@
+; sh/operator_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = POSIX §2.3 shell operator byte length (0 | 1 | 2)
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 1f          ; jz ret0 (0x24)
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 28          ; cmp al, 0x28
+000a: 74 56          ; je ret1 (0x62)
+000c: 3c 29          ; cmp al, 0x29
+000e: 74 52          ; je ret1 (0x62)
+0010: 3c 7c          ; cmp al, 0x7c
+0012: 74 13          ; je same2 (0x27)
+0014: 3c 26          ; cmp al, 0x26
+0016: 74 0f          ; je same2 (0x27)
+0018: 3c 3b          ; cmp al, 0x3b
+001a: 74 0b          ; je same2 (0x27)
+001c: 3c 3c          ; cmp al, 0x3c
+001e: 74 14          ; je lt_op (0x34)
+0020: 3c 3e          ; cmp al, 0x3e
+0022: 74 28          ; je gt_op (0x4c)
+0024: 31 c0          ; ret0: xor eax, eax
+0026: c3             ; ret
+0027: 48 83 fe 02    ; same2: cmp rsi, 2
+002b: 72 35          ; jb ret1 (0x62)
+002d: 3a 47 01       ; cmp al, byte ptr [rdi + 1]
+0030: 74 36          ; je ret2 (0x68)
+0032: eb 2e          ; jmp ret1 (0x62)
+0034: 48 83 fe 02    ; lt_op: cmp rsi, 2
+0038: 72 28          ; jb ret1 (0x62)
+003a: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+003e: 3c 3c          ; cmp al, 0x3c
+0040: 74 26          ; je ret2 (0x68)
+0042: 3c 26          ; cmp al, 0x26
+0044: 74 22          ; je ret2 (0x68)
+0046: 3c 3e          ; cmp al, 0x3e
+0048: 74 1e          ; je ret2 (0x68)
+004a: eb 16          ; jmp ret1 (0x62)
+004c: 48 83 fe 02    ; gt_op: cmp rsi, 2
+0050: 72 10          ; jb ret1 (0x62)
+0052: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+0056: 3c 3e          ; cmp al, 0x3e
+0058: 74 0e          ; je ret2 (0x68)
+005a: 3c 26          ; cmp al, 0x26
+005c: 74 0a          ; je ret2 (0x68)
+005e: 3c 7c          ; cmp al, 0x7c
+0060: 74 06          ; je ret2 (0x68)
+0062: b8 01 00 00 00 ; ret1: mov eax, 1
+0067: c3             ; ret
+0068: b8 02 00 00 00 ; ret2: mov eax, 2
+006d: c3             ; ret

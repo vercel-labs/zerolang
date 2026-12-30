@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "spread", "mem_writes": [{ "offset": 16, "hex": "2e2e2e6f6e" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:3" }] },
+    { "name": "two_dots", "mem_writes": [{ "offset": 16, "hex": "2e2e" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] },
+    { "name": "brace", "mem_writes": [{ "offset": 16, "hex": "7b" }], "steps": [{ "args": ["i32:16", "i32:1"], "expected": "i32:1" }] }
+  ]
+}

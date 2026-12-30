@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_3",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "323530"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:3"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "ok_250",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "323530204f4b0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:250"
+        }
+      ]
+    },
+    {
+      "name": "ehlo_cont",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3235302d53495a452033353838323537370d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:19"
+          ],
+          "expected": "i32:250"
+        }
+      ]
+    },
+    {
+      "name": "bare_cr",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3335340d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i32:354"
+        }
+      ]
+    },
+    {
+      "name": "perm_559",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "353539206661696c0d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:10"
+          ],
+          "expected": "i32:559"
+        }
+      ]
+    },
+    {
+      "name": "bad_1xx",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "31353020780d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "bad_mid_6",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "32363020780d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    },
+    {
+      "name": "bad_sep",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "323530780d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i32:4294967295"
+        }
+      ]
+    }
+  ]
+}

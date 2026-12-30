@@ -1,0 +1,16 @@
+; cose/pgp_new_len_bytes (linux-x86_64, zerolang-leaf-v1)
+; rdi = lb (0..255) -> rax = RFC 4880 §4.2.2 new-format length octets (<192->1, 192..223->2, 224..254->0 partial, 255->5)
+0000: 81 ff c0 00 00 00 ; cmp edi, 192
+0006: 72 13             ; jb ret1
+0008: 81 ff e0 00 00 00 ; cmp edi, 224
+000e: 72 11             ; jb ret2
+0010: 81 ff ff 00 00 00 ; cmp edi, 255
+0016: 74 0f             ; je ret5
+0018: 31 c0             ; xor eax, eax
+001a: c3                ; ret
+001b: b8 01 00 00 00    ; ret1: mov eax, 1
+0020: c3                ; ret
+0021: b8 02 00 00 00    ; ret2: mov eax, 2
+0026: c3                ; ret
+0027: b8 05 00 00 00    ; ret5: mov eax, 5
+002c: c3                ; ret

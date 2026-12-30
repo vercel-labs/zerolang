@@ -1,0 +1,167 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ne_sql",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3c3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ne_c",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "213d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "le",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3c3d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "ge",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3e3d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "concat",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "7c7c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "cast",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3a3a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "assign",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3a3d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "other",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "3d3d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

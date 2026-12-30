@@ -1,0 +1,32 @@
+; gql/block_string_end_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset immediately after closing '"""' (6..len), or -1
+0000: 48 83 fe 06          ; cmp rsi, 6
+0004: 72 43                ; jb fail (0x49)
+0006: 80 3f 22             ; cmp byte ptr [rdi], 0x22
+0009: 75 3e                ; jne fail (0x49)
+000b: 66 81 7f 01 22 22    ; cmp word ptr [rdi + 1], 0x2222
+0011: 75 36                ; jne fail (0x49)
+0013: b8 03 00 00 00       ; mov eax, 3
+0018: 31 c9                ; xor ecx, ecx
+001a: 48 39 f0             ; loop: cmp rax, rsi
+001d: 73 2a                ; jae fail (0x49)
+001f: 0f b6 14 07          ; movzx edx, byte ptr [rdi + rax]
+0023: 80 fa 5c             ; cmp dl, 0x5c
+0026: 75 07                ; jne not_bs (0x2f)
+0028: b9 03 00 00 00       ; mov ecx, 3
+002d: eb 15                ; jmp next (0x44)
+002f: 80 fa 22             ; not_bs: cmp dl, 0x22
+0032: 75 0e                ; jne reset0 (0x42)
+0034: 83 f9 02             ; cmp ecx, 2
+0037: 74 18                ; je found (0x51)
+0039: 83 f9 05             ; cmp ecx, 5
+003c: 74 04                ; je reset0 (0x42)
+003e: ff c1                ; inc ecx
+0040: eb 02                ; jmp next (0x44)
+0042: 31 c9                ; reset0: xor ecx, ecx
+0044: 48 ff c0             ; next: inc rax
+0047: eb d1                ; jmp loop (0x1a)
+0049: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0050: c3                   ; ret
+0051: 48 ff c0             ; found: inc rax
+0054: c3                   ; ret

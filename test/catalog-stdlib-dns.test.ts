@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { validateBundleDir } from "../src/catalog/validate.ts";
 import { qualifyCatalog } from "../src/xplat/qualify-catalog.ts";
@@ -242,5 +244,58 @@ test("Area 9 dns RFC 1035 DNS message & name cross-arch execution parity", () =>
     assert.equal(callBuf(arch, "catalog/dns/hdr_ancount_be@0.0.0", "hdr_ancount_be", "123481800001000200000000"), 2);
     assert.equal(callBuf(arch, "catalog/dns/is_std_query_pkt@0.0.0", "is_std_query_pkt", "123401000001000000000000"), 1);
     assert.equal(callBuf(arch, "catalog/dns/is_nxdomain_resp@0.0.0", "is_nxdomain_resp", "123481830001000000010000"), 1);
+  }
+});
+
+test("Area 9 dns: all 18 routines (54/54 arch obligations) prove live when Z3 is available", (t) => {
+  try {
+    execFileSync("z3", ["--version"], { stdio: "pipe" });
+  } catch {
+    t.skip("z3 not available on PATH");
+    return;
+  }
+  const tmp = mkdtempSync(join(tmpdir(), "zl-dns-z3-"));
+  try {
+    for (const rel of DNS_BUNDLES) {
+      const name = rel.split("/")[2]!.replace("@0.0.0", "");
+      const dir = join(ROOT, rel);
+      for (const [arch, target] of [
+        ["x86_64", "linux-x86_64"],
+        ["arm64", "linux-aarch64"],
+      ] as const) {
+        const out = JSON.parse(
+          execFileSync("node", ["src/cli.ts", "prove", "--target", target, "--dir", join(dir, arch), "--solver", "z3", "--json"], {
+            cwd: ROOT,
+            encoding: "utf8",
+          }),
+        ) as { verdict: string };
+        assert.equal(out.verdict, "PROVED", `${name}/${arch} expected PROVED`);
+      }
+      const parsed = parseHexInput(readFileSync(join(dir, "wasm32", "code.hex"), "utf8"));
+      assert.equal(parsed.ok, true);
+      const wasmPath = join(tmp, `${name}.wasm`);
+      writeFileSync(wasmPath, Buffer.from(parsed.bytes));
+      const wArgs = [
+        "src/cli.ts",
+        "prove",
+        "--target",
+        "wasm32",
+        "--wasm",
+        wasmPath,
+        "--func",
+        name,
+        "--spec",
+        join(dir, "wasm32", "spec.json"),
+        "--solver",
+        "z3",
+        "--json",
+      ];
+      const wHints = join(dir, "wasm32", "proof.json");
+      if (existsSync(wHints)) wArgs.push("--hints", wHints);
+      const outW = JSON.parse(execFileSync("node", wArgs, { cwd: ROOT, encoding: "utf8" })) as { verdict: string };
+      assert.equal(outW.verdict, "PROVED", `${name}/wasm32 expected PROVED`);
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
   }
 });

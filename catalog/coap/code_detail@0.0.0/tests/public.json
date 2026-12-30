@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "get_0_01",
+      "params": {
+        "code": 1
+      },
+      "returns": {
+        "detail": 1
+      }
+    },
+    {
+      "name": "content_2_05",
+      "params": {
+        "code": 69
+      },
+      "returns": {
+        "detail": 5
+      }
+    },
+    {
+      "name": "not_found_4_04",
+      "params": {
+        "code": 132
+      },
+      "returns": {
+        "detail": 4
+      }
+    },
+    {
+      "name": "max_detail_31",
+      "params": {
+        "code": 255
+      },
+      "returns": {
+        "detail": 31
+      }
+    }
+  ]
+}

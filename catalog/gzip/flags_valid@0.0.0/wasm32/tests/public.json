@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ftext",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "fname_fcomment",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:24"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "all_defined",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:31"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "reserved_bit5",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_bit6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_bit7",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

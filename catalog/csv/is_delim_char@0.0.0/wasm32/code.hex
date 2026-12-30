@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7f 01 7f                                              ; (i32) -> i32
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; func 0 -> type 0
+0014: 07 11                                                          ; export section
+0016: 01                                                             ; 1 export
+0017: 0d 69 73 5f 64 65 6c 69 6d 5f 63 68 61 72 00 00                ; export "is_delim_char" func 0
+0027: 0a 1c                                                          ; code section
+0029: 01                                                             ; 1 body
+002a: 1a                                                             ; body size
+002b: 00                                                             ; 0 locals
+002c: 20 00 41 2c 46                                                 ; ch == ','
+0031: 20 00 41 09 46 72                                              ; || ch == HT
+0037: 20 00 41 3b 46 72                                              ; || ch == ';'
+003d: 20 00 41 fc 00 46 72 0b                                        ; || ch == '|'; end

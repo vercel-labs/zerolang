@@ -1,0 +1,1 @@
+{ "schema": "zerolang-proof-hints-v1", "target": "wasm32", "invariants": [] }

@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                               ; (i32, i32) -> i32
+0011: 03 02                                              ; function section
+0013: 01 00                                              ; 1 func: type 0
+0015: 05 04                                              ; memory section
+0017: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001b: 07 1b                                              ; export section
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0027: 0e 65 62 6d 6c 5f 68 61 73 5f 6d 61 67 69 63 00 00 ; export "ebml_has_magic" func 0
+0038: 0a 42                                              ; code section (66 bytes)
+003a: 01                                                 ; 1 body
+003b: 40                                                 ; body size (64 bytes)
+003c: 00                                                 ; 0 locals
+003d: 20 01 41 04 49 04 40 41 00 0f 0b                   ; if len <u 4 -> 0
+0048: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b             ; if buf >u 61440 -> 0
+0055: 20 00 2d 00 00 41 1a 46                            ; buf[0] == 0x1a
+005d: 20 00 2d 00 01 41 c5 00 46 71                      ; & buf[1] == 0x45
+0067: 20 00 2d 00 02 41 df 01 46 71                      ; & buf[2] == 0xdf
+0071: 20 00 2d 00 03 41 a3 01 46 71                      ; & buf[3] == 0xa3
+007b: 0b                                                 ; end

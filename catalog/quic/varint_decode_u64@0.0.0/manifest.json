@@ -220,9 +220,9 @@
         }
       },
       "files": {
+        "arm64/code.hex": "sha256:fa9160fde3e6c0f5f202e7589a7c88ad2b620f850197b75670dd3a905941e7c8",
         "intent.md": "sha256:42e3f46884a64b343cab3b550321ae16d29b7cde5675ba5a859a554a3bffed7f",
-        "tests/public.json": "sha256:175a0eb1232a85a0e625bf808c1fd8641d6971bf82343c9d521a1b8fafeae304",
-        "arm64/code.hex": "sha256:fa9160fde3e6c0f5f202e7589a7c88ad2b620f850197b75670dd3a905941e7c8"
+        "tests/public.json": "sha256:175a0eb1232a85a0e625bf808c1fd8641d6971bf82343c9d521a1b8fafeae304"
       },
       "bundle_digest": "sha256:445532dfbf88f3e23ace2b81b02740cc0860115fdf356425e37aaa79b7dcad0c",
       "tests_digest": "sha256:c10609ce2258fb42285adc76e25fddb5fcdaf89aced6ede2b7c44ffa7789c77e"

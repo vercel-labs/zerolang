@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "raw_nonlast",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "raw_last",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "rle_nonlast",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "rle_last",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "comp_nonlast",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "comp_last",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:5"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "reserved_nonlast",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:6"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_last",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:7"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_high",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "comp_high",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:253"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    }
+  ]
+}

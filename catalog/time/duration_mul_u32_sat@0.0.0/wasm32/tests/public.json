@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_times_anything",
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i32:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "one_times_u64_max",
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i32:1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "exact_64x32",
+      "steps": [
+        {
+          "args": [
+            "i64:1000000000",
+            "i32:60"
+          ],
+          "expected": "i64:60000000000"
+        }
+      ]
+    },
+    {
+      "name": "exact_high_word_no_overflow",
+      "steps": [
+        {
+          "args": [
+            "i64:6148914691236517205",
+            "i32:3"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "carry_into_high_overflow_saturates",
+      "steps": [
+        {
+          "args": [
+            "i64:6148914691236517206",
+            "i32:3"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "p_hi_overflow_saturates",
+      "steps": [
+        {
+          "args": [
+            "i64:4294967296",
+            "i32:-1"
+          ],
+          "expected": "i64:-4294967296"
+        }
+      ]
+    },
+    {
+      "name": "p_hi_overflow_above_32_saturates",
+      "steps": [
+        {
+          "args": [
+            "i64:8589934592",
+            "i32:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

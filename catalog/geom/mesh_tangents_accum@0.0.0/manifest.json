@@ -263,11 +263,83 @@
       "proof_notes": "- Oracle verification: matches scalar Lengyel tangent/bitangent accumulation (`max_err=1.19e-7` end-to-end with `mesh_tangents_ortho`) and fails closed on truncated or out-of-bounds index buffers. - Latency on Apple M1 (paired with `geom-arm64/mesh_tangents_ortho`, 65,536 vertices, 130,050 triangles, 40 randomized interleaved pairs, A/A calibration `1.0006×` CI95 `[0.9910, 1.0103]`): 1.15× faster than safe Rust (`rustc -C opt-level=3`, CI95 `[1.15, 1.15]`) and 1.46× faster than `clang -O3 -fno-math-errno` C (CI95 `[1.46, 1.46]`).",
       "files": {
         "arm64/code.hex": "sha256:d510300efd91726f8d24f014700499f11bfee4d74c4cd50f3d101f04e220b287",
-        "intent.md": "sha256:9fcd9e0ab6477f408367e8aa215b4ce571f0985cf48e9608b5e9e089cea1dda2",
+        "intent.md": "sha256:fdf28fc9839ab690a634768e1dd14f0cc2d4122c4c96aa04598bba24c46f72d0",
         "tests/public.json": "sha256:293fa12dc85efbd04a4712f0a99539c6557068ff38a757b28595d81c494db1cc"
       },
-      "bundle_digest": "sha256:45f73a1177faa9b2fc0f9cf6809b12a589ef836d92327f3b4b7daa99cdca2193",
+      "bundle_digest": "sha256:25912e63aff2ebd27a903cb49a62c39f94b2c1c98f97c7e2af533e662bc3dfa8",
       "tests_digest": "sha256:d965a24f98f0515cb255a08b05faf2948fb4e4926ac520a9eed4d4b5d9f849a3"
+    },
+    "wasm32": {
+      "id": "geom-wasm/mesh_tangents_accum",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/mesh_tangents_accum",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:7db8f41273ca63dde8567cb49cf7c7c62f242d0d111b7306e234057a9869eb18",
+        "code_bytes": 1038,
+        "export": "mesh_tangents_accum",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "positions",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "uvs",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "indices",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "tan_bitan_out",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "n_verts",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "n_indices",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "err",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 1024
+        }
+      },
+      "files": {
+        "intent.md": "sha256:fdf28fc9839ab690a634768e1dd14f0cc2d4122c4c96aa04598bba24c46f72d0",
+        "wasm32/code.hex": "sha256:b5c577724e14f10d968ea1b6fd30354a81071d186c90d7025a271987ad5d0c91",
+        "wasm32/tests/public.json": "sha256:f15d43f3376b9fa25698caf53a8fd081f6a6eaa4d9569f1097a8c42cc48a0949"
+      },
+      "bundle_digest": "sha256:afd858186c46076e412dfc87d1913e7fb58fbd3a8dd9d1af8e8a4b9d13bdea84",
+      "tests_digest": "sha256:a68bce04c487768fefde69dbf17f5bc6a96cfadd0944827e11d4a56318d05a22"
     }
   }
 }

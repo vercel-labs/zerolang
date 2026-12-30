@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 06                                  ; type section
+000a: 01 60 01 7f 01 7f                      ; (i32) -> i32
+0010: 03 02                                  ; function section
+0012: 01 00                                  ; 1 func: type 0
+0014: 07 0c                                  ; export section
+0016: 01                                     ; 1 export
+0017: 08 69 73 5f 71 75 6f 74 65 00 00       ; export "is_quote" func 0
+0022: 0a 16                                  ; code section
+0024: 01                                     ; 1 body
+0025: 14                                     ; body size (20)
+0026: 00                                     ; 0 locals
+0027: 20 00 41 27 46                         ; c == '\''
+002c: 20 00 41 22 46 72                      ; | (c == '"')
+0032: 20 00 41 e0 00 46 72 0b                ; | (c == '`'); end

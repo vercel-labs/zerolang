@@ -1,0 +1,18 @@
+; toml/is_bare_key_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (u8) -> rax = 1 if [A-Za-z0-9_-], else 0
+0000: 83 ff 2d       ; cmp edi, 0x2d
+0003: 74 1d          ; je yes
+0005: 83 ff 5f       ; cmp edi, 0x5f
+0008: 74 18          ; je yes
+000a: 8d 47 d0       ; lea eax, [rdi - 0x30]
+000d: 83 f8 09       ; cmp eax, 9
+0010: 76 10          ; jbe yes
+0012: 89 f8          ; mov eax, edi
+0014: 83 c8 20       ; or eax, 0x20
+0017: 83 e8 61       ; sub eax, 0x61
+001a: 83 f8 19       ; cmp eax, 25
+001d: 76 03          ; jbe yes
+001f: 31 c0          ; xor eax, eax
+0021: c3             ; ret
+0022: b8 01 00 00 00 ; yes: mov eax, 1
+0027: c3             ; ret

@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 1c                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 0f 6d 61 6b 65 5f 6c 69 5f 76 6e 5f 6d 6f 64 65 00 00 ; export "make_li_vn_mode" func 0
+003a: 0a 26                                                 ; code section (38 bytes)
+003c: 01                                                    ; 1 body
+003d: 24                                                    ; body size (36 bytes)
+003e: 00                                                    ; 0 locals
+003f: 20 00 41 06 74 20 01 41 03 74 72 20 02 72 41 7f       ; (li<<6)|(vn<<3)|mode, -1
+004f: 20 00 41 03 4d 20 01 41 07 4d 71 20 02 41 07 4d 71 1b ; select(..., valid)
+0061: 0b                                                    ; end

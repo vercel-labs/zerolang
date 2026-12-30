@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bit2_set",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bit2_clear_hi",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:251"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "typical_24",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:36"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    }
+  ]
+}

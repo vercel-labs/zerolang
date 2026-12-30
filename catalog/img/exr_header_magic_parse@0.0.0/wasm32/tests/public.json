@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "scanline_v2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f310102000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "tiled_longnames",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f310102060000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "multipart_deep",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f310102180000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "reject_tiled_and_deep",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f3101020a0000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_bad_version",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f310101000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_reserved_bit",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f310102200000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "reject_short",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "762f3101020000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

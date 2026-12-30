@@ -1,0 +1,15 @@
+; mem-arm64/find_ne_byte (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf (read span = x1), x1 = len, x2 = needle (u8) -> x0 = first idx with buf[i] != needle, or -1
+0000: 42 1c 00 12 ; and w2, w2, #0xff
+0004: 03 00 80 d2 ; movz x3, #0
+0008: 7f 00 01 eb ; loop: cmp x3, x1
+000c: 02 01 00 54 ; b.hs fail
+0010: 04 68 63 38 ; ldrb w4, [x0, x3]
+0014: 9f 00 02 6b ; cmp w4, w2
+0018: 61 00 00 54 ; b.ne done
+001c: 63 04 00 91 ; add x3, x3, #1
+0020: fa ff ff 17 ; b loop
+0024: e0 03 03 aa ; done: mov x0, x3
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 92 ; fail: movn x0, #0
+0030: c0 03 5f d6 ; ret
