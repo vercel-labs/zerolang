@@ -1,0 +1,148 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nul",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_max",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "two_byte_min",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "two_byte_max",
+      "steps": [
+        {
+          "args": [
+            "i32:2047"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "three_byte_min",
+      "steps": [
+        {
+          "args": [
+            "i32:2048"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "before_surrogate",
+      "steps": [
+        {
+          "args": [
+            "i32:55295"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "surrogate_min_0",
+      "steps": [
+        {
+          "args": [
+            "i32:55296"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "surrogate_max_0",
+      "steps": [
+        {
+          "args": [
+            "i32:57343"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "after_surrogate",
+      "steps": [
+        {
+          "args": [
+            "i32:57344"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "bmp_max",
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "four_byte_min",
+      "steps": [
+        {
+          "args": [
+            "i32:65536"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "unicode_max",
+      "steps": [
+        {
+          "args": [
+            "i32:1114111"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "above_max_0",
+      "steps": [
+        {
+          "args": [
+            "i32:1114112"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

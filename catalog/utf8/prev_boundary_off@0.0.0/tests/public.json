@@ -1,0 +1,185 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "from_end_4b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 10
+      },
+      "returns": {
+        "prev_off": 6
+      }
+    },
+    {
+      "name": "from_6_3b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 6
+      },
+      "returns": {
+        "prev_off": 3
+      }
+    },
+    {
+      "name": "from_3_2b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 3
+      },
+      "returns": {
+        "prev_off": 1
+      }
+    },
+    {
+      "name": "from_1_1b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 1
+      },
+      "returns": {
+        "prev_off": 0
+      }
+    },
+    {
+      "name": "from_mid_4b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 8
+      },
+      "returns": {
+        "prev_off": 6
+      }
+    },
+    {
+      "name": "from_mid_3b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 4
+      },
+      "returns": {
+        "prev_off": 3
+      }
+    },
+    {
+      "name": "all_conts",
+      "buffers": {
+        "buf": "808080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3,
+        "off": 3
+      },
+      "returns": {
+        "prev_off": 0
+      }
+    },
+    {
+      "name": "off_zero_fail",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 0
+      },
+      "returns": {
+        "prev_off": -1
+      }
+    },
+    {
+      "name": "off_oob_fail",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "off": 11
+      },
+      "returns": {
+        "prev_off": -1
+      }
+    },
+    {
+      "name": "empty_fail",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "off": 0
+      },
+      "returns": {
+        "prev_off": -1
+      }
+    }
+  ]
+}
