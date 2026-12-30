@@ -1,0 +1,40 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7e 01 7e                                           ; (buf: i32, len: i64) -> result: i64
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1e                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 11 6c 65 62 31 32 38 5f 75 33 32 5f 64 65 63 6f 64 65 00 00    ; export "leb128_u32_decode" func 0
+003b: 0a 9c 02                                                       ; code section (284 bytes)
+003e: 01 99 02                                                       ; 1 body (281 bytes)
+0041: 01 02 7f                                                       ; 2 i32 locals: 2=acc, 3=b (3B)
+0044: 20 01 42 01 54 04 40 42 7f 0f 0b                               ; if len <u 1 return -1 (11B)
+004f: 20 00 41 ff ff 03 4b 04 40 42 7f 0f 0b                         ; if buf >u 65535 return -1 (13B)
+005c: 20 00 2d 00 00 21 03                                           ; b = [buf+0] (7B)
+0063: 20 03 41 ff 00 71 21 02                                        ; acc = b & 0x7f (8B)
+006b: 20 03 41 ff 00 4d 04 40 20 02 ad 0f 0b                         ; if b <= 0x7f return zext(acc) (13B)
+0078: 20 01 42 02 54 04 40 42 7f 0f 0b                               ; if len <u 2 return -1 (11B)
+0083: 20 00 41 fe ff 03 4b 04 40 42 7f 0f 0b                         ; if buf >u 65534 return -1 (13B)
+0090: 20 00 2d 00 01 21 03                                           ; b = [buf+1] (7B)
+0097: 20 02 20 03 41 ff 00 71 41 07 74 72 21 02                      ; acc |= (b & 0x7f) << 7 (14B)
+00a5: 20 03 41 ff 00 4d 04 40 20 02 ad 0f 0b                         ; if b <= 0x7f return zext(acc) (13B)
+00b2: 20 01 42 03 54 04 40 42 7f 0f 0b                               ; if len <u 3 return -1 (11B)
+00bd: 20 00 41 fd ff 03 4b 04 40 42 7f 0f 0b                         ; if buf >u 65533 return -1 (13B)
+00ca: 20 00 2d 00 02 21 03                                           ; b = [buf+2] (7B)
+00d1: 20 02 20 03 41 ff 00 71 41 0e 74 72 21 02                      ; acc |= (b & 0x7f) << 14 (14B)
+00df: 20 03 41 ff 00 4d 04 40 20 02 ad 0f 0b                         ; if b <= 0x7f return zext(acc) (13B)
+00ec: 20 01 42 04 54 04 40 42 7f 0f 0b                               ; if len <u 4 return -1 (11B)
+00f7: 20 00 41 fc ff 03 4b 04 40 42 7f 0f 0b                         ; if buf >u 65532 return -1 (13B)
+0104: 20 00 2d 00 03 21 03                                           ; b = [buf+3] (7B)
+010b: 20 02 20 03 41 ff 00 71 41 15 74 72 21 02                      ; acc |= (b & 0x7f) << 21 (14B)
+0119: 20 03 41 ff 00 4d 04 40 20 02 ad 0f 0b                         ; if b <= 0x7f return zext(acc) (13B)
+0126: 20 01 42 05 54 04 40 42 7f 0f 0b                               ; if len <u 5 return -1 (11B)
+0131: 20 00 41 fb ff 03 4b 04 40 42 7f 0f 0b                         ; if buf >u 65531 return -1 (13B)
+013e: 20 00 2d 00 04 21 03                                           ; b = [buf+4] (7B)
+0145: 20 03 41 0f 4b 04 40 42 7f 0f 0b                               ; if b >u 0x0f return -1 (11B)
+0150: 20 02 20 03 41 1c 74 72 ad 0b                                  ; return zext(acc | (b << 28)) (10B)

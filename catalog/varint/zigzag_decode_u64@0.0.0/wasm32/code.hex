@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 06                                                          ; type section
+000a: 01 60 01 7e 01 7e                                              ; (z: i64) -> result: i64
+0010: 03 02                                                          ; function section
+0012: 01 00                                                          ; 1 func: type 0
+0014: 05 04                                                          ; memory section
+0016: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001a: 07 1e                                                          ; export section
+001c: 02                                                             ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0026: 11 7a 69 67 7a 61 67 5f 64 65 63 6f 64 65 5f 75 36 34 00 00    ; export "zigzag_decode_u64" func 0
+003a: 0a 12                                                          ; code section (18 bytes)
+003c: 01 10                                                          ; 1 body (16 bytes)
+003e: 00                                                             ; 0 locals
+003f: 20 00 42 01 88 42 00 20 00 42 01 83 7d 85 0b                   ; (z >>u 1) ^ (0 - (z & 1)); end

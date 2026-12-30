@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "max_1b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:127"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "min_2b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:128"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "max_2b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16383"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "min_3b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16384"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "max_3b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2097151"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "min_4b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2097152"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "max_4b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:268435455"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "min_5b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:268435456"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "max_u32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967295"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    }
+  ]
+}

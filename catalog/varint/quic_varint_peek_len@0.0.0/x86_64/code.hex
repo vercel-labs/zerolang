@@ -1,0 +1,6 @@
+0000: 89 f9                ; mov ecx, edi
+0002: 81 e1 ff 00 00 00    ; and ecx, 0xff
+0008: c1 e9 06             ; shr ecx, 6
+000b: b8 01 00 00 00       ; mov eax, 1
+0010: d3 e0                ; shl eax, cl
+0012: c3                   ; ret

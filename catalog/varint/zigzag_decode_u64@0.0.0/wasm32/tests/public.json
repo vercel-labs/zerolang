@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "one_neg1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "two_pos1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "three_neg2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i64:-2"
+        }
+      ]
+    },
+    {
+      "name": "max_even",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-2"
+          ],
+          "expected": "i64:9223372036854775807"
+        }
+      ]
+    },
+    {
+      "name": "max_odd",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ]
+    }
+  ]
+}
