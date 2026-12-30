@@ -482,7 +482,7 @@ function evalArm64Addr(state: Arm64ConcreteState, addr: Arm64Addr): U64Word | nu
       rawIdx = state.regs[iIdx] as U64Word;
     }
     const ext = addr.indexExtend !== null ? applyExtendKind(rawIdx, addr.indexExtend, 0, 64) : rawIdx;
-    const shiftAmt = addr.scale === 1 ? 0 : addr.scale === 2 ? 1 : addr.scale === 4 ? 2 : 3;
+    const shiftAmt = addr.scale === 1 ? 0 : addr.scale === 2 ? 1 : addr.scale === 4 ? 2 : addr.scale === 8 ? 3 : 4;
     acc = addU64(acc, lslW(ext, shiftAmt, 64));
   }
   return acc;

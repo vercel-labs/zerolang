@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "stretched_damped",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000000000000000000000000000004000000000000000000000000000002041000040400000804000000000000000400000803f000000400000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "b91ea541f728dc4100000000b91ea5c1f728dcc100000000"
+        }
+      ]
+    },
+    {
+      "name": "zero_length_safe",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000803f0000803f0000803f000000000000000000000000000048420000803f0000803f0000803f0000a0400000803f000000000000000000000000"
+        },
+        {
+          "offset": 64,
+          "hex": "ffffffffffffffffffffffffffffffffffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000000000000000000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "oob_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65500",
+            "i32:64"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

@@ -804,8 +804,19 @@ function checkAccess(
           walked.offHi === 0 &&
           access.scale === region.scale &&
           indexValue.maxMinusLen !== null;
+        const scaledIndex =
+          !simpleIndex &&
+          region.related &&
+          walked.offLo === 0 &&
+          walked.offHi === 0 &&
+          indexValue.scaledMaxMinusLen !== undefined &&
+          indexValue.scaledMaxMinusLen.scale * access.scale === region.scale;
         if (simpleIndex) {
           const prod = (indexValue.maxMinusLen as number) * access.scale;
+          const rel = prod + access.disp - region.bias;
+          offMaxMinusLen = Number.isSafeInteger(prod) && Number.isSafeInteger(rel) ? rel : null;
+        } else if (scaledIndex) {
+          const prod = indexValue.scaledMaxMinusLen!.max * access.scale;
           const rel = prod + access.disp - region.bias;
           offMaxMinusLen = Number.isSafeInteger(prod) && Number.isSafeInteger(rel) ? rel : null;
         } else {

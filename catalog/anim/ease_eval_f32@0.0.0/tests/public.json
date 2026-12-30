@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "linear_0_5",
+      "buffers": {},
+      "params": {
+        "t_bits": 1056964608,
+        "mode": 0
+      },
+      "returns": {
+        "out_bits": 1056964608
+      },
+      "post": {}
+    },
+    {
+      "name": "quad_in_0_4",
+      "buffers": {},
+      "params": {
+        "t_bits": 1053609165,
+        "mode": 1
+      },
+      "returns": {
+        "out_bits": 1042536203
+      },
+      "post": {}
+    },
+    {
+      "name": "quad_out_0_4",
+      "buffers": {},
+      "params": {
+        "t_bits": 1053609165,
+        "mode": 2
+      },
+      "returns": {
+        "out_bits": 1059313418
+      },
+      "post": {}
+    },
+    {
+      "name": "quad_io_0_75",
+      "buffers": {},
+      "params": {
+        "t_bits": 1061158912,
+        "mode": 3
+      },
+      "returns": {
+        "out_bits": 1063256064
+      },
+      "post": {}
+    },
+    {
+      "name": "cubic_in_0_3",
+      "buffers": {},
+      "params": {
+        "t_bits": 1050253722,
+        "mode": 4
+      },
+      "returns": {
+        "out_bits": 1021128476
+      },
+      "post": {}
+    },
+    {
+      "name": "cubic_out_0_6",
+      "buffers": {},
+      "params": {
+        "t_bits": 1058642330,
+        "mode": 5
+      },
+      "returns": {
+        "out_bits": 1064279474
+      },
+      "post": {}
+    },
+    {
+      "name": "cubic_io_0_25",
+      "buffers": {},
+      "params": {
+        "t_bits": 1048576000,
+        "mode": 6
+      },
+      "returns": {
+        "out_bits": 1031798784
+      },
+      "post": {}
+    },
+    {
+      "name": "smootherstep_0_3",
+      "buffers": {},
+      "params": {
+        "t_bits": 1050253722,
+        "mode": 7
+      },
+      "returns": {
+        "out_bits": 1042742899
+      },
+      "post": {}
+    },
+    {
+      "name": "back_out_0_6",
+      "buffers": {},
+      "params": {
+        "t_bits": 1058642330,
+        "mode": 8
+      },
+      "returns": {
+        "out_bits": 1066186634
+      },
+      "post": {}
+    },
+    {
+      "name": "circ_in_0_6",
+      "buffers": {},
+      "params": {
+        "t_bits": 1058642330,
+        "mode": 9
+      },
+      "returns": {
+        "out_bits": 1045220556
+      },
+      "post": {}
+    },
+    {
+      "name": "circ_out_0_4",
+      "buffers": {},
+      "params": {
+        "t_bits": 1053609165,
+        "mode": 10
+      },
+      "returns": {
+        "out_bits": 1061997773
+      },
+      "post": {}
+    },
+    {
+      "name": "bounce_out_0_8",
+      "buffers": {},
+      "params": {
+        "t_bits": 1061997773,
+        "mode": 11
+      },
+      "returns": {
+        "out_bits": 1064346583
+      },
+      "post": {}
+    }
+  ]
+}
