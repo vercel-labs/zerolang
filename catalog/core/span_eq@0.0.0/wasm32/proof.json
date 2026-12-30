@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "scan",
+      "offset": "0x22",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "param",
+            "name": "a_len"
+          }
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "reg",
+            "name": "local4",
+            "sort": "u32"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "a_ptr"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "a_len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "b_ptr"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "a_len"
+            },
+            "b": {
+              "op": "param",
+              "name": "b_len"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "a_len"
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "i",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              }
+            },
+            "body": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "a_ptr",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              },
+              "b": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "b_ptr",
+                "off": {
+                  "op": "var",
+                  "name": "i"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

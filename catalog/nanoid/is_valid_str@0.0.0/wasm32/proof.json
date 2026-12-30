@@ -1,0 +1,106 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x86",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "reg",
+            "name": "local3",
+            "sort": "u32"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          }
+        ]
+      }
+    }
+  ]
+}

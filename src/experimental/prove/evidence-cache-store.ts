@@ -373,8 +373,8 @@ export function readAndReplayEvidenceCacheEntry(
   replayer: CertificateReplayer,
   touchMtime: boolean = true,
 ): EvidenceCacheDiskReplayResult {
-  const startNs = process.hrtime.bigint();
-  const elapsedMs = (): number => Number(process.hrtime.bigint() - startNs) / 1_000_000;
+  const startMs = Date.now();
+  const elapsedMs = (): number => Math.max(0, Date.now() - startMs);
 
   if (!HEX64_RE.test(bundleSha256)) {
     return {
@@ -544,8 +544,8 @@ export function graduateCiAttestationAfterReplay(input: {
   readonly request: EvidenceReplayRequest;
   readonly replayer: CertificateReplayer;
 }): CiAttestationGraduationResult {
-  const startNs = process.hrtime.bigint();
-  const elapsedMs = (): number => Number(process.hrtime.bigint() - startNs) / 1_000_000;
+  const startMs = Date.now();
+  const elapsedMs = (): number => Math.max(0, Date.now() - startMs);
 
   if (!SHA256_PREF_RE.test(input.expectedImageSha256)) {
     return {

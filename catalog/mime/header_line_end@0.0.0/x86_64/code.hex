@@ -1,0 +1,32 @@
+; mime/header_line_end (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = byte offset of unfolded CRLF/LF (or len)
+0000: 31 c0          ; xor eax, eax
+0002: 45 31 c0       ; xor r8d, r8d
+0005: 48 39 f0       ; loop: cmp rax, rsi
+0008: 73 3a          ; jae eof (0x44)
+000a: 0f b6 0c 07    ; movzx ecx, byte ptr [rdi + rax]
+000e: 41 83 f8 02    ; cmp r8d, 2
+0012: 72 16          ; jb normal (0x2a)
+0014: 83 f9 20       ; cmp ecx, 0x20
+0017: 74 0c          ; je fold (0x25)
+0019: 83 f9 09       ; cmp ecx, 0x09
+001c: 74 07          ; je fold (0x25)
+001e: 49 ff c8       ; dec r8
+0021: 4c 29 c0       ; sub rax, r8
+0024: c3             ; ret
+0025: 45 31 c0       ; fold: xor r8d, r8d
+0028: eb 15          ; jmp next (0x3f)
+002a: 83 f9 0a       ; normal: cmp ecx, 0x0a
+002d: 75 06          ; jne not_lf (0x35)
+002f: 49 83 c0 02    ; add r8, 2
+0033: eb 0a          ; jmp next (0x3f)
+0035: 45 31 c0       ; not_lf: xor r8d, r8d
+0038: 83 f9 0d       ; cmp ecx, 0x0d
+003b: 41 0f 94 c0    ; sete r8b
+003f: 48 ff c0       ; next: inc rax
+0042: eb c1          ; jmp loop (0x05)
+0044: 41 83 f8 02    ; eof: cmp r8d, 2
+0048: 72 06          ; jb eof_ret (0x50)
+004a: 49 ff c8       ; dec r8
+004d: 4c 29 c0       ; sub rax, r8
+0050: c3             ; eof_ret: ret

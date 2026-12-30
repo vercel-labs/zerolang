@@ -1,0 +1,225 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "space_0x20",
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bang_0x21",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dquote_0x22",
+      "steps": [
+        {
+          "args": [
+            "i32:34"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hash_0x23",
+      "steps": [
+        {
+          "args": [
+            "i32:35"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "squote_0x27",
+      "steps": [
+        {
+          "args": [
+            "i32:39"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lparen_0x28",
+      "steps": [
+        {
+          "args": [
+            "i32:40"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "star_0x2a",
+      "steps": [
+        {
+          "args": [
+            "i32:42"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "comma_0x2c",
+      "steps": [
+        {
+          "args": [
+            "i32:44"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hyphen_0x2d",
+      "steps": [
+        {
+          "args": [
+            "i32:45"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "slash_0x2f",
+      "steps": [
+        {
+          "args": [
+            "i32:47"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "digit_0_0x30",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "colon_0x3a",
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "at_0x40",
+      "steps": [
+        {
+          "args": [
+            "i32:64"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "upper_A_0x41",
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lbracket_0x5b",
+      "steps": [
+        {
+          "args": [
+            "i32:91"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "caret_0x5e",
+      "steps": [
+        {
+          "args": [
+            "i32:94"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lbrace_0x7b",
+      "steps": [
+        {
+          "args": [
+            "i32:123"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "pipe_0x7c",
+      "steps": [
+        {
+          "args": [
+            "i32:124"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tilde_0x7e",
+      "steps": [
+        {
+          "args": [
+            "i32:126"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "del_0x7f",
+      "steps": [
+        {
+          "args": [
+            "i32:127"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

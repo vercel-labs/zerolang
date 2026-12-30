@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "text_plain", "buffers": { "b": "746578742f706c61696e", "out": "ffffffffffffffffffffffffffffffffffffffffffffffff" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 10 }, "len": 10, "out_spans": { "buffer": "out", "offset": 0, "len": 24 } }, "returns": { "ok": 1 }, "post": { "out": "000000000400000005000000050000000a00000000000000" } },
+    { "name": "vnd_with_params", "buffers": { "b": "20206170706c69636174696f6e2f766e642e6170692b6a736f6e203b20636861727365743d7574662d38", "out": "000000000000000000000000000000000000000000000000" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 42 }, "len": 42, "out_spans": { "buffer": "out", "offset": 0, "len": 24 } }, "returns": { "ok": 1 }, "post": { "out": "020000000b0000000e0000000c0000001c0000000e000000" } },
+    { "name": "missing_subtype_err", "buffers": { "b": "746578742f", "out": "ffffffffffffffffffffffffffffffffffffffffffffffff" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5, "out_spans": { "buffer": "out", "offset": 0, "len": 24 } }, "returns": { "ok": 0 }, "post": { "out": "000000000000000000000000000000000000000000000000" } },
+    { "name": "space_before_slash_err", "buffers": { "b": "74657874202f706c61696e", "out": "000000000000000000000000000000000000000000000000" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11, "out_spans": { "buffer": "out", "offset": 0, "len": 24 } }, "returns": { "ok": 0 } },
+    { "name": "trailing_garbage_err", "buffers": { "b": "746578742f706c61696e20626164", "out": "000000000000000000000000000000000000000000000000" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 14 }, "len": 14, "out_spans": { "buffer": "out", "offset": 0, "len": 24 } }, "returns": { "ok": 0 } },
+    { "name": "empty_err", "buffers": { "b": "", "out": "000000000000000000000000000000000000000000000000" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 0 }, "len": 0, "out_spans": { "buffer": "out", "offset": 0, "len": 24 } }, "returns": { "ok": 0 } }
+  ]
+}

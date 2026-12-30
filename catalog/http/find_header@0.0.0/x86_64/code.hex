@@ -1,0 +1,120 @@
+; http/find_header (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len, rdx = name (64B readable), rcx = name_len (<= 64) -> rax = val offset or -1
+; rax=i, r8d=c, r9d=st (0=line_start, 1=name, 2=skip_ows, 3=unmatched_val, 4=line_cr, 5=eoh_cr)
+; r10=k (match idx), r11d=ok (0/1)
+0000: 48 83 fe 02          ; cmp rsi, 2
+0004: 0f 82 6e 01 00 00    ; jb fail
+000a: 48 85 c9             ; test rcx, rcx
+000d: 0f 84 65 01 00 00    ; je fail
+0013: 48 83 f9 40          ; cmp rcx, 64
+0017: 0f 87 5b 01 00 00    ; ja fail
+001d: 31 c0                ; xor eax, eax
+001f: 45 31 c9             ; xor r9d, r9d
+0022: 45 31 d2             ; xor r10d, r10d
+0025: 45 31 db             ; xor r11d, r11d
+0028: 48 39 f0             ; loop: cmp rax, rsi
+002b: 0f 83 47 01 00 00    ; jae fail
+0031: 44 0f b6 04 07       ; movzx r8d, byte ptr [rdi + rax]
+0036: 41 83 f9 02          ; cmp r9d, 2
+003a: 0f 83 d7 00 00 00    ; jae st_2345
+0040: 45 85 c9             ; test r9d, r9d
+0043: 75 16                ; jne st_1
+0045: 41 83 f8 0d          ; cmp r8d, 0x0d
+0049: 75 08                ; jne start_name
+004b: 41 b1 05             ; mov r9b, 5
+004e: e9 1d 01 00 00       ; jmp next
+0053: 45 31 d2             ; start_name: xor r10d, r10d
+0056: 41 b3 01             ; mov r11b, 1
+0059: eb 20                ; jmp chk_tchar
+005b: 41 83 f8 3a          ; st_1: cmp r8d, 0x3a
+005f: 75 1a                ; jne chk_tchar
+0061: 45 85 db             ; test r11d, r11d
+0064: 74 0d                ; je go_unmatch
+0066: 49 39 ca             ; cmp r10, rcx
+0069: 75 08                ; jne go_unmatch
+006b: 41 b1 02             ; mov r9b, 2
+006e: e9 fd 00 00 00       ; jmp next
+0073: 41 b1 03             ; go_unmatch: mov r9b, 3
+0076: e9 f5 00 00 00       ; jmp next
+007b: 41 83 f8 21          ; chk_tchar: cmp r8d, 0x21
+007f: 74 51                ; je tchar_ok
+0081: 45 8d 40 dd          ; lea r8d, [r8 - 0x23]
+0085: 41 83 f8 04          ; cmp r8d, 4
+0089: 76 42                ; jbe tchar_ok_r
+008b: 41 83 e8 07          ; sub r8d, 7
+008f: 41 83 f8 01          ; cmp r8d, 1
+0093: 76 38                ; jbe tchar_ok_r
+0095: 41 83 e8 03          ; sub r8d, 3
+0099: 41 83 f8 01          ; cmp r8d, 1
+009d: 76 2e                ; jbe tchar_ok_r
+009f: 41 83 e8 03          ; sub r8d, 3
+00a3: 41 83 f8 09          ; cmp r8d, 9
+00a7: 76 24                ; jbe tchar_ok_r
+00a9: 41 83 e8 11          ; sub r8d, 17
+00ad: 41 83 f8 19          ; cmp r8d, 25
+00b1: 76 1a                ; jbe tchar_ok_r
+00b3: 41 83 e8 1d          ; sub r8d, 29
+00b7: 41 83 f8 1c          ; cmp r8d, 28
+00bb: 76 10                ; jbe tchar_ok_r
+00bd: 41 83 f8 1e          ; cmp r8d, 30
+00c1: 74 0a                ; je tchar_ok_r
+00c3: 41 83 f8 20          ; cmp r8d, 32
+00c7: 0f 85 ab 00 00 00    ; jne fail
+00cd: 44 0f b6 04 07       ; tchar_ok_r: movzx r8d, byte ptr [rdi + rax]
+00d2: 41 b1 01             ; tchar_ok: mov r9b, 1
+00d5: 45 85 db             ; test r11d, r11d
+00d8: 0f 84 92 00 00 00    ; je next
+00de: 49 39 ca             ; cmp r10, rcx
+00e1: 73 2f                ; jae clr_ok
+00e3: 49 83 fa 40          ; cmp r10, 64
+00e7: 73 29                ; jae clr_ok
+00e9: 46 0f b6 1c 12       ; movzx r11d, byte ptr [rdx + r10]
+00ee: 45 39 c3             ; cmp r11d, r8d
+00f1: 74 17                ; je ch_eq
+00f3: 41 83 cb 20          ; or r11d, 0x20
+00f7: 41 83 c8 20          ; or r8d, 0x20
+00fb: 45 39 c3             ; cmp r11d, r8d
+00fe: 75 12                ; jne clr_ok
+0100: 41 83 eb 61          ; sub r11d, 0x61
+0104: 41 83 fb 19          ; cmp r11d, 25
+0108: 77 08                ; ja clr_ok
+010a: 41 b3 01             ; ch_eq: mov r11b, 1
+010d: 49 ff c2             ; inc r10
+0110: eb 5e                ; jmp next
+0112: 45 31 db             ; clr_ok: xor r11d, r11d
+0115: eb 59                ; jmp next
+0117: 41 83 f9 02          ; st_2345: cmp r9d, 2
+011b: 75 1f                ; jne st_345
+011d: 41 83 f8 20          ; cmp r8d, 0x20
+0121: 74 4d                ; je next
+0123: 41 83 f8 09          ; cmp r8d, 0x09
+0127: 74 47                ; je next
+0129: 41 83 f8 0d          ; cmp r8d, 0x0d
+012d: 74 0c                ; je ret_found
+012f: 41 83 f8 7f          ; cmp r8d, 0x7f
+0133: 74 43                ; je fail
+0135: 41 83 f8 20          ; cmp r8d, 0x20
+0139: 72 3d                ; jb fail
+013b: c3                   ; ret_found: ret
+013c: 41 83 f9 03          ; st_345: cmp r9d, 3
+0140: 75 1f                ; jne st_45
+0142: 41 83 f8 0d          ; cmp r8d, 0x0d
+0146: 75 05                ; jne chk_vc
+0148: 41 b1 04             ; mov r9b, 4
+014b: eb 23                ; jmp next
+014d: 41 83 f8 7f          ; chk_vc: cmp r8d, 0x7f
+0151: 74 25                ; je fail
+0153: 41 83 f8 20          ; cmp r8d, 0x20
+0157: 73 17                ; jae next
+0159: 41 83 f8 09          ; cmp r8d, 0x09
+015d: 75 19                ; jne fail
+015f: eb 0f                ; jmp next
+0161: 41 83 f9 04          ; st_45: cmp r9d, 4
+0165: 75 11                ; jne fail
+0167: 41 83 f8 0a          ; cmp r8d, 0x0a
+016b: 75 0b                ; jne fail
+016d: 45 31 c9             ; xor r9d, r9d
+0170: 48 ff c0             ; next: inc rax
+0173: e9 b0 fe ff ff       ; jmp loop
+0178: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+017f: c3                   ; ret

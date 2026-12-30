@@ -1,0 +1,99 @@
+; http/method_id (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = method id (1..9 standard, 0 custom token, -1 invalid)
+0000: 48 85 f6                      ; test rsi, rsi
+0003: 0f 84 3a 01 00 00             ; je err
+0009: 31 c0                         ; xor eax, eax
+000b: 49 b8 00 00 00 00 fa 6c ff 03 ; mov r8, 0x03ff6cfa00000000
+0015: 49 b9 fe ff ff c7 ff ff ff 57 ; mov r9, 0x57ffffffc7fffffe
+001f: 48 39 f0                      ; loop: cmp rax, rsi
+0022: 73 29                         ; jae valid_tok
+0024: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
+0028: 83 f9 7f                      ; cmp ecx, 0x7f
+002b: 0f 83 12 01 00 00             ; jae err
+0031: 4c 89 c2                      ; mov rdx, r8
+0034: 83 f9 40                      ; cmp ecx, 0x40
+0037: 72 03                         ; jb chk_bit
+0039: 4c 89 ca                      ; mov rdx, r9
+003c: 48 d3 ea                      ; chk_bit: shr rdx, cl
+003f: 83 e2 01                      ; and edx, 1
+0042: 0f 84 fb 00 00 00             ; je err
+0048: 48 ff c0                      ; inc rax
+004b: eb d2                         ; jmp loop
+004d: 48 83 fe 03                   ; valid_tok: cmp rsi, 3
+0051: 75 33                         ; jne try4
+0053: 0f b7 07                      ; movzx eax, word ptr [rdi]
+0056: 0f b6 4f 02                   ; movzx ecx, byte ptr [rdi + 2]
+005a: 3d 47 45 00 00                ; cmp eax, 0x4547
+005f: 75 0b                         ; jne try_put
+0061: 83 f9 54                      ; cmp ecx, 0x54
+0064: 75 06                         ; jne try_put
+0066: b8 01 00 00 00                ; mov eax, 1
+006b: c3                            ; ret
+006c: 3d 50 55 00 00                ; try_put: cmp eax, 0x5550
+0071: 0f 85 c9 00 00 00             ; jne ret_custom
+0077: 83 f9 54                      ; cmp ecx, 0x54
+007a: 0f 85 c0 00 00 00             ; jne ret_custom
+0080: b8 04 00 00 00                ; mov eax, 4
+0085: c3                            ; ret
+0086: 48 83 fe 04                   ; try4: cmp rsi, 4
+008a: 75 20                         ; jne try5
+008c: 8b 07                         ; mov eax, dword ptr [rdi]
+008e: 3d 48 45 41 44                ; cmp eax, 0x44414548
+0093: 75 06                         ; jne try_post
+0095: b8 02 00 00 00                ; mov eax, 2
+009a: c3                            ; ret
+009b: 3d 50 4f 53 54                ; try_post: cmp eax, 0x54534f50
+00a0: 0f 85 9a 00 00 00             ; jne ret_custom
+00a6: b8 03 00 00 00                ; mov eax, 3
+00ab: c3                            ; ret
+00ac: 48 83 fe 05                   ; try5: cmp rsi, 5
+00b0: 75 2a                         ; jne try6
+00b2: 8b 07                         ; mov eax, dword ptr [rdi]
+00b4: 0f b6 4f 04                   ; movzx ecx, byte ptr [rdi + 4]
+00b8: 3d 54 52 41 43                ; cmp eax, 0x43415254
+00bd: 75 0b                         ; jne try_patch
+00bf: 83 f9 45                      ; cmp ecx, 0x45
+00c2: 75 06                         ; jne try_patch
+00c4: b8 08 00 00 00                ; mov eax, 8
+00c9: c3                            ; ret
+00ca: 3d 50 41 54 43                ; try_patch: cmp eax, 0x43544150
+00cf: 75 6f                         ; jne ret_custom
+00d1: 83 f9 48                      ; cmp ecx, 0x48
+00d4: 75 6a                         ; jne ret_custom
+00d6: b8 09 00 00 00                ; mov eax, 9
+00db: c3                            ; ret
+00dc: 48 83 fe 06                   ; try6: cmp rsi, 6
+00e0: 75 1a                         ; jne try7
+00e2: 8b 07                         ; mov eax, dword ptr [rdi]
+00e4: 3d 44 45 4c 45                ; cmp eax, 0x454c4544
+00e9: 75 55                         ; jne ret_custom
+00eb: 0f b7 47 04                   ; movzx eax, word ptr [rdi + 4]
+00ef: 3d 54 45 00 00                ; cmp eax, 0x4554
+00f4: 75 4a                         ; jne ret_custom
+00f6: b8 05 00 00 00                ; mov eax, 5
+00fb: c3                            ; ret
+00fc: 48 83 fe 07                   ; try7: cmp rsi, 7
+0100: 75 3e                         ; jne ret_custom
+0102: 8b 07                         ; mov eax, dword ptr [rdi]
+0104: 0f b7 4f 04                   ; movzx ecx, word ptr [rdi + 4]
+0108: 0f b6 57 06                   ; movzx edx, byte ptr [rdi + 6]
+010c: 3d 43 4f 4e 4e                ; cmp eax, 0x4e4e4f43
+0111: 75 13                         ; jne try_opts
+0113: 81 f9 45 43 00 00             ; cmp ecx, 0x4345
+0119: 75 0b                         ; jne try_opts
+011b: 83 fa 54                      ; cmp edx, 0x54
+011e: 75 06                         ; jne try_opts
+0120: b8 06 00 00 00                ; mov eax, 6
+0125: c3                            ; ret
+0126: 3d 4f 50 54 49                ; try_opts: cmp eax, 0x4954504f
+012b: 75 13                         ; jne ret_custom
+012d: 81 f9 4f 4e 00 00             ; cmp ecx, 0x4e4f
+0133: 75 0b                         ; jne ret_custom
+0135: 83 fa 53                      ; cmp edx, 0x53
+0138: 75 06                         ; jne ret_custom
+013a: b8 07 00 00 00                ; mov eax, 7
+013f: c3                            ; ret
+0140: 31 c0                         ; ret_custom: xor eax, eax
+0142: c3                            ; ret
+0143: 48 c7 c0 ff ff ff ff          ; err: mov rax, -1
+014a: c3                            ; ret
