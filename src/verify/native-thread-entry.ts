@@ -66,6 +66,7 @@ export type NativeCloneVerifyResult =
         | "clone-unverified-worker-entry"
         | "clone-invalid-stack-bytes"
         | "clone-indirect-transfer-forbidden"
+        | "clone-non-call-transfer-forbidden"
         | "clone-interior-spawn-target"
         | "clone-misaligned-external-entry"
         | "clone-syscall-contract-failed";
@@ -173,9 +174,17 @@ function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, bi
     return;
   }
 
-  if (insn.opClass === "mov" && dst !== null && insn.memAccess.length === 0) {
+  if (
+    insn.opClass === "mov" &&
+    (insn.opName === "mov" || insn.opName === "movabs") &&
+    dst !== null &&
+    insn.memAccess.length === 0
+  ) {
     if (insn.srcReg !== null) {
-      const src = normX64Reg(insn.srcReg);
+      const srcLower = insn.srcReg.toLowerCase();
+      const isNarrowSrc =
+        /^[a-d][hl]$|^(?:ax|bx|cx|dx|si|di|bp|sp|sil|dil|bpl|spl)$|^r(?:8|9|10|11|12|13|14|15)[bw]$/.test(srcLower);
+      const src = isNarrowSrc ? null : normX64Reg(insn.srcReg);
       const sv = src !== null ? regs.get(src) : undefined;
       if (sv !== undefined && (insn.opWidth === 64 || insn.opWidth === 32)) {
         regs.set(dst, insn.opWidth === 32 ? sv & 0xffffffffn : sv);
@@ -404,6 +413,15 @@ export function verifyNativeCloneCallSites(req: NativeCloneVerifyRequest): Nativ
         }
       }
       if (spawnSet.has(targetVa)) {
+        if (insn.branchKind !== "call") {
+          return {
+            ok: false,
+            code: "clone-non-call-transfer-forbidden",
+            offset: insn.offset,
+            message: `non-call transfer '${insn.opName}' at 0x${insn.offset.toString(16)} into spawn_worker is forbidden (must use direct call/bl so parent return slot is hardware-established)`,
+            premises: defaultPremises,
+          };
+        }
         const workerVa = bigintToSafeNonNeg(regs.get(workerReg));
         if (workerVa === null) {
           return {

@@ -3448,6 +3448,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   // BEFORE `syscallPolicy` so verified clone spans have their controlled worker target proved
   // while default callers remain fail-closed (`FB2-04` / `P3.2`).
   let verifiedCloneCallSites = false;
+  const spawnedWorkerVas = new Set<number>();
   const runCloneEntryCheck = (requireAudited: boolean): ElfVerifyResult | null => {
     if (arch.id !== "linux-x86_64" && arch.id !== "linux-aarch64") return null;
     const spawnWorkerEntryVas: number[] = [];
@@ -3467,6 +3468,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         if (
           sp.kind === "authored" ||
           (sp.kind === "catalog" &&
+            sp.pinned === true &&
             (sp.side_effect_class === undefined ||
               sp.side_effect_class === null ||
               !sp.side_effect_class.startsWith("syscall:")))
@@ -3583,6 +3585,9 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           violatedInvariant: "native thread entry",
         };
       }
+      for (let cs = 0; cs < cloneRes.callSites.length; cs++) {
+        spawnedWorkerVas.add(cloneRes.callSites[cs]!.workerEntryVa);
+      }
     }
     if (allSpawnAudited) {
       verifiedCloneCallSites = true;
@@ -3608,6 +3613,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           decodeMemo,
           layout === "standalone",
           verifiedCloneCallSites,
+          spawnedWorkerVas.size > 0 ? spawnedWorkerVas : undefined,
         )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;

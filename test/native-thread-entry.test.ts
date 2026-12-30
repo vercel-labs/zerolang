@@ -437,7 +437,7 @@ test("verifyElf wires verifyNativeCloneCallSites automatically on images linking
     checkAllocLiveness: false,
   });
   assert.equal(jccRes.ok, false, "conditional branch jcc into spawn_worker without setup must fail closed");
-  assert.equal(jccRes.code, "clone-unproved-worker-entry");
+  assert.equal(jccRes.code, "clone-non-call-transfer-forbidden");
 
   // 7. Negative: branch targeting interior offset of spawn_worker span (`SPAWN_VA + 4`) fails closed.
   const interiorCode = [
@@ -506,4 +506,66 @@ test("verifyElf wires verifyNativeCloneCallSites automatically on images linking
   });
   assert.equal(fallRes.ok, false, "fallthrough into spawn_worker must fail closed");
   assert.equal(fallRes.code, "clone-fallthrough-forbidden");
+
+  // 11. Negative (critical exploit regression): spawned worker executes `push r11; ret` to forge a
+  //     return address into an interior audited syscall site. Even though no direct `call` targets
+  //     `worker`, `syscallPolicy` MUST treat `worker` as a live entry point and refuse `push; ret`.
+  const rogueWorkerImg = buildSpawnWorkerPieImage(makeMain(WORKER_VA, 16384));
+  // worker at file 0x1100 (VA 0x2100): `push r11` (41 53) ; `ret` (c3)
+  const rogueWorkerBytes = [0x41, 0x53, 0xc3];
+  for (let i = 0; i < rogueWorkerBytes.length; i++) rogueWorkerImg.image[0x1100 + i] = rogueWorkerBytes[i]!;
+  const rogueWorkerRanges: AuthoredRange[] = [
+    rogueWorkerImg.ranges[0]!,
+    { range_id: "worker", file_offset: 0x1100, capacity: 0x100, used_length: rogueWorkerBytes.length, allowed_edges: [] },
+  ];
+  const rogueWorkerRes = verifyElf(rogueWorkerImg.image, {
+    ranges: rogueWorkerRanges,
+    layout: "standalone",
+    catalog: rogueWorkerImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(rogueWorkerRes.ok, false, "spawned worker with forged push;ret return slot must fail closed");
+  assert.equal(rogueWorkerRes.code, "elf-syscall");
+  assert.match(rogueWorkerRes.message, /uncontrolled return/);
+
+  // 12. Negative (parent return-slot forgery): tail `jmp spawn_worker` with valid rdi/rdx MUST be refused
+  //     (`clone-non-call-transfer-forbidden`) so caller cannot push a forged parent return address first.
+  const tailJmpMain: number[] = [];
+  tailJmpMain.push(0x41, 0x53); // push r11 (forged return address!)
+  tailJmpMain.push(0x48, 0x8d, 0x3d, ...rel32Le(MAIN_VA + tailJmpMain.length, 7, WORKER_VA));
+  tailJmpMain.push(0xba, 0x00, 0x40, 0x00, 0x00); // mov edx, 16384
+  tailJmpMain.push(0xe9, ...rel32Le(MAIN_VA + tailJmpMain.length, 5, SPAWN_VA)); // jmp spawn_worker
+  const tailJmpImg = buildSpawnWorkerPieImage(tailJmpMain);
+  const tailJmpRes = verifyElf(tailJmpImg.image, {
+    ranges: tailJmpImg.ranges,
+    layout: "standalone",
+    catalog: tailJmpImg.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(tailJmpRes.ok, false, "tail jmp into spawn_worker must fail closed");
+  assert.equal(tailJmpRes.code, "clone-non-call-transfer-forbidden");
+
+  // 13. Negative: `movzx rdi, al` (narrow source register) must NOT inherit full 64-bit tracked rax.
+  //   0x00: lea rax, [rip + 0x20]   (48 8d 05 20 00 00 00) -> rax = 0x401027
+  //   0x07: movzx rdi, al           (48 0f b6 f8)          -> rdi = zero-extended low byte only!
+  //   0x0b: mov edx, 0x4000         (ba 00 40 00 00)
+  //   0x10: call +0x10              (e8 10 00 00 00)       -> 0x401025
+  //   0x15: ret                     (c3)
+  const movzxBypass = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: [
+      0x48, 0x8d, 0x05, 0x20, 0x00, 0x00, 0x00,
+      0x48, 0x0f, 0xb6, 0xf8,
+      0xba, 0x00, 0x40, 0x00, 0x00,
+      0xe8, 0x10, 0x00, 0x00, 0x00,
+      0xc3,
+    ],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [0x401025],
+    verifiedWorkerEntryVas: [0x401027],
+  });
+  assert.equal(movzxBypass.ok, false, "movzx from narrow register must not preserve full 64-bit worker VA");
+  if (!movzxBypass.ok) assert.equal(movzxBypass.code, "clone-unproved-worker-entry");
 });

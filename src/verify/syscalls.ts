@@ -1345,6 +1345,7 @@ function analyzeAuthoredSyscalls(
   decodeMemo?: SpanDecodeMemo,
   standaloneMode: boolean = false,
   verifiedCloneCallSites: boolean = false,
+  verifiedCloneWorkerEntryVas?: ReadonlySet<number>,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1679,6 +1680,17 @@ function analyzeAuthoredSyscalls(
         }
       }
     }
+    // Every worker entry VA spawned via verified `spawn_worker` call sites is a live runtime
+    // entry point on a fresh stack; mark it reachable so return-slot safety (`isSpanPureReturnSafe`)
+    // is ALWAYS enforced on spawned worker spans rather than skipping them as uncalled dead code.
+    if (verifiedCloneWorkerEntryVas !== undefined && verifiedCloneWorkerEntryVas.size > 0) {
+      for (let d = 0; d < allDecoded.length; d++) {
+        const dst = allDecoded[d]!;
+        if (verifiedCloneWorkerEntryVas.has(dst.span.vaddr)) {
+          hasCallToStart.add(dst.span.span_id);
+        }
+      }
+    }
     const pureSpanCache = new Map<string, boolean>();
     const pureCalleeCache = new Map<string, boolean>();
     const pureVisiting = new Set<string>();
@@ -1793,7 +1805,14 @@ function analyzeAuthoredSyscalls(
           hasEntryPoint.has(item.span.span_id) === false;
       } else {
         if (isTrustedSpan(item.span)) {
-          if (isAuditedReturnSafeBody(item.insns, item.span, arch, verifiedCloneCallSites) === false) {
+          const cloneEnteredSafely =
+            item.span.side_effect_class !== "syscall:clone" ||
+            (hasUnsafeReturnEntry.has(item.span.span_id) === false &&
+              hasEntryPoint.has(item.span.span_id) === false);
+          if (
+            cloneEnteredSafely === false ||
+            isAuditedReturnSafeBody(item.insns, item.span, arch, verifiedCloneCallSites) === false
+          ) {
             return {
               provedBySpan,
               globalBlockReason:
@@ -2182,6 +2201,7 @@ export function syscallPolicy(
   decodeMemo?: SpanDecodeMemo,
   standaloneMode: boolean = false,
   verifiedCloneCallSites: boolean = false,
+  verifiedCloneWorkerEntryVas?: ReadonlySet<number>,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -2227,6 +2247,7 @@ export function syscallPolicy(
       decodeMemo,
       standaloneMode,
       verifiedCloneCallSites,
+      verifiedCloneWorkerEntryVas,
     );
   if (analysis.globalBlockReason !== null) {
     return {
