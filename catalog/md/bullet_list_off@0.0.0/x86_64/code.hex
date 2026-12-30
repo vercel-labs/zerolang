@@ -1,0 +1,37 @@
+; md/bullet_list_off (linux-x86_64, zerolang-leaf-v1)
+; rdi = line, rsi = len -> rax = content offset after 0..3 SP + [-+*] + optional SP/HTAB (before SP/HTAB/CR/LF/EOF), or -1
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; sp_loop: cmp rcx, rsi
+0005: 73 43       ; jae fail
+0007: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+000b: 3c 20       ; cmp al, 0x20
+000d: 75 0b       ; jne chk_b
+000f: 48 ff c1    ; inc rcx
+0012: 48 83 f9 04 ; cmp rcx, 4
+0016: 73 32       ; jae fail
+0018: eb e8       ; jmp sp_loop
+001a: 3c 2d       ; chk_b: cmp al, 0x2d
+001c: 74 08       ; je b_ok
+001e: 3c 2b       ; cmp al, 0x2b
+0020: 74 04       ; je b_ok
+0022: 3c 2a       ; cmp al, 0x2a
+0024: 75 24       ; jne fail
+0026: 48 ff c1    ; b_ok: inc rcx
+0029: 48 39 f1    ; cmp rcx, rsi
+002c: 73 19       ; jae done
+002e: 0f b6 04 0f ; movzx eax, byte ptr [rdi + rcx]
+0032: 3c 20       ; cmp al, 0x20
+0034: 74 0e       ; je adv
+0036: 3c 09       ; cmp al, 0x09
+0038: 74 0a       ; je adv
+003a: 3c 0a       ; cmp al, 0x0a
+003c: 74 09       ; je done
+003e: 3c 0d       ; cmp al, 0x0d
+0040: 74 05       ; je done
+0042: eb 06       ; jmp fail
+0044: 48 ff c1    ; adv: inc rcx
+0047: 89 c8       ; done: mov eax, ecx
+0049: c3          ; ret
+004a: 31 c0       ; fail: xor eax, eax
+004c: 48 ff c8    ; dec rax
+004f: c3          ; ret
