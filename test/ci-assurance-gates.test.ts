@@ -6,7 +6,7 @@ import { test } from "node:test";
 
 const REPO_ROOT = join(import.meta.dirname, "..");
 
-test("CI workflow and package.json wire all three Phase-0 assurance gates (policy-sinks, env-ledger, tcb-manifest)", () => {
+test("CI workflow and package.json wire all assurance gates (policy-sinks, env-ledger, tcb-manifest, ci-pins, decoder-independence, trusted-blobs, strong-spec-census)", () => {
   const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
     scripts: Record<string, string>;
   };
@@ -16,6 +16,10 @@ test("CI workflow and package.json wire all three Phase-0 assurance gates (polic
     { script: "check:policy-sinks", file: "scripts/check-policy-sinks.ts" },
     { script: "check:env-ledger", file: "scripts/check-env-ledger.ts" },
     { script: "check:tcb-manifest", file: "scripts/tcb-manifest.ts" },
+    { script: "check:ci-pins", file: "scripts/check-ci-pins.ts" },
+    { script: "check:decoder-independence", file: "scripts/check-decoder-independence.ts" },
+    { script: "check:trusted-blobs", file: "scripts/trusted-blob-census.ts" },
+    { script: "check:strong-spec-census", file: "scripts/strong-spec-census.ts" },
   ];
 
   for (let i = 0; i < required.length; i++) {
