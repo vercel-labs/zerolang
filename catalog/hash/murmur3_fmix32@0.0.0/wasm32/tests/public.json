@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1364076727"
+        }
+      ]
+    },
+    {
+      "name": "deadbeef",
+      "steps": [
+        {
+          "args": [
+            "i32:-559038737"
+          ],
+          "expected": "i32:233162409"
+        }
+      ]
+    }
+  ]
+}
