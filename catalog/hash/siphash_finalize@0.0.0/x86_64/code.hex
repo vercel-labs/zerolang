@@ -1,0 +1,7 @@
+; hash/siphash_finalize (linux-x86_64, zerolang-leaf-v1)
+; rdi = state (32-byte sip_state_v1) -> rax = v0 ^ v1 ^ v2 ^ v3
+0000: 48 8b 07    ; mov rax, qword ptr [rdi]
+0003: 48 33 47 08 ; xor rax, qword ptr [rdi + 8]
+0007: 48 33 47 10 ; xor rax, qword ptr [rdi + 16]
+000b: 48 33 47 18 ; xor rax, qword ptr [rdi + 24]
+000f: c3          ; ret

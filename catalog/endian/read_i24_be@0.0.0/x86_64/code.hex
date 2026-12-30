@@ -1,0 +1,10 @@
+0000: 0f b6 07             ; movzx eax, byte ptr [rdi]
+0003: c1 e0 10             ; shl eax, 16
+0006: 0f b6 4f 01          ; movzx ecx, byte ptr [rdi+1]
+000a: c1 e1 08             ; shl ecx, 8
+000d: 09 c8                ; or eax, ecx
+000f: 0f b6 4f 02          ; movzx ecx, byte ptr [rdi+2]
+0013: 09 c8                ; or eax, ecx
+0015: 48 c1 e0 28          ; shl rax, 40
+0019: 48 c1 f8 28          ; sar rax, 40
+001d: c3                   ; ret
