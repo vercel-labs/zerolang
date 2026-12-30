@@ -1951,11 +1951,20 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
 
     // Extract real cross-range call / tail-call / indirect-call edges and resolve the actual entry
     // range(s) for EVERY architecture (native x86-64/AArch64 AND WebAssembly wasm32/wasm64).
+    const MAX_LINKING_TABLE_TARGETS = 4096;
+    const MAX_LINKING_GRAPH_EDGES = 8192;
     const edges: LinkedCallEdge[] = [];
     const seenEdges = new Set<string>();
+    let graphBudgetExceeded = false;
+    let graphBudgetMessage = "";
     const pushEdge = (fromRange: string, toRange: string, kind: "call" | "tail_call"): void => {
       const edgeKey = `${fromRange}->${toRange}:${kind}`;
       if (!seenEdges.has(edgeKey)) {
+        if (edges.length >= MAX_LINKING_GRAPH_EDGES) {
+          graphBudgetExceeded = true;
+          graphBudgetMessage = `checked-linking graph exceeded edge budget (${String(MAX_LINKING_GRAPH_EDGES)})`;
+          return;
+        }
         seenEdges.add(edgeKey);
         edges.push({
           from_range: fromRange,
@@ -1985,32 +1994,63 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           if (imp.desc.kind === "func") importedFuncCount += 1;
           else if (imp.desc.kind === "table") importedTableCount += 1;
         }
-        const funcToRange = new Map<number, string>();
+
+        // Map EVERY defined Wasm function to EVERY non-data range its body overlaps (sorted by
+        // file_offset ascending) so waivers in a later/tail range of a multi-range function are
+        // ALWAYS linked to the function's entry range and every transitive caller.
+        const nonDataRanges: Array<{
+          readonly range_id: string;
+          readonly start: number;
+          readonly end: number;
+        }> = [];
+        for (let ri = 0; ri < project.file.ranges.length; ri++) {
+          const r = project.file.ranges[ri]!;
+          if (r.kind === "data") continue;
+          const rLen = r.used_length > 0 ? r.used_length : r.capacity;
+          nonDataRanges.push({
+            range_id: r.range_id,
+            start: r.file_offset,
+            end: r.file_offset + rLen,
+          });
+        }
+        nonDataRanges.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.range_id < b.range_id ? -1 : a.range_id > b.range_id ? 1 : 0));
+
+        const funcToRanges = new Map<number, string[]>();
         for (let ci = 0; ci < mod.codes.length; ci++) {
           const code = mod.codes[ci]!;
-          for (let ri = 0; ri < project.file.ranges.length; ri++) {
-            const r = project.file.ranges[ri]!;
-            if (r.kind === "data") continue;
-            const rStart = r.file_offset;
-            const rEnd = r.file_offset + r.capacity;
-            if (
-              (code.instructionsOffset >= rStart && code.instructionsOffset < rEnd) ||
-              (code.bodyOffset >= rStart && code.bodyOffset < rEnd)
-            ) {
-              funcToRange.set(code.funcIndex, r.range_id);
-              break;
+          const fnStart = code.instructionsOffset;
+          const fnEnd = Math.max(fnStart + 1, code.bodyOffset + code.bodySize);
+          const overlapping: string[] = [];
+          for (let ri = 0; ri < nonDataRanges.length; ri++) {
+            const nr = nonDataRanges[ri]!;
+            if (fnStart < nr.end && nr.start < fnEnd) {
+              overlapping.push(nr.range_id);
+            }
+          }
+          if (overlapping.length > 0) {
+            funcToRanges.set(code.funcIndex, overlapping);
+            // Link the function's head range to every subsequent range spanned by the same body.
+            const headRange = overlapping[0]!;
+            for (let oi = 1; oi < overlapping.length; oi++) {
+              pushEdge(headRange, overlapping[oi]!, "call");
             }
           }
         }
-        // Collect statically known indirect call targets per table from element segments.
+
+        // Only ACTIVE element segments populate tables at instantiation time. Passive and
+        // declarative segments never populate tables directly (passive segments require
+        // `table.init`, which is treated fail-closed below).
         const tableTargets = new Map<number, Set<number>>();
         const unknownTables = new Set<number>();
+        let allTablesDynamicallyMutated = false;
+        let totalCollectedTargets = 0;
         for (let ti = 0; ti < importedTableCount; ti++) {
           unknownTables.add(ti);
         }
         for (let ei = 0; ei < mod.elements.length; ei++) {
+          if (graphBudgetExceeded) break;
           const el = mod.elements[ei]!;
-          if (el.mode === "declarative") continue;
+          if (el.mode !== "active") continue;
           const tIdx = el.tableIndex ?? 0;
           let set = tableTargets.get(tIdx);
           if (set === undefined) {
@@ -2019,9 +2059,19 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           }
           if (el.funcIndices !== null) {
             for (let k = 0; k < el.funcIndices.length; k++) {
-              set.add(el.funcIndices[k]!);
+              const fnIdx = el.funcIndices[k]!;
+              if (!set.has(fnIdx)) {
+                totalCollectedTargets += 1;
+                if (totalCollectedTargets > MAX_LINKING_TABLE_TARGETS) {
+                  graphBudgetExceeded = true;
+                  graphBudgetMessage = `checked-linking active table targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                  break;
+                }
+                set.add(fnIdx);
+              }
             }
           }
+          if (graphBudgetExceeded) break;
           if (el.initExprs !== null) {
             for (let k = 0; k < el.initExprs.length; k++) {
               const expr = el.initExprs[k]!;
@@ -2030,7 +2080,15 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
               for (let ii = 0; ii < expr.length; ii++) {
                 const insn = expr[ii]!;
                 if (insn.mnemonic === "ref.func" && insn.imm.kind === "u32") {
-                  set.add(insn.imm.value);
+                  if (!set.has(insn.imm.value)) {
+                    totalCollectedTargets += 1;
+                    if (totalCollectedTargets > MAX_LINKING_TABLE_TARGETS) {
+                      graphBudgetExceeded = true;
+                      graphBudgetMessage = `checked-linking active table targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                      break;
+                    }
+                    set.add(insn.imm.value);
+                  }
                   sawFuncRef = true;
                 } else if (insn.mnemonic === "end" || insn.mnemonic === "ref.null") {
                   // static null or terminator
@@ -2038,6 +2096,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
                   sawOnlyNullOrFunc = false;
                 }
               }
+              if (graphBudgetExceeded) break;
               if (!sawOnlyNullOrFunc && !sawFuncRef) {
                 unknownTables.add(tIdx);
               }
@@ -2045,23 +2104,51 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           }
         }
 
-        // Extract every cross-range direct (`call`/`return_call`) and indirect
-        // (`call_indirect`/`return_call_indirect`) edge from every defined Wasm function body.
+        // First scan for dynamic table mutations (`table.init`, `table.set`, `table.grow`,
+        // `table.copy`, `table.fill`): any mutated table is treated fail-closed for `call_indirect`.
         for (let ci = 0; ci < mod.codes.length; ci++) {
           const code = mod.codes[ci]!;
-          const fromRange = funcToRange.get(code.funcIndex);
-          if (fromRange === undefined) continue;
           for (let ii = 0; ii < code.insns.length; ii++) {
+            const m = code.insns[ii]!.mnemonic;
+            if (
+              m === "table.init" ||
+              m === "table.set" ||
+              m === "table.grow" ||
+              m === "table.copy" ||
+              m === "table.fill"
+            ) {
+              allTablesDynamicallyMutated = true;
+              break;
+            }
+          }
+          if (allTablesDynamicallyMutated) break;
+        }
+
+        // Extract every cross-range direct (`call`/`return_call`) and indirect
+        // (`call_indirect`/`return_call_indirect`) edge, deduplicating indirect expansion per
+        // `(fromRange, tableIndex, edgeKind)` so repeated `call_indirect` sites never blow up.
+        const expandedIndirectKeys = new Set<string>();
+        for (let ci = 0; ci < mod.codes.length; ci++) {
+          if (graphBudgetExceeded) break;
+          const code = mod.codes[ci]!;
+          const fromRanges = funcToRanges.get(code.funcIndex);
+          if (fromRanges === undefined || fromRanges.length === 0) continue;
+          const fromHead = fromRanges[0]!;
+          for (let ii = 0; ii < code.insns.length; ii++) {
+            if (graphBudgetExceeded) break;
             const insn = code.insns[ii]!;
             if ((insn.mnemonic === "call" || insn.mnemonic === "return_call") && insn.imm.kind === "u32") {
               const calleeIdx = insn.imm.value;
               if (calleeIdx < importedFuncCount) continue;
               const edgeKind: "call" | "tail_call" = insn.mnemonic === "return_call" ? "tail_call" : "call";
-              const toRange = funcToRange.get(calleeIdx);
-              if (toRange === undefined) {
-                pushEdge(fromRange, `unmapped-wasm-func@${String(calleeIdx)}`, edgeKind);
-              } else if (toRange !== fromRange) {
-                pushEdge(fromRange, toRange, edgeKind);
+              const toRanges = funcToRanges.get(calleeIdx);
+              if (toRanges === undefined || toRanges.length === 0) {
+                pushEdge(fromHead, `unmapped-wasm-func@${String(calleeIdx)}`, edgeKind);
+              } else {
+                const toHead = toRanges[0]!;
+                if (toHead !== fromHead) {
+                  pushEdge(fromHead, toHead, edgeKind);
+                }
               }
             } else if (
               (insn.mnemonic === "call_indirect" || insn.mnemonic === "return_call_indirect") &&
@@ -2069,17 +2156,24 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
             ) {
               const tIdx = insn.imm.tableIndex;
               const edgeKind: "call" | "tail_call" = insn.mnemonic === "return_call_indirect" ? "tail_call" : "call";
+              const indKey = `${fromHead}:${String(tIdx)}:${edgeKind}`;
+              if (expandedIndirectKeys.has(indKey)) continue;
+              expandedIndirectKeys.add(indKey);
               const candidates = tableTargets.get(tIdx);
-              if (unknownTables.has(tIdx) || candidates === undefined || candidates.size === 0) {
-                pushEdge(fromRange, `unresolvable-wasm-indirect@${String(tIdx)}`, edgeKind);
+              if (allTablesDynamicallyMutated || unknownTables.has(tIdx) || candidates === undefined || candidates.size === 0) {
+                pushEdge(fromHead, `unresolvable-wasm-indirect@${String(tIdx)}`, edgeKind);
               } else {
                 for (const calleeIdx of candidates) {
+                  if (graphBudgetExceeded) break;
                   if (calleeIdx < importedFuncCount) continue;
-                  const toRange = funcToRange.get(calleeIdx);
-                  if (toRange === undefined) {
-                    pushEdge(fromRange, `unmapped-wasm-func@${String(calleeIdx)}`, edgeKind);
-                  } else if (toRange !== fromRange) {
-                    pushEdge(fromRange, toRange, edgeKind);
+                  const toRanges = funcToRanges.get(calleeIdx);
+                  if (toRanges === undefined || toRanges.length === 0) {
+                    pushEdge(fromHead, `unmapped-wasm-func@${String(calleeIdx)}`, edgeKind);
+                  } else {
+                    const toHead = toRanges[0]!;
+                    if (toHead !== fromHead) {
+                      pushEdge(fromHead, toHead, edgeKind);
+                    }
                   }
                 }
               }
@@ -2105,13 +2199,14 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         let unmappedEntryFunc: number | null = null;
         for (let i = 0; i < entryFuncIndices.length; i++) {
           const fnIdx = entryFuncIndices[i]!;
-          const rid = funcToRange.get(fnIdx);
-          if (rid === undefined) {
+          const rids = funcToRanges.get(fnIdx);
+          if (rids === undefined || rids.length === 0) {
             unmappedEntryFunc = fnIdx;
             break;
           }
-          if (entryRanges.indexOf(rid) < 0) {
-            entryRanges.push(rid);
+          const headRid = rids[0]!;
+          if (entryRanges.indexOf(headRid) < 0) {
+            entryRanges.push(headRid);
           }
         }
         if (unmappedEntryFunc !== null) {
@@ -2133,8 +2228,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           }
           resolvedEntryRangeId = syntheticRoot;
         } else if (mod.codes.length > 0) {
-          const firstRid = funcToRange.get(mod.codes[0]!.funcIndex);
-          resolvedEntryRangeId = firstRid ?? `unmapped-wasm-entry@${String(mod.codes[0]!.funcIndex)}`;
+          const firstRids = funcToRanges.get(mod.codes[0]!.funcIndex);
+          resolvedEntryRangeId =
+            firstRids !== undefined && firstRids.length > 0
+              ? firstRids[0]!
+              : `unmapped-wasm-entry@${String(mod.codes[0]!.funcIndex)}`;
         } else {
           resolvedEntryRangeId = "unresolvable-wasm-no-functions";
         }
@@ -2257,12 +2355,28 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       isWasmTarget(project.file.target) || (elfResult !== null && elfResult.elf.segments.length > 0)
         ? (resolvedEntryRangeId ?? `unmapped-entry@${String(elfResult !== null ? elfResult.elf.entry : -1)}`)
         : (resolvedEntryRangeId ?? fallbackEntry.range_id);
-    checkedLinking = evaluateCheckedImageLinking({
-      entry_range_id: entryRangeId,
-      root_abi: project.file.abi,
-      ranges: linkedRanges,
-      edges,
-    });
+    if (graphBudgetExceeded) {
+      checkedLinking = {
+        ok: false,
+        violations: [
+          {
+            code: "dangling-call-target",
+            range_id: entryRangeId,
+            message: graphBudgetMessage,
+          },
+        ],
+        effective_image_axes: [],
+        invalidated_axes: baseProvedAxes,
+        per_range_effective_axes: {},
+      };
+    } else {
+      checkedLinking = evaluateCheckedImageLinking({
+        entry_range_id: entryRangeId,
+        root_abi: project.file.abi,
+        ranges: linkedRanges,
+        edges,
+      });
+    }
     if (options.requireCheckedLinking === true && !checkedLinking.ok) {
       const firstV = checkedLinking.violations[0];
       return withProvedFields({

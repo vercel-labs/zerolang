@@ -392,6 +392,148 @@ test("verifyProject builds real wasm32 cross-range call & call_indirect graphs a
     const unmappedRes = verifyProject({ projectDir: unmappedDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
     assert.equal(unmappedRes.ok, false, "wasm entry calling unmapped defined function must fail closed under requireCheckedLinking");
     assert.equal(unmappedRes.code, "checked-linking-failed");
+
+    // 3. Multi-range Wasm function (Security Review Finding 2): a single exported function spans
+    //    `entry_head` (clean prefix) and `entry_tail` (loop-termination waived). Termination MUST
+    //    NOT be reported proved even though `entry_head` itself has zero waivers!
+    const splitDir = join(tmp, "wasm-split-func-tail-waiver");
+    mkdirSync(join(splitDir, "tests"), { recursive: true });
+    const splitPrefix = [0x01, 0x01, 0x01, 0x01]; // 4x nop
+    const splitTail = [
+      0x03, 0x40,
+      0x20, 0x00, 0x41, 0x01, 0x6a, 0x21, 0x00,
+      0x20, 0x00, 0x41, 0x01, 0x6b, 0x21, 0x00,
+      0x0c, 0x00, 0x0b,
+    ];
+    const splitWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x01, 0x00]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...section(10, [0x01, ...funcBodyWithLocals([0x01, 0x01, 0x7f], [...splitPrefix, ...splitTail])]),
+    ]);
+    const decSplit = decodeWasmModule(splitWasm);
+    assert.equal(decSplit.ok, true);
+    if (!decSplit.ok) throw new Error("unreachable");
+    const sc0 = decSplit.module.codes[0]!;
+    const headStart = sc0.instructionsOffset;
+    const headLen = splitPrefix.length;
+    const tailStart = headStart + headLen;
+    const tailLen = sc0.bodyOffset + sc0.bodySize - tailStart;
+    writeFileSync(join(splitDir, "app"), splitWasm);
+    writeFileSync(join(splitDir, "intent.md"), "# wasm-split-func\n");
+    writeFileSync(join(splitDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(splitDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry_head", file_offset: headStart, capacity: headLen, used_length: headLen, allowed_edges: [] },
+          { range_id: "entry_tail", file_offset: tailStart, capacity: tailLen, used_length: tailLen, allowed_edges: [] },
+        ],
+      }),
+    );
+    const splitProbe = verifyProject({ projectDir: splitDir, verifierVersion: "0.21.0" });
+    assert.equal(splitProbe.ok, false, "unwaived tail loop must fail");
+    const tailSummary = splitProbe.ranges.find((r) => r.range_id === "entry_tail");
+    assert.ok(tailSummary !== undefined && tailSummary.offset !== null);
+    const tailLoopSlice = splitWasm.subarray(tailStart + tailSummary.offset, tailStart + tailSummary.offset + 2);
+    const tailLoopSha = "sha256:" + createHash("sha256").update(tailLoopSlice).digest("hex");
+    writeFileSync(
+      join(splitDir, "exceptions.json"),
+      JSON.stringify({
+        schema: "zerolang-exceptions-v1",
+        max_exceptions: 1,
+        exceptions: [
+          {
+            id: "ex-wasm-tail-term",
+            range_id: "entry_tail",
+            offset: tailSummary.offset,
+            length: tailLoopSlice.length,
+            bytes_sha256: tailLoopSha,
+            kind: "loop-termination",
+            invariant: "Test tail-range waiver on multi-range wasm function",
+            mitigation: "Checked-linking multi-range function test",
+            reviewed_by: "test",
+          },
+        ],
+      }),
+    );
+    const splitRes = verifyProject({ projectDir: splitDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(splitRes.ok, true, `split waived wasm function should verify: ${splitRes.message}`);
+    assert.ok(splitRes.checked_linking !== undefined);
+    assert.equal(splitRes.checked_linking.ok, true);
+    assert.ok(
+      !splitRes.checked_linking.effective_image_axes.includes("termination"),
+      "multi-range wasm function with termination waiver in tail range MUST NOT report termination proved",
+    );
+    assert.ok(splitRes.checked_linking.invalidated_axes.includes("termination"));
+
+    // 4. Passive element segment (Security Review Finding 1): passive segments MUST NOT populate
+    //    static table targets or cause edge-expansion DoS; when table 0 is populated by an active
+    //    segment `[func 1 (clean)]`, a 500-entry passive segment referencing `func 2 (waived)` MUST
+    //    NOT be expanded as live call_indirect targets (no blowup, no false passive target).
+    const passiveDir = join(tmp, "wasm-passive-elem-call-indirect");
+    mkdirSync(join(passiveDir, "tests"), { recursive: true });
+    // Element section: 2 segments:
+    //   seg 0: active (flags=0), table 0, offset i32.const 0, [func 1]
+    //   seg 1: passive (flags=1), elemkind 0x00, 500 entries pointing to func 2
+    const activeSeg = [0x00, 0x41, 0x00, 0x0b, 0x01, 0x01];
+    const passiveFuncs: number[] = [];
+    for (let i = 0; i < 500; i++) passiveFuncs.push(0x02);
+    const passiveSeg = [0x01, 0x00, ...lebU32(passiveFuncs.length), ...passiveFuncs];
+    const elemSecBoth = section(9, [0x02, ...activeSeg, ...passiveSeg]);
+    const passiveWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x03, 0x00, 0x00, 0x00]),
+      ...section(4, [0x01, 0x70, 0x01, 0x01, 0x01]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...elemSecBoth,
+      ...section(10, [
+        0x03,
+        // func 0 ("entry"): 10 repeated `call_indirect` instructions (deduped per (range, table, kind))
+        ...funcBody([
+          0x41, 0x00, 0x11, 0x00, 0x00,
+          0x41, 0x00, 0x11, 0x00, 0x00,
+          0x41, 0x00, 0x11, 0x00, 0x00,
+          0x41, 0x00, 0x11, 0x00, 0x00,
+        ]),
+        // func 1 ("clean_helper"): nop
+        ...funcBody([0x01]),
+        // func 2 ("passive_only_func"): nop (NOT mapped in project.json! If passive segment were
+        // treated as live table targets, checked-linking would emit unmapped-wasm-func@2 and fail!)
+        ...funcBody([0x01]),
+      ]),
+    ]);
+    const decPassive = decodeWasmModule(passiveWasm);
+    assert.equal(decPassive.ok, true);
+    if (!decPassive.ok) throw new Error("unreachable");
+    const pc0 = decPassive.module.codes[0]!;
+    const pc1 = decPassive.module.codes[1]!;
+    const pr0Len = pc0.bodyOffset + pc0.bodySize - pc0.instructionsOffset;
+    const pr1Len = pc1.bodyOffset + pc1.bodySize - pc1.instructionsOffset;
+    writeFileSync(join(passiveDir, "app"), passiveWasm);
+    writeFileSync(join(passiveDir, "intent.md"), "# wasm-passive-elem\n");
+    writeFileSync(join(passiveDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(passiveDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: pc0.instructionsOffset, capacity: pr0Len, used_length: pr0Len, allowed_edges: [] },
+          { range_id: "clean_helper", file_offset: pc1.instructionsOffset, capacity: pr1Len, used_length: pr1Len, allowed_edges: [] },
+        ],
+      }),
+    );
+    const passiveRes = verifyProject({ projectDir: passiveDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(passiveRes.ok, true, `passive element segment must not be expanded as live table targets: ${passiveRes.message}`);
+    assert.ok(passiveRes.checked_linking !== undefined && passiveRes.checked_linking.ok === true);
+    assert.ok(passiveRes.checked_linking.effective_image_axes.includes("termination"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
