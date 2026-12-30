@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 09                                                             ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                        ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                             ; function section
+0015: 01 00                                                             ; 1 func: type 0
+0017: 05 04                                                             ; memory section
+0019: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001d: 07 20                                                             ; export section
+001f: 02                                                                ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0029: 13 68 61 6e 64 73 68 61 6b 65 5f 68 64 72 5f 77 72 69 74 65 00 00 ; export "handshake_hdr_write" func 0
+003f: 0a 6b                                                             ; code section
+0041: 01                                                                ; 1 body
+0042: 69                                                                ; body size (105)
+0043: 00                                                                ; 0 locals
+0044: 20 03 41 04 49 04 40 41 7f 0f 0b                                  ; if out_len <u 4: return -1
+004f: 20 02 41 fc ff 03 4b 04 40 41 7f 0f 0b                            ; if out >u 65532: return -1
+005c: 20 00 41 18 4b 04 40 41 7f 0f 0b                                  ; if ht >u 24: return -1
+0067: 41 96 f2 c7 08 20 00 76 41 01 71 45 04 40 41 7f 0f 0b             ; if ((0x0111f916>>ht)&1)==0: return -1
+0079: 20 01 41 ff ff ff 07 4b 04 40 41 7f 0f 0b                         ; if body_len >u 0xffffff: return -1
+0087: 20 02 20 00 3a 00 00                                              ; out[0] = ht
+008e: 20 02 20 01 41 10 76 3a 00 01                                     ; out[1] = body_len >> 16
+0098: 20 02 20 01 41 08 76 3a 00 02                                     ; out[2] = body_len >> 8
+00a2: 20 02 20 01 3a 00 03                                              ; out[3] = body_len
+00a9: 41 04 0b                                                          ; return 4; end

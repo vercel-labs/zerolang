@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "sni",
+      "params": {
+        "ext_type": 0
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "groups",
+      "params": {
+        "ext_type": 10
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "sigalg",
+      "params": {
+        "ext_type": 13
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "alpn",
+      "params": {
+        "ext_type": 16
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "psk",
+      "params": {
+        "ext_type": 41
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "versions",
+      "params": {
+        "ext_type": 43
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "psk_modes",
+      "params": {
+        "ext_type": 45
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "key_share",
+      "params": {
+        "ext_type": 51
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "other",
+      "params": {
+        "ext_type": 99
+      },
+      "returns": {
+        "kind": 0
+      }
+    }
+  ]
+}

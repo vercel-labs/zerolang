@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "already_aligned", "mem_writes": [], "steps": [{ "args": ["i64:32", "i64:16"], "expected": "i64:32" }] },
+    { "name": "round_up_16", "mem_writes": [], "steps": [{ "args": ["i64:17", "i64:16"], "expected": "i64:32" }] },
+    { "name": "align_1_identity", "mem_writes": [], "steps": [{ "args": ["i64:123", "i64:1"], "expected": "i64:123" }] },
+    { "name": "zero_val", "mem_writes": [], "steps": [{ "args": ["i64:0", "i64:4096"], "expected": "i64:0" }] },
+    { "name": "reject_align_zero", "mem_writes": [], "steps": [{ "args": ["i64:16", "i64:0"], "expected": "i64:-1" }] },
+    { "name": "reject_non_pow2", "mem_writes": [], "steps": [{ "args": ["i64:16", "i64:12"], "expected": "i64:-1" }] },
+    { "name": "reject_overflow", "mem_writes": [], "steps": [{ "args": ["i64:-8", "i64:16"], "expected": "i64:-1" }] }
+  ]
+}

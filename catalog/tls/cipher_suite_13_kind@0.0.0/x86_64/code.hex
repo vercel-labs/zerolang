@@ -1,0 +1,9 @@
+; tls/cipher_suite_13_kind (linux-x86_64, zerolang-leaf-v1)
+; rdi = suite (0..65535) -> rax = 1..5 for 0x1301..0x1305, else 0
+0000: 8d 87 ff ec ff ff ; lea eax, [rdi - 0x1301]
+0006: 83 f8 04          ; cmp eax, 4
+0009: 77 03             ; ja ret0
+000b: ff c0             ; inc eax
+000d: c3                ; ret
+000e: 31 c0             ; ret0: xor eax, eax
+0010: c3                ; ret

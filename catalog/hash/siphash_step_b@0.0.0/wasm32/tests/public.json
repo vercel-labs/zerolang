@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ab_key_00_0f",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "756471736168697465666e656d7f616b6173676d61627f6b7b6c7e726e696b7b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "f0d0efe5cfd1d4ef040f1f1e122b3a28cee1e0d6c6d9d5d29dbd806a029e1ac2"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "overwrite_aa",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "overwrite_pattern",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0123456789abcdef1032547698badcfe"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_canary",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5adeadbeefcafef00d123456789abcdef0a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "5a00000000000000000000000000000000a5"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_noop",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65521"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

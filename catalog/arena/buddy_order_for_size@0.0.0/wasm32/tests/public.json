@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "zero_size_min_4", "mem_writes": [], "steps": [{ "args": ["i64:0", "i64:4"], "expected": "i64:4" }] },
+    { "name": "size_1_min_0", "mem_writes": [], "steps": [{ "args": ["i64:1", "i64:0"], "expected": "i64:0" }] },
+    { "name": "size_17_min_4", "mem_writes": [], "steps": [{ "args": ["i64:17", "i64:4"], "expected": "i64:5" }] },
+    { "name": "size_4096_min_4", "mem_writes": [], "steps": [{ "args": ["i64:4096", "i64:4"], "expected": "i64:12" }] },
+    { "name": "size_4097_min_4", "mem_writes": [], "steps": [{ "args": ["i64:4097", "i64:4"], "expected": "i64:13" }] },
+    { "name": "size_max_1gib", "mem_writes": [], "steps": [{ "args": ["i64:1073741824", "i64:0"], "expected": "i64:30" }] },
+    { "name": "reject_size_gt_1gib", "mem_writes": [], "steps": [{ "args": ["i64:1073741825", "i64:0"], "expected": "i64:-22" }] },
+    { "name": "reject_min_order_31", "mem_writes": [], "steps": [{ "args": ["i64:16", "i64:31"], "expected": "i64:-22" }] }
+  ]
+}

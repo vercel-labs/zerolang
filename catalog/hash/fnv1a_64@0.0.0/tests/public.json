@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xcbf29ce484222325"
+        }
+      }
+    },
+    {
+      "name": "ascii_a",
+      "buffers": {
+        "buf": "61"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "hash": {
+          "u64": "0xaf63dc4c8601ec8c"
+        }
+      }
+    },
+    {
+      "name": "foobar",
+      "buffers": {
+        "buf": "666f6f626172"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x85944171f73967e8"
+        }
+      }
+    },
+    {
+      "name": "hello",
+      "buffers": {
+        "buf": "68656c6c6f20776f726c64"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "hash": {
+          "u64": "0x779a65e7023cd2e7"
+        }
+      }
+    }
+  ]
+}

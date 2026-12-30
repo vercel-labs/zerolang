@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "int",
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "seq",
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ctx_prim",
+      "steps": [
+        {
+          "args": [
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ctx_cons",
+      "steps": [
+        {
+          "args": [
+            "i32:160"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

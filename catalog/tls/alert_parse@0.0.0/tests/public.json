@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short",
+      "buffers": {
+        "buf": "02"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "alert": -1
+      }
+    },
+    {
+      "name": "warning_close_notify",
+      "buffers": {
+        "buf": "0100"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "alert": 256
+      }
+    },
+    {
+      "name": "fatal_decode_err",
+      "buffers": {
+        "buf": "0232"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "alert": 562
+      }
+    },
+    {
+      "name": "bad_level_0",
+      "buffers": {
+        "buf": "0000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "alert": -1
+      }
+    },
+    {
+      "name": "bad_level_3",
+      "buffers": {
+        "buf": "0328"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "alert": -1
+      }
+    }
+  ]
+}

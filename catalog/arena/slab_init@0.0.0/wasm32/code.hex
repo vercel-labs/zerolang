@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7e 01 7e                            ; (hdr: i32, cap: i64) -> status: i64
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 16                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 09 73 6c 61 62 5f 69 6e 69 74 00 00             ; export "slab_init" func 0
+0033: 0a 42                                           ; code section (66 bytes)
+0035: 01 40                                           ; 1 body (64 bytes)
+0037: 00                                              ; 0 locals
+0038: 20 00 41 f0 ff 03 4b 04 40 42 6a 0f 0b          ; if hdr >u 65520 return -22
+0045: 20 01 50 20 01 42 80 20 56 72 04 40             ; if cap == 0 | cap >u 4096
+0051: 20 00 42 00 37 00 00                            ; [hdr+0] = 0
+0058: 20 00 42 00 37 00 08                            ; [hdr+8] = 0
+005f: 42 6a 0f 0b                                     ; return -22
+0063: 20 00 20 01 37 00 00                            ; [hdr+0] = cap
+006a: 20 00 42 7f 42 20 86 37 00 08                   ; [hdr+8] = (-1) << 32
+0074: 42 00 0b                                        ; return 0
