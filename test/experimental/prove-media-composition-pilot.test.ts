@@ -37,6 +37,9 @@ test("PR-00a positive: sealed 3-arch paeth_reconstruct_byte -> png/paeth_predict
   assert.equal(validated.ok, true, validated.ok ? "" : `${validated.code}: ${validated.message}`);
   assert.equal(validated.manifest.targets.length, 3);
 
+  if (process.env["ZERO_REQUIRE_Z3"] === "1") {
+    assert.equal(z3.ok, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+  }
   if (!z3.ok) return;
 
   const report = runCompositionPilot({
@@ -105,6 +108,57 @@ test("PR-00a negative: manifest validator fails closed on stale digest, assume: 
     const rAssume = loadAndValidatePilotManifest(assumePath, ROOT);
     assert.equal(rAssume.ok, false);
     assert.equal(rAssume.code, "pilot-assumed-callee-forbidden");
+
+    // 4. Unsealed caller hints forbidden
+    const unsealedCallerHints = {
+      ...base,
+      targets: base.targets.map((t) =>
+        t.target === "linux-x86_64"
+          ? { ...t, hints: "test/experimental/fixtures/media-composition-pilot/unsealed.proof.json" }
+          : t,
+      ),
+    };
+    const callerHintsPath = join(tmp, "unsealed-caller-hints.json");
+    writeFileSync(callerHintsPath, JSON.stringify(unsealedCallerHints));
+    const rCallerHints = loadAndValidatePilotManifest(callerHintsPath, ROOT);
+    assert.equal(rCallerHints.ok, false);
+    assert.equal(rCallerHints.code, "pilot-unsealed-hints");
+
+    // 5. Unsealed callee hints forbidden (native & wasm)
+    const unsealedCalleeHints = {
+      ...base,
+      targets: base.targets.map((t) =>
+        t.target === "wasm32"
+          ? {
+              ...t,
+              callees: [{ ...t.callees[0]!, hints: "test/experimental/fixtures/media-composition-pilot/unsealed.proof.json" }],
+            }
+          : t,
+      ),
+    };
+    const calleeHintsPath = join(tmp, "unsealed-callee-hints.json");
+    writeFileSync(calleeHintsPath, JSON.stringify(unsealedCalleeHints));
+    const rCalleeHints = loadAndValidatePilotManifest(calleeHintsPath, ROOT);
+    assert.equal(rCalleeHints.ok, false);
+    assert.equal(rCalleeHints.code, "pilot-unsealed-callee-hints");
+
+    // 6. Unsealed callee contract forbidden
+    const unsealedCalleeContract = {
+      ...base,
+      targets: base.targets.map((t) =>
+        t.target === "linux-x86_64"
+          ? {
+              ...t,
+              callees: [{ ...t.callees[0]!, contract: "catalog/png/paeth_predictor@0.0.0/manifest.json" }],
+            }
+          : t,
+      ),
+    };
+    const calleeContractPath = join(tmp, "unsealed-callee-contract.json");
+    writeFileSync(calleeContractPath, JSON.stringify(unsealedCalleeContract));
+    const rCalleeContract = loadAndValidatePilotManifest(calleeContractPath, ROOT);
+    assert.equal(rCalleeContract.ok, false);
+    assert.equal(rCalleeContract.code, "pilot-unsealed-callee-contract");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -169,6 +223,9 @@ test("PR-00a negative: prover fails closed on missing --callee, tampered callee 
     assert.equal(jTamper.code, "prove-callee-bytes-mismatch");
 
     // 3. Wrong postcondition on wasm32 (fast live Z3 refutation)
+    if (process.env["ZERO_REQUIRE_Z3"] === "1") {
+      assert.equal(z3.ok, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+    }
     if (z3.ok) {
       const badWasmSpec = JSON.parse(readFileSync(join(FIXTURES, "paeth_reconstruct.wasm32.spec.json"), "utf8")) as {
         ensures: { op: string; b?: { b?: { v: number } } }[];

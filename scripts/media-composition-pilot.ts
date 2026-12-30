@@ -166,6 +166,12 @@ export function loadAndValidatePilotManifest(
     if (typeof specRel !== "string" || typeof digestMap[specRel] !== "string") {
       return { ok: false, code: "pilot-unsealed-spec", message: `spec '${String(specRel)}' is not sealed in digests` };
     }
+    if (t["hints"] !== undefined) {
+      const hintsRel = t["hints"];
+      if (typeof hintsRel !== "string" || typeof digestMap[hintsRel] !== "string") {
+        return { ok: false, code: "pilot-unsealed-hints", message: `hints '${String(hintsRel)}' is not sealed in digests` };
+      }
+    }
     if (isNativeTarget(target)) {
       const hexRel = t["hex"];
       if (typeof hexRel !== "string" || typeof digestMap[hexRel] !== "string") {
@@ -186,6 +192,26 @@ export function loadAndValidatePilotManifest(
       const cSpec = c["spec"];
       if (typeof cSpec !== "string" || typeof digestMap[cSpec] !== "string") {
         return { ok: false, code: "pilot-unsealed-callee-spec", message: `callee spec '${String(cSpec)}' not sealed` };
+      }
+      if (c["hints"] !== undefined) {
+        const cHints = c["hints"];
+        if (typeof cHints !== "string" || typeof digestMap[cHints] !== "string") {
+          return {
+            ok: false,
+            code: "pilot-unsealed-callee-hints",
+            message: `callee hints '${String(cHints)}' not sealed`,
+          };
+        }
+      }
+      if (c["contract"] !== undefined) {
+        const cContract = c["contract"];
+        if (typeof cContract !== "string" || typeof digestMap[cContract] !== "string") {
+          return {
+            ok: false,
+            code: "pilot-unsealed-callee-contract",
+            message: `callee contract '${String(cContract)}' not sealed`,
+          };
+        }
       }
       if (c["kind"] === "wasm") {
         const fnName = c["func"];
