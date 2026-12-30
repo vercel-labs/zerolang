@@ -26,6 +26,7 @@
     "check:trusted-blobs": "node scripts/trusted-blob-census.ts",
     "check:strong-spec-census": "node scripts/strong-spec-census.ts",
     "check:mutation-ratchet": "node scripts/soundness-mutate.ts --target src/verify/alloc-liveness.ts --test test/alloc-liveness.test.ts --min-kill-rate 0.60",
+    "check:blind-recall": "node scripts/check-blind-recall.ts",
     "build": "pnpm run build:guest && node scripts/build-zero.ts --out dist/zero",
     "build:guest": "node scripts/build-guest.ts",
     "build:app-templates": "node scripts/build-app-templates.ts",

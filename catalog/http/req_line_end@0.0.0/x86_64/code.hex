@@ -1,0 +1,95 @@
+; http/req_line_end (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len -> rax = offset after CRLF (14..len) or -1
+; rax=i, ecx=c, r8=mask_lo, r9=mask_hi, r10d=st (0..13)
+0000: 48 83 fe 0e                   ; cmp rsi, 14
+0004: 0f 82 14 01 00 00             ; jb fail
+000a: 31 c0                         ; xor eax, eax
+000c: 45 31 d2                      ; xor r10d, r10d
+000f: 49 b8 00 00 00 00 fa 6c ff 03 ; mov r8, 0x03ff6cfa00000000
+0019: 49 b9 fe ff ff c7 ff ff ff 57 ; mov r9, 0x57ffffffc7fffffe
+0023: 48 39 f0                      ; loop: cmp rax, rsi
+0026: 0f 83 f2 00 00 00             ; jae fail
+002c: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
+0030: 41 83 fa 02                   ; cmp r10d, 2
+0034: 73 3b                         ; jae chk_tgt
+0036: 41 83 fa 01                   ; cmp r10d, 1
+003a: 75 0d                         ; jne chk_tchar
+003c: 83 f9 20                      ; cmp ecx, 0x20
+003f: 75 08                         ; jne chk_tchar
+0041: 41 b2 02                      ; mov r10b, 2
+0044: e9 c4 00 00 00                ; jmp next
+0049: 83 f9 7f                      ; chk_tchar: cmp ecx, 0x7f
+004c: 0f 83 cc 00 00 00             ; jae fail
+0052: 4c 89 c2                      ; mov rdx, r8
+0055: 83 f9 40                      ; cmp ecx, 0x40
+0058: 72 03                         ; jb sh_t
+005a: 4c 89 ca                      ; mov rdx, r9
+005d: 48 d3 ea                      ; sh_t: shr rdx, cl
+0060: 83 e2 01                      ; and edx, 1
+0063: 0f 84 b5 00 00 00             ; je fail
+0069: 41 b2 01                      ; mov r10b, 1
+006c: e9 9c 00 00 00                ; jmp next
+0071: 41 83 fa 04                   ; chk_tgt: cmp r10d, 4
+0075: 73 24                         ; jae chk_ver
+0077: 41 83 fa 03                   ; cmp r10d, 3
+007b: 75 0d                         ; jne chk_vchar
+007d: 83 f9 20                      ; cmp ecx, 0x20
+0080: 75 08                         ; jne chk_vchar
+0082: 41 b2 04                      ; mov r10b, 4
+0085: e9 83 00 00 00                ; jmp next
+008a: 8d 51 df                      ; chk_vchar: lea edx, [rcx - 0x21]
+008d: 83 fa 5d                      ; cmp edx, 0x5d
+0090: 0f 87 88 00 00 00             ; ja fail
+0096: 41 b2 03                      ; mov r10b, 3
+0099: eb 72                         ; jmp next
+009b: 41 83 fa 09                   ; chk_ver: cmp r10d, 9
+009f: 74 61                         ; je chk_dig
+00a1: 41 83 fa 0b                   ; cmp r10d, 11
+00a5: 74 5b                         ; je chk_dig
+00a7: 41 83 fa 0d                   ; cmp r10d, 13
+00ab: 74 68                         ; je chk_lf
+00ad: 41 83 fa 04                   ; cmp r10d, 4
+00b1: 75 07                         ; jne v5
+00b3: 83 f9 48                      ; cmp ecx, 0x48
+00b6: 75 66                         ; jne fail
+00b8: eb 50                         ; jmp adv_st
+00ba: 41 83 fa 05                   ; v5: cmp r10d, 5
+00be: 75 07                         ; jne v6
+00c0: 83 f9 54                      ; cmp ecx, 0x54
+00c3: 75 59                         ; jne fail
+00c5: eb 43                         ; jmp adv_st
+00c7: 41 83 fa 06                   ; v6: cmp r10d, 6
+00cb: 75 07                         ; jne v7
+00cd: 83 f9 54                      ; cmp ecx, 0x54
+00d0: 75 4c                         ; jne fail
+00d2: eb 36                         ; jmp adv_st
+00d4: 41 83 fa 07                   ; v7: cmp r10d, 7
+00d8: 75 07                         ; jne v8
+00da: 83 f9 50                      ; cmp ecx, 0x50
+00dd: 75 3f                         ; jne fail
+00df: eb 29                         ; jmp adv_st
+00e1: 41 83 fa 08                   ; v8: cmp r10d, 8
+00e5: 75 07                         ; jne v10
+00e7: 83 f9 2f                      ; cmp ecx, 0x2f
+00ea: 75 32                         ; jne fail
+00ec: eb 1c                         ; jmp adv_st
+00ee: 41 83 fa 0a                   ; v10: cmp r10d, 10
+00f2: 75 07                         ; jne v12
+00f4: 83 f9 2e                      ; cmp ecx, 0x2e
+00f7: 75 25                         ; jne fail
+00f9: eb 0f                         ; jmp adv_st
+00fb: 83 f9 0d                      ; v12: cmp ecx, 0x0d
+00fe: 75 1e                         ; jne fail
+0100: eb 08                         ; jmp adv_st
+0102: 8d 51 d0                      ; chk_dig: lea edx, [rcx - 0x30]
+0105: 83 fa 09                      ; cmp edx, 9
+0108: 77 14                         ; ja fail
+010a: 41 ff c2                      ; adv_st: inc r10d
+010d: 48 ff c0                      ; next: inc rax
+0110: e9 0e ff ff ff                ; jmp loop
+0115: 83 f9 0a                      ; chk_lf: cmp ecx, 0x0a
+0118: 75 04                         ; jne fail
+011a: 48 ff c0                      ; inc rax
+011d: c3                            ; ret
+011e: 48 c7 c0 ff ff ff ff          ; fail: mov rax, -1
+0125: c3                            ; ret

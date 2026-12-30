@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ok_200",
+      "steps": [
+        {
+          "args": [
+            "i32:200"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "not_found_404",
+      "steps": [
+        {
+          "args": [
+            "i32:404"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "timeout_408",
+      "steps": [
+        {
+          "args": [
+            "i32:408"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "too_early_425",
+      "steps": [
+        {
+          "args": [
+            "i32:425"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "rate_limit_429",
+      "steps": [
+        {
+          "args": [
+            "i32:429"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ise_500",
+      "steps": [
+        {
+          "args": [
+            "i32:500"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "not_impl_501",
+      "steps": [
+        {
+          "args": [
+            "i32:501"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_gw_502",
+      "steps": [
+        {
+          "args": [
+            "i32:502"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "unavail_503",
+      "steps": [
+        {
+          "args": [
+            "i32:503"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "gw_timeout_504",
+      "steps": [
+        {
+          "args": [
+            "i32:504"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "http_ver_505",
+      "steps": [
+        {
+          "args": [
+            "i32:505"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

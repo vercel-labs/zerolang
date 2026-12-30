@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 06                                                                                        ; type section
+000a: 01 60 01 7f 01 7f                                                                            ; (i32) -> i32
+0010: 03 02                                                                                        ; function section
+0012: 01 00                                                                                        ; 1 func: type 0
+0014: 05 04                                                                                        ; memory section
+0016: 01 01 01 01                                                                                  ; 1 mem: min=1 max=1
+001a: 07 19                                                                                        ; export section
+001c: 02                                                                                           ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0026: 0c 73 74 61 74 75 73 5f 63 6c 61 73 73 00 00                                                 ; export "status_class" func 0
+0035: 0a 22                                                                                        ; code section
+0037: 01 20                                                                                        ; 1 body
+0039: 00                                                                                           ; 0 locals
+003a: 41 01 20 00 41 c8 01 4f 6a 20 00 41 ac 02 4f 6a 20 00 41 90 03 4f 6a 20 00 41 f4 03 4f 6a 0b ; 1+(c>=200)+(c>=300)+(c>=400)+(c>=500)

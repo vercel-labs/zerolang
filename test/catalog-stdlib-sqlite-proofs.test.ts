@@ -33,7 +33,7 @@ test("Stdlib Area (sqlite-proofs): all 18 bundles validate and verify across x86
   assert.equal(qual.unqualified, 0, "all 18 catalog/sqlite bundles must qualify cleanly");
 });
 
-test("Stdlib Area (sqlite-proofs): all 9 native buffer specs evaluate cleanly under spec-eval on short spans", () => {
+test("Stdlib Area (sqlite-proofs): native buffer specs evaluate cleanly under spec-eval on short spans and edge cases", () => {
   const tmp = mkdtempSync(join(tmpdir(), "zl-sqlite-speceval-"));
   try {
     const bufRoutines: Array<[string, string, string, number, number | string]> = [
@@ -46,6 +46,7 @@ test("Stdlib Area (sqlite-proofs): all 9 native buffer specs evaluate cleanly un
       ["wal_hdr_valid", "buf", "endian_kind", 31, 0],
       ["btree_right_child", "page", "child_pgno", 11, "0xffffffffffffffff"],
       ["btree_cell_count", "page", "count", 7, "0xffffffffffffffff"],
+      ["varint_decode_u64", "buf", "val", 0, 0],
     ];
     for (const [name, ptrName, retName, shortLen, exp] of bufRoutines) {
       const dir = join(SQLITE_DIR, `${name}@0.0.0`);
@@ -72,12 +73,39 @@ test("Stdlib Area (sqlite-proofs): all 9 native buffer specs evaluate cleanly un
       assert.equal(ev.ok, true, `${name} spec-eval failed`);
       assert.equal(ev.failed, 0, `${name} spec-eval had failures`);
     }
+    // btree_cell_ptr: verify empty, short (7B), and out-of-range idx all evaluate to -1 without out-of-span-load.
+    {
+      const dir = join(SQLITE_DIR, "btree_cell_ptr@0.0.0");
+      const m = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8"));
+      const cPath = join(tmp, "btree_cell_ptr.contract.json");
+      const casesPath = join(tmp, "btree_cell_ptr.cases.json");
+      writeFileSync(cPath, JSON.stringify(m.arches.x86_64.contract, null, 2));
+      writeFileSync(
+        casesPath,
+        JSON.stringify({
+          cases: [
+            { name: "empty_0b", inputs: { page_hex: "", len: 0, idx: 0 }, expected: { cell_off: "0xffffffffffffffff" } },
+            { name: "short_7b", inputs: { page_hex: "0d000000010000", len: 7, idx: 0 }, expected: { cell_off: "0xffffffffffffffff" } },
+            { name: "oob_idx", inputs: { page_hex: "0d00000001000000000c000000000000", len: 16, idx: 99 }, expected: { cell_off: "0xffffffffffffffff" } },
+          ],
+        }),
+      );
+      const ev = JSON.parse(
+        execFileSync(
+          "node",
+          ["src/cli.ts", "spec-eval", "--spec", join(dir, "spec.json"), "--contract", cPath, "--cases", casesPath, "--json"],
+          { cwd: ROOT, encoding: "utf8" },
+        ),
+      );
+      assert.equal(ev.ok, true, `btree_cell_ptr spec-eval failed: ${JSON.stringify(ev)}`);
+      assert.equal(ev.failed, 0, `btree_cell_ptr spec-eval had failures: ${JSON.stringify(ev)}`);
+    }
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
 });
 
-test("Stdlib Area (sqlite-proofs): all 43 sealed Z3 obligations prove live when Z3 is available", (t) => {
+test("Stdlib Area (sqlite-proofs): all 53 sealed Z3 obligations prove live when Z3 is available", (t) => {
   try {
     execFileSync("z3", ["--version"], { stdio: "pipe" });
   } catch {
@@ -112,32 +140,31 @@ test("Stdlib Area (sqlite-proofs): all 43 sealed Z3 obligations prove live when 
         assert.equal(parsed.ok, true);
         const wasmPath = join(tmp, `${name}.wasm`);
         writeFileSync(wasmPath, Buffer.from(parsed.bytes));
+        const hintsPath = join(dir, "wasm32", "proof.json");
+        const wasmArgs = [
+          "src/cli.ts",
+          "prove",
+          "--target",
+          "wasm32",
+          "--wasm",
+          wasmPath,
+          "--func",
+          name,
+          "--spec",
+          join(dir, "wasm32", "spec.json"),
+          ...(existsSync(hintsPath) ? ["--hints", hintsPath] : []),
+          "--solver",
+          "z3",
+          "--json",
+        ];
         const outW = JSON.parse(
-          execFileSync(
-            "node",
-            [
-              "src/cli.ts",
-              "prove",
-              "--target",
-              "wasm32",
-              "--wasm",
-              wasmPath,
-              "--func",
-              name,
-              "--spec",
-              join(dir, "wasm32", "spec.json"),
-              "--solver",
-              "z3",
-              "--json",
-            ],
-            { cwd: ROOT, encoding: "utf8" },
-          ),
+          execFileSync("node", wasmArgs, { cwd: ROOT, encoding: "utf8" }),
         );
         assert.equal(outW.verdict, "PROVED", `${name}/wasm32 expected PROVED`);
         proved++;
       }
     }
-    assert.equal(proved, 43, "expected 43 live Z3 proofs across catalog/sqlite");
+    assert.equal(proved, 53, "expected 53 live Z3 proofs across catalog/sqlite");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
