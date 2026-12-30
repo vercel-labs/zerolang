@@ -38,6 +38,20 @@
       },
       "returns": { "frames": -1 },
       "post": { "dst": "aaaaaa" }
+    },
+    {
+      "name": "nan_samples_encode_to_zero_no_trap",
+      "buffers": {
+        "src": "0000c07f0100c0ff0000003f",
+        "dst": "aaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "frames": 3,
+        "dst": { "buffer": "dst", "offset": 0, "len": 9 }
+      },
+      "returns": { "frames": 3 },
+      "post": { "dst": "000000000000000040" }
     }
   ]
 }

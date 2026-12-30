@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "tremolo4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000003f000000bf000080bf"
+        },
+        {
+          "offset": 32,
+          "hex": "0000803ecdcc4c3f0000803f00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32",
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "9a99193fcccccc3d9a9999be000080bf"
+        },
+        {
+          "offset": 64,
+          "hex": "00000000"
+        }
+      ]
+    },
+    {
+      "name": "ringmod4",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000003f000000bf000080bf"
+        },
+        {
+          "offset": 32,
+          "hex": "0000803ecdcc4c3f0000803f01000000"
+        },
+        {
+          "offset": 64,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:32",
+            "i32:64",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 0,
+          "hex": "00000000ccccccbe00000000cdcc4cbf"
+        },
+        {
+          "offset": 64,
+          "hex": "00000000"
+        }
+      ]
+    }
+  ]
+}

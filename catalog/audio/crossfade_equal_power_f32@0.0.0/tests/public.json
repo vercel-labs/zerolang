@@ -1,0 +1,81 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "linear4",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "src_a": "0000803f0000003f000000bf000080bf",
+        "src_b": "cdcc4c3ecdcc4c3fcdcccc3ecdcc4cbe",
+        "params": "000000000000803e00000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "src_a": {
+          "buffer": "src_a",
+          "offset": 0,
+          "len": 16
+        },
+        "src_b": {
+          "buffer": "src_b",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "dst": "0000803f3333133fcccc4cbdcdccccbe"
+      }
+    },
+    {
+      "name": "eqpower4",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "src_a": "0000803f0000003f000000bf000080bf",
+        "src_b": "cdcc4c3ecdcc4c3fcdcccc3ecdcc4cbe",
+        "params": "000000000000803e01000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "src_a": {
+          "buffer": "src_a",
+          "offset": 0,
+          "len": 16
+        },
+        "src_b": {
+          "buffer": "src_b",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "dst": "0000803f5240553fc0d090bd2b572cbf"
+      }
+    }
+  ]
+}

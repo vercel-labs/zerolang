@@ -1,0 +1,67 @@
+; font/cff_t2_num_decode (linux-x86_64, zerolang-func-v2)
+; rdi=out (i32*), rsi=buf, rdx=len -> rax=bytes consumed (1,2,3,5) or -1
+0000: 48 85 d2                ; test rdx, rdx
+0003: 0f 84 ec 00 00 00       ; jz fail
+0009: 44 0f b6 06             ; movzx r8d, byte [rsi]
+000d: 41 83 f8 1c             ; cmp r8d, 28
+0011: 0f 84 86 00 00 00       ; je case28
+0017: 41 83 f8 20             ; cmp r8d, 32
+001b: 0f 82 d4 00 00 00       ; jb fail
+0021: 41 81 f8 f6 00 00 00    ; cmp r8d, 246
+0028: 77 10                   ; ja chk_pos2
+002a: 41 81 e8 8b 00 00 00    ; sub r8d, 139
+0031: 44 89 07                ; mov [rdi], r8d
+0034: b8 01 00 00 00          ; mov eax, 1
+0039: c3                      ; ret
+003a: 41 81 f8 fa 00 00 00    ; chk_pos2: cmp r8d, 250
+0041: 77 29                   ; ja chk_neg2
+0043: 48 83 fa 02             ; cmp rdx, 2
+0047: 0f 82 a8 00 00 00       ; jb fail
+004d: 41 81 e8 f7 00 00 00    ; sub r8d, 247
+0054: 41 c1 e0 08             ; shl r8d, 8
+0058: 0f b6 4e 01             ; movzx ecx, byte [rsi+1]
+005c: 41 01 c8                ; add r8d, ecx
+005f: 41 83 c0 6c             ; add r8d, 108
+0063: 44 89 07                ; mov [rdi], r8d
+0066: b8 02 00 00 00          ; mov eax, 2
+006b: c3                      ; ret
+006c: 41 81 f8 fe 00 00 00    ; chk_neg2: cmp r8d, 254
+0073: 77 4b                   ; ja case255
+0075: 48 83 fa 02             ; cmp rdx, 2
+0079: 72 7a                   ; jb fail
+007b: 41 81 e8 fb 00 00 00    ; sub r8d, 251
+0082: 41 c1 e0 08             ; shl r8d, 8
+0086: 0f b6 4e 01             ; movzx ecx, byte [rsi+1]
+008a: 41 01 c8                ; add r8d, ecx
+008d: 41 83 c0 6c             ; add r8d, 108
+0091: 41 f7 d8                ; neg r8d
+0094: 44 89 07                ; mov [rdi], r8d
+0097: b8 02 00 00 00          ; mov eax, 2
+009c: c3                      ; ret
+009d: 48 83 fa 03             ; case28: cmp rdx, 3
+00a1: 72 52                   ; jb fail
+00a3: 44 0f b6 46 01          ; movzx r8d, byte [rsi+1]
+00a8: 41 c1 e0 08             ; shl r8d, 8
+00ac: 0f b6 4e 02             ; movzx ecx, byte [rsi+2]
+00b0: 41 09 c8                ; or r8d, ecx
+00b3: 45 0f bf c0             ; movsx r8d, r8w
+00b7: 44 89 07                ; mov [rdi], r8d
+00ba: b8 03 00 00 00          ; mov eax, 3
+00bf: c3                      ; ret
+00c0: 48 83 fa 05             ; case255: cmp rdx, 5
+00c4: 72 2f                   ; jb fail
+00c6: 44 0f b6 46 01          ; movzx r8d, byte [rsi+1]
+00cb: 41 c1 e0 08             ; shl r8d, 8
+00cf: 0f b6 4e 02             ; movzx ecx, byte [rsi+2]
+00d3: 41 09 c8                ; or r8d, ecx
+00d6: 41 c1 e0 08             ; shl r8d, 8
+00da: 0f b6 4e 03             ; movzx ecx, byte [rsi+3]
+00de: 41 09 c8                ; or r8d, ecx
+00e1: 41 c1 e0 08             ; shl r8d, 8
+00e5: 0f b6 4e 04             ; movzx ecx, byte [rsi+4]
+00e9: 41 09 c8                ; or r8d, ecx
+00ec: 44 89 07                ; mov [rdi], r8d
+00ef: b8 05 00 00 00          ; mov eax, 5
+00f4: c3                      ; ret
+00f5: 48 c7 c0 ff ff ff ff    ; fail: mov rax, -1
+00fc: c3                      ; ret

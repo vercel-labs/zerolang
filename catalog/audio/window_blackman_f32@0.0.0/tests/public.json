@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "blackman4",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "src": "0000803f0000803f0000803f0000803f",
+        "params": "32318d240000803f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 16
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 8
+        },
+        "count": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "dst": "000080b27a14ae3effff7f3f7a14ae3e"
+      }
+    }
+  ]
+}

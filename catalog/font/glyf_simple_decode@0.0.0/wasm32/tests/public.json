@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "triangle_3pts_short_and_repeat",
+      "mem_writes": [
+        { "offset": 16, "hex": "000000000000000000000000000000000000000000000000" },
+        { "offset": 64, "hex": "000100000000006400c800020002b0003f012300643200c8" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:3", "i32:64", "i32:24"], "expected": "i32:3" }],
+      "mem_checks": [{ "offset": 16, "hex": "000000003f0000006400c8003f0000003200c80023000000" }]
+    },
+    {
+      "name": "i16_deltas_and_neg_coords",
+      "mem_writes": [
+        { "offset": 16, "hex": "00000000000000000000000000000000" },
+        { "offset": 64, "hex": "0001fed4ff9c012c0190000100000110fed4ff9c01f4" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:22"], "expected": "i32:2" }],
+      "mem_checks": [{ "offset": 16, "hex": "d4fe9cff01000000d4fe900110000000" }]
+    },
+    {
+      "name": "reject_compound_glyph",
+      "mem_writes": [{ "offset": 64, "hex": "ffff000000000100010000000000" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:64", "i32:14"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "reject_small_out_cap",
+      "mem_writes": [{ "offset": 64, "hex": "000100000000006400c800020002b0003f012300643200c8" }],
+      "steps": [{ "args": ["i32:16", "i32:1", "i32:64", "i32:24"], "expected": "i32:-1" }]
+    },
+    {
+      "name": "reject_truncated_y",
+      "mem_writes": [{ "offset": 64, "hex": "000100000000006400c800020002b0003f012300643200" }],
+      "steps": [{ "args": ["i32:16", "i32:3", "i32:64", "i32:23"], "expected": "i32:-1" }]
+    }
+  ]
+}

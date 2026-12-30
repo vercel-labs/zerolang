@@ -20,6 +20,15 @@
       "mem_writes": [{ "offset": 64, "hex": "aaaaaa" }],
       "steps": [{ "args": ["i32:16", "i32:1025", "i32:64"], "expected": "i32:-1" }],
       "mem_checks": [{ "offset": 64, "hex": "aaaaaa" }]
+    },
+    {
+      "name": "nan_samples_encode_to_zero_no_trap",
+      "mem_writes": [
+        { "offset": 16, "hex": "0000c07f0100c0ff0000003f" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:3", "i32:64"], "expected": "i32:3" }],
+      "mem_checks": [{ "offset": 64, "hex": "000000000000000040" }]
     }
   ]
 }

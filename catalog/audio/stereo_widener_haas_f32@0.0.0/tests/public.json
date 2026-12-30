@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "widen4",
+      "buffers": {
+        "samples": "0000803fcdcc4c3ecdccccbecdcc4c3f0000003f0000003fcdcc4cbe9a9919bf",
+        "params": "0000803e0000c03fcdcc8c3f",
+        "state": "00000000"
+      },
+      "params": {
+        "samples": {
+          "buffer": "samples",
+          "offset": 0,
+          "len": 32
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 12
+        },
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 4
+        },
+        "frames": 4
+      },
+      "returns": {
+        "processed": 4
+      },
+      "post": {
+        "samples": "1f859b3f80c2753c3e0a2fbf48e18e3fec51063fec51063f285cbbbd1f0531bf",
+        "state": "6666ae3d"
+      }
+    }
+  ]
+}

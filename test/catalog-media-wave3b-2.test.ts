@@ -230,19 +230,20 @@ test("Wave 3b Batch 2 RIFF/PCM24 + AIFF roundtrip parity across x86-64, AArch64,
   const arches = activeArches();
   const results = new Map<ArchKind, string>();
   for (const arch of arches) {
-    const srcF32 = f32Bytes([0.0, 0.5, -0.5, -1.0, 1.0]);
-    const enc = callRoutine(arch, "catalog/riff/pcm_f32_to_s24@0.0.0", "pcm_f32_to_s24", [srcF32, new Uint8Array(15)], [
+    const srcF32 = f32Bytes([0.0, 0.5, -0.5, -1.0, 1.0, Number.NaN]);
+    const enc = callRoutine(arch, "catalog/riff/pcm_f32_to_s24@0.0.0", "pcm_f32_to_s24", [srcF32, new Uint8Array(18)], [
       { kind: "buf", index: 0 },
-      { kind: "int", value: 5 },
+      { kind: "int", value: 6 },
       { kind: "buf", index: 1 },
     ]);
-    assert.equal(enc.result, 5);
-    const dec = callRoutine(arch, "catalog/riff/pcm_s24_to_f32@0.0.0", "pcm_s24_to_f32", [enc.buffers[1]!, new Uint8Array(20)], [
+    assert.equal(enc.result, 6);
+    assert.equal(hex(enc.buffers[1]!.slice(15, 18)), "000000");
+    const dec = callRoutine(arch, "catalog/riff/pcm_s24_to_f32@0.0.0", "pcm_s24_to_f32", [enc.buffers[1]!, new Uint8Array(24)], [
       { kind: "buf", index: 0 },
-      { kind: "int", value: 5 },
+      { kind: "int", value: 6 },
       { kind: "buf", index: 1 },
     ]);
-    assert.equal(dec.result, 5);
+    assert.equal(dec.result, 6);
 
     const aiff = callRoutine(arch, "catalog/riff/aiff_hdr_write@0.0.0", "aiff_hdr_write", [new Uint8Array(54)], [
       { kind: "buf", index: 0 },

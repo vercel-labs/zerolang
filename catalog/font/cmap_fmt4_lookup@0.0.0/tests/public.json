@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "delta_seg_A",
+      "buffers": { "buf": "0004002e00000006000400010002005a0063ffff000000410061ffffffc200000001000000040000002a002b002c" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 46 }, "len": 46, "cp": 65 },
+      "returns": { "gid": 3 }
+    },
+    {
+      "name": "delta_seg_Z",
+      "buffers": { "buf": "0004002e00000006000400010002005a0063ffff000000410061ffffffc200000001000000040000002a002b002c" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 46 }, "len": 46, "cp": 90 },
+      "returns": { "gid": 28 }
+    },
+    {
+      "name": "range_offset_seg_a",
+      "buffers": { "buf": "0004002e00000006000400010002005a0063ffff000000410061ffffffc200000001000000040000002a002b002c" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 46 }, "len": 46, "cp": 97 },
+      "returns": { "gid": 42 }
+    },
+    {
+      "name": "range_offset_seg_c",
+      "buffers": { "buf": "0004002e00000006000400010002005a0063ffff000000410061ffffffc200000001000000040000002a002b002c" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 46 }, "len": 46, "cp": 99 },
+      "returns": { "gid": 44 }
+    },
+    {
+      "name": "unmapped_gap_bracket",
+      "buffers": { "buf": "0004002e00000006000400010002005a0063ffff000000410061ffffffc200000001000000040000002a002b002c" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 46 }, "len": 46, "cp": 91 },
+      "returns": { "gid": 0 }
+    },
+    {
+      "name": "non_bmp_returns_0",
+      "buffers": { "buf": "0004002e00000006000400010002005a0063ffff000000410061ffffffc200000001000000040000002a002b002c" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 46 }, "len": 46, "cp": 128512 },
+      "returns": { "gid": 0 }
+    },
+    {
+      "name": "wrong_format_fail",
+      "buffers": { "buf": "000c001000000002000200000000ffff0000ffff" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 20 }, "len": 20, "cp": 65 },
+      "returns": { "gid": -1 }
+    },
+    {
+      "name": "odd_segcount_fail",
+      "buffers": { "buf": "0004002000000003000200000000ffff0000ffff000000000000000000000000" },
+      "params": { "buf": { "buffer": "buf", "offset": 0, "len": 32 }, "len": 32, "cp": 65 },
+      "returns": { "gid": -1 }
+    }
+  ]
+}
