@@ -1,0 +1,17 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 06                                                                      ; type section
+000a: 01 60 01 7e 01 7e                                                          ; (byte_len: i64) -> max_len: i64
+0010: 03 02                                                                      ; function section
+0012: 01 00                                                                      ; 1 func: type 0
+0014: 05 04                                                                      ; memory section
+0016: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001a: 07 23                                                                      ; export section
+001c: 02                                                                         ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0026: 16 62 61 73 65 35 38 5f 6d 61 78 5f 65 6e 63 6f 64 65 64 5f 6c 65 6e 00 00 ; export "base58_max_encoded_len" func 0
+003f: 0a 1d                                                                      ; code section (29 bytes)
+0041: 01 1b                                                                      ; 1 body (27 bytes)
+0043: 00                                                                         ; 0 locals (1B)
+0044: 20 00 42 80 80 04 56 04 40 42 00 0f 0b                                     ; if byte_len >u 65536 return 0 (13B)
+0051: 20 00 42 e1 02 7e 42 08 88 42 01 7c 0b                                     ; ((byte_len * 353) >> 8) + 1 (13B)

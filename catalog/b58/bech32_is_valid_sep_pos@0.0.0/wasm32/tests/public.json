@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "min_valid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:8"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bc_bech32",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2",
+            "i64:42"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "max_len_90",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:83",
+            "i64:90"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "empty_hrp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:8"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "short_cksum",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2",
+            "i64:8"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "over_90",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2",
+            "i64:91"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "sep_over_83",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:84",
+            "i64:90"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "zero_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

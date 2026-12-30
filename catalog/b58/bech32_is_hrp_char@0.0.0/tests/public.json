@@ -1,0 +1,68 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "space_32",
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bang_33",
+      "params": {
+        "ch": 33
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "a_97",
+      "params": {
+        "ch": 97
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "tilde_126",
+      "params": {
+        "ch": 126
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "del_127",
+      "params": {
+        "ch": 127
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "zero",
+      "params": {
+        "ch": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "high_255",
+      "params": {
+        "ch": 255
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
