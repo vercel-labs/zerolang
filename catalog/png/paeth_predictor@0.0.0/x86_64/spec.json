@@ -1,0 +1,348 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "pred"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ule",
+              "a": {
+                "op": "ite",
+                "cond": {
+                  "op": "uge",
+                  "a": {
+                    "op": "param",
+                    "name": "b"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "then": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "b"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "else": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "c"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b"
+                  }
+                }
+              },
+              "b": {
+                "op": "ite",
+                "cond": {
+                  "op": "uge",
+                  "a": {
+                    "op": "param",
+                    "name": "a"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "then": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "a"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "else": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "c"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "a"
+                  }
+                }
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "ite",
+                "cond": {
+                  "op": "uge",
+                  "a": {
+                    "op": "param",
+                    "name": "b"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "then": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "b"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "else": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "c"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b"
+                  }
+                }
+              },
+              "b": {
+                "op": "ite",
+                "cond": {
+                  "op": "uge",
+                  "a": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "a"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b"
+                    }
+                  },
+                  "b": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "c"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "c"
+                    }
+                  }
+                },
+                "then": {
+                  "op": "sub",
+                  "a": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "a"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b"
+                    }
+                  },
+                  "b": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "c"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "c"
+                    }
+                  }
+                },
+                "else": {
+                  "op": "sub",
+                  "a": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "c"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "c"
+                    }
+                  },
+                  "b": {
+                    "op": "add",
+                    "a": {
+                      "op": "param",
+                      "name": "a"
+                    },
+                    "b": {
+                      "op": "param",
+                      "name": "b"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "param",
+          "name": "a"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ule",
+            "a": {
+              "op": "ite",
+              "cond": {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "a"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "c"
+                }
+              },
+              "then": {
+                "op": "sub",
+                "a": {
+                  "op": "param",
+                  "name": "a"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "c"
+                }
+              },
+              "else": {
+                "op": "sub",
+                "a": {
+                  "op": "param",
+                  "name": "c"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "a"
+                }
+              }
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "uge",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "a"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b"
+                  }
+                },
+                "b": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "c"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                }
+              },
+              "then": {
+                "op": "sub",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "a"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b"
+                  }
+                },
+                "b": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "c"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                }
+              },
+              "else": {
+                "op": "sub",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "c"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "c"
+                  }
+                },
+                "b": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "a"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "b"
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "op": "param",
+            "name": "b"
+          },
+          "else": {
+            "op": "param",
+            "name": "c"
+          }
+        }
+      }
+    }
+  ]
+}
