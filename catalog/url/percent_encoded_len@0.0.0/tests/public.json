@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "b": "" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "out_len": 0 } },
+    { "name": "unreserved_only", "buffers": { "b": "417a30392d2e5f7e" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "out_len": 8 } },
+    { "name": "hello_world_space", "buffers": { "b": "68656c6c6f20776f726c64" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "out_len": 13 } },
+    { "name": "all_reserved", "buffers": { "b": "2f3f263d25" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "out_len": 15 } },
+    { "name": "utf8_bytes", "buffers": { "b": "c3a9" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 2 }, "len": 2 }, "returns": { "out_len": 6 } },
+    { "name": "mixed_query_val", "buffers": { "b": "612b623d63" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "out_len": 9 } }
+  ]
+}

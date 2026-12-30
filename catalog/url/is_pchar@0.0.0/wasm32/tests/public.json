@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "alpha_A", "steps": [{ "args": ["i32:65"], "expected": "i32:1" }] },
+    { "name": "alpha_z", "steps": [{ "args": ["i32:122"], "expected": "i32:1" }] },
+    { "name": "colon", "steps": [{ "args": ["i32:58"], "expected": "i32:1" }] },
+    { "name": "at_sign", "steps": [{ "args": ["i32:64"], "expected": "i32:1" }] },
+    { "name": "sub_delim_bang", "steps": [{ "args": ["i32:33"], "expected": "i32:1" }] },
+    { "name": "unreserved_tilde", "steps": [{ "args": ["i32:126"], "expected": "i32:1" }] },
+    { "name": "slash_false", "steps": [{ "args": ["i32:47"], "expected": "i32:0" }] },
+    { "name": "question_false", "steps": [{ "args": ["i32:63"], "expected": "i32:0" }] },
+    { "name": "percent_false", "steps": [{ "args": ["i32:37"], "expected": "i32:0" }] },
+    { "name": "space_false", "steps": [{ "args": ["i32:32"], "expected": "i32:0" }] }
+  ]
+}

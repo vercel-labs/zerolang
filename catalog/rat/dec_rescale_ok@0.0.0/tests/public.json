@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_any_scale",
+      "params": {
+        "val": {
+          "u64": "0"
+        },
+        "delta_scale": 100
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "one_scale_19",
+      "params": {
+        "val": {
+          "u64": "1"
+        },
+        "delta_scale": 19
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "two_scale_19_overflow",
+      "params": {
+        "val": {
+          "u64": "2"
+        },
+        "delta_scale": 19
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "one_scale_20_overflow",
+      "params": {
+        "val": {
+          "u64": "1"
+        },
+        "delta_scale": 20
+      },
+      "returns": {
+        "ok": 0
+      }
+    },
+    {
+      "name": "max_scale_0",
+      "params": {
+        "val": {
+          "u64": "18446744073709551615"
+        },
+        "delta_scale": 0
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "exact_boundary_s1",
+      "params": {
+        "val": {
+          "u64": "1844674407370955161"
+        },
+        "delta_scale": 1
+      },
+      "returns": {
+        "ok": 1
+      }
+    },
+    {
+      "name": "over_boundary_s1",
+      "params": {
+        "val": {
+          "u64": "1844674407370955162"
+        },
+        "delta_scale": 1
+      },
+      "returns": {
+        "ok": 0
+      }
+    }
+  ]
+}

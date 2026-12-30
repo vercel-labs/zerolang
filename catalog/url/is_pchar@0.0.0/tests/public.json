@@ -1,0 +1,19 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "alpha_A", "params": { "ch": 65 }, "returns": { "valid": 1 } },
+    { "name": "alpha_z", "params": { "ch": 122 }, "returns": { "valid": 1 } },
+    { "name": "digit_0", "params": { "ch": 48 }, "returns": { "valid": 1 } },
+    { "name": "colon", "params": { "ch": 58 }, "returns": { "valid": 1 } },
+    { "name": "at_sign", "params": { "ch": 64 }, "returns": { "valid": 1 } },
+    { "name": "sub_delim_bang", "params": { "ch": 33 }, "returns": { "valid": 1 } },
+    { "name": "sub_delim_eq", "params": { "ch": 61 }, "returns": { "valid": 1 } },
+    { "name": "unreserved_tilde", "params": { "ch": 126 }, "returns": { "valid": 1 } },
+    { "name": "slash_false", "params": { "ch": 47 }, "returns": { "valid": 0 } },
+    { "name": "question_false", "params": { "ch": 63 }, "returns": { "valid": 0 } },
+    { "name": "hash_false", "params": { "ch": 35 }, "returns": { "valid": 0 } },
+    { "name": "percent_false", "params": { "ch": 37 }, "returns": { "valid": 0 } },
+    { "name": "space_false", "params": { "ch": 32 }, "returns": { "valid": 0 } },
+    { "name": "high_byte_false", "params": { "ch": 128 }, "returns": { "valid": 0 } }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_eq",
+      "buffers": {
+        "a": "",
+        "b": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "ord": 1
+      }
+    },
+    {
+      "name": "u128_eq",
+      "buffers": {
+        "a": "01020304000000000000000000000000",
+        "b": "01020304000000000000000000000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "ord": 1
+      }
+    },
+    {
+      "name": "msb_gt_beats_lsb_lt",
+      "buffers": {
+        "a": "00000002",
+        "b": "ffffff01"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ord": 2
+      }
+    },
+    {
+      "name": "msb_lt_beats_lsb_gt",
+      "buffers": {
+        "a": "ffffff01",
+        "b": "00000002"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ord": 0
+      }
+    },
+    {
+      "name": "lsb_only_diff",
+      "buffers": {
+        "a": "05000000",
+        "b": "06000000"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 4
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "ord": 0
+      }
+    }
+  ]
+}

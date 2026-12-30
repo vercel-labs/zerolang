@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "times_10_decimal_parse",
+      "buffers": {
+        "a": "ff00",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "m": 10,
+        "cin": 5
+      },
+      "returns": {
+        "cout": 0
+      },
+      "post": {
+        "dst": "fb09"
+      }
+    },
+    {
+      "name": "max_ff_times_ff_plus_ff",
+      "buffers": {
+        "a": "ffff",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "m": 255,
+        "cin": 255
+      },
+      "returns": {
+        "cout": 255
+      },
+      "post": {
+        "dst": "0000"
+      }
+    },
+    {
+      "name": "empty_returns_cin",
+      "buffers": {
+        "a": "",
+        "dst": ""
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 0
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "m": 10,
+        "cin": 7
+      },
+      "returns": {
+        "cout": 7
+      },
+      "post": {
+        "dst": ""
+      }
+    },
+    {
+      "name": "bad_m_256",
+      "buffers": {
+        "a": "0100",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "m": 256,
+        "cin": 0
+      },
+      "returns": {
+        "cout": -1
+      },
+      "post": {
+        "dst": "aaaa"
+      }
+    },
+    {
+      "name": "bad_cin_256",
+      "buffers": {
+        "a": "0100",
+        "dst": "aaaa"
+      },
+      "params": {
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 2
+        },
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "m": 10,
+        "cin": 256
+      },
+      "returns": {
+        "cout": -1
+      },
+      "post": {
+        "dst": "aaaa"
+      }
+    }
+  ]
+}

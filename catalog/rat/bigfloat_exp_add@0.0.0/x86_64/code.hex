@@ -1,0 +1,14 @@
+; rat/bigfloat_exp_add (linux-x86_64, zerolang-leaf-v1)
+; rdi=e1, rsi=e2 (biased by 2^30, 0..2^31-1) -> rax = e1+e2-2^30, -1 on underflow, -2 on overflow
+0000: 48 8d 04 37          ; lea rax, [rdi + rsi]
+0004: 48 3d 00 00 00 40    ; cmp rax, 0x40000000
+000a: 72 0f                ; jb underflow
+000c: 48 2d 00 00 00 40    ; sub rax, 0x40000000
+0012: 48 3d ff ff ff 7f    ; cmp rax, 0x7fffffff
+0018: 77 07                ; ja overflow
+001a: c3                   ; ret
+001b: 31 c0                ; underflow: xor eax, eax
+001d: 48 ff c8             ; dec rax
+0020: c3                   ; ret
+0021: 48 c7 c0 fe ff ff ff ; overflow: mov rax, -2
+0028: c3                   ; ret

@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 09                                                       ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                  ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                       ; function section
+0015: 01 00                                                       ; 1 func: type 0
+0017: 05 04                                                       ; memory section
+0019: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001d: 07 1a                                                       ; export section
+001f: 02                                                          ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0029: 0d 72 61 74 5f 6e 6f 72 6d 5f 73 69 67 6e 00 00             ; export "rat_norm_sign" func 0
+0039: 0a 35                                                       ; code section
+003b: 01                                                          ; 1 body
+003c: 33                                                          ; body size (51)
+003d: 00                                                          ; 0 locals
+003e: 20 00 20 01 72 20 02 72 20 03 72 41 01 4b 04 40 41 7f 0f 0b ; if (sn|sd|zn|zd) >u 1: return -1
+0052: 20 03 04 40 41 7f 0f 0b                                     ; if zd != 0: return -1
+005a: 20 02 04 40 41 00 0f 0b                                     ; if zn != 0: return 0
+0062: 20 00 20 01 46 04 40 41 01 0f 0b                            ; if sn == sd: return 1
+006d: 41 02 0b                                                    ; return 2; end

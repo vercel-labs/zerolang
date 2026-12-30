@@ -1,0 +1,505 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "exp": "x0"
+  },
+  "ret_bindings": {
+    "pow10": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x10",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "exp"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x2",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "exp"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "exp"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 19
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "exp"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x2",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "1"
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "x2",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "10"
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "x2",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 2
+                    }
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "100"
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "eq",
+                      "a": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 3
+                      }
+                    },
+                    "then": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "1000"
+                    },
+                    "else": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "eq",
+                        "a": {
+                          "op": "reg",
+                          "name": "x2",
+                          "sort": "u64"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 4
+                        }
+                      },
+                      "then": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": "10000"
+                      },
+                      "else": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "reg",
+                            "name": "x2",
+                            "sort": "u64"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 5
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": "100000"
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "reg",
+                              "name": "x2",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 6
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": "1000000"
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "reg",
+                                "name": "x2",
+                                "sort": "u64"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 7
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": "10000000"
+                            },
+                            "else": {
+                              "op": "ite",
+                              "cond": {
+                                "op": "eq",
+                                "a": {
+                                  "op": "reg",
+                                  "name": "x2",
+                                  "sort": "u64"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 8
+                                }
+                              },
+                              "then": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": "100000000"
+                              },
+                              "else": {
+                                "op": "ite",
+                                "cond": {
+                                  "op": "eq",
+                                  "a": {
+                                    "op": "reg",
+                                    "name": "x2",
+                                    "sort": "u64"
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": 9
+                                  }
+                                },
+                                "then": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": "1000000000"
+                                },
+                                "else": {
+                                  "op": "ite",
+                                  "cond": {
+                                    "op": "eq",
+                                    "a": {
+                                      "op": "reg",
+                                      "name": "x2",
+                                      "sort": "u64"
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": 10
+                                    }
+                                  },
+                                  "then": {
+                                    "op": "lit",
+                                    "sort": "u64",
+                                    "v": "10000000000"
+                                  },
+                                  "else": {
+                                    "op": "ite",
+                                    "cond": {
+                                      "op": "eq",
+                                      "a": {
+                                        "op": "reg",
+                                        "name": "x2",
+                                        "sort": "u64"
+                                      },
+                                      "b": {
+                                        "op": "lit",
+                                        "sort": "u64",
+                                        "v": 11
+                                      }
+                                    },
+                                    "then": {
+                                      "op": "lit",
+                                      "sort": "u64",
+                                      "v": "100000000000"
+                                    },
+                                    "else": {
+                                      "op": "ite",
+                                      "cond": {
+                                        "op": "eq",
+                                        "a": {
+                                          "op": "reg",
+                                          "name": "x2",
+                                          "sort": "u64"
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": 12
+                                        }
+                                      },
+                                      "then": {
+                                        "op": "lit",
+                                        "sort": "u64",
+                                        "v": "1000000000000"
+                                      },
+                                      "else": {
+                                        "op": "ite",
+                                        "cond": {
+                                          "op": "eq",
+                                          "a": {
+                                            "op": "reg",
+                                            "name": "x2",
+                                            "sort": "u64"
+                                          },
+                                          "b": {
+                                            "op": "lit",
+                                            "sort": "u64",
+                                            "v": 13
+                                          }
+                                        },
+                                        "then": {
+                                          "op": "lit",
+                                          "sort": "u64",
+                                          "v": "10000000000000"
+                                        },
+                                        "else": {
+                                          "op": "ite",
+                                          "cond": {
+                                            "op": "eq",
+                                            "a": {
+                                              "op": "reg",
+                                              "name": "x2",
+                                              "sort": "u64"
+                                            },
+                                            "b": {
+                                              "op": "lit",
+                                              "sort": "u64",
+                                              "v": 14
+                                            }
+                                          },
+                                          "then": {
+                                            "op": "lit",
+                                            "sort": "u64",
+                                            "v": "100000000000000"
+                                          },
+                                          "else": {
+                                            "op": "ite",
+                                            "cond": {
+                                              "op": "eq",
+                                              "a": {
+                                                "op": "reg",
+                                                "name": "x2",
+                                                "sort": "u64"
+                                              },
+                                              "b": {
+                                                "op": "lit",
+                                                "sort": "u64",
+                                                "v": 15
+                                              }
+                                            },
+                                            "then": {
+                                              "op": "lit",
+                                              "sort": "u64",
+                                              "v": "1000000000000000"
+                                            },
+                                            "else": {
+                                              "op": "ite",
+                                              "cond": {
+                                                "op": "eq",
+                                                "a": {
+                                                  "op": "reg",
+                                                  "name": "x2",
+                                                  "sort": "u64"
+                                                },
+                                                "b": {
+                                                  "op": "lit",
+                                                  "sort": "u64",
+                                                  "v": 16
+                                                }
+                                              },
+                                              "then": {
+                                                "op": "lit",
+                                                "sort": "u64",
+                                                "v": "10000000000000000"
+                                              },
+                                              "else": {
+                                                "op": "ite",
+                                                "cond": {
+                                                  "op": "eq",
+                                                  "a": {
+                                                    "op": "reg",
+                                                    "name": "x2",
+                                                    "sort": "u64"
+                                                  },
+                                                  "b": {
+                                                    "op": "lit",
+                                                    "sort": "u64",
+                                                    "v": 17
+                                                  }
+                                                },
+                                                "then": {
+                                                  "op": "lit",
+                                                  "sort": "u64",
+                                                  "v": "100000000000000000"
+                                                },
+                                                "else": {
+                                                  "op": "ite",
+                                                  "cond": {
+                                                    "op": "eq",
+                                                    "a": {
+                                                      "op": "reg",
+                                                      "name": "x2",
+                                                      "sort": "u64"
+                                                    },
+                                                    "b": {
+                                                      "op": "lit",
+                                                      "sort": "u64",
+                                                      "v": 18
+                                                    }
+                                                  },
+                                                  "then": {
+                                                    "op": "lit",
+                                                    "sort": "u64",
+                                                    "v": "1000000000000000000"
+                                                  },
+                                                  "else": {
+                                                    "op": "ite",
+                                                    "cond": {
+                                                      "op": "eq",
+                                                      "a": {
+                                                        "op": "reg",
+                                                        "name": "x2",
+                                                        "sort": "u64"
+                                                      },
+                                                      "b": {
+                                                        "op": "lit",
+                                                        "sort": "u64",
+                                                        "v": 19
+                                                      }
+                                                    },
+                                                    "then": {
+                                                      "op": "lit",
+                                                      "sort": "u64",
+                                                      "v": "10000000000000000000"
+                                                    },
+                                                    "else": {
+                                                      "op": "lit",
+                                                      "sort": "u64",
+                                                      "v": 0
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

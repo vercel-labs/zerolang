@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_any_scale",
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i32:100"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "one_scale_19",
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i32:19"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "two_scale_19_overflow",
+      "steps": [
+        {
+          "args": [
+            "i64:2",
+            "i32:19"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one_scale_20_overflow",
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i32:20"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "max_scale_0",
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "exact_boundary_s1",
+      "steps": [
+        {
+          "args": [
+            "i64:1844674407370955161",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "over_boundary_s1",
+      "steps": [
+        {
+          "args": [
+            "i64:1844674407370955162",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

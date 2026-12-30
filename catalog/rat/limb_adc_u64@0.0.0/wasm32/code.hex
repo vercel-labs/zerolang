@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 0a                                        ; type section
+000a: 01 60 05 7e 7e 7f 7f 7f 01 7f                ; (i64, i64, i32, i32, i32) -> i32
+0014: 03 02                                        ; function section
+0016: 01 00                                        ; 1 func: type 0
+0018: 05 04                                        ; memory section
+001a: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001e: 07 19                                        ; export section
+0020: 02                                           ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+002a: 0c 6c 69 6d 62 5f 61 64 63 5f 75 36 34 00 00 ; export "limb_adc_u64" func 0
+0039: 0a 4a                                        ; code section
+003b: 01                                           ; 1 body
+003c: 48                                           ; body size (72)
+003d: 01 02 7e                                     ; 2 i64 locals: 5=s1, 6=s2
+0040: 20 02 41 01 4b 04 40 41 7f 0f 0b             ; if cin >u 1: return -1
+004b: 20 04 41 08 49 04 40 41 7f 0f 0b             ; if out_len <u 8: return -1
+0056: 20 03 41 f8 ff 03 4b 04 40 41 7f 0f 0b       ; if out >u 65528: return -1
+0063: 20 00 20 01 7c 21 05                         ; s1 = a + b
+006a: 20 05 20 02 ad 7c 21 06                      ; s2 = s1 + u64(cin)
+0072: 20 03 20 06 37 00 00                         ; mem64[out] = s2
+0079: 20 05 20 00 54 20 06 20 05 54 72 0b          ; return (s1 <u a) | (s2 <u s1); end

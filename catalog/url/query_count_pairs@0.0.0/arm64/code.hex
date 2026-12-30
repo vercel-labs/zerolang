@@ -1,0 +1,17 @@
+; url-arm64/query_count_pairs (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = (len == 0 ? 0 : 1 + count('&'))
+0000: a1 01 00 b4 ; cbz x1, ret0 (0x34)
+0004: 22 00 80 d2 ; movz x2, #1
+0008: 03 00 80 d2 ; movz x3, #0
+000c: 7f 00 01 eb ; loop: cmp x3, x1
+0010: e2 00 00 54 ; b.hs done (0x2c)
+0014: 04 68 63 38 ; ldrb w4, [x0, x3]
+0018: 9f 98 00 71 ; cmp w4, #0x26
+001c: 41 00 00 54 ; b.ne next (0x24)
+0020: 42 04 00 91 ; add x2, x2, #1
+0024: 63 04 00 91 ; next: add x3, x3, #1
+0028: f9 ff ff 17 ; b loop (0x0c)
+002c: e0 03 02 aa ; done: mov x0, x2
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 d2 ; ret0: movz x0, #0
+0038: c0 03 5f d6 ; ret

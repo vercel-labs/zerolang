@@ -1,0 +1,35 @@
+; url-wasm/host_is_ipv6_literal (wasm32-core, zerolang-wasm32-leaf-v1)
+; (buf: i32, len: i32) -> i32
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; func section
+0013: 01 00                                                                ; func 0 -> type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 21                                                                ; export section (33B)
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory"
+0027: 14 68 6f 73 74 5f 69 73 5f 69 70 76 36 5f 6c 69 74 65 72 61 6c 00 00 ; export "host_is_ipv6_literal"
+003e: 0a 8f 01                                                             ; code section (143B)
+0041: 01                                                                   ; 1 body
+0042: 8c 01                                                                ; body size (140B)
+0044: 01 04 7f                                                             ; 4 i32 locals: 2=i, 3=end, 4=has_colon, 5=c
+0047: 20 01 41 04 49 04 40 41 00 0f 0b                                     ; if (len <u 4) return 0
+0052: 20 00 2d 00 00 41 db 00 47 04 40 41 00 0f 0b                         ; if (buf[0] != '[') return 0
+0061: 20 01 41 01 6b 21 03                                                 ; end = len - 1
+0068: 20 00 20 03 6a 2d 00 00 41 dd 00 47 04 40 41 00 0f 0b                ; if (buf[end] != ']') return 0
+007a: 41 01 21 02                                                          ; i = 1
+007e: 02 40                                                                ; block $done
+0080: 03 40                                                                ; loop $scan
+0082: 20 02 20 03 4f 0d 01                                                 ; if (i >=u end) br $done
+0089: 20 00 20 02 6a 2d 00 00 21 05                                        ; c = buf[i]
+0093: 20 05 41 3a 46 04 40 41 01 21 04 05                                  ; if (c == ':') has_colon = 1 else
+009f: 20 05 41 2e 46                                                       ; c == '.'
+00a4: 20 05 41 30 6b 41 09 4d 72                                           ; | ((c-0x30) <=u 9)
+00ad: 20 05 41 20 72 41 e1 00 6b 41 05 4d 72                               ; | (((c|0x20)-0x61) <=u 5)
+00ba: 45 04 40 41 00 0f 0b                                                 ; if (== 0) return 0
+00c1: 0b                                                                   ; end if
+00c2: 20 02 41 01 6a 21 02                                                 ; i += 1
+00c9: 0c 00 0b 0b 20 04 0b                                                 ; br $scan; end; end; return has_colon; end

@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pos_pos",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "neg_neg",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:1",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pos_neg",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "neg_pos",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "zero_neg_d",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1",
+            "i32:1",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "zero_d_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_flag_2",
+      "steps": [
+        {
+          "args": [
+            "i32:2",
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

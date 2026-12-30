@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "div_zero",
+      "params": {
+        "q": 0,
+        "rem": 0,
+        "div": 0
+      },
+      "returns": {
+        "inc": -1
+      }
+    },
+    {
+      "name": "rem_ge_div",
+      "params": {
+        "q": 0,
+        "rem": 10,
+        "div": 10
+      },
+      "returns": {
+        "inc": -1
+      }
+    },
+    {
+      "name": "below_half",
+      "params": {
+        "q": 3,
+        "rem": 4,
+        "div": 10
+      },
+      "returns": {
+        "inc": 0
+      }
+    },
+    {
+      "name": "above_half",
+      "params": {
+        "q": 2,
+        "rem": 6,
+        "div": 10
+      },
+      "returns": {
+        "inc": 1
+      }
+    },
+    {
+      "name": "exact_half_even_q",
+      "params": {
+        "q": 4,
+        "rem": 5,
+        "div": 10
+      },
+      "returns": {
+        "inc": 0
+      }
+    },
+    {
+      "name": "exact_half_odd_q",
+      "params": {
+        "q": 5,
+        "rem": 5,
+        "div": 10
+      },
+      "returns": {
+        "inc": 1
+      }
+    }
+  ]
+}
