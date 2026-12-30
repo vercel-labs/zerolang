@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 07                                     ; type section
+000a: 01 60 02 7f 7f 01 7f                      ; (i32, i32) -> i32
+0011: 03 02                                     ; function section
+0013: 01 00                                     ; 1 func: type 0
+0015: 05 04                                     ; memory section
+0017: 01 01 01 01                               ; 1 mem: min=1 max=1
+001b: 07 18                                     ; export section
+001d: 02                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0027: 0b 65 6e 63 6f 64 65 5f 6e 75 6c 6c 00 00 ; export "encode_null" func 0
+0035: 0a 24                                     ; code section (36 bytes)
+0037: 01                                        ; 1 body
+0038: 22                                        ; body size (34 bytes)
+0039: 00                                        ; 0 locals
+003a: 20 01 45 04 40 41 00 0f 0b                ; if cap == 0 return 0
+0043: 20 00 41 ff ff 03 4b 04 40 41 00 0f 0b    ; if dst >u 65535 return 0
+0050: 20 00 41 f6 01 3a 00 00                   ; dst[0] = 0xf6
+0058: 41 01 0b                                  ; return 1; end

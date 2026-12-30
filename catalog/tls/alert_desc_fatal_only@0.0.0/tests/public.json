@@ -1,0 +1,77 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "close_notify",
+      "params": {
+        "desc": 0
+      },
+      "returns": {
+        "fatal_only": 0
+      }
+    },
+    {
+      "name": "unexpected_msg",
+      "params": {
+        "desc": 10
+      },
+      "returns": {
+        "fatal_only": 1
+      }
+    },
+    {
+      "name": "bad_record_mac",
+      "params": {
+        "desc": 20
+      },
+      "returns": {
+        "fatal_only": 1
+      }
+    },
+    {
+      "name": "decode_err",
+      "params": {
+        "desc": 50
+      },
+      "returns": {
+        "fatal_only": 1
+      }
+    },
+    {
+      "name": "protocol_ver",
+      "params": {
+        "desc": 70
+      },
+      "returns": {
+        "fatal_only": 1
+      }
+    },
+    {
+      "name": "missing_ext",
+      "params": {
+        "desc": 109
+      },
+      "returns": {
+        "fatal_only": 1
+      }
+    },
+    {
+      "name": "no_alpn",
+      "params": {
+        "desc": 120
+      },
+      "returns": {
+        "fatal_only": 1
+      }
+    },
+    {
+      "name": "high_255",
+      "params": {
+        "desc": 255
+      },
+      "returns": {
+        "fatal_only": 0
+      }
+    }
+  ]
+}

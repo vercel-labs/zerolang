@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "us": 0
+      },
+      "returns": {
+        "ns": 0
+      }
+    },
+    {
+      "name": "one_ms",
+      "params": {
+        "us": 1000
+      },
+      "returns": {
+        "ns": 1000000
+      }
+    },
+    {
+      "name": "max_exact",
+      "params": {
+        "us": {
+          "u64": "18446744073709551"
+        }
+      },
+      "returns": {
+        "ns": {
+          "u64": "18446744073709551000"
+        }
+      }
+    },
+    {
+      "name": "first_sat",
+      "params": {
+        "us": {
+          "u64": "18446744073709552"
+        }
+      },
+      "returns": {
+        "ns": {
+          "u64": "18446744073709551615"
+        }
+      }
+    }
+  ]
+}

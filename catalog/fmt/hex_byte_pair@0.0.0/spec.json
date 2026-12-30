@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "hi": { "op": "lshr", "a": { "op": "param", "name": "b" }, "b": { "op": "lit", "sort": "u64", "v": 4 } },
+    "lo": { "op": "bitand", "a": { "op": "param", "name": "b" }, "b": { "op": "lit", "sort": "u64", "v": 15 } },
+    "base": {
+      "op": "ite",
+      "cond": { "op": "eq", "a": { "op": "param", "name": "upper" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+      "then": { "op": "lit", "sort": "u64", "v": 87 },
+      "else": { "op": "lit", "sort": "u64", "v": 55 }
+    },
+    "hi_ch": {
+      "op": "ite",
+      "cond": { "op": "ule", "a": { "op": "let", "name": "hi" }, "b": { "op": "lit", "sort": "u64", "v": 9 } },
+      "then": { "op": "add", "a": { "op": "let", "name": "hi" }, "b": { "op": "lit", "sort": "u64", "v": 48 } },
+      "else": { "op": "add", "a": { "op": "let", "name": "hi" }, "b": { "op": "let", "name": "base" } }
+    },
+    "lo_ch": {
+      "op": "ite",
+      "cond": { "op": "ule", "a": { "op": "let", "name": "lo" }, "b": { "op": "lit", "sort": "u64", "v": 9 } },
+      "then": { "op": "add", "a": { "op": "let", "name": "lo" }, "b": { "op": "lit", "sort": "u64", "v": 48 } },
+      "else": { "op": "add", "a": { "op": "let", "name": "lo" }, "b": { "op": "let", "name": "base" } }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "pair" },
+      "b": {
+        "op": "bitor",
+        "a": { "op": "let", "name": "hi_ch" },
+        "b": { "op": "shl", "a": { "op": "let", "name": "lo_ch" }, "b": { "op": "lit", "sort": "u64", "v": 8 } }
+      }
+    }
+  ]
+}

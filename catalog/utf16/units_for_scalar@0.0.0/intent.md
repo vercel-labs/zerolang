@@ -13,3 +13,9 @@ Return the RFC 2781 UTF-16 code unit count for Unicode scalar value `cp` (`u32`)
 
 - ABI: `x0 = cp` (`u32`) -> `x0 = units` (`0..2`).
 - Edge cases: `0x41`->`1`; `0xd800`->`0`; `0xffff`->`1`; `0x1f600`->`2`; `0x10ffff`->`2`; `0x110000`->`0`.
+
+## wasm32
+
+Return the RFC 2781 UTF-16 code unit count for Unicode scalar value `cp`: `1` for BMP, `2` for supplementary, `0` for surrogates or `> 0x10ffff`.
+
+- ABI: `(cp: i32) -> units: i32` (`0..2`).

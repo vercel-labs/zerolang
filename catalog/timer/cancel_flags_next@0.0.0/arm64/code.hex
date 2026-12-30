@@ -1,0 +1,8 @@
+; timer-arm64/cancel_flags_next (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = parent (0..15), x1 = child (0..15) -> x0 = (child & 0x0f) | (parent & 0x0d)
+0000: a2 01 80 d2 ; mov x2, #0x0d
+0004: 00 00 02 8a ; and x0, x0, x2
+0008: 21 0c 40 92 ; and x1, x1, #0x0f
+000c: 00 00 01 aa ; orr x0, x0, x1
+0010: 00 0c 40 92 ; and x0, x0, #0x0f
+0014: c0 03 5f d6 ; ret

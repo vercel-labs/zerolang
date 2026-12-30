@@ -1,0 +1,33 @@
+; fmt/u64_oct_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u64) -> rax = exact number of octal digits (1..22) required to format v
+0000: b8 01 00 00 00 ; mov eax, 1
+0005: 48 89 f9       ; mov rcx, rdi
+0008: 48 89 ca       ; mov rdx, rcx
+000b: 48 c1 ea 21    ; shr rdx, 33
+000f: 48 85 d2       ; test rdx, rdx
+0012: 74 06          ; je s15
+0014: 48 89 d1       ; mov rcx, rdx
+0017: 83 c0 0b       ; add eax, 11
+001a: 48 89 ca       ; s15: mov rdx, rcx
+001d: 48 c1 ea 0f    ; shr rdx, 15
+0021: 48 85 d2       ; test rdx, rdx
+0024: 74 06          ; je s9
+0026: 48 89 d1       ; mov rcx, rdx
+0029: 83 c0 05       ; add eax, 5
+002c: 48 89 ca       ; s9: mov rdx, rcx
+002f: 48 c1 ea 09    ; shr rdx, 9
+0033: 48 85 d2       ; test rdx, rdx
+0036: 74 06          ; je s3a
+0038: 48 89 d1       ; mov rcx, rdx
+003b: 83 c0 03       ; add eax, 3
+003e: 48 89 ca       ; s3a: mov rdx, rcx
+0041: 48 c1 ea 03    ; shr rdx, 3
+0045: 48 85 d2       ; test rdx, rdx
+0048: 74 06          ; je s3b
+004a: 48 89 d1       ; mov rcx, rdx
+004d: 83 c0 01       ; add eax, 1
+0050: 48 c1 e9 03    ; s3b: shr rcx, 3
+0054: 48 85 c9       ; test rcx, rcx
+0057: 74 03          ; je done
+0059: 83 c0 01       ; add eax, 1
+005c: c3             ; done: ret

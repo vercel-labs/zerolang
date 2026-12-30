@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "parent",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "child",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "merged",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "parent"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 15
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "child"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 15
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "merged"
+      },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "bitand",
+          "a": {
+            "op": "param",
+            "name": "parent"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 13
+          }
+        },
+        "b": {
+          "op": "bitand",
+          "a": {
+            "op": "param",
+            "name": "child"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 15
+          }
+        }
+      }
+    }
+  ]
+}

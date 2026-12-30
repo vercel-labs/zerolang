@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "lower_inf",
+      "mem_writes": [{ "offset": 16, "hex": "696e66" }],
+      "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_INF",
+      "mem_writes": [{ "offset": 16, "hex": "2d494e46" }],
+      "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "pos_Infinity",
+      "mem_writes": [{ "offset": 16, "hex": "2b496e66696e697479" }],
+      "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:1" }],
+      "mem_checks": []
+    },
+    {
+      "name": "mixed_NaN",
+      "mem_writes": [{ "offset": 16, "hex": "4e614e" }],
+      "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:2" }],
+      "mem_checks": []
+    },
+    {
+      "name": "neg_nan",
+      "mem_writes": [{ "offset": 16, "hex": "2d6e616e" }],
+      "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:2" }],
+      "mem_checks": []
+    },
+    {
+      "name": "short_sign",
+      "mem_writes": [{ "offset": 16, "hex": "2b696e" }],
+      "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }],
+      "mem_checks": []
+    },
+    {
+      "name": "trailing_char",
+      "mem_writes": [{ "offset": 16, "hex": "696e6678" }],
+      "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": []
+    },
+    {
+      "name": "normal_num",
+      "mem_writes": [{ "offset": 16, "hex": "332e3134" }],
+      "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }],
+      "mem_checks": []
+    }
+  ]
+}

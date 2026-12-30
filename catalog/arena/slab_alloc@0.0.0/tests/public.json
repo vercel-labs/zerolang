@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "bump_slot_0",
+      "buffers": { "hdr": "040000000000000000000000ffffffff", "next_tbl": "00000000000000000000000000000000" },
+      "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 16 }, "next_tbl": { "buffer": "next_tbl", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" } },
+      "returns": { "slot_or_err": 0 },
+      "post": { "hdr": "040000000100000001000000ffffffff", "next_tbl": "feffffff000000000000000000000000" }
+    },
+    {
+      "name": "pop_freelist_slot_1",
+      "buffers": { "hdr": "04000000020000000300000001000000", "next_tbl": "feffffff02000000feffffff00000000" },
+      "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 16 }, "next_tbl": { "buffer": "next_tbl", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" } },
+      "returns": { "slot_or_err": 1 },
+      "post": { "hdr": "04000000030000000300000002000000", "next_tbl": "fefffffffefffffffeffffff00000000" }
+    },
+    {
+      "name": "pop_last_freelist_slot_0",
+      "buffers": { "hdr": "04000000030000000400000000000000", "next_tbl": "fffffffffefffffffefffffffeffffff" },
+      "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 16 }, "next_tbl": { "buffer": "next_tbl", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" } },
+      "returns": { "slot_or_err": 0 },
+      "post": { "hdr": "040000000400000004000000ffffffff", "next_tbl": "fefffffffefffffffefffffffeffffff" }
+    },
+    {
+      "name": "full_returns_eagain",
+      "buffers": { "hdr": "040000000400000004000000ffffffff", "next_tbl": "fefffffffefffffffefffffffeffffff" },
+      "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 16 }, "next_tbl": { "buffer": "next_tbl", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" } },
+      "returns": { "slot_or_err": -11 },
+      "post": { "hdr": "040000000400000004000000ffffffff" }
+    },
+    {
+      "name": "cap_mismatch_einval",
+      "buffers": { "hdr": "080000000000000000000000ffffffff", "next_tbl": "00000000000000000000000000000000" },
+      "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 16 }, "next_tbl": { "buffer": "next_tbl", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" } },
+      "returns": { "slot_or_err": -22 }
+    },
+    {
+      "name": "corrupt_head_oob_einval",
+      "buffers": { "hdr": "04000000010000000200000004000000", "next_tbl": "feffffff000000000000000000000000" },
+      "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 16 }, "next_tbl": { "buffer": "next_tbl", "offset": 0, "len": 16 }, "cap": { "u64": "0x4" } },
+      "returns": { "slot_or_err": -22 }
+    }
+  ]
+}

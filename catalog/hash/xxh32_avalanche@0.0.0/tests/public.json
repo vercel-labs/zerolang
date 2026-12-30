@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "h": {
+          "u64": "0x0"
+        }
+      },
+      "returns": {
+        "hash": 0
+      }
+    },
+    {
+      "name": "one",
+      "params": {
+        "h": {
+          "u64": "0x1"
+        }
+      },
+      "returns": {
+        "hash": 1617762472
+      }
+    },
+    {
+      "name": "deadbeef",
+      "params": {
+        "h": {
+          "u64": "0xdeadbeef"
+        }
+      },
+      "returns": {
+        "hash": 2760419122
+      }
+    },
+    {
+      "name": "max",
+      "params": {
+        "h": {
+          "u64": "0xffffffff"
+        }
+      },
+      "returns": {
+        "hash": 24378147
+      }
+    }
+  ]
+}

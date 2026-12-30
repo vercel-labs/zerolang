@@ -1,0 +1,43 @@
+; tls-arm64/server_hello_is_hrr (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 1 if RFC 8446 §4.1.3 HelloRetryRequest magic, else 0
+0000: 3f 88 00 f1 ; cmp x1, #34
+0004: c3 04 00 54 ; b.lo ret0
+0008: 02 00 40 39 ; ldrb w2, [x0]
+000c: 5f 0c 00 71 ; cmp w2, #3
+0010: 61 04 00 54 ; b.ne ret0
+0014: 02 04 40 39 ; ldrb w2, [x0, #1]
+0018: 5f 0c 00 71 ; cmp w2, #3
+001c: 01 04 00 54 ; b.ne ret0
+0020: 02 08 00 91 ; add x2, x0, #2
+0024: 43 00 40 f9 ; ldr x3, [x2]
+0028: e4 39 84 d2 ; movz x4, #0x21cf
+002c: a4 95 ae f2 ; movk x4, #0x74ad, lsl #16
+0030: a4 5c d3 f2 ; movk x4, #0x9ae5, lsl #32
+0034: 24 2c e2 f2 ; movk x4, #0x1161, lsl #48
+0038: 63 00 04 ca ; eor x3, x3, x4
+003c: 45 04 40 f9 ; ldr x5, [x2, #8]
+0040: c4 b7 83 d2 ; movz x4, #0x1dbe
+0044: 84 51 a0 f2 ; movk x4, #0x028c, lsl #16
+0048: c4 a3 cc f2 ; movk x4, #0x651e, lsl #32
+004c: 04 37 f2 f2 ; movk x4, #0x91b8, lsl #48
+0050: a5 00 04 ca ; eor x5, x5, x4
+0054: 63 00 05 aa ; orr x3, x3, x5
+0058: 45 08 40 f9 ; ldr x5, [x2, #16]
+005c: 44 58 94 d2 ; movz x4, #0xa2c2
+0060: 24 c2 a2 f2 ; movk x4, #0x1611, lsl #16
+0064: 44 6f d7 f2 ; movk x4, #0xbb7a, lsl #32
+0068: 84 d1 eb f2 ; movk x4, #0x5e8c, lsl #48
+006c: a5 00 04 ca ; eor x5, x5, x4
+0070: 63 00 05 aa ; orr x3, x3, x5
+0074: 45 0c 40 f9 ; ldr x5, [x2, #24]
+0078: e4 c0 93 d2 ; movz x4, #0x9e07
+007c: 24 41 bc f2 ; movk x4, #0xe209, lsl #16
+0080: 04 19 d5 f2 ; movk x4, #0xa8c8, lsl #32
+0084: 64 86 f3 f2 ; movk x4, #0x9c33, lsl #48
+0088: a5 00 04 ca ; eor x5, x5, x4
+008c: 63 00 05 aa ; orr x3, x3, x5
+0090: 63 00 00 b5 ; cbnz x3, ret0
+0094: 20 00 80 52 ; movz w0, #1
+0098: c0 03 5f d6 ; ret
+009c: 00 00 80 52 ; ret0: movz w0, #0
+00a0: c0 03 5f d6 ; ret
