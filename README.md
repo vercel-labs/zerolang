@@ -9,8 +9,12 @@
 **The toolchain for agent-written machine code**
 
 zerolang is a set of tools and conventions for writing machine code, not a programming language.
-You describe what the program does in `intent.md`. An agent writes x86-64, AArch64, or WebAssembly
-bytes directly. `zero` checks those bytes without compiling or assembling them.
+Developers work with agents by chatting, and every artifact comes out of those conversations. An
+agent writes `intent.md`, and developers read and review it. From `intent.md`, agents author the
+x86-64, AArch64, or WebAssembly bytes, formal spec, proofs, and tests. Other agents review every
+pull request adversarially, audit those artifacts against `intent.md` on a regular cadence, and
+raise any flags to the developers. `zero` checks the bytes against the spec without compiling or
+assembling them and runs the tests.
 
 [Documentation](https://zerolang.ai/docs) · [Write a program](https://zerolang.ai/docs/writing-a-program)
 
@@ -52,7 +56,7 @@ revision and runs tests before accepting it, follow [Write a program](https://ze
 
 ## Review a change
 
-For example, a request to change how a path without a slash works would change the intent like this:
+When a developer asks to change how a path without a slash works, the agent updates `intent.md`:
 
 **`intent.md`**
 
@@ -63,12 +67,14 @@ For example, a request to change how a path without a slash works would change t
 ```
 
 Run `"$out/dirname" notes` before and after the proposed change. The checked-in program prints
-`.`. The proposed test should fail on that version and pass only when the output is a single newline.
-Check that `a/b/c` still prints `a/b`.
+`.`. The proposed test fails on that version and passes when the output is a single newline, while
+`a/b/c` still prints `a/b`.
 
-`zero` never reads the prose as a specification. Review the test changes against the intent diff.
-An optional [proof](https://zerolang.ai/docs/prove) checks a routine against a formal spec, so
-compare that spec with the same diff before relying on the verdict.
+Developers review the `intent.md` diff and do not review `spec.json` manually. From the updated
+`intent.md`, agents update the machine code, formal spec, [proof](https://zerolang.ai/docs/prove),
+and tests. Other agents review the pull request adversarially to check that those updates match
+`intent.md` and raise any flags to the developers. `zero` checks the bytes against the spec and
+runs the tests.
 
 ## Static verification
 

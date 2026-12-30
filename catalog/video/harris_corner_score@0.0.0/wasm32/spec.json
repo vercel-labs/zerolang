@@ -1,0 +1,22 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "patch",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "score",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    }
+  ]
+}

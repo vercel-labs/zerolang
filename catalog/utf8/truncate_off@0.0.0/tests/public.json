@@ -1,0 +1,221 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_cap",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 0
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "cap_1",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 1
+      },
+      "returns": {
+        "off": 1
+      }
+    },
+    {
+      "name": "cap_2_splits_2b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 2
+      },
+      "returns": {
+        "off": 1
+      }
+    },
+    {
+      "name": "cap_3_exact",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 3
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "cap_4_splits_3b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 4
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "cap_5_splits_3b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 5
+      },
+      "returns": {
+        "off": 3
+      }
+    },
+    {
+      "name": "cap_6_exact",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 6
+      },
+      "returns": {
+        "off": 6
+      }
+    },
+    {
+      "name": "cap_7_splits_4b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 7
+      },
+      "returns": {
+        "off": 6
+      }
+    },
+    {
+      "name": "cap_9_splits_4b",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 9
+      },
+      "returns": {
+        "off": 6
+      }
+    },
+    {
+      "name": "cap_10_full",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 10
+      },
+      "returns": {
+        "off": 10
+      }
+    },
+    {
+      "name": "cap_100_over",
+      "buffers": {
+        "buf": "41c3a9e282acf09f9880"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10,
+        "max_bytes": 100
+      },
+      "returns": {
+        "off": 10
+      }
+    },
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "max_bytes": 5
+      },
+      "returns": {
+        "off": 0
+      }
+    }
+  ]
+}
