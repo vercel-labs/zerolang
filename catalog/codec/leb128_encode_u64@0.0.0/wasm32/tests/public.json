@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "00aaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "max_1b",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:127"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "7faaaaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "min_2b",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:128"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "8001aaaaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "dwarf_624485",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:624485"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "e58e26aaaaaaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "u32_max",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:4294967295"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "ffffffff0faaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "u64_max",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i64:-1"
+          ],
+          "expected": "i32:10"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "aaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "ffffffffffffffffff01"
+        }
+      ]
+    }
+  ]
+}

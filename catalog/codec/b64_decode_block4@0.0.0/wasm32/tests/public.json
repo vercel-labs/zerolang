@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rfc_TWFu",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "54574675"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4d616e"
+        }
+      ]
+    },
+    {
+      "name": "all_A",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "41414141"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    },
+    {
+      "name": "all_slash",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "2f2f2f2f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "ffffff"
+        }
+      ]
+    },
+    {
+      "name": "plus_and_digits",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "2b30392f"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "fb4f7f"
+        }
+      ]
+    },
+    {
+      "name": "reject_padding_eq",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-22"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "5457463d"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    },
+    {
+      "name": "reject_space",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96"
+          ],
+          "expected": "i32:-22"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        },
+        {
+          "offset": 96,
+          "hex": "54572075"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "000000"
+        }
+      ]
+    }
+  ]
+}

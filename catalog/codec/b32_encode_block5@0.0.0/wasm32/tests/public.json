@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "rfc4648_fooba",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "666f6f6261"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4d5a585736595442"
+        }
+      ]
+    },
+    {
+      "name": "hello",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "48656c6c6f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4a42535759334450"
+        }
+      ]
+    },
+    {
+      "name": "all_zero",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "0000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4141414141414141"
+        }
+      ]
+    },
+    {
+      "name": "all_ff",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "ffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "3737373737373737"
+        }
+      ]
+    },
+    {
+      "name": "seq_01234",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "0000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "0123456789"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "414552554b5a344a"
+        }
+      ]
+    }
+  ]
+}

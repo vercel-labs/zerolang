@@ -1,0 +1,36 @@
+; codec/b32_decode_block8 (linux-x86_64, zerolang-func-v2)
+; rdi = dst (write, 5 B), rsi = src (read, 8 B) -> rax = 5 | -22
+; clobbers: rax, rcx, rdx, r8, flags
+0000: 31 c0                      ; xor eax, eax
+0002: 45 31 c0                   ; xor r8d, r8d
+0005: 49 83 f8 08                ; loop_dec: cmp r8, 8
+0009: 73 24                      ; jae write_out
+000b: 42 0f b6 0c 06             ; movzx ecx, byte ptr [rsi + r8]
+0010: 8d 51 bf                   ; lea edx, [rcx - 65]
+0013: 83 fa 19                   ; cmp edx, 25
+0016: 76 0b                      ; jbe got_val
+0018: 8d 51 ce                   ; lea edx, [rcx - 50]
+001b: 83 fa 05                   ; cmp edx, 5
+001e: 77 3f                      ; ja fail
+0020: 83 c2 1a                   ; add edx, 26
+0023: 48 c1 e0 05                ; got_val: shl rax, 5
+0027: 48 09 d0                   ; or rax, rdx
+002a: 49 ff c0                   ; inc r8
+002d: eb d6                      ; jmp loop_dec
+002f: 48 89 c2                   ; write_out: mov rdx, rax
+0032: 48 c1 ea 20                ; shr rdx, 32
+0036: 88 17                      ; mov byte ptr [rdi], dl
+0038: 48 89 c2                   ; mov rdx, rax
+003b: 48 c1 ea 18                ; shr rdx, 24
+003f: 88 57 01                   ; mov byte ptr [rdi + 1], dl
+0042: 48 89 c2                   ; mov rdx, rax
+0045: 48 c1 ea 10                ; shr rdx, 16
+0049: 88 57 02                   ; mov byte ptr [rdi + 2], dl
+004c: 48 89 c2                   ; mov rdx, rax
+004f: 48 c1 ea 08                ; shr rdx, 8
+0053: 88 57 03                   ; mov byte ptr [rdi + 3], dl
+0056: 88 47 04                   ; mov byte ptr [rdi + 4], al
+0059: b8 05 00 00 00             ; mov eax, 5
+005e: c3                         ; ret
+005f: 48 c7 c0 ea ff ff ff       ; fail: mov rax, -22
+0066: c3                         ; ret
