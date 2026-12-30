@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0d 68 65 78 5f 62 79 74 65 5f 70 61 69 72 00 00 ; export "hex_byte_pair" func 0
+0037: 0a 3e                                           ; code section (62 bytes)
+0039: 01                                              ; 1 body
+003a: 3c                                              ; body size (60 bytes)
+003b: 01 02 7f                                        ; 2 i32 locals: 2=base, 3=n
+003e: 41 37 41 d7 00 20 01 1b 21 02                   ; base = select(0x37, 0x57, upper != 0)
+0048: 20 00 41 04 76 22 03                            ; n = b >> 4
+004f: 41 30 6a 20 03 20 02 6a 20 03 41 09 4d 1b       ; hi = select(n+0x30, n+base, n <=u 9)
+005d: 20 00 41 0f 71 22 03                            ; n = b & 15
+0064: 41 30 6a 20 03 20 02 6a 20 03 41 09 4d 1b       ; lo = select(n+0x30, n+base, n <=u 9)
+0072: 41 08 74 72                                     ; hi | (lo << 8)
+0076: 0b                                              ; end

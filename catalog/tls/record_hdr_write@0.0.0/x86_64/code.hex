@@ -1,0 +1,26 @@
+; tls/record_hdr_write (linux-x86_64, zerolang-leaf-v1)
+; rdi=ct, rsi=ver, rdx=plen, rcx=out, r8=out_len -> rax = 5 on success, -1 on error
+0000: 49 83 f8 05          ; cmp r8, 5
+0004: 72 3c                ; jb fail
+0006: 8d 47 ec             ; lea eax, [rdi - 20]
+0009: 83 f8 04             ; cmp eax, 4
+000c: 77 34                ; ja fail
+000e: 8d 86 00 fd ff ff    ; lea eax, [rsi - 0x300]
+0014: 83 f8 04             ; cmp eax, 4
+0017: 77 29                ; ja fail
+0019: 48 81 fa 00 48 00 00 ; cmp rdx, 18432
+0020: 77 20                ; ja fail
+0022: 40 88 39             ; mov byte ptr [rcx], dil
+0025: 89 f0                ; mov eax, esi
+0027: c1 e8 08             ; shr eax, 8
+002a: 88 41 01             ; mov byte ptr [rcx + 1], al
+002d: 40 88 71 02          ; mov byte ptr [rcx + 2], sil
+0031: 89 d0                ; mov eax, edx
+0033: c1 e8 08             ; shr eax, 8
+0036: 88 41 03             ; mov byte ptr [rcx + 3], al
+0039: 88 51 04             ; mov byte ptr [rcx + 4], dl
+003c: b8 05 00 00 00       ; mov eax, 5
+0041: c3                   ; ret
+0042: 31 c0                ; fail: xor eax, eax
+0044: 48 ff c8             ; dec rax
+0047: c3                   ; ret

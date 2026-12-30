@@ -1,0 +1,17 @@
+; utf16/punycode_digit_encode (linux-x86_64, zerolang-leaf-v1)
+; rdi = d (0..255), rsi = upper -> rax = RFC 3492 ASCII char (0..25 -> a..z/A..Z, 26..35 -> 0..9), else -1
+0000: 83 ff 23 ; cmp edi, 35
+0003: 77 16    ; ja fail
+0005: 83 ff 19 ; cmp edi, 25
+0008: 77 0d    ; ja dig
+000a: 48 85 f6 ; test rsi, rsi
+000d: 75 04    ; jne up
+000f: 8d 47 61 ; lea eax, [rdi + 0x61]
+0012: c3       ; ret
+0013: 8d 47 41 ; up: lea eax, [rdi + 0x41]
+0016: c3       ; ret
+0017: 8d 47 16 ; dig: lea eax, [rdi + 22]
+001a: c3       ; ret
+001b: 31 c0    ; fail: xor eax, eax
+001d: 48 ff c8 ; dec rax
+0020: c3       ; ret

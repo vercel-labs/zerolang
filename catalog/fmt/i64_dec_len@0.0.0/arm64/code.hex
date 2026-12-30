@@ -1,0 +1,99 @@
+; fmt-arm64/i64_dec_len (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = v (i64 in u64 reg) -> x0 = exact decimal char count (1..20, incl. '-')
+0000: 22 00 80 d2 ; mov x2, #1
+0004: 43 00 80 d2 ; mov x3, #2
+0008: e4 03 00 cb ; neg x4, x0
+000c: 1f 00 00 f1 ; cmp x0, #0
+0010: 80 40 80 9a ; csel x0, x4, x0, mi
+0014: 62 40 82 9a ; csel x2, x3, x2, mi
+0018: 41 01 80 d2 ; pos: mov x1, #10
+001c: 1f 00 01 eb ; cmp x0, x1
+0020: e3 0a 00 54 ; b.lo done (+87 -> 0x17c)
+0024: 42 04 00 91 ; add x2, x2, #1
+0028: 21 08 01 8b ; add x1, x1, x1, lsl #2
+002c: 21 f8 7f d3 ; lsl x1, x1, #1
+0030: 1f 00 01 eb ; cmp x0, x1
+0034: 43 0a 00 54 ; b.lo done
+0038: 42 04 00 91 ; add x2, x2, #1
+003c: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0040: 21 f8 7f d3 ; lsl x1, x1, #1
+0044: 1f 00 01 eb ; cmp x0, x1
+0048: a3 09 00 54 ; b.lo done
+004c: 42 04 00 91 ; add x2, x2, #1
+0050: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0054: 21 f8 7f d3 ; lsl x1, x1, #1
+0058: 1f 00 01 eb ; cmp x0, x1
+005c: 03 09 00 54 ; b.lo done
+0060: 42 04 00 91 ; add x2, x2, #1
+0064: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0068: 21 f8 7f d3 ; lsl x1, x1, #1
+006c: 1f 00 01 eb ; cmp x0, x1
+0070: 63 08 00 54 ; b.lo done
+0074: 42 04 00 91 ; add x2, x2, #1
+0078: 21 08 01 8b ; add x1, x1, x1, lsl #2
+007c: 21 f8 7f d3 ; lsl x1, x1, #1
+0080: 1f 00 01 eb ; cmp x0, x1
+0084: c3 07 00 54 ; b.lo done
+0088: 42 04 00 91 ; add x2, x2, #1
+008c: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0090: 21 f8 7f d3 ; lsl x1, x1, #1
+0094: 1f 00 01 eb ; cmp x0, x1
+0098: 23 07 00 54 ; b.lo done
+009c: 42 04 00 91 ; add x2, x2, #1
+00a0: 21 08 01 8b ; add x1, x1, x1, lsl #2
+00a4: 21 f8 7f d3 ; lsl x1, x1, #1
+00a8: 1f 00 01 eb ; cmp x0, x1
+00ac: 83 06 00 54 ; b.lo done
+00b0: 42 04 00 91 ; add x2, x2, #1
+00b4: 21 08 01 8b ; add x1, x1, x1, lsl #2
+00b8: 21 f8 7f d3 ; lsl x1, x1, #1
+00bc: 1f 00 01 eb ; cmp x0, x1
+00c0: e3 05 00 54 ; b.lo done
+00c4: 42 04 00 91 ; add x2, x2, #1
+00c8: 21 08 01 8b ; add x1, x1, x1, lsl #2
+00cc: 21 f8 7f d3 ; lsl x1, x1, #1
+00d0: 1f 00 01 eb ; cmp x0, x1
+00d4: 43 05 00 54 ; b.lo done
+00d8: 42 04 00 91 ; add x2, x2, #1
+00dc: 21 08 01 8b ; add x1, x1, x1, lsl #2
+00e0: 21 f8 7f d3 ; lsl x1, x1, #1
+00e4: 1f 00 01 eb ; cmp x0, x1
+00e8: a3 04 00 54 ; b.lo done
+00ec: 42 04 00 91 ; add x2, x2, #1
+00f0: 21 08 01 8b ; add x1, x1, x1, lsl #2
+00f4: 21 f8 7f d3 ; lsl x1, x1, #1
+00f8: 1f 00 01 eb ; cmp x0, x1
+00fc: 03 04 00 54 ; b.lo done
+0100: 42 04 00 91 ; add x2, x2, #1
+0104: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0108: 21 f8 7f d3 ; lsl x1, x1, #1
+010c: 1f 00 01 eb ; cmp x0, x1
+0110: 63 03 00 54 ; b.lo done
+0114: 42 04 00 91 ; add x2, x2, #1
+0118: 21 08 01 8b ; add x1, x1, x1, lsl #2
+011c: 21 f8 7f d3 ; lsl x1, x1, #1
+0120: 1f 00 01 eb ; cmp x0, x1
+0124: c3 02 00 54 ; b.lo done
+0128: 42 04 00 91 ; add x2, x2, #1
+012c: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0130: 21 f8 7f d3 ; lsl x1, x1, #1
+0134: 1f 00 01 eb ; cmp x0, x1
+0138: 23 02 00 54 ; b.lo done
+013c: 42 04 00 91 ; add x2, x2, #1
+0140: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0144: 21 f8 7f d3 ; lsl x1, x1, #1
+0148: 1f 00 01 eb ; cmp x0, x1
+014c: 83 01 00 54 ; b.lo done
+0150: 42 04 00 91 ; add x2, x2, #1
+0154: 21 08 01 8b ; add x1, x1, x1, lsl #2
+0158: 21 f8 7f d3 ; lsl x1, x1, #1
+015c: 1f 00 01 eb ; cmp x0, x1
+0160: e3 00 00 54 ; b.lo done
+0164: 42 04 00 91 ; add x2, x2, #1
+0168: 21 08 01 8b ; add x1, x1, x1, lsl #2
+016c: 21 f8 7f d3 ; lsl x1, x1, #1
+0170: 1f 00 01 eb ; cmp x0, x1
+0174: 43 00 00 54 ; b.lo done
+0178: 42 04 00 91 ; add x2, x2, #1
+017c: e0 03 02 aa ; done: mov x0, x2
+0180: c0 03 5f d6 ; ret

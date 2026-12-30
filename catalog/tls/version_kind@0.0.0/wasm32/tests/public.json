@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below",
+      "steps": [
+        {
+          "args": [
+            "i32:767"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ssl30",
+      "steps": [
+        {
+          "args": [
+            "i32:768"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "tls12",
+      "steps": [
+        {
+          "args": [
+            "i32:771"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "tls13",
+      "steps": [
+        {
+          "args": [
+            "i32:772"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "above",
+      "steps": [
+        {
+          "args": [
+            "i32:773"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

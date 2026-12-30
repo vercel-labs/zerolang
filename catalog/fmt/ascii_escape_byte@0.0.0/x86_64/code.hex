@@ -1,0 +1,56 @@
+; fmt/ascii_escape_byte (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst, rsi = cap, rdx = ch (0..255) -> rax = bytes written (1, 2, 4) or -1
+0000: 89 d0          ; mov eax, edx
+0002: 3c 0a          ; cmp al, 0x0a
+0004: b1 6e          ; mov cl, 0x6e
+0006: 74 16          ; je emit2
+0008: 3c 0d          ; cmp al, 0x0d
+000a: b1 72          ; mov cl, 0x72
+000c: 74 10          ; je emit2
+000e: 3c 09          ; cmp al, 0x09
+0010: b1 74          ; mov cl, 0x74
+0012: 74 0a          ; je emit2
+0014: 3c 5c          ; cmp al, 0x5c
+0016: 74 04          ; je emit2_self
+0018: 3c 22          ; cmp al, 0x22
+001a: 75 13          ; jne chk_print
+001c: 88 d1          ; emit2_self: mov cl, dl
+001e: 48 83 fe 02    ; emit2: cmp rsi, 2
+0022: 72 55          ; jb fail
+0024: c6 07 5c       ; mov byte ptr [rdi], 0x5c
+0027: 88 4f 01       ; mov byte ptr [rdi + 1], cl
+002a: 31 c0          ; xor eax, eax
+002c: b0 02          ; mov al, 2
+002e: c3             ; ret
+002f: 2c 20          ; chk_print: sub al, 0x20
+0031: 3c 5e          ; cmp al, 0x5e
+0033: 77 0c          ; ja emit4
+0035: 48 85 f6       ; test rsi, rsi
+0038: 74 3f          ; jz fail
+003a: 88 17          ; mov byte ptr [rdi], dl
+003c: 31 c0          ; xor eax, eax
+003e: ff c0          ; inc eax
+0040: c3             ; ret
+0041: 48 83 fe 04    ; emit4: cmp rsi, 4
+0045: 72 32          ; jb fail
+0047: c6 07 5c       ; mov byte ptr [rdi], 0x5c
+004a: c6 47 01 78    ; mov byte ptr [rdi + 1], 0x78
+004e: 89 d0          ; mov eax, edx
+0050: c1 e8 04       ; shr eax, 4
+0053: 8d 48 57       ; lea ecx, [rax + 0x57]
+0056: 3c 09          ; cmp al, 9
+0058: 8d 40 30       ; lea eax, [rax + 0x30]
+005b: 0f 47 c1       ; cmova eax, ecx
+005e: 88 47 02       ; mov byte ptr [rdi + 2], al
+0061: 89 d0          ; mov eax, edx
+0063: 24 0f          ; and al, 0x0f
+0065: 8d 48 57       ; lea ecx, [rax + 0x57]
+0068: 3c 09          ; cmp al, 9
+006a: 8d 40 30       ; lea eax, [rax + 0x30]
+006d: 0f 47 c1       ; cmova eax, ecx
+0070: 88 47 03       ; mov byte ptr [rdi + 3], al
+0073: b8 04 00 00 00 ; mov eax, 4
+0078: c3             ; ret
+0079: 31 c0          ; fail: xor eax, eax
+007b: 48 ff c8       ; dec rax
+007e: c3             ; ret

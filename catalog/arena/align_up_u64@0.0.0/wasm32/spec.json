@@ -1,0 +1,36 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "val", "kind": "int", "sort": "u64" },
+    { "name": "align", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [
+    { "name": "aligned_or_err", "sort": "u64" }
+  ],
+  "lets": {
+    "mask": { "op": "sub", "a": { "op": "param", "name": "align" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+    "sum": { "op": "add", "a": { "op": "param", "name": "val" }, "b": { "op": "let", "name": "mask" } },
+    "ok": {
+      "op": "and",
+      "args": [
+        { "op": "ne", "a": { "op": "param", "name": "align" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        { "op": "eq", "a": { "op": "bitand", "a": { "op": "param", "name": "align" }, "b": { "op": "let", "name": "mask" } }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+        { "op": "uge", "a": { "op": "let", "name": "sum" }, "b": { "op": "param", "name": "val" } }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "aligned_or_err" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "ok" },
+        "then": { "op": "bitand", "a": { "op": "let", "name": "sum" }, "b": { "op": "bitxor", "a": { "op": "let", "name": "mask" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" } } },
+        "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" }
+      }
+    }
+  ]
+}

@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "f16",
+      "params": {
+        "ib": 249
+      },
+      "returns": {
+        "width": 2
+      }
+    },
+    {
+      "name": "f32",
+      "params": {
+        "ib": 250
+      },
+      "returns": {
+        "width": 4
+      }
+    },
+    {
+      "name": "f64",
+      "params": {
+        "ib": 251
+      },
+      "returns": {
+        "width": 8
+      }
+    },
+    {
+      "name": "simple_f8",
+      "params": {
+        "ib": 248
+      },
+      "returns": {
+        "width": 0
+      }
+    },
+    {
+      "name": "break_ff",
+      "params": {
+        "ib": 255
+      },
+      "returns": {
+        "width": 0
+      }
+    },
+    {
+      "name": "uint_0",
+      "params": {
+        "ib": 0
+      },
+      "returns": {
+        "width": 0
+      }
+    }
+  ]
+}

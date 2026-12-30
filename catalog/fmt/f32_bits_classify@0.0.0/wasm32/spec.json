@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "bits", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [
+    { "name": "cls", "sort": "u32" }
+  ],
+  "lets": {
+    "sign": { "op": "lshr", "a": { "op": "param", "name": "bits" }, "b": { "op": "lit", "sort": "u32", "v": 31 } },
+    "exp": { "op": "bitand", "a": { "op": "lshr", "a": { "op": "param", "name": "bits" }, "b": { "op": "lit", "sort": "u32", "v": 23 } }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    "mant": { "op": "bitand", "a": { "op": "param", "name": "bits" }, "b": { "op": "lit", "sort": "u32", "v": 8388607 } }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "cls" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "eq", "a": { "op": "let", "name": "exp" }, "b": { "op": "lit", "sort": "u32", "v": 0 } },
+        "then": {
+          "op": "ite",
+          "cond": { "op": "eq", "a": { "op": "let", "name": "mant" }, "b": { "op": "lit", "sort": "u32", "v": 0 } },
+          "then": { "op": "let", "name": "sign" },
+          "else": { "op": "add", "a": { "op": "let", "name": "sign" }, "b": { "op": "lit", "sort": "u32", "v": 2 } }
+        },
+        "else": {
+          "op": "ite",
+          "cond": { "op": "ne", "a": { "op": "let", "name": "exp" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+          "then": { "op": "add", "a": { "op": "let", "name": "sign" }, "b": { "op": "lit", "sort": "u32", "v": 4 } },
+          "else": {
+            "op": "ite",
+            "cond": { "op": "eq", "a": { "op": "let", "name": "mant" }, "b": { "op": "lit", "sort": "u32", "v": 0 } },
+            "then": { "op": "add", "a": { "op": "let", "name": "sign" }, "b": { "op": "lit", "sort": "u32", "v": 6 } },
+            "else": {
+              "op": "ite",
+              "cond": { "op": "ne", "a": { "op": "lshr", "a": { "op": "let", "name": "mant" }, "b": { "op": "lit", "sort": "u32", "v": 22 } }, "b": { "op": "lit", "sort": "u32", "v": 0 } },
+              "then": { "op": "lit", "sort": "u32", "v": 8 },
+              "else": { "op": "lit", "sort": "u32", "v": 9 }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

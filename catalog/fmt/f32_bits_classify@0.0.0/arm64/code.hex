@@ -1,0 +1,23 @@
+; fmt-arm64/f32_bits_classify (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = bits (u32) -> x0 = class (0..9)
+0000: e3 03 00 aa ; mov x3, x0
+0004: 60 7c 5f d3 ; ubfx x0, x3, #31, #1
+0008: 00 00 40 92 ; and x0, x0, #1
+000c: 61 78 57 d3 ; ubfx x1, x3, #23, #8
+0010: 62 58 40 d3 ; ubfx x2, x3, #0, #23
+0014: 81 00 00 b5 ; cbnz x1, not_zero
+0018: 42 00 00 b4 ; cbz x2, done_z
+001c: 00 08 00 91 ; add x0, x0, #2
+0020: c0 03 5f d6 ; done_z: ret
+0024: 3f fc 03 f1 ; not_zero: cmp x1, #0xff
+0028: 60 00 00 54 ; b.eq is_max
+002c: 00 10 00 91 ; add x0, x0, #4
+0030: c0 03 5f d6 ; ret
+0034: 62 00 00 b5 ; is_max: cbnz x2, is_nan
+0038: 00 18 00 91 ; add x0, x0, #6
+003c: c0 03 5f d6 ; ret
+0040: 62 00 b0 36 ; is_nan: tbz w2, #22, is_snan
+0044: 00 01 80 d2 ; mov x0, #8
+0048: c0 03 5f d6 ; ret
+004c: 20 01 80 d2 ; is_snan: mov x0, #9
+0050: c0 03 5f d6 ; ret

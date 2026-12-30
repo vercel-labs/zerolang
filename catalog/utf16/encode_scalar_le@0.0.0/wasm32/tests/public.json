@@ -1,0 +1,180 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ascii_A",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4",
+            "i32:65"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "4100aaaa"
+        }
+      ]
+    },
+    {
+      "name": "euro_20ac",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4",
+            "i32:8364"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ac20aaaa"
+        }
+      ]
+    },
+    {
+      "name": "grinning_1f600",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4",
+            "i32:128512"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "3dd800de"
+        }
+      ]
+    },
+    {
+      "name": "max_10ffff",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4",
+            "i32:1114111"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "ffdbffdf"
+        }
+      ]
+    },
+    {
+      "name": "surr_reject",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4",
+            "i32:55296"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "cap_1_bmp_fail",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1",
+            "i32:65"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "aa"
+        }
+      ]
+    },
+    {
+      "name": "cap_3_supp_fail",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3",
+            "i32:128512"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "aaaaaa"
+        }
+      ]
+    }
+  ]
+}

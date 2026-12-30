@@ -1,0 +1,42 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "hdr_pair", "kind": "ptr", "elem": "u8", "access": "readwrite", "fixed_span": 16, "nullable": false },
+    { "name": "req_size", "kind": "int", "sort": "u64" },
+    { "name": "min_split", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [{ "name": "rem_or_err", "sort": "u64" }],
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "hdr_pair" }, "b": { "op": "lit", "sort": "u64", "v": 65520 } }
+  ],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        { "op": "eq", "a": { "op": "result", "name": "rem_or_err" }, "b": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffea" } },
+        { "op": "eq", "a": { "op": "result", "name": "rem_or_err" }, "b": { "op": "lit", "sort": "u64", "v": "0xfffffffffffffff5" } },
+        {
+          "op": "and",
+          "args": [
+            { "op": "eq", "a": { "op": "result", "name": "rem_or_err" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+            { "op": "eq", "a": { "op": "load_u64", "mem": "post", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "bitor", "a": { "op": "load_u64", "mem": "pre", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "lit", "sort": "u64", "v": 1 } } }
+          ]
+        },
+        {
+          "op": "and",
+          "args": [
+            { "op": "eq", "a": { "op": "result", "name": "rem_or_err" }, "b": { "op": "sub", "a": { "op": "load_u64", "mem": "pre", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "param", "name": "req_size" } } },
+            { "op": "eq", "a": { "op": "load_u64", "mem": "post", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 0 } }, "b": { "op": "bitor", "a": { "op": "param", "name": "req_size" }, "b": { "op": "lit", "sort": "u64", "v": 1 } } },
+            { "op": "eq", "a": { "op": "load_u64", "mem": "post", "ptr": "hdr_pair", "off": { "op": "lit", "sort": "u64", "v": 8 } }, "b": { "op": "result", "name": "rem_or_err" } }
+          ]
+        }
+      ]
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "hdr_pair",
+      "off": { "op": "lit", "sort": "u64", "v": 0 },
+      "len": { "op": "lit", "sort": "u64", "v": 16 }
+    }
+  ]
+}
