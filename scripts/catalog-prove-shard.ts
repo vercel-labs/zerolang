@@ -802,19 +802,18 @@ function main(argv: readonly string[]): number {
 
     if (jsonOut) {
       process.stdout.write(JSON.stringify(report) + "\n");
-    } else {
-      process.stderr.write(
-        `catalog prove shard ${String(report.shard)}/${String(report.shards)}: ${String(report.proved)}/${String(report.shardObligations)} PROVED, ${String(report.knownFailed ?? 0)} known-failing, ${String(report.unexpectedFailed ?? report.failed)} unexpected-failing (${String(report.elapsedMs)} ms)\n`,
-      );
-      for (let i = 0; i < report.results.length; i++) {
-        const r = report.results[i] as CatalogObligationOutcome;
-        if (!r.ok) {
-          process.stderr.write(`  FAIL ${r.obligationId} [${r.verdict}]: ${r.message ?? ""}\n`);
-        }
+    }
+    process.stderr.write(
+      `catalog prove shard ${String(report.shard)}/${String(report.shards)}: ${String(report.proved)}/${String(report.shardObligations)} PROVED, ${String(report.knownFailed ?? 0)} known-failing, ${String(report.unexpectedFailed ?? report.failed)} unexpected-failing (${String(report.elapsedMs)} ms)\n`,
+    );
+    for (let i = 0; i < report.results.length; i++) {
+      const r = report.results[i] as CatalogObligationOutcome;
+      if (!r.ok) {
+        process.stderr.write(`  FAIL ${r.obligationId} [${r.verdict}] (${String(r.elapsedMs)}ms): ${r.message ?? ""}\n`);
       }
-      for (const up of report.unexpectedlyProved ?? []) {
-        process.stderr.write(`  SHRINK-LEDGER ${up}: listed in known-failing but now PROVED; remove it\n`);
-      }
+    }
+    for (const up of report.unexpectedlyProved ?? []) {
+      process.stderr.write(`  SHRINK-LEDGER ${up}: listed in known-failing but now PROVED; remove it\n`);
     }
     return report.ok ? 0 : 1;
   } catch (err) {

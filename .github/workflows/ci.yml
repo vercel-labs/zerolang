@@ -677,18 +677,29 @@ jobs:
           ZERO_REQUIRE_Z3: "1"
         run: |
           set -euo pipefail
-          node scripts/catalog-prove-shard.ts --shard ${{ matrix.shard }} --shards 8 --rlimit 100000000 --timeout-ms 60000 --known-failing scripts/catalog-prove-known-failing.json --no-cache --json > /tmp/catalog-prove-shard.json
+          rc=0
+          node scripts/catalog-prove-shard.ts --shard ${{ matrix.shard }} --shards 8 --rlimit 100000000 --timeout-ms 60000 --known-failing scripts/catalog-prove-known-failing.json --no-cache --json > /tmp/catalog-prove-shard.json || rc=$?
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync("/tmp/catalog-prove-shard.json", "utf8"));
             console.log({ ok: r.ok, shard: r.shard, shards: r.shards, totalObligations: r.totalObligations, shardObligations: r.shardObligations, proved: r.proved, failed: r.failed, knownFailed: r.knownFailed, unexpectedFailed: r.unexpectedFailed, unexpectedlyProved: r.unexpectedlyProved, elapsedMs: r.elapsedMs });
             if (!r.ok) {
               for (const x of r.results.filter((y) => !y.ok)) {
-                console.error(`  FAIL ${x.obligationId} [${x.verdict}]: ${x.message ?? ""}`);
+                console.error(`  FAIL ${x.obligationId} [${x.verdict}] (${x.elapsedMs}ms): ${x.message ?? ""}`);
               }
               process.exit(1);
             }
           '
+          exit "$rc"
+
+      - name: Upload catalog proof shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-prove-node-shard-${{ matrix.shard }}
+          path: /tmp/catalog-prove-shard.json
+          retention-days: 3
+          if-no-files-found: ignore
 
   catalog-prove-strict:
     name: Verify (catalog Z3 5.4.1 proofs, scriptc --strict parity shard 1 of 8)
@@ -734,18 +745,29 @@ jobs:
           ZERO_BIN: dist/zero
         run: |
           set -euo pipefail
-          node scripts/catalog-prove-shard.ts --shard 1 --shards 8 --rlimit 100000000 --timeout-ms 60000 --known-failing scripts/catalog-prove-known-failing.json --no-cache --json > /tmp/catalog-prove-strict.json
+          rc=0
+          node scripts/catalog-prove-shard.ts --shard 1 --shards 8 --rlimit 100000000 --timeout-ms 60000 --known-failing scripts/catalog-prove-known-failing.json --no-cache --json > /tmp/catalog-prove-strict.json || rc=$?
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync("/tmp/catalog-prove-strict.json", "utf8"));
             console.log({ ok: r.ok, shard: r.shard, shards: r.shards, totalObligations: r.totalObligations, shardObligations: r.shardObligations, proved: r.proved, failed: r.failed, knownFailed: r.knownFailed, unexpectedFailed: r.unexpectedFailed, unexpectedlyProved: r.unexpectedlyProved, elapsedMs: r.elapsedMs });
             if (!r.ok) {
               for (const x of r.results.filter((y) => !y.ok)) {
-                console.error(`  FAIL ${x.obligationId} [${x.verdict}]: ${x.message ?? ""}`);
+                console.error(`  FAIL ${x.obligationId} [${x.verdict}] (${x.elapsedMs}ms): ${x.message ?? ""}`);
               }
               process.exit(1);
             }
           '
+          exit "$rc"
+
+      - name: Upload catalog proof strict shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-prove-strict-shard-1
+          path: /tmp/catalog-prove-strict.json
+          retention-days: 3
+          if-no-files-found: ignore
 
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)
