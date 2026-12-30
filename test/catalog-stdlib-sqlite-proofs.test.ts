@@ -77,7 +77,7 @@ test("Stdlib Area (sqlite-proofs): all 9 native buffer specs evaluate cleanly un
   }
 });
 
-test("Stdlib Area (sqlite-proofs): all 43 sealed Z3 obligations prove live when Z3 is available", (t) => {
+test("Stdlib Area (sqlite-proofs): all 54 sealed Z3 obligations prove live when Z3 is available", (t) => {
   try {
     execFileSync("z3", ["--version"], { stdio: "pipe" });
   } catch {
@@ -112,32 +112,31 @@ test("Stdlib Area (sqlite-proofs): all 43 sealed Z3 obligations prove live when 
         assert.equal(parsed.ok, true);
         const wasmPath = join(tmp, `${name}.wasm`);
         writeFileSync(wasmPath, Buffer.from(parsed.bytes));
+        const hintsPath = join(dir, "wasm32", "proof.json");
+        const wasmArgs = [
+          "src/cli.ts",
+          "prove",
+          "--target",
+          "wasm32",
+          "--wasm",
+          wasmPath,
+          "--func",
+          name,
+          "--spec",
+          join(dir, "wasm32", "spec.json"),
+          ...(existsSync(hintsPath) ? ["--hints", hintsPath] : []),
+          "--solver",
+          "z3",
+          "--json",
+        ];
         const outW = JSON.parse(
-          execFileSync(
-            "node",
-            [
-              "src/cli.ts",
-              "prove",
-              "--target",
-              "wasm32",
-              "--wasm",
-              wasmPath,
-              "--func",
-              name,
-              "--spec",
-              join(dir, "wasm32", "spec.json"),
-              "--solver",
-              "z3",
-              "--json",
-            ],
-            { cwd: ROOT, encoding: "utf8" },
-          ),
+          execFileSync("node", wasmArgs, { cwd: ROOT, encoding: "utf8" }),
         );
         assert.equal(outW.verdict, "PROVED", `${name}/wasm32 expected PROVED`);
         proved++;
       }
     }
-    assert.equal(proved, 43, "expected 43 live Z3 proofs across catalog/sqlite");
+    assert.equal(proved, 54, "expected 54 live Z3 proofs across catalog/sqlite");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
