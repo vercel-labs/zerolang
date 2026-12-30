@@ -1,0 +1,50 @@
+; pem/decoded_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = exact decoded byte length (0..len), or -1 on invalid PEM Base64
+0000: 31 c9          ; xor ecx, ecx
+0002: 45 31 c0       ; xor r8d, r8d
+0005: 45 31 c9       ; xor r9d, r9d
+0008: 48 39 f1       ; loop: cmp rcx, rsi
+000b: 73 57          ; jae done (0x64)
+000d: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0011: 83 f8 20       ; cmp eax, 32
+0014: 74 49          ; je next (0x5f)
+0016: 83 f8 0a       ; cmp eax, 10
+0019: 74 44          ; je next (0x5f)
+001b: 83 f8 0d       ; cmp eax, 13
+001e: 74 3f          ; je next (0x5f)
+0020: 83 f8 09       ; cmp eax, 9
+0023: 74 3a          ; je next (0x5f)
+0025: 83 f8 3d       ; cmp eax, 61
+0028: 75 0e          ; jne chk_b64 (0x38)
+002a: 41 83 f9 02    ; cmp r9d, 2
+002e: 73 49          ; jae fail (0x79)
+0030: 41 ff c1       ; inc r9d
+0033: 49 ff c0       ; inc r8
+0036: eb 27          ; jmp next (0x5f)
+0038: 45 85 c9       ; chk_b64: test r9d, r9d
+003b: 75 3c          ; jne fail (0x79)
+003d: 89 c2          ; mov edx, eax
+003f: 83 ca 20       ; or edx, 0x20
+0042: 83 ea 61       ; sub edx, 97
+0045: 83 fa 19       ; cmp edx, 25
+0048: 76 12          ; jbe ok_b64 (0x5c)
+004a: 8d 50 d0       ; lea edx, [rax - 48]
+004d: 83 fa 09       ; cmp edx, 9
+0050: 76 0a          ; jbe ok_b64 (0x5c)
+0052: 83 f8 2b       ; cmp eax, 43
+0055: 74 05          ; je ok_b64 (0x5c)
+0057: 83 f8 2f       ; cmp eax, 47
+005a: 75 1d          ; jne fail (0x79)
+005c: 49 ff c0       ; ok_b64: inc r8
+005f: 48 ff c1       ; next: inc rcx
+0062: eb a4          ; jmp loop (0x08)
+0064: 41 f6 c0 03    ; done: test r8b, 3
+0068: 75 0f          ; jne fail (0x79)
+006a: 4c 89 c0       ; mov rax, r8
+006d: 48 c1 e8 02    ; shr rax, 2
+0071: 48 8d 04 40    ; lea rax, [rax + rax*2]
+0075: 4c 29 c8       ; sub rax, r9
+0078: c3             ; ret
+0079: 31 c0          ; fail: xor eax, eax
+007b: 48 ff c8       ; dec rax
+007e: c3             ; ret

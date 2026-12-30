@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "event_level": "x0",
+    "min_level": "x1"
+  },
+  "ret_bindings": {
+    "allowed": "x0"
+  },
+  "invariants": []
+}

@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; func 0 -> type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 memory, min=1, max=1 page
+001b: 07 15                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; "memory" -> mem 0
+0027: 08 75 31 32 38 5f 63 6d 70 00 00                         ; "u128_cmp" -> func 0
+0032: 0a 64                                                    ; code section
+0034: 01                                                       ; 1 body
+0035: 62                                                       ; body size
+0036: 01 04 7e                                                 ; 4 i64 locals (ah, bh, al, bl)
+0039: 20 00 41 f0 ff 03 4b 04 40 41 00 0f 0b                   ; if a >u 65520 return 0
+0046: 20 01 41 f0 ff 03 4b 04 40 41 00 0f 0b                   ; if b >u 65520 return 0
+0053: 20 00 29 00 08 21 02 20 01 29 00 08 21 03                ; ah = u64[a+8]; bh = u64[b+8]
+0061: 20 02 20 03 54 04 40 41 7f 0f 0b                         ; if ah <u bh return -1
+006c: 20 02 20 03 56 04 40 41 01 0f 0b                         ; if ah >u bh return 1
+0077: 20 00 29 00 00 21 04 20 01 29 00 00 21 05                ; al = u64[a]; bl = u64[b]
+0085: 41 7f 41 01 41 00 20 04 20 05 56 1b 20 04 20 05 54 1b 0b ; select(-1, select(1, 0, al>ubl), al<ubl), end

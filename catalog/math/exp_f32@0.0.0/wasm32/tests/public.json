@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "f32:0"
+          ],
+          "expected": "f32:1"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "steps": [
+        {
+          "args": [
+            "f32:1"
+          ],
+          "expected": "f32:2.7182817459106445"
+        }
+      ]
+    },
+    {
+      "name": "negative_one",
+      "steps": [
+        {
+          "args": [
+            "f32:-1"
+          ],
+          "expected": "f32:0.3678794503211975"
+        }
+      ]
+    },
+    {
+      "name": "ten",
+      "steps": [
+        {
+          "args": [
+            "f32:10"
+          ],
+          "expected": "f32:22026.46484375"
+        }
+      ]
+    },
+    {
+      "name": "underflow",
+      "steps": [
+        {
+          "args": [
+            "f32:-100"
+          ],
+          "expected": "f32:0"
+        }
+      ]
+    }
+  ]
+}
