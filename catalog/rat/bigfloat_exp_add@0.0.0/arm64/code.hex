@@ -9,7 +9,7 @@
 0018: e4 ff af f2 ; movk x4, #0x7fff, lsl #16
 001c: 5f 00 04 eb ; cmp x2, x4
 0020: a8 00 00 54 ; b.hi overflow
-0024: e0 03 02 aa ; mov x0, x2
+0024: 40 78 40 92 ; and x0, x2, #0x7fffffff
 0028: c0 03 5f d6 ; ret
 002c: 00 00 80 92 ; underflow: movn x0, #0
 0030: c0 03 5f d6 ; ret
