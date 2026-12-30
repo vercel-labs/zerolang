@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                         ; magic \0asm
+0004: 01 00 00 00                                                                         ; version 1
+0008: 01 07                                                                               ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                ; (i32, i32) -> i32
+0011: 03 02                                                                               ; function section
+0013: 01 00                                                                               ; 1 func: type 0
+0015: 05 04                                                                               ; memory section
+0017: 01 01 01 01                                                                         ; 1 mem: min=1 max=1
+001b: 07 1d                                                                               ; export section
+001d: 02                                                                                  ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                          ; export "memory" mem 0
+0027: 10 66 72 61 6d 65 5f 68 65 61 64 65 72 5f 6c 65 6e 00 00                            ; export "frame_header_len" func 0
+003a: 0a 72                                                                               ; code section
+003c: 01                                                                                  ; 1 body
+003d: 70                                                                                  ; body size (112)
+003e: 01 01 7f                                                                            ; local 2: i32 et
+0041: 20 00 41 ee ff 03 4b 04 40 41 7f 0f 0b                                              ; if buf >u 65518: return -1
+004e: 20 01 41 0e 49 04 40 41 7f 0f 0b                                                    ; if len <u 14: return -1
+0059: 20 00 2d 00 0c 41 08 74 20 00 2d 00 0d 72 22 02                                     ; et = be16(buf[12..14])
+0069: 41 80 82 02 46 20 02 41 a8 91 02 46 72 04 40                                        ; if et==0x8100 || et==0x88a8:
+0078: 20 01 41 12 49 04 40 41 7f 0f 0b                                                    ; if len <u 18: return -1
+0083: 20 00 2d 00 10 41 08 74 20 00 2d 00 11 72 41 80 0c 49 04 40 41 7f 0f 0b 41 12 0f 0b ; if be16<0x600 ret -1; ret 18
+009f: 20 02 41 80 0c 49 04 40 41 7f 0f 0b 41 0e 0b                                        ; if et<0x600 ret -1; ret 14; end

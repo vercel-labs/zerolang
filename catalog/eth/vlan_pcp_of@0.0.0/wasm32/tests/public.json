@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "pcp_0",
+      "steps": [
+        {
+          "args": [
+            "i32:4095"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "pcp_3",
+      "steps": [
+        {
+          "args": [
+            "i32:24676"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "pcp_5",
+      "steps": [
+        {
+          "args": [
+            "i32:40961"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "pcp_7",
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    }
+  ]
+}
