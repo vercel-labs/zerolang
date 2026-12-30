@@ -5185,6 +5185,30 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     }
     hwAttestationPath = rawHw;
   }
+  const hwKeyringFlags = flags.filter((f) => f.name === "hw-attestation-keyring");
+  let hwAttestationKeyringPath: string | null = null;
+  if (hwKeyringFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --hw-attestation-keyring <path>");
+  }
+  if (hwKeyringFlags.length === 1) {
+    const rawKr = hwKeyringFlags[0]!.value;
+    if (rawKr === null || rawKr.length === 0) {
+      return usageError("verify-receipt --hw-attestation-keyring requires a file path");
+    }
+    hwAttestationKeyringPath = rawKr;
+  }
+  const hwClockFlags = flags.filter((f) => f.name === "hw-attestation-clock-utc");
+  let hwAttestationClockUtc: string | null = null;
+  if (hwClockFlags.length > 1) {
+    return usageError("verify-receipt accepts at most one --hw-attestation-clock-utc <utc>");
+  }
+  if (hwClockFlags.length === 1) {
+    const rawClk = hwClockFlags[0]!.value;
+    if (rawClk === null || rawClk.length === 0) {
+      return usageError("verify-receipt --hw-attestation-clock-utc requires an ISO-8601 UTC timestamp");
+    }
+    hwAttestationClockUtc = rawClk;
+  }
   const requireShstk = flags.some((f) => f.name === "require-shstk");
   const requireIbt = flags.some((f) => f.name === "require-ibt");
   const requireBti = flags.some((f) => f.name === "require-bti");
@@ -5212,6 +5236,8 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     requireConstantTime,
     requireSecretErasure,
     hwAttestationPath,
+    hwAttestationKeyringPath,
+    hwAttestationClockUtc,
     requireShstk,
     requireIbt,
     requireBti,

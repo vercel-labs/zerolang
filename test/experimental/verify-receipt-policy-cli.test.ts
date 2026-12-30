@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+
+import { generateEd25519KeyPairPem } from "../../src/receipt/ed25519.ts";
+import {
+  SIGNED_HW_ATTESTATION_SCHEMA,
+  signRuntimeHwAttestation,
+  type RuntimeHwAttestation,
+} from "../../src/verify/hw-attestation.ts";
 
 import {
   computeProofReceiptSeal,
@@ -360,7 +368,47 @@ test("CLI: verify-receipt --policy enforces solver provenance and crosscheck tie
       writeFileSync(p, JSON.stringify(obj, null, 2) + "\n", "utf8");
       return p;
     };
-    const goodHwPath = writeHw("hw-good.json", {
+    // Positive: Ed25519-signed, fresh, receipt+statement+image-bound x86_64 attestation passes --require-shstk --require-ibt.
+    const hwKp = generateEd25519KeyPairPem();
+    const attackerKp = generateEd25519KeyPairPem();
+    const hwKeyringPath = join(work, "hw-keyring.json");
+    writeFileSync(hwKeyringPath, JSON.stringify({ [hwKp.keyId]: hwKp.publicKeyPem }), "utf8");
+    const recSelfObj = JSON.parse(readFileSync(recSelfPinned, "utf8")) as { seal: string };
+    const baselineVerify = runCli([
+      "verify-receipt", "--receipt", recSelfPinned, "--dir", routine, "--key", keyPath,
+    ]);
+    assert.equal(baselineVerify.status, 0, baselineVerify.stdout + baselineVerify.stderr);
+    const baselineStmtId = (JSON.parse(baselineVerify.stdout) as { statement_id: string }).statement_id;
+    const recSealSha = "sha256:" + createHash("sha256").update(recSelfObj.seal, "utf8").digest("hex");
+    const NOW_UTC = "2026-12-30T12:00:00Z";
+    const signHw = (
+      name: string,
+      att: RuntimeHwAttestation,
+      overrides: {
+        signerKeyId?: string;
+        privateKeyPem?: string;
+        statementId?: string;
+        receiptSealSha?: string;
+        issuedUtc?: string;
+        expiresUtc?: string;
+      } = {},
+    ): string => {
+      const env = signRuntimeHwAttestation(
+        {
+          schema: SIGNED_HW_ATTESTATION_SCHEMA,
+          signer_key_id: overrides.signerKeyId ?? hwKp.keyId,
+          statement_id: overrides.statementId ?? baselineStmtId,
+          receipt_seal_sha256: overrides.receiptSealSha ?? recSealSha,
+          issued_utc: overrides.issuedUtc ?? "2026-12-30T11:30:00Z",
+          expires_utc: overrides.expiresUtc ?? "2026-12-30T13:30:00Z",
+          attestation: att,
+        },
+        overrides.privateKeyPem ?? hwKp.privateKeyPem,
+      );
+      return writeHw(name, env);
+    };
+
+    const goodAtt: RuntimeHwAttestation = {
       arch: "x86_64",
       loader_profile: "guest_exec",
       verified_image_sha256: imgHex,
@@ -372,39 +420,99 @@ test("CLI: verify-receipt --policy enforces solver provenance and crosscheck tie
       ibt_enforced: true,
       bti_enforced: false,
       dit_enforced: false,
+    };
+    const unsignedHwPath = writeHw("hw-unsigned.json", goodAtt);
+    const goodHwPath = signHw("hw-good-signed.json", goodAtt);
+
+    // Negative 0 (Security Review): unsigned plain JSON sidecar MUST fail closed on hardware requirements!
+    const rUnsignedReq = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", unsignedHwPath,
+      "--require-shstk",
+      "--require-ibt",
+    ]);
+    assert.equal(rUnsignedReq.status, 1, "unsigned plain JSON sidecar must fail closed on --require-shstk/--require-ibt");
+    assert.equal(
+      (JSON.parse(rUnsignedReq.stdout) as { code: string }).code,
+      "verify-receipt-hw-attestation-unauthenticated",
+    );
+
+    // Unsigned sidecar passed even WITH a keyring MUST ALSO fail closed!
+    const rUnsignedWithKr = runCli([
+      "verify-receipt",
+      "--receipt", recSelfPinned,
+      "--dir", routine,
+      "--key", keyPath,
+      "--hw-attestation", unsignedHwPath,
+      "--hw-attestation-keyring", hwKeyringPath,
+      "--hw-attestation-clock-utc", NOW_UTC,
+      "--require-shstk",
+    ]);
+    assert.equal(rUnsignedWithKr.status, 1);
+    assert.equal(
+      (JSON.parse(rUnsignedWithKr.stdout) as { code: string }).code,
+      "verify-receipt-hw-attestation-unauthenticated",
+    );
+
+    // Negative 0b: wrong key, swapped receipt_seal_sha256, swapped statement_id, and expired timestamp MUST fail closed!
+    const wrongKeyHw = signHw("hw-wrong-key.json", goodAtt, {
+      signerKeyId: attackerKp.keyId,
+      privateKeyPem: attackerKp.privateKeyPem,
     });
+    const wrongSealHw = signHw("hw-wrong-seal.json", goodAtt, { receiptSealSha: "sha256:" + "0".repeat(64) });
+    const wrongStmtHw = signHw("hw-wrong-stmt.json", goodAtt, { statementId: "sha256:" + "1".repeat(64) });
+    const expiredHw = signHw("hw-expired.json", goodAtt, {
+      issuedUtc: "2026-12-29T10:00:00Z",
+      expiresUtc: "2026-12-29T12:00:00Z",
+    });
+    for (const badPath of [wrongKeyHw, wrongSealHw, wrongStmtHw, expiredHw]) {
+      const rBad = runCli([
+        "verify-receipt",
+        "--receipt", recSelfPinned,
+        "--dir", routine,
+        "--key", keyPath,
+        "--hw-attestation", badPath,
+        "--hw-attestation-keyring", hwKeyringPath,
+        "--hw-attestation-clock-utc", NOW_UTC,
+        "--require-shstk",
+      ]);
+      assert.equal(rBad.status, 1, `forged/replayed/expired sidecar ${badPath} must fail closed`);
+      assert.equal(
+        (JSON.parse(rBad.stdout) as { code: string }).code,
+        "verify-receipt-hw-attestation-unauthenticated",
+      );
+    }
+
     const rHwOk = runCli([
       "verify-receipt",
       "--receipt", recSelfPinned,
       "--dir", routine,
       "--key", keyPath,
       "--hw-attestation", goodHwPath,
+      "--hw-attestation-keyring", hwKeyringPath,
+      "--hw-attestation-clock-utc", NOW_UTC,
       "--require-shstk",
       "--require-ibt",
     ]);
     assert.equal(rHwOk.status, 0, rHwOk.stdout + rHwOk.stderr);
     const jHwOk = JSON.parse(rHwOk.stdout) as {
       ok: boolean;
+      hw_attestation_authenticated?: boolean;
       hw_attestation?: { ok: boolean; live_enforcements: { shstk_enforced: boolean; ibt_enforced: boolean } };
     };
     assert.equal(jHwOk.ok, true);
+    assert.equal(jHwOk.hw_attestation_authenticated, true);
     assert.equal(jHwOk.hw_attestation?.ok, true);
     assert.equal(jHwOk.hw_attestation?.live_enforcements.shstk_enforced, true);
     assert.equal(jHwOk.hw_attestation?.live_enforcements.ibt_enforced, true);
 
-    // Negative A: marker-only CET (cet_marker_present: true, shstk_enforced: false) MUST fail closed.
-    const markerOnlyPath = writeHw("hw-marker-only.json", {
-      arch: "x86_64",
-      loader_profile: "guest_exec",
-      verified_image_sha256: imgHex,
-      mapped_buffer_sha256: imgHex,
-      guard_pages_mapped: true,
-      wx_pages_present: false,
-      cet_marker_present: true,
+    // Negative A: signed marker-only CET (cet_marker_present: true, shstk_enforced: false) MUST fail closed.
+    const markerOnlyPath = signHw("hw-marker-only.json", {
+      ...goodAtt,
       shstk_enforced: false,
-      ibt_enforced: true,
-      bti_enforced: false,
-      dit_enforced: false,
     });
     const rHwMarker = runCli([
       "verify-receipt",
@@ -412,10 +520,81 @@ test("CLI: verify-receipt --policy enforces solver provenance and crosscheck tie
       "--dir", routine,
       "--key", keyPath,
       "--hw-attestation", markerOnlyPath,
+      "--hw-attestation-keyring", hwKeyringPath,
+      "--hw-attestation-clock-utc", NOW_UTC,
       "--require-shstk",
     ]);
     assert.equal(rHwMarker.status, 1, "marker-only CET must fail closed");
     assert.equal((JSON.parse(rHwMarker.stdout) as { code: string }).code, "verify-receipt-hw-attestation-failed");
+
+    // Positive (Agent Review r5101615385): valid signed ARM64 DIT attestation satisfies `--policy deployed-execution --require-ct`!
+    const armRoutine = "catalog/crypto/ct_is_zero@0.0.0/arm64";
+    const armProve = runCli(["prove", "--dir", armRoutine, "--target", "linux-aarch64", "--mode", "side-channel", "--solver", "z3"]);
+    assert.equal(armProve.status, 0, armProve.stdout + armProve.stderr);
+    const armRecPath = join(work, "arm64-sc.receipt.json");
+    writeFileSync(armRecPath, armProve.stdout, "utf8");
+    const armRecObj = JSON.parse(armProve.stdout) as { seal: string; subject: { image_sha256: string } };
+    const armImgHex = armRecObj.subject.image_sha256.replace(/^sha256:/, "");
+    const armBaseVerify = runCli(["verify-receipt", "--receipt", armRecPath, "--dir", armRoutine]);
+    assert.equal(armBaseVerify.status, 0, armBaseVerify.stdout + armBaseVerify.stderr);
+    const armStmtId = (JSON.parse(armBaseVerify.stdout) as { statement_id: string }).statement_id;
+    const armSealSha = "sha256:" + createHash("sha256").update(armRecObj.seal, "utf8").digest("hex");
+    const armDitAtt: RuntimeHwAttestation = {
+      arch: "aarch64",
+      loader_profile: "native_kernel",
+      verified_image_sha256: armImgHex,
+      mapped_buffer_sha256: armImgHex,
+      guard_pages_mapped: true,
+      wx_pages_present: false,
+      cet_marker_present: false,
+      shstk_enforced: false,
+      ibt_enforced: false,
+      bti_enforced: true,
+      dit_enforced: true,
+    };
+    const armDitUnsignedPath = writeHw("arm64-dit-unsigned.json", armDitAtt);
+    const armDitSignedPath = signHw("arm64-dit-signed.json", armDitAtt, {
+      statementId: armStmtId,
+      receiptSealSha: armSealSha,
+    });
+    // Unsigned ARM64 DIT sidecar MUST fail closed under `--policy deployed-execution --require-ct`.
+    const rArmUnsigned = runCli([
+      "verify-receipt",
+      "--receipt", armRecPath,
+      "--dir", armRoutine,
+      "--policy", "deployed-execution",
+      "--require-ct",
+      "--hw-attestation", armDitUnsignedPath,
+    ]);
+    assert.equal(rArmUnsigned.status, 1, "unsigned ARM64 DIT sidecar must fail closed under deployed-execution --require-ct");
+    assert.equal(
+      (JSON.parse(rArmUnsigned.stdout) as { code: string }).code,
+      "verify-receipt-hw-attestation-unauthenticated",
+    );
+    // Authenticated, fresh, receipt-bound ARM64 DIT sidecar MUST satisfy `--policy deployed-execution --require-ct`!
+    const rArmSigned = runCli([
+      "verify-receipt",
+      "--receipt", armRecPath,
+      "--dir", armRoutine,
+      "--policy", "deployed-execution",
+      "--require-ct",
+      "--hw-attestation", armDitSignedPath,
+      "--hw-attestation-keyring", hwKeyringPath,
+      "--hw-attestation-clock-utc", NOW_UTC,
+    ]);
+    assert.equal(rArmSigned.status, 0, rArmSigned.stdout + rArmSigned.stderr);
+    const jArmSigned = JSON.parse(rArmSigned.stdout) as {
+      ok: boolean;
+      hw_attestation_authenticated?: boolean;
+      policy_decision?: { ok: boolean; policy: string };
+      hw_attestation?: { ok: boolean; live_enforcements: { dit_enforced: boolean } };
+    };
+    assert.equal(jArmSigned.ok, true);
+    assert.equal(jArmSigned.hw_attestation_authenticated, true);
+    assert.equal(jArmSigned.policy_decision?.ok, true);
+    assert.equal(jArmSigned.policy_decision?.policy, "deployed-execution");
+    assert.equal(jArmSigned.hw_attestation?.ok, true);
+    assert.equal(jArmSigned.hw_attestation?.live_enforcements.dit_enforced, true);
 
     // Negative B: mapped_buffer_sha256 tamper MUST fail closed.
     const tamperedBufPath = writeHw("hw-tampered.json", {

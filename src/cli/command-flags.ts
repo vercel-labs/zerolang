@@ -87,7 +87,8 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
     "verify-receipt",
     [
       "allow-conditional", "arch", "contract", "dir", "expected-statement-id", "hex", "hints",
-      "hw-attestation", "key", "no-cache-hit", "policy", "receipt", "require-bti", "require-ct",
+      "hw-attestation", "hw-attestation-clock-utc", "hw-attestation-keyring", "key", "no-cache-hit",
+      "policy", "receipt", "require-bti", "require-ct",
       "require-dit", "require-functional", "require-ibt", "require-secret-erasure",
       "require-shstk", "require-trusted-solver", "routine", "spec", "wasm",
     ],
