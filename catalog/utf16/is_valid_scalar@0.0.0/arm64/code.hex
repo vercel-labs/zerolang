@@ -1,0 +1,14 @@
+; utf16-arm64/is_valid_scalar (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = cp (u32) -> x0 = 1 if valid Unicode scalar, else 0
+0000: e1 ff 9f d2 ; movz x1, #0xffff
+0004: 01 02 a0 f2 ; movk x1, #0x10, lsl #16
+0008: 1f 00 01 eb ; cmp x0, x1
+000c: e8 00 00 54 ; b.hi ret0
+0010: 01 00 9b d2 ; movz x1, #0xd800
+0014: 01 00 01 cb ; sub x1, x0, x1
+0018: 3f fc 1f f1 ; cmp x1, #0x7ff
+001c: 69 00 00 54 ; b.ls ret0
+0020: 20 00 80 d2 ; mov x0, #1
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 d2 ; ret0: mov x0, #0
+002c: c0 03 5f d6 ; ret
