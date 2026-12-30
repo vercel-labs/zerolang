@@ -1,0 +1,122 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "pair_len"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "k",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "result",
+        "name": "pair_len"
+      },
+      "body": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ne",
+            "a": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "buf",
+              "off": {
+                "op": "var",
+                "name": "k"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 38
+            }
+          },
+          {
+            "op": "ne",
+            "a": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "buf",
+              "off": {
+                "op": "var",
+                "name": "k"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 35
+            }
+          }
+        ]
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "pair_len"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u8",
+            "mem": "pre",
+            "ptr": "buf",
+            "off": {
+              "op": "result",
+              "name": "pair_len"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 38
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u8",
+            "mem": "pre",
+            "ptr": "buf",
+            "off": {
+              "op": "result",
+              "name": "pair_len"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 35
+          }
+        }
+      ]
+    }
+  ]
+}
