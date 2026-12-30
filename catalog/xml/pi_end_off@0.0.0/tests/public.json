@@ -153,6 +153,40 @@
       "returns": {
         "end_off": -1
       }
+    },
+    {
+      "name": "q_after_target_not_gt",
+      "buffers": {
+        "buf": "3c3f613f623f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "double_q_after_target",
+      "buffers": {
+        "buf": "3c3f613f3f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_off": -1
+      }
     }
   ]
 }
