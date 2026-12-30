@@ -1,0 +1,20 @@
+; rat/bigint_cmp (linux-x86_64, zerolang-leaf-v1)
+; rdi=a, rsi=b, rdx=len -> rax = 0 if a<b, 1 if a==b, 2 if a>b (little-endian unsigned)
+0000: 31 c9          ; xor ecx, ecx
+0002: b8 01 00 00 00 ; mov eax, 1
+0007: 48 39 d1       ; loop: cmp rcx, rdx
+000a: 73 1f          ; jae done
+000c: 44 0f b6 04 0f ; movzx r8d, byte ptr [rdi + rcx]
+0011: 44 0f b6 0c 0e ; movzx r9d, byte ptr [rsi + rcx]
+0016: 45 39 c8       ; cmp r8d, r9d
+0019: 74 0b          ; je next
+001b: 72 07          ; jb set0
+001d: b8 02 00 00 00 ; mov eax, 2
+0022: eb 02          ; jmp next
+0024: 31 c0          ; set0: xor eax, eax
+0026: 48 ff c1       ; next: inc rcx
+0029: eb dc          ; jmp loop
+002b: 83 f8 02       ; done: cmp eax, 2
+002e: 76 02          ; jbe ok
+0030: 31 c0          ; xor eax, eax
+0032: c3             ; ok: ret

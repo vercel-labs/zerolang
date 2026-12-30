@@ -1,0 +1,20 @@
+; rat/limb_adc_u64 (linux-x86_64, zerolang-leaf-v1)
+; rdi=a, rsi=b, rdx=cin, rcx=out, r8=out_len -> rax=cout (0|1) or -1, writes u64le sum to out[0..8)
+0000: 48 83 fa 01    ; cmp rdx, 1
+0004: 77 25          ; ja fail
+0006: 49 83 f8 08    ; cmp r8, 8
+000a: 72 1f          ; jb fail
+000c: 4c 8d 0c 37    ; lea r9, [rdi + rsi]
+0010: 31 c0          ; xor eax, eax
+0012: 49 39 f9       ; cmp r9, rdi
+0015: 73 02          ; jae no_c1
+0017: ff c0          ; inc eax
+0019: 4d 8d 14 11    ; no_c1: lea r10, [r9 + rdx]
+001d: 4d 39 ca       ; cmp r10, r9
+0020: 73 05          ; jae store
+0022: b8 01 00 00 00 ; mov eax, 1
+0027: 4c 89 11       ; store: mov qword ptr [rcx], r10
+002a: c3             ; ret
+002b: 31 c0          ; fail: xor eax, eax
+002d: 48 ff c8       ; dec rax
+0030: c3             ; ret

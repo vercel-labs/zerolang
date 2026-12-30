@@ -1,0 +1,23 @@
+; rat-arm64/dec_rescale_ok (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0=val (u64), x1=delta_scale (u32) -> x0 = 1 if val * 10^delta_scale <= UINT64_MAX, else 0
+0000: 20 02 00 b4 ; cbz x0, ret1
+0004: 3f 4c 00 f1 ; cmp x1, #19
+0008: 28 02 00 54 ; b.hi ret0
+000c: 22 33 93 d2 ; movz x2, #0x9999
+0010: 22 33 b3 f2 ; movk x2, #0x9999, lsl #16
+0014: 22 33 d3 f2 ; movk x2, #0x9999, lsl #32
+0018: 22 33 e3 f2 ; movk x2, #0x1999, lsl #48
+001c: e3 03 00 aa ; mov x3, x0
+0020: 04 00 80 d2 ; movz x4, #0
+0024: 9f 00 01 eb ; loop: cmp x4, x1
+0028: e2 00 00 54 ; b.hs ret1
+002c: 7f 00 02 eb ; cmp x3, x2
+0030: e8 00 00 54 ; b.hi ret0
+0034: 63 08 03 8b ; add x3, x3, x3, lsl #2
+0038: 63 00 03 8b ; add x3, x3, x3
+003c: 84 04 00 91 ; add x4, x4, #1
+0040: f9 ff ff 17 ; b loop
+0044: 20 00 80 d2 ; ret1: movz x0, #1
+0048: c0 03 5f d6 ; ret
+004c: 00 00 80 d2 ; ret0: movz x0, #0
+0050: c0 03 5f d6 ; ret

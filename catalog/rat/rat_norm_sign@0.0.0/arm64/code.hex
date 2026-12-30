@@ -1,0 +1,19 @@
+; rat-arm64/rat_norm_sign (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0=sign_n, x1=sign_d, x2=is_zero_n, x3=is_zero_d -> x0 = -1:invalid, 0:zero, 1:pos, 2:neg
+0000: 04 00 01 aa ; orr x4, x0, x1
+0004: 84 00 02 aa ; orr x4, x4, x2
+0008: 84 00 03 aa ; orr x4, x4, x3
+000c: 9f 04 00 f1 ; cmp x4, #1
+0010: 68 01 00 54 ; b.hi fail
+0014: 43 01 00 b5 ; cbnz x3, fail
+0018: e2 00 00 b5 ; cbnz x2, ret0
+001c: 1f 00 01 eb ; cmp x0, x1
+0020: 60 00 00 54 ; b.eq ret1
+0024: 40 00 80 d2 ; movz x0, #2
+0028: c0 03 5f d6 ; ret
+002c: 20 00 80 d2 ; ret1: movz x0, #1
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 d2 ; ret0: movz x0, #0
+0038: c0 03 5f d6 ; ret
+003c: 00 00 80 92 ; fail: movn x0, #0
+0040: c0 03 5f d6 ; ret
