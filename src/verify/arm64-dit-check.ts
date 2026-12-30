@@ -90,11 +90,24 @@ function isRawPstateOrDitWriteWord(word: number): boolean {
   return false;
 }
 
+function toHexOffset(n: number): string {
+  const digits = "0123456789abcdef";
+  if (!Number.isSafeInteger(n) || n < 0) return String(n);
+  if (n === 0) return "0";
+  let v = n;
+  let out = "";
+  while (v > 0) {
+    out = digits.charAt(v % 16) + out;
+    v = Math.floor(v / 16);
+  }
+  return out;
+}
+
 /**
  * Checks a pre-decoded AArch64 instruction stream for `PSTATE.DIT` preservation and CFG closure.
  */
 export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Arm64DitCheckResult {
-  if (!Array.isArray(insns) || insns.length === 0) {
+  if (insns.length === 0) {
     return {
       ok: false,
       code: "dit-empty-stream",
@@ -104,24 +117,26 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
   }
 
   for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i]!;
+    const insn: DecodedInsn = insns[i] as DecodedInsn;
     const opLower = insn.opName.toLowerCase();
     if (FORBIDDEN_DIT_OPS.has(opLower)) {
       return {
         ok: false,
         code: "dit-state-write",
         offset: insn.offset,
-        message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} may modify PSTATE.DIT`,
+        message: `instruction '${insn.opName}' at 0x${toHexOffset(insn.offset)} may modify PSTATE.DIT`,
       };
     }
-    for (let r = 0; r < insn.writesRegs.length; r++) {
-      const reg = insn.writesRegs[r]!.toLowerCase();
+    const writes: readonly string[] = insn.writesRegs;
+    for (let r = 0; r < writes.length; r++) {
+      const regName: string = writes[r] as string;
+      const reg = regName.toLowerCase();
       if (FORBIDDEN_DIT_REGS.has(reg)) {
         return {
           ok: false,
           code: "dit-state-write",
           offset: insn.offset,
-          message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} writes '${insn.writesRegs[r]!}'`,
+          message: `instruction '${insn.opName}' at 0x${toHexOffset(insn.offset)} writes '${regName}'`,
         };
       }
     }
@@ -129,7 +144,7 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
 
   const insnOffsets = new Set<number>();
   for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i]!;
+    const insn: DecodedInsn = insns[i] as DecodedInsn;
     if (!Number.isSafeInteger(insn.offset) || insn.offset < 0 || insn.offset % 4 !== 0) {
       return {
         ok: false,
@@ -143,7 +158,7 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
-        message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} has non-A64 length ${String(insn.length)}`,
+        message: `instruction '${insn.opName}' at 0x${toHexOffset(insn.offset)} has non-A64 length ${String(insn.length)}`,
       };
     }
     if (insnOffsets.has(insn.offset)) {
@@ -151,21 +166,21 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
-        message: `duplicate instruction offset 0x${insn.offset.toString(16)} in decoded stream`,
+        message: `duplicate instruction offset 0x${toHexOffset(insn.offset)} in decoded stream`,
       };
     }
     insnOffsets.add(insn.offset);
   }
 
   for (let i = 0; i < insns.length; i++) {
-    const insn = insns[i]!;
+    const insn: DecodedInsn = insns[i] as DecodedInsn;
     const opLower = insn.opName.toLowerCase();
     if (insn.opClass === "syscall" || insn.opClass === "trap" || FORBIDDEN_CFG_OPS.has(opLower)) {
       return {
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
-        message: `control/exception instruction '${insn.opName}' at 0x${insn.offset.toString(16)} leaves routine boundary`,
+        message: `control/exception instruction '${insn.opName}' at 0x${toHexOffset(insn.offset)} leaves routine boundary`,
       };
     }
     if (insn.opClass === "jmp_indirect" || insn.opClass === "call_indirect") {
@@ -173,7 +188,7 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
-        message: `indirect transfer '${insn.opName}' at 0x${insn.offset.toString(16)} escapes DIT scan`,
+        message: `indirect transfer '${insn.opName}' at 0x${toHexOffset(insn.offset)} escapes DIT scan`,
       };
     }
     const isRet = insn.opClass === "ret" || insn.branchKind === "ret";
@@ -182,14 +197,15 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
         ok: false,
         code: "dit-unclosed-cfg",
         offset: insn.offset,
-        message: `non-LR return '${insn.opName} ${insn.srcReg}' at 0x${insn.offset.toString(16)} escapes DIT scan`,
+        message: `non-LR return '${insn.opName} ${insn.srcReg}' at 0x${toHexOffset(insn.offset)} escapes DIT scan`,
       };
     }
     if (insn.branchKind !== "call") {
       let overwritesLr = insn.dstReg !== null && isLinkReg(insn.dstReg);
       if (!overwritesLr) {
-        for (let r = 0; r < insn.writesRegs.length; r++) {
-          if (isLinkReg(insn.writesRegs[r]!)) {
+        const writes: readonly string[] = insn.writesRegs;
+        for (let r = 0; r < writes.length; r++) {
+          if (isLinkReg(writes[r] as string)) {
             overwritesLr = true;
             break;
           }
@@ -200,7 +216,7 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
           ok: false,
           code: "dit-unclosed-cfg",
           offset: insn.offset,
-          message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} overwrites link register x30, allowing indirect return escape`,
+          message: `instruction '${insn.opName}' at 0x${toHexOffset(insn.offset)} overwrites link register x30, allowing indirect return escape`,
         };
       }
     }
@@ -210,7 +226,7 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
           ok: false,
           code: "dit-unclosed-cfg",
           offset: insn.offset,
-          message: `${insn.branchKind} target ${String(insn.branchTarget)} at 0x${insn.offset.toString(16)} escapes verified slice`,
+          message: `${insn.branchKind} target ${String(insn.branchTarget)} at 0x${toHexOffset(insn.offset)} escapes verified slice`,
         };
       }
     }
@@ -221,7 +237,7 @@ export function checkDecodedArm64DitPreserved(insns: readonly DecodedInsn[]): Ar
           ok: false,
           code: "dit-unclosed-cfg",
           offset: insn.offset,
-          message: `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} falls through into unscanned offset 0x${fallthroughOffset.toString(16)}`,
+          message: `instruction '${insn.opName}' at 0x${toHexOffset(insn.offset)} falls through into unscanned offset 0x${toHexOffset(fallthroughOffset)}`,
         };
       }
     }
