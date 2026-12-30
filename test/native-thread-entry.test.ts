@@ -704,4 +704,133 @@ test("verifyElf wires verifyNativeCloneCallSites automatically on images linking
   });
   assert.equal(misalignRes.ok, false, "internal mid-instruction branch must fail closed");
   if (!misalignRes.ok) assert.equal(misalignRes.code, "clone-misaligned-external-entry");
+
+  // 20. Negative (x86-64 16-bit LEA 0x66 prefix): `lea di, [rip+worker]` writes only low 16 bits
+  //     and preserves attacker-chosen upper 48 bits -> MUST invalidate rdi and fail closed in both
+  //     direct `verifyNativeCloneCallSites` and live `verifyElf`.
+  //   0x00: movabs rdi, 0x0000deadbeef0000 (48 bf 00 00 ef be ad de 00 00) -> 10 bytes
+  //   0x0a: lea di, [rip + 0x16]           (66 8d 3d 16 00 00 00)          -> 7 bytes (target 0x27)
+  //   0x11: mov edx, 0x4000                (ba 00 40 00 00)                -> 5 bytes
+  //   0x16: call +0x0a                     (e8 0a 00 00 00)                -> 5 bytes (target 0x25)
+  //   0x1b: ret                            (c3)
+  const lea16Unit = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: [
+      0x48, 0xbf, 0x00, 0x00, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x00,
+      0x66, 0x8d, 0x3d, 0x16, 0x00, 0x00, 0x00,
+      0xba, 0x00, 0x40, 0x00, 0x00,
+      0xe8, 0x0a, 0x00, 0x00, 0x00,
+      0xc3,
+    ],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [CODE_BASE + 0x25],
+    verifiedWorkerEntryVas: [CODE_BASE + 0x27],
+  });
+  assert.equal(lea16Unit.ok, false, "16-bit RIP-relative lea (0x66 prefix) must invalidate rdi and fail closed");
+  if (!lea16Unit.ok) assert.equal(lea16Unit.code, "clone-unproved-worker-entry");
+
+  const lea16Main: number[] = [];
+  lea16Main.push(0x48, 0xbf, 0x00, 0x00, 0xef, 0xbe, 0xad, 0xde, 0x00, 0x00); // movabs rdi, 0xdeadbeef0000
+  lea16Main.push(0x66, 0x8d, 0x3d, ...rel32Le(MAIN_VA + lea16Main.length, 7, WORKER_VA)); // lea di, [rip+worker]
+  lea16Main.push(0x31, 0xf6); // xor esi, esi
+  lea16Main.push(0xba, 0x00, 0x40, 0x00, 0x00); // mov edx, 16384
+  lea16Main.push(0xe8, ...rel32Le(MAIN_VA + lea16Main.length, 5, SPAWN_VA));
+  lea16Main.push(0x31, 0xff);
+  lea16Main.push(0xe9, ...rel32Le(MAIN_VA + lea16Main.length, 5, EXIT_VA));
+  const lea16Img = buildSpawnWorkerPieImage(lea16Main);
+  const lea16ElfRes = verifyElf(lea16Img.image, {
+    ranges: lea16Img.ranges,
+    layout: "standalone",
+    catalog: lea16Img.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(lea16ElfRes.ok, false, "live verifyElf must refuse 16-bit lea di worker setup");
+  assert.equal(lea16ElfRes.code, "clone-unproved-worker-entry");
+
+  // 21. Negative (x86-64 32-bit LEA without REX.W): `lea edi, [rip+worker]` zero-extends a 32-bit
+  //     truncated value and is NOT a 64-bit PC-relative pointer -> rejected on PIE (`clone-non-pie-worker-entry`)
+  //     and rejected above 4 GiB (`clone-unverified-worker-entry`).
+  const lea32Main: number[] = [];
+  lea32Main.push(0x8d, 0x3d, ...rel32Le(MAIN_VA + lea32Main.length, 6, WORKER_VA)); // lea edi, [rip+worker]
+  lea32Main.push(0x31, 0xf6);
+  lea32Main.push(0xba, 0x00, 0x40, 0x00, 0x00);
+  lea32Main.push(0xe8, ...rel32Le(MAIN_VA + lea32Main.length, 5, SPAWN_VA));
+  lea32Main.push(0x31, 0xff);
+  lea32Main.push(0xe9, ...rel32Le(MAIN_VA + lea32Main.length, 5, EXIT_VA));
+  const lea32Img = buildSpawnWorkerPieImage(lea32Main);
+  const lea32PieRes = verifyElf(lea32Img.image, {
+    ranges: lea32Img.ranges,
+    layout: "standalone",
+    catalog: lea32Img.catalog,
+    checkNativeThreadEntry: true,
+    checkAllocLiveness: false,
+  });
+  assert.equal(lea32PieRes.ok, false, "32-bit lea edi is not PC-relative on ET_DYN PIE");
+  assert.equal(lea32PieRes.code, "clone-non-pie-worker-entry");
+
+  // Above 4 GiB non-PIE check: 32-bit lea edi truncates high 32 bits (0x1_0000_1026 -> 0x1026 != 0x1_0000_1026).
+  const HIGH_BASE = 0x1_0000_1000;
+  const lea32High = verifyNativeCloneCallSites({
+    arch: "linux-x86_64",
+    bytes: [
+      0x8d, 0x3d, 0x20, 0x00, 0x00, 0x00, // 0x00: lea edi, [rip+0x20] -> low32(HIGH_BASE + 0x26) = 0x1026
+      0xba, 0x00, 0x40, 0x00, 0x00,       // 0x06: mov edx, 0x4000
+      0xe8, 0x10, 0x00, 0x00, 0x00,       // 0x0b: call +0x10 -> HIGH_BASE + 0x20
+      0xc3,                               // 0x10: ret
+    ],
+    codeBaseVa: HIGH_BASE,
+    spawnWorkerEntryVas: [HIGH_BASE + 0x20],
+    verifiedWorkerEntryVas: [HIGH_BASE + 0x26],
+  });
+  assert.equal(lea32High.ok, false, "32-bit lea edi above 4 GiB truncates worker VA and must fail closed");
+  if (!lea32High.ok) assert.equal(lea32High.code, "clone-unverified-worker-entry");
+
+  // 22. Negative (AArch64 32-bit W-register width truncation after adr/adrp):
+  //   a) `adrp x0, #0 ; add w0, w0, #0x20 ; movz x2, #16384 ; bl +0x38` -> `add w0` invalidates x0!
+  const armAddW = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: [
+      0x00, 0x00, 0x00, 0x90, // 0x00: adrp x0, #0
+      0x00, 0x80, 0x00, 0x11, // 0x04: add w0, w0, #0x20 (32-bit W-reg!)
+      0x02, 0x00, 0x88, 0xd2, // 0x08: movz x2, #0x4000
+      0x0e, 0x00, 0x00, 0x94, // 0x0c: bl +0x38 -> CODE_BASE + 0x44
+      0xc0, 0x03, 0x5f, 0xd6, // 0x10: ret
+    ],
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [CODE_BASE + 0x44],
+    verifiedWorkerEntryVas: [CODE_BASE + 0x20],
+  });
+  assert.equal(armAddW.ok, false, "AArch64 32-bit add w0 after adrp must invalidate x0 and fail closed");
+  if (!armAddW.ok) assert.equal(armAddW.code, "clone-unproved-worker-entry");
+
+  //   b) `adr x0, #0x20 ; mov w0, w0 ; movz x2, #16384 ; bl +0x38` -> `mov w0, w0` truncates to 32-bit
+  //      and clears pcRelative, so PIE (`requirePcRelativeWorkerVa: true`) AND >4 GiB fail closed!
+  const armMovWBytes = [
+    0x00, 0x01, 0x00, 0x10, // 0x00: adr x0, #0x20
+    0xe0, 0x03, 0x00, 0x2a, // 0x04: mov w0, w0 (32-bit zero-extending truncation!)
+    0x02, 0x00, 0x88, 0xd2, // 0x08: movz x2, #0x4000
+    0x0e, 0x00, 0x00, 0x94, // 0x0c: bl +0x38 -> base + 0x44
+    0xc0, 0x03, 0x5f, 0xd6, // 0x10: ret
+  ];
+  const armMovWPie = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armMovWBytes,
+    codeBaseVa: CODE_BASE,
+    spawnWorkerEntryVas: [CODE_BASE + 0x44],
+    verifiedWorkerEntryVas: [CODE_BASE + 0x20],
+    requirePcRelativeWorkerVa: true,
+  });
+  assert.equal(armMovWPie.ok, false, "AArch64 32-bit mov w0 clears pcRelative on PIE");
+  if (!armMovWPie.ok) assert.equal(armMovWPie.code, "clone-non-pie-worker-entry");
+
+  const armMovWHigh = verifyNativeCloneCallSites({
+    arch: "linux-aarch64",
+    bytes: armMovWBytes,
+    codeBaseVa: HIGH_BASE,
+    spawnWorkerEntryVas: [HIGH_BASE + 0x44],
+    verifiedWorkerEntryVas: [HIGH_BASE + 0x20],
+  });
+  assert.equal(armMovWHigh.ok, false, "AArch64 32-bit mov w0 above 4 GiB truncates pointer and fails closed");
+  if (!armMovWHigh.ok) assert.equal(armMovWHigh.code, "clone-unverified-worker-entry");
 });

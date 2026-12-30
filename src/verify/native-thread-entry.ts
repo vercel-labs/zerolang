@@ -186,10 +186,20 @@ function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, Tr
     if (ma.ripRelative && ma.base === null && ma.index === null) {
       const targetVa = codeBaseVa + insn.offset + insn.length + ma.disp;
       if (Number.isSafeInteger(targetVa) && targetVa >= 0) {
-        regs.set(dst, { val: BigInt(targetVa), pcRelative: insn.opWidth === 64 });
-        return;
+        if (insn.opWidth === 64 && insn.dstSubReg === "full64") {
+          regs.set(dst, { val: BigInt(targetVa), pcRelative: true });
+          return;
+        }
+        if (insn.opWidth === 32 && insn.dstSubReg === "low32") {
+          // 32-bit LEA zero-extends a 32-bit truncated address into the 64-bit register;
+          // it is NOT a full 64-bit PC-relative pointer (fails PIE / >4 GiB checks).
+          regs.set(dst, { val: BigInt(targetVa) & 0xffffffffn, pcRelative: false });
+          return;
+        }
       }
     }
+    // 16-bit LEA (0x66 prefix, opWidth === 16) preserves upper 48 bits of the destination
+    // register, so invalidate the register completely rather than recording a forged pointer.
     clearWritten();
     return;
   }
@@ -198,6 +208,7 @@ function stepX64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, Tr
     insn.opClass === "mov" &&
     (insn.opName === "mov" || insn.opName === "movabs") &&
     dst !== null &&
+    (insn.dstSubReg === "full64" || insn.dstSubReg === "low32") &&
     insn.memAccess.length === 0
   ) {
     if (insn.srcReg !== null) {
@@ -252,7 +263,15 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
     return;
   }
 
-  if (insn.opClass === "adr" && dst !== null && insn.immediate !== null) {
+  if (
+    insn.opClass === "adr" &&
+    dst !== null &&
+    insn.immediate !== null &&
+    insn.opWidth === 64 &&
+    insn.dstSubReg === "full64" &&
+    insn.dstReg !== null &&
+    /^x\d+$/i.test(insn.dstReg)
+  ) {
     const pcVa = codeBaseVa + insn.offset;
     const va =
       insn.opName === "adrp"
@@ -284,17 +303,24 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
     return;
   }
 
-  if (insn.opClass === "mov" && insn.opName === "mov" && dst !== null && insn.srcReg !== null && insn.memAccess.length === 0) {
+  if (
+    insn.opClass === "mov" &&
+    insn.opName === "mov" &&
+    dst !== null &&
+    (insn.dstSubReg === "full64" || insn.dstSubReg === "low32") &&
+    insn.srcReg !== null &&
+    insn.memAccess.length === 0
+  ) {
     const src = normArm64Reg(insn.srcReg);
     if (src === "xzr") {
       regs.set(dst, { val: 0n, pcRelative: false });
       return;
     }
     const sv = src !== null ? regs.get(src) : undefined;
-    if (sv !== undefined) {
+    if (sv !== undefined && (insn.opWidth === 64 || insn.opWidth === 32)) {
       regs.set(dst, {
         val: insn.opWidth === 32 ? sv.val & 0xffffffffn : sv.val,
-        pcRelative: insn.opWidth === 64 && sv.pcRelative,
+        pcRelative: insn.opWidth === 64 && insn.dstSubReg === "full64" && sv.pcRelative,
       });
       return;
     }
@@ -307,7 +333,9 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
     insn.srcReg !== null &&
     insn.immediate !== null &&
     insn.memAccess.length === 0 &&
-    insn.opWidth === 64
+    insn.opWidth === 64 &&
+    insn.dstSubReg === "full64" &&
+    insn.srcSubReg === "full64"
   ) {
     const src = normArm64Reg(insn.srcReg);
     const sv = src !== null ? regs.get(src) : undefined;
