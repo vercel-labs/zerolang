@@ -1989,10 +1989,16 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         const mod = wDec.module;
         let importedFuncCount = 0;
         let importedTableCount = 0;
+        let importedGlobalCount = 0;
+        const importedGlobalTypes: string[] = [];
         for (let i = 0; i < mod.imports.length; i++) {
           const imp = mod.imports[i]!;
           if (imp.desc.kind === "func") importedFuncCount += 1;
           else if (imp.desc.kind === "table") importedTableCount += 1;
+          else if (imp.desc.kind === "global") {
+            importedGlobalCount += 1;
+            importedGlobalTypes.push(imp.desc.globalType.valType);
+          }
         }
 
         // Map EVERY defined Wasm function to EVERY non-data range its body overlaps (sorted by
@@ -2097,7 +2103,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
                 }
               }
               if (graphBudgetExceeded) break;
-              if (!sawOnlyNullOrFunc && !sawFuncRef) {
+              if (!sawOnlyNullOrFunc) {
                 unknownTables.add(tIdx);
               }
             }
@@ -2208,22 +2214,31 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           }
         }
 
-        // Resolve actual Wasm entry range(s) from `start`, all exported functions, AND all
-        // defined functions reachable through exported Wasm tables (`exp.kind === "table"`).
+        // Resolve actual Wasm entry range(s) from `start`, all exported functions, all defined
+        // functions reachable through exported Wasm tables (`exp.kind === "table"`, expanded at
+        // most once per unique table index and charged to the target budget), and all defined
+        // functions exposed via exported `funcref` globals (`exp.kind === "global"`).
         const entryFuncIndices: number[] = [];
         const seenEntryFuncs = new Set<number>();
+        const expandedExportedTables = new Set<number>();
+        const expandedExportedGlobals = new Set<number>();
+        let exportedEntrySteps = 0;
         let unresolvableExportedTable: number | null = null;
+        let unresolvableExportedGlobal: number | null = null;
         if (mod.start !== null && mod.start >= importedFuncCount) {
           seenEntryFuncs.add(mod.start);
           entryFuncIndices.push(mod.start);
         }
         for (let ei = 0; ei < mod.exports.length; ei++) {
+          if (graphBudgetExceeded) break;
           const exp = mod.exports[ei]!;
           if (exp.kind === "func" && exp.index >= importedFuncCount && !seenEntryFuncs.has(exp.index)) {
             seenEntryFuncs.add(exp.index);
             entryFuncIndices.push(exp.index);
           } else if (exp.kind === "table") {
             const tIdx = exp.index;
+            if (expandedExportedTables.has(tIdx)) continue;
+            expandedExportedTables.add(tIdx);
             if (allTablesDynamicallyMutated || unknownTables.has(tIdx)) {
               unresolvableExportedTable = tIdx;
               break;
@@ -2231,17 +2246,61 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
             const tTargets = tableTargets.get(tIdx);
             if (tTargets !== undefined) {
               for (const fnIdx of tTargets) {
+                exportedEntrySteps += 1;
+                if (exportedEntrySteps > MAX_LINKING_TABLE_TARGETS) {
+                  graphBudgetExceeded = true;
+                  graphBudgetMessage = `checked-linking exported table targets exceeded budget (${String(MAX_LINKING_TABLE_TARGETS)})`;
+                  break;
+                }
                 if (fnIdx >= importedFuncCount && !seenEntryFuncs.has(fnIdx)) {
                   seenEntryFuncs.add(fnIdx);
                   entryFuncIndices.push(fnIdx);
                 }
               }
             }
+          } else if (exp.kind === "global") {
+            const gIdx = exp.index;
+            if (expandedExportedGlobals.has(gIdx)) continue;
+            expandedExportedGlobals.add(gIdx);
+            if (gIdx < importedGlobalCount) {
+              if (importedGlobalTypes[gIdx] === "funcref") {
+                unresolvableExportedGlobal = gIdx;
+                break;
+              }
+              continue;
+            }
+            const g = mod.globals[gIdx - importedGlobalCount];
+            if (g === undefined) {
+              unresolvableExportedGlobal = gIdx;
+              break;
+            }
+            if (g.globalType.valType === "funcref") {
+              if (g.globalType.mutable) {
+                unresolvableExportedGlobal = gIdx;
+                break;
+              }
+              for (let ii = 0; ii < g.init.length; ii++) {
+                const insn = g.init[ii]!;
+                if (insn.mnemonic === "ref.func" && insn.imm.kind === "u32") {
+                  const fnIdx = insn.imm.value;
+                  if (fnIdx >= importedFuncCount && !seenEntryFuncs.has(fnIdx)) {
+                    seenEntryFuncs.add(fnIdx);
+                    entryFuncIndices.push(fnIdx);
+                  }
+                } else if (insn.mnemonic === "ref.null" || insn.mnemonic === "end") {
+                  // static null or terminator
+                } else {
+                  unresolvableExportedGlobal = gIdx;
+                  break;
+                }
+              }
+              if (unresolvableExportedGlobal !== null) break;
+            }
           }
         }
         const entryRanges: string[] = [];
         let unmappedEntryFunc: number | null = null;
-        if (unresolvableExportedTable === null) {
+        if (unresolvableExportedTable === null && unresolvableExportedGlobal === null) {
           for (let i = 0; i < entryFuncIndices.length; i++) {
             const fnIdx = entryFuncIndices[i]!;
             const rids = funcToRanges.get(fnIdx);
@@ -2257,6 +2316,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         }
         if (unresolvableExportedTable !== null) {
           resolvedEntryRangeId = `unresolvable-wasm-exported-table@${String(unresolvableExportedTable)}`;
+        } else if (unresolvableExportedGlobal !== null) {
+          resolvedEntryRangeId = `unresolvable-wasm-exported-global@${String(unresolvableExportedGlobal)}`;
         } else if (unmappedEntryFunc !== null) {
           resolvedEntryRangeId = `unmapped-wasm-entry@${String(unmappedEntryFunc)}`;
         } else if (entryRanges.length === 1) {

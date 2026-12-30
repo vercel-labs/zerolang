@@ -667,6 +667,130 @@ test("verifyProject builds real wasm32 cross-range call & call_indirect graphs a
       "termination-waived function exposed via exported Wasm table MUST strip termination from image axes",
     );
     assert.ok(expTblRes.checked_linking.invalidated_axes.includes("termination"));
+
+    // 7. Many export aliases of one Wasm table (Security Review DoS fix):
+    //    Export table 0 under 200 distinct aliases ("t0".."t199") alongside func 0 + func 1;
+    //    table 0 MUST be expanded strictly once (no alias blowup) and verify cleanly.
+    const aliasDir = join(tmp, "wasm-aliased-table-exports");
+    mkdirSync(join(aliasDir, "tests"), { recursive: true });
+    const aliasExports: number[] = [...lebU32(exportName.length), ...exportName, 0x00, 0x00];
+    const ALIAS_COUNT = 200;
+    for (let a = 0; a < ALIAS_COUNT; a++) {
+      const nm = Array.from(Buffer.from(`t${String(a)}`, "utf8"));
+      aliasExports.push(...lebU32(nm.length), ...nm, 0x01, 0x00);
+    }
+    const aliasWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x00]),
+      ...section(4, [0x01, 0x70, 0x01, 0x01, 0x01]),
+      ...section(7, [...lebU32(1 + ALIAS_COUNT), ...aliasExports]),
+      ...section(9, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x01]),
+      ...section(10, [0x02, ...funcBody([0x01]), ...funcBody([0x01])]),
+    ]);
+    const decAlias = decodeWasmModule(aliasWasm);
+    assert.equal(decAlias.ok, true);
+    if (!decAlias.ok) throw new Error("unreachable");
+    const ac0 = decAlias.module.codes[0]!;
+    const ac1 = decAlias.module.codes[1]!;
+    writeFileSync(join(aliasDir, "app"), aliasWasm);
+    writeFileSync(join(aliasDir, "intent.md"), "# wasm-aliased-table\n");
+    writeFileSync(join(aliasDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(aliasDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: ac0.instructionsOffset, capacity: ac0.bodyOffset + ac0.bodySize - ac0.instructionsOffset, used_length: ac0.bodyOffset + ac0.bodySize - ac0.instructionsOffset, allowed_edges: [] },
+          { range_id: "helper", file_offset: ac1.instructionsOffset, capacity: ac1.bodyOffset + ac1.bodySize - ac1.instructionsOffset, used_length: ac1.bodyOffset + ac1.bodySize - ac1.instructionsOffset, allowed_edges: [] },
+        ],
+      }),
+    );
+    const aliasRes = verifyProject({ projectDir: aliasDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(aliasRes.ok, true, `200 export aliases of one table must dedupe cleanly: ${aliasRes.message}`);
+    assert.ok(aliasRes.checked_linking !== undefined && aliasRes.checked_linking.ok === true);
+
+    // 8. Exported funcref global exposing a termination-waived helper (Agent Review r5098720934):
+    //    `func 0` ("entry") is clean and does not call `func 1`; `func 1` ("glob_helper") is
+    //    exposed ONLY through exported immutable `funcref` global "g" = `(ref.func 1)`.
+    //    Checked linking MUST include `func 1` as an entry root and strip `termination`!
+    const expGlobDir = join(tmp, "wasm-exported-funcref-global");
+    mkdirSync(join(expGlobDir, "tests"), { recursive: true });
+    const globName = Array.from(Buffer.from("g", "utf8"));
+    const expGlobWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x00]),
+      // Global section (id=6): 1 immutable funcref global (0x70, mut=0x00), init = ref.func 1 (0xd2 0x01), end (0x0b)
+      ...section(6, [0x01, 0x70, 0x00, 0xd2, 0x01, 0x0b]),
+      // Export section: func 0 ("entry", kind=0x00) AND global 0 ("g", kind=0x03)
+      ...section(7, [0x02, ...lebU32(exportName.length), ...exportName, 0x00, 0x00, ...lebU32(globName.length), ...globName, 0x03, 0x00]),
+      // Declarative element segment (flags=3, elemkind=0x00, [func 1]) to satisfy Wasm validation of ref.func 1
+      ...section(9, [0x01, 0x03, 0x00, 0x01, 0x01]),
+      ...section(10, [
+        0x02,
+        ...funcBody([0x01]),
+        ...funcBodyWithLocals([0x01, 0x01, 0x7f], splitTail),
+      ]),
+    ]);
+    const decExpGlob = decodeWasmModule(expGlobWasm);
+    assert.equal(decExpGlob.ok, true);
+    if (!decExpGlob.ok) throw new Error("unreachable");
+    const gc0 = decExpGlob.module.codes[0]!;
+    const gc1 = decExpGlob.module.codes[1]!;
+    const gr0Len = gc0.bodyOffset + gc0.bodySize - gc0.instructionsOffset;
+    const gr1Len = gc1.bodyOffset + gc1.bodySize - gc1.instructionsOffset;
+    writeFileSync(join(expGlobDir, "app"), expGlobWasm);
+    writeFileSync(join(expGlobDir, "intent.md"), "# wasm-exported-funcref-global\n");
+    writeFileSync(join(expGlobDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(expGlobDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: gc0.instructionsOffset, capacity: gr0Len, used_length: gr0Len, allowed_edges: [] },
+          { range_id: "glob_helper", file_offset: gc1.instructionsOffset, capacity: gr1Len, used_length: gr1Len, allowed_edges: [] },
+        ],
+      }),
+    );
+    const expGlobProbe = verifyProject({ projectDir: expGlobDir, verifierVersion: "0.21.0" });
+    assert.equal(expGlobProbe.ok, false);
+    const globHelperSum = expGlobProbe.ranges.find((r) => r.range_id === "glob_helper");
+    assert.ok(globHelperSum !== undefined && globHelperSum.offset !== null);
+    const globLoopSlice = expGlobWasm.subarray(gc1.instructionsOffset + globHelperSum.offset, gc1.instructionsOffset + globHelperSum.offset + 2);
+    const globLoopSha = "sha256:" + createHash("sha256").update(globLoopSlice).digest("hex");
+    writeFileSync(
+      join(expGlobDir, "exceptions.json"),
+      JSON.stringify({
+        schema: "zerolang-exceptions-v1",
+        max_exceptions: 1,
+        exceptions: [
+          {
+            id: "ex-wasm-expglob-term",
+            range_id: "glob_helper",
+            offset: globHelperSum.offset,
+            length: globLoopSlice.length,
+            bytes_sha256: globLoopSha,
+            kind: "loop-termination",
+            invariant: "Test exported funcref global termination-waived helper",
+            mitigation: "Checked-linking exported funcref global test",
+            reviewed_by: "test",
+          },
+        ],
+      }),
+    );
+    const expGlobRes = verifyProject({ projectDir: expGlobDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(expGlobRes.ok, true, `exported funcref global waived project should verify: ${expGlobRes.message}`);
+    assert.ok(expGlobRes.checked_linking !== undefined && expGlobRes.checked_linking.ok === true);
+    assert.ok(
+      !expGlobRes.checked_linking.effective_image_axes.includes("termination"),
+      "termination-waived function exposed via exported funcref global MUST strip termination from image axes",
+    );
+    assert.ok(expGlobRes.checked_linking.invalidated_axes.includes("termination"));
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
