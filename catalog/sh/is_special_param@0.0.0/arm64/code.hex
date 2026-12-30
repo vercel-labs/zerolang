@@ -1,0 +1,22 @@
+; sh-arm64/is_special_param (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = ch (0..255) -> x0 = 1 if POSIX §2.5.2 special param ('@', '*', '#', '?', '-', '$', '!', '0'), else 0
+0000: 1f 00 01 71 ; cmp w0, #0x40
+0004: 20 02 00 54 ; b.eq ret1 (0048)
+0008: 1f a8 00 71 ; cmp w0, #0x2a
+000c: e0 01 00 54 ; b.eq ret1 (0048)
+0010: 1f 8c 00 71 ; cmp w0, #0x23
+0014: a0 01 00 54 ; b.eq ret1 (0048)
+0018: 1f fc 00 71 ; cmp w0, #0x3f
+001c: 60 01 00 54 ; b.eq ret1 (0048)
+0020: 1f b4 00 71 ; cmp w0, #0x2d
+0024: 20 01 00 54 ; b.eq ret1 (0048)
+0028: 1f 90 00 71 ; cmp w0, #0x24
+002c: e0 00 00 54 ; b.eq ret1 (0048)
+0030: 1f 84 00 71 ; cmp w0, #0x21
+0034: a0 00 00 54 ; b.eq ret1 (0048)
+0038: 1f c0 00 71 ; cmp w0, #0x30
+003c: 60 00 00 54 ; b.eq ret1 (0048)
+0040: 00 00 80 d2 ; movz x0, #0
+0044: c0 03 5f d6 ; ret
+0048: 20 00 80 d2 ; ret1: movz x0, #1
+004c: c0 03 5f d6 ; ret

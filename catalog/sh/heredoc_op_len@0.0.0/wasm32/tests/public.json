@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "dlessdash_3_high_offset", "mem_writes": [{ "offset": 65533, "hex": "3c3c2d" }], "steps": [{ "args": ["i32:65533", "i32:3"], "expected": "i32:3" }] },
+    { "name": "dless_2", "mem_writes": [{ "offset": 16, "hex": "3c3c454f46" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:2" }] },
+    { "name": "single_lt_0", "mem_writes": [{ "offset": 16, "hex": "3c20" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] }
+  ]
+}
