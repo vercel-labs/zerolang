@@ -1,0 +1,155 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "dst": "00",
+        "src": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "out_len": 0
+      }
+    },
+    {
+      "name": "plain",
+      "buffers": {
+        "dst": "0000000000",
+        "src": "68656c6c6f"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "out_len": 5
+      },
+      "post": {
+        "dst": "68656c6c6f"
+      }
+    },
+    {
+      "name": "escapes_nr_t_0",
+      "buffers": {
+        "dst": "00000000000000000000000000",
+        "src": "615c6e625c72635c74645c3065"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 13
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "out_len": 9
+      },
+      "post": {
+        "dst": "610a620d630964006500000000"
+      }
+    },
+    {
+      "name": "slash_quote",
+      "buffers": {
+        "dst": "00000000000000000000",
+        "src": "615c5c625c22635c2764"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 10
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "out_len": 7
+      },
+      "post": {
+        "dst": "615c6222632764000000"
+      }
+    },
+    {
+      "name": "unknown_esc_passthrough",
+      "buffers": {
+        "dst": "0000",
+        "src": "5c78"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 2
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "out_len": 1
+      },
+      "post": {
+        "dst": "7800"
+      }
+    },
+    {
+      "name": "dangling_slash",
+      "buffers": {
+        "dst": "00000000",
+        "src": "6162635c"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "src": {
+          "buffer": "src",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "out_len": -1
+      }
+    }
+  ]
+}
