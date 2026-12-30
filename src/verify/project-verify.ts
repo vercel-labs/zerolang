@@ -671,10 +671,16 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       const imageShaHex = appDigestRaw.startsWith("sha256:")
         ? appDigestRaw.slice("sha256:".length)
         : appDigestRaw;
+      const rangeFileOffsets = new Map<string, number>();
+      for (let ri = 0; ri < project.file.ranges.length; ri++) {
+        const r = project.file.ranges[ri]!;
+        rangeFileOffsets.set(r.range_id, r.file_offset);
+      }
       const waiverCheck = verifyExceptionReviewerWaivers(ledger, {
         target: project.file.target,
         abi: project.file.abi,
         expected_image_sha256: imageShaHex,
+        range_file_offsets: rangeFileOffsets,
         trusted_keys: options.reviewerKeyring ?? {},
         now_utc: options.reviewerClockUtc ?? new Date().toISOString(),
         require_signed_waivers: true,

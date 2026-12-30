@@ -139,6 +139,7 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
     const projectJson = JSON.parse(readFileSync(join(work, "project.json"), "utf8")) as {
       target: string;
       abi: string;
+      ranges: Array<{ range_id: string; file_offset: number; capacity: number; used_length: number }>;
     };
     const { publicKey, privateKey } = generateKeyPairSync("ed25519");
     const pubPem = publicKey.export({ type: "spki", format: "pem" }).toString();
@@ -176,11 +177,15 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
       exceptions: Array<Record<string, unknown>>;
     };
     const first = exDoc.exceptions[0]!;
+    const firstRange = projectJson.ranges.find((r) => r.range_id === String(first.range_id));
+    assert.ok(firstRange !== undefined, "fixture project.json must contain exception range");
     const statementId = computeProjectWaiverStatementId({
       target: projectJson.target,
       abi: projectJson.abi,
       image_sha256: imageSha,
       exception_id: String(first.id),
+      range_id: String(first.range_id),
+      range_file_offset: firstRange.file_offset,
       offset: Number(first.offset),
       length: Number(first.length),
       bytes_sha256: String(first.bytes_sha256),
@@ -287,6 +292,95 @@ test("verifyProject enforces Ed25519 reviewer_waiver signatures on exceptions.js
     });
     assert.equal(forgedRes.ok, false);
     assert.equal(forgedRes.code, "waiver-signature-invalid");
+
+    // 8. Negative: old statement encoding (`zerolang-project-waiver-statement-v2` without absolute
+    //    file offset) signed by a trusted reviewer key MUST be refused (`waiver-binding-mismatch`).
+    const legacyV2Stmt = createHash("sha256")
+      .update(
+        `zerolang-project-waiver-statement-v2\n${projectJson.target}\n${projectJson.abi}\n${imageSha}\n${String(first.id)}\n${String(first.offset)}\n${String(first.length)}\n${String(first.bytes_sha256)}\n`,
+        "utf8",
+      )
+      .digest("hex");
+    first.reviewer_waiver = signReviewerWaiver(
+      {
+        schema: REVIEWER_WAIVER_SCHEMA,
+        image_sha256: imageSha,
+        statement_id: legacyV2Stmt,
+        range_id: String(first.range_id),
+        axis: "spatial",
+        code: String(first.kind),
+        reason: String(first.invariant),
+        reviewer_key_id: "rev-1",
+        expires_utc: "2027-01-31T00:00:00Z",
+      },
+      privPem,
+    );
+    writeFileSync(exPath, JSON.stringify(exDoc, null, 2) + "\n", "utf8");
+    const legacyRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(legacyRes.ok, false, "old v2 waiver statement encoding must be refused");
+    assert.equal(legacyRes.code, "waiver-binding-mismatch");
+
+    // 9. Negative (range-relocation attack): duplicate the exact range bytes at a second file_offset
+    //    in the SAME image, sign a valid v3 waiver for the original file_offset, verify it passes,
+    //    then edit ONLY project.json to relocate the range onto the identical duplicate bytes!
+    //    Because v3 binds range_file_offset + abs_file_offset, relocation MUST fail closed.
+    const dupAppBytes = Buffer.concat([appBytes, appBytes]);
+    const dupImageSha = createHash("sha256").update(dupAppBytes).digest("hex");
+    writeFileSync(join(work, "app"), dupAppBytes);
+    const origRangeOff = firstRange.file_offset;
+    const dupStatementId = computeProjectWaiverStatementId({
+      target: projectJson.target,
+      abi: projectJson.abi,
+      image_sha256: dupImageSha,
+      exception_id: String(first.id),
+      range_id: String(first.range_id),
+      range_file_offset: origRangeOff,
+      offset: Number(first.offset),
+      length: Number(first.length),
+      bytes_sha256: String(first.bytes_sha256),
+    });
+    first.reviewer_waiver = signReviewerWaiver(
+      {
+        schema: REVIEWER_WAIVER_SCHEMA,
+        image_sha256: dupImageSha,
+        statement_id: dupStatementId,
+        range_id: String(first.range_id),
+        axis: "spatial",
+        code: String(first.kind),
+        reason: String(first.invariant),
+        reviewer_key_id: "rev-1",
+        expires_utc: "2027-01-31T00:00:00Z",
+      },
+      privPem,
+    );
+    writeFileSync(exPath, JSON.stringify(exDoc, null, 2) + "\n", "utf8");
+    const beforeRelocate = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(beforeRelocate.ok, true, beforeRelocate.message);
+
+    // Edit ONLY project.json to relocate the range onto the duplicate identical bytes at +appBytes.length.
+    firstRange.file_offset = origRangeOff + appBytes.length;
+    writeFileSync(join(work, "project.json"), JSON.stringify(projectJson, null, 2) + "\n", "utf8");
+    const relocatedRes = verifyProject({
+      projectDir: work,
+      verifierVersion: "0.20.0",
+      reviewerKeyring: keyring,
+      reviewerClockUtc: "2026-12-30T00:00:00Z",
+      requireSignedWaivers: true,
+    });
+    assert.equal(relocatedRes.ok, false, "relocating a signed waiver onto duplicate bytes via project.json must fail closed");
+    assert.equal(relocatedRes.code, "waiver-binding-mismatch");
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

@@ -520,23 +520,30 @@ export function axisForExceptionKind(kind: ExceptionKind): string {
   return "cf";
 }
 
+export const PROJECT_WAIVER_STATEMENT_SCHEMA = "zerolang-project-waiver-statement-v3";
+
 /**
  * Computes the canonical 64-hex per-entry project waiver statement ID bound into Ed25519 reviewer
- * waivers. Binds `(target, abi, image_sha256, exception_id, offset, length, bytes_sha256)` so a
- * signed waiver can never be widened to a larger byte span or replayed onto another entry.
+ * waivers (`zerolang-project-waiver-statement-v3`). Binds `(target, abi, image_sha256,
+ * exception_id, range_id, range_file_offset, abs_file_offset, offset, length, bytes_sha256)` so a
+ * signed waiver can never be widened, replayed onto another entry, or relocated via `project.json`
+ * onto duplicate bytes elsewhere in the same image.
  */
 export function computeProjectWaiverStatementId(input: {
   readonly target: string;
   readonly abi: string;
   readonly image_sha256: string;
   readonly exception_id: string;
+  readonly range_id: string;
+  readonly range_file_offset: number;
   readonly offset: number;
   readonly length: number;
   readonly bytes_sha256: string;
 }): string {
+  const absFileOffset = input.range_file_offset + input.offset;
   return createHash("sha256")
     .update(
-      `zerolang-project-waiver-statement-v2\n${input.target}\n${input.abi}\n${input.image_sha256}\n${input.exception_id}\n${String(input.offset)}\n${String(input.length)}\n${input.bytes_sha256}\n`,
+      `${PROJECT_WAIVER_STATEMENT_SCHEMA}\n${input.target}\n${input.abi}\n${input.image_sha256}\n${input.exception_id}\n${input.range_id}\n${String(input.range_file_offset)}\n${String(absFileOffset)}\n${String(input.offset)}\n${String(input.length)}\n${input.bytes_sha256}\n`,
       "utf8",
     )
     .digest("hex");
@@ -550,7 +557,8 @@ export type ExceptionWaiversCheckResult =
  * Verifies Ed25519 reviewer-signed waivers (`zerolang-reviewer-waiver-v1`) attached to entries
  * in an `ExceptionsLedger`. Fails closed if `require_signed_waivers` is true and any entry lacks
  * a signature, or if any attached signature fails verification against `trusted_keys`, canonical
- * axis, or per-entry `(exception_id, offset, length, bytes_sha256)` statement binding.
+ * axis, or per-entry `(exception_id, range_id, range_file_offset, abs_file_offset, offset, length,
+ * bytes_sha256)` `v3` statement binding.
  */
 export function verifyExceptionReviewerWaivers(
   ledger: ExceptionsLedger,
@@ -558,6 +566,7 @@ export function verifyExceptionReviewerWaivers(
     readonly target: string;
     readonly abi: string;
     readonly expected_image_sha256: string;
+    readonly range_file_offsets: ReadonlyMap<string, number>;
     readonly trusted_keys: Readonly<Record<string, string>>;
     readonly now_utc: string;
     readonly require_signed_waivers: boolean;
@@ -577,11 +586,28 @@ export function verifyExceptionReviewerWaivers(
       }
       continue;
     }
+    const rangeFileOffset = opts.range_file_offsets.get(entry.range_id);
+    if (
+      rangeFileOffset === undefined ||
+      !Number.isSafeInteger(rangeFileOffset) ||
+      rangeFileOffset < 0 ||
+      !Number.isSafeInteger(entry.offset) ||
+      entry.offset < 0 ||
+      !Number.isSafeInteger(rangeFileOffset + entry.offset)
+    ) {
+      return {
+        ok: false,
+        code: "waiver-binding-mismatch",
+        message: `exception "${entry.id}" references range "${entry.range_id}" without a valid absolute file_offset`,
+      };
+    }
     const expectedStatementId = computeProjectWaiverStatementId({
       target: opts.target,
       abi: opts.abi,
       image_sha256: opts.expected_image_sha256,
       exception_id: entry.id,
+      range_id: entry.range_id,
+      range_file_offset: rangeFileOffset,
       offset: entry.offset,
       length: entry.length,
       bytes_sha256: entry.bytes_sha256,
