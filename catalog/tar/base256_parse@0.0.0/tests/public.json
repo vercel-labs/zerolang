@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_val",
+      "buffers": {
+        "buf": "800000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": {
+          "u64": "0"
+        }
+      }
+    },
+    {
+      "name": "large_16gib",
+      "buffers": {
+        "buf": "800000000000000400000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": {
+          "u64": "17179869184"
+        }
+      }
+    },
+    {
+      "name": "short_11",
+      "buffers": {
+        "buf": "8000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      }
+    },
+    {
+      "name": "not_base256",
+      "buffers": {
+        "buf": "303030303030303030303000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      }
+    },
+    {
+      "name": "negative_ff",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      }
+    },
+    {
+      "name": "overflow_bit63",
+      "buffers": {
+        "buf": "800000008000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      }
+    },
+    {
+      "name": "overflow_hi_byte",
+      "buffers": {
+        "buf": "800000010000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "val": {
+          "u64": "18446744073709551615"
+        }
+      }
+    }
+  ]
+}

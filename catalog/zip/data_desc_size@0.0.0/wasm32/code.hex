@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 08                                              ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                            ; (i32, i32, i32) -> i32
+0012: 03 02                                              ; function section
+0014: 01 00                                              ; 1 func: type 0
+0016: 05 04                                              ; memory section
+0018: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001c: 07 1b                                              ; export section
+001e: 02                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0028: 0e 64 61 74 61 5f 64 65 73 63 5f 73 69 7a 65 00 00 ; export "data_desc_size" func 0
+0039: 0a 62                                              ; code section
+003b: 01                                                 ; 1 body
+003c: 60                                                 ; body size (96)
+003d: 01 01 7f                                           ; 1 i32 local: 3=need
+0040: 20 02 41 01 4b 04 40 41 7f 0f 0b                   ; if is_zip64 >u 1: return -1
+004b: 20 01 41 0c 49 04 40 41 7f 0f 0b                   ; if len <u 12: return -1
+0056: 41 0c 20 02 41 03 74 6a 21 03                      ; need = 12 + (is_zip64 << 3)
+0060: 20 00 2d 00 00 41 d0 00 46                         ; buf[0] == 0x50
+0069: 20 00 2d 00 01 41 cb 00 46 71                      ; & buf[1] == 0x4b
+0073: 20 00 2d 00 02 41 07 46 71                         ; & buf[2] == 0x07
+007c: 20 00 2d 00 03 41 08 46 71                         ; & buf[3] == 0x08
+0085: 04 40 20 03 41 04 6a 21 03 0b                      ; if sig: need += 4
+008f: 20 03 20 01 4b 04 40 41 7f 0f 0b                   ; if need >u len: return -1
+009a: 20 03 0b                                           ; return need; end

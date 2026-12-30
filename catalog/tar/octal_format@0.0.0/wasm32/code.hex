@@ -1,0 +1,35 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 09                                                             ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                        ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                             ; function section
+0015: 01 00                                                             ; 1 func: type 0
+0017: 05 04                                                             ; memory section
+0019: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001d: 07 19                                                             ; export section
+001f: 02                                                                ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0029: 0c 6f 63 74 61 6c 5f 66 6f 72 6d 61 74 00 00                      ; export "octal_format" func 0
+0038: 0a a8 01                                                          ; code section
+003b: 01                                                                ; 1 body
+003c: a5 01                                                             ; body size (165)
+003e: 01 03 7f                                                          ; 3 i32 locals: 4=i, 5=v, 6=p
+0041: 20 03 41 02 49 04 40 41 7f 0f 0b                                  ; if width <u 2: return -1
+004c: 20 03 41 0c 4b 04 40 41 7f 0f 0b                                  ; if width >u 12: return -1
+0057: 20 03 20 02 4b 04 40 41 7f 0f 0b                                  ; if width >u out_len: return -1
+0062: 20 01 41 80 80 04 20 03 6b 4b 04 40 41 7f 0f 0b                   ; if out >u 65536 - width: return -1
+0072: 20 00 ad 20 03 41 01 6b 41 03 6c ad 88 42 00 52 04 40 41 7f 0f 0b ; if val overflow: return -1
+0088: 20 03 41 01 6b 21 04                                              ; i = width - 1
+008f: 20 01 20 04 6a 22 06                                              ; p = out + i
+0096: 41 ff ff 03 4b 04 40 41 7f 0f 0b                                  ; if p >u 65535: return -1
+00a1: 20 06 41 00 3a 00 00                                              ; mem[p] = 0
+00a8: 20 00 21 05                                                       ; v = val
+00ac: 03 40                                                             ; loop
+00ae: 20 04 41 01 6b 21 04                                              ; i -= 1
+00b5: 20 06 41 01 6b 22 06                                              ; p -= 1
+00bc: 41 ff ff 03 4b 04 40 41 7f 0f 0b                                  ; if p >u 65535: return -1
+00c7: 20 06 20 05 41 07 71 41 30 6a 3a 00 00                            ; mem[p] = (v & 7) + '0'
+00d4: 20 05 41 03 76 21 05                                              ; v >>= 3
+00db: 20 04 0d 00                                                       ; br_if (i != 0)
+00df: 0b                                                                ; end loop
+00e0: 20 03 0b                                                          ; return width; end

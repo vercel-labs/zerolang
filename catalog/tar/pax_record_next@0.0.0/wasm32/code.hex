@@ -1,0 +1,45 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1c                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0f 70 61 78 5f 72 65 63 6f 72 64 5f 6e 65 78 74 00 00 ; export "pax_record_next" func 0
+0039: 0a ca 01                                              ; code section
+003c: 01                                                    ; 1 body
+003d: c7 01                                                 ; body size (199)
+003f: 01 04 7f                                              ; 4 i32 locals: 2=i, 3=rec_len, 4=st, 5=b
+0042: 20 01 41 05 49 04 40 41 7f 0f 0b                      ; if len <u 5: return -1
+004d: 03 40                                                 ; loop
+004f: 20 00 20 02 6a 2d 00 00 21 05                         ; b = buf[i]
+0059: 20 04 45 04 40                                        ; if st == 0
+005e: 20 05 41 20 46 04 40                                  ; if b == ' '
+0065: 20 03 20 02 41 04 6a 49 04 40 41 7f 0f 0b             ; if rec_len <u i + 4: return -1
+0073: 41 01 21 04                                           ; st = 1
+0077: 05                                                    ; else (digit)
+0078: 20 05 41 30 6b 41 09 4b 04 40 41 7f 0f 0b             ; if (b - '0') >u 9: return -1
+0086: 20 03 41 0a 6c 20 05 41 30 6b 6a 22 03                ; rec_len = rec_len*10 + (b - '0')
+0093: 45 04 40 41 7f 0f 0b                                  ; if rec_len == 0: return -1
+009a: 20 03 20 01 4b 04 40 41 7f 0f 0b                      ; if rec_len >u len: return -1
+00a5: 0b                                                    ; end if b == ' '
+00a6: 05                                                    ; else (st >= 1)
+00a7: 20 02 41 01 6a 20 03 46 04 40                         ; if i + 1 == rec_len
+00b1: 20 04 41 03 46 20 05 41 0a 46 71 04 40 20 03 0f 0b    ; if st == 3 && b == '\n': return rec_len
+00c2: 41 7f 0f                                              ; return -1
+00c5: 0b                                                    ; end if i + 1 == rec_len
+00c6: 20 04 41 03 47 04 40                                  ; if st != 3
+00cd: 20 05 41 0a 46 04 40 41 7f 0f 0b                      ; if b == '\n': return -1
+00d8: 20 05 41 3d 46 04 40                                  ; if b == '='
+00df: 20 04 41 01 46 04 40 41 7f 0f 0b                      ; if st == 1: return -1
+00ea: 41 03 21 04                                           ; st = 3
+00ee: 05 41 02 21 04 0b                                     ; else: st = 2; end if '='
+00f4: 0b                                                    ; end if st != 3
+00f5: 0b                                                    ; end if st == 0
+00f6: 20 02 41 01 6a 22 02 20 01 49 0d 00                   ; i += 1; br_if (i <u len)
+0102: 0b                                                    ; end loop
+0103: 41 7f 0b                                              ; return -1; end

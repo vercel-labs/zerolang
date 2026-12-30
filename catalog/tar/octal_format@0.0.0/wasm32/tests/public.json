@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mode_0644_w8",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:420",
+            "i32:16",
+            "i32:8",
+            "i32:8"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "3030303036343400"
+        }
+      ]
+    },
+    {
+      "name": "max_u32_w12",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:4294967295",
+            "i32:16",
+            "i32:12",
+            "i32:12"
+          ],
+          "expected": "i32:12"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "333737373737373737373700"
+        }
+      ]
+    },
+    {
+      "name": "overflow_w2_fails_clean",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:8",
+            "i32:16",
+            "i32:2",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "aaaa"
+        }
+      ]
+    },
+    {
+      "name": "short_buf_fails_clean",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:420",
+            "i32:16",
+            "i32:7",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "aaaaaaaaaaaaaa"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,36 @@
+; zip/dos_datetime_pack (linux-x86_64, zerolang-leaf-v1)
+; rdi=y_off, rsi=m, rdx=d, rcx=h, r8=min, r9=sec -> rax = packed u32 (date<<16)|time, or -1
+0000: 48 83 ff 7f ; cmp rdi, 127
+0004: 77 58       ; ja fail
+0006: 48 8d 46 ff ; lea rax, [rsi - 1]
+000a: 48 83 f8 0b ; cmp rax, 11
+000e: 77 4e       ; ja fail
+0010: 48 8d 42 ff ; lea rax, [rdx - 1]
+0014: 48 83 f8 1e ; cmp rax, 30
+0018: 77 44       ; ja fail
+001a: 48 83 f9 17 ; cmp rcx, 23
+001e: 77 3e       ; ja fail
+0020: 49 83 f8 3b ; cmp r8, 59
+0024: 77 38       ; ja fail
+0026: 49 83 f9 3b ; cmp r9, 59
+002a: 77 32       ; ja fail
+002c: 89 f8       ; mov eax, edi
+002e: c1 e0 09    ; shl eax, 9
+0031: 41 89 f2    ; mov r10d, esi
+0034: 41 c1 e2 05 ; shl r10d, 5
+0038: 44 09 d0    ; or eax, r10d
+003b: 09 d0       ; or eax, edx
+003d: c1 e0 10    ; shl eax, 16
+0040: 41 89 ca    ; mov r10d, ecx
+0043: 41 c1 e2 0b ; shl r10d, 11
+0047: 44 09 d0    ; or eax, r10d
+004a: 45 89 c2    ; mov r10d, r8d
+004d: 41 c1 e2 05 ; shl r10d, 5
+0051: 44 09 d0    ; or eax, r10d
+0054: 45 89 ca    ; mov r10d, r9d
+0057: 41 d1 ea    ; shr r10d, 1
+005a: 44 09 d0    ; or eax, r10d
+005d: c3          ; ret
+005e: 31 c0       ; fail: xor eax, eax
+0060: 48 ff c8    ; dec rax
+0063: c3          ; ret

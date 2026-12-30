@@ -1,0 +1,37 @@
+; tar/base256_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = non-negative 63-bit GNU base-256 integer, or UINT64_MAX (0xffffffffffffffff)
+0000: 48 83 fe 0c    ; cmp rsi, 12
+0004: 75 5f          ; jne fail
+0006: 8b 07          ; mov eax, dword ptr [rdi]
+0008: 3d 80 00 00 00 ; cmp eax, 0x00000080
+000d: 75 56          ; jne fail
+000f: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0013: 3c 7f          ; cmp al, 0x7f
+0015: 77 4e          ; ja fail
+0017: 48 c1 e0 08    ; shl rax, 8
+001b: 0f b6 57 05    ; movzx edx, byte ptr [rdi + 5]
+001f: 48 09 d0       ; or rax, rdx
+0022: 48 c1 e0 08    ; shl rax, 8
+0026: 0f b6 57 06    ; movzx edx, byte ptr [rdi + 6]
+002a: 48 09 d0       ; or rax, rdx
+002d: 48 c1 e0 08    ; shl rax, 8
+0031: 0f b6 57 07    ; movzx edx, byte ptr [rdi + 7]
+0035: 48 09 d0       ; or rax, rdx
+0038: 48 c1 e0 08    ; shl rax, 8
+003c: 0f b6 57 08    ; movzx edx, byte ptr [rdi + 8]
+0040: 48 09 d0       ; or rax, rdx
+0043: 48 c1 e0 08    ; shl rax, 8
+0047: 0f b6 57 09    ; movzx edx, byte ptr [rdi + 9]
+004b: 48 09 d0       ; or rax, rdx
+004e: 48 c1 e0 08    ; shl rax, 8
+0052: 0f b6 57 0a    ; movzx edx, byte ptr [rdi + 10]
+0056: 48 09 d0       ; or rax, rdx
+0059: 48 c1 e0 08    ; shl rax, 8
+005d: 0f b6 57 0b    ; movzx edx, byte ptr [rdi + 11]
+0061: 48 09 d0       ; or rax, rdx
+0064: c3             ; ret
+0065: b8 ff ff ff ff ; fail: mov eax, 0xffffffff
+006a: 48 c1 e0 20    ; shl rax, 32
+006e: ba ff ff ff ff ; mov edx, 0xffffffff
+0073: 48 09 d0       ; or rax, rdx
+0076: c3             ; ret

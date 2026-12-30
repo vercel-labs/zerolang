@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_21",
+      "buffers": {
+        "buf": "504b05060000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 21
+        },
+        "len": 21
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "exact_at_0",
+      "buffers": {
+        "buf": "504b0506000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 22
+        },
+        "len": 22
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "with_comment_4",
+      "buffers": {
+        "buf": "504b050600000000000000000000000000000000040061626364"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "off": 0
+      }
+    },
+    {
+      "name": "bad_comment_len",
+      "buffers": {
+        "buf": "504b050600000000000000000000000000000000050061626364"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 26
+        },
+        "len": 26
+      },
+      "returns": {
+        "off": -1
+      }
+    },
+    {
+      "name": "after_10_prefix",
+      "buffers": {
+        "buf": "00000000000000000000504b0506000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "off": 10
+      }
+    },
+    {
+      "name": "rightmost_wins",
+      "buffers": {
+        "buf": "504b0506000000000000000000000000000000001600504b0506000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 44
+        },
+        "len": 44
+      },
+      "returns": {
+        "off": 22
+      }
+    },
+    {
+      "name": "no_sig",
+      "buffers": {
+        "buf": "00000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 40
+        },
+        "len": 40
+      },
+      "returns": {
+        "off": -1
+      }
+    }
+  ]
+}
