@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "alloc_aligned_16",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000003100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:32", "i64:16"], "expected": "i64:16" }],
+      "mem_checks": [{ "offset": 16, "hex": "001000000000000030100000000000000020000000000000" }]
+    },
+    {
+      "name": "alloc_from_base_zero_offset",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:64", "i64:8"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "001000000000000040100000000000000020000000000000" }]
+    },
+    {
+      "name": "reject_align_zero",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:16", "i64:0"], "expected": "i64:-1" }]
+    },
+    {
+      "name": "reject_non_pow2_align",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:16", "i64:6"], "expected": "i64:-1" }]
+    },
+    {
+      "name": "reject_oom",
+      "mem_writes": [{ "offset": 16, "hex": "001000000000000000100000000000000020000000000000" }],
+      "steps": [{ "args": ["i32:16", "i64:4097", "i64:1"], "expected": "i64:-1" }]
+    },
+    {
+      "name": "reject_oob_ptr",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65513", "i64:16", "i64:8"], "expected": "i64:-1" }]
+    }
+  ]
+}

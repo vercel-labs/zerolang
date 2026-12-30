@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "l0",
+      "params": {
+        "tick": 65,
+        "level": 0
+      },
+      "returns": {
+        "slot": 1
+      }
+    },
+    {
+      "name": "l1",
+      "params": {
+        "tick": 65,
+        "level": 1
+      },
+      "returns": {
+        "slot": 1
+      }
+    },
+    {
+      "name": "l2",
+      "params": {
+        "tick": 20492,
+        "level": 2
+      },
+      "returns": {
+        "slot": 5
+      }
+    },
+    {
+      "name": "l3",
+      "params": {
+        "tick": 16515171,
+        "level": 3
+      },
+      "returns": {
+        "slot": 63
+      }
+    },
+    {
+      "name": "bad_l4",
+      "params": {
+        "tick": 100,
+        "level": 4
+      },
+      "returns": {
+        "slot": -1
+      }
+    },
+    {
+      "name": "bad_255",
+      "params": {
+        "tick": 100,
+        "level": 255
+      },
+      "returns": {
+        "slot": -1
+      }
+    }
+  ]
+}

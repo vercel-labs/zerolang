@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "coalesce_64_and_128",
+      "mem_writes": [{ "offset": 16, "hex": "40000000000000008000000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:192" }],
+      "mem_checks": [{ "offset": 16, "hex": "c0000000000000000000000000000000" }]
+    },
+    {
+      "name": "left_live_no_coalesce",
+      "mem_writes": [{ "offset": 16, "hex": "41000000000000008000000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "41000000000000008000000000000000" }]
+    },
+    {
+      "name": "right_live_no_coalesce",
+      "mem_writes": [{ "offset": 16, "hex": "40000000000000008100000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:0" }]
+    },
+    {
+      "name": "left_zero_no_coalesce",
+      "mem_writes": [{ "offset": 16, "hex": "00000000000000008000000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:0" }]
+    },
+    {
+      "name": "overflow_returns_max",
+      "mem_writes": [{ "offset": 16, "hex": "00000000000000800000000000000080" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:-1" }],
+      "mem_checks": [{ "offset": 16, "hex": "00000000000000800000000000000080" }]
+    },
+    {
+      "name": "oob_ptr_returns_0",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65521"], "expected": "i64:0" }]
+    }
+  ]
+}

@@ -1,0 +1,102 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_ts",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000070008000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "rfc9562_v7_example",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "017f22e279b07cc398c4dc0c0c07398f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:1645557742000"
+        }
+      ]
+    },
+    {
+      "name": "max_48bit_ts",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffff70008000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:281474976710655"
+        }
+      ]
+    },
+    {
+      "name": "ordered_bytes",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0102030405067fffbfffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i64:1108152157446"
+        }
+      ]
+    },
+    {
+      "name": "unaligned_offset_1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ff017f22e279b07cc398c4dc0c0c07398faa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17"
+          ],
+          "expected": "i64:1645557742000"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_returns_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65521"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

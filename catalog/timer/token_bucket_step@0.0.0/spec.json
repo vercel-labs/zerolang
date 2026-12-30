@@ -1,0 +1,110 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "rem"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "tokens"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "refill"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "capacity"
+              }
+            },
+            "then": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "tokens"
+              },
+              "b": {
+                "op": "param",
+                "name": "refill"
+              }
+            },
+            "else": {
+              "op": "param",
+              "name": "capacity"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "cost"
+          }
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "tokens"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "refill"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "capacity"
+              }
+            },
+            "then": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "tokens"
+              },
+              "b": {
+                "op": "param",
+                "name": "refill"
+              }
+            },
+            "else": {
+              "op": "param",
+              "name": "capacity"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "cost"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      }
+    }
+  ]
+}

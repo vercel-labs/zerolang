@@ -1,0 +1,54 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i64:-3750763034362895579"
+        }
+      ]
+    },
+    {
+      "name": "abcde",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "6162636465"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:5"
+          ],
+          "expected": "i64:2260915612829301322"
+        }
+      ]
+    },
+    {
+      "name": "abcdef",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "616263646566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:6"
+          ],
+          "expected": "i64:2594670854942755800"
+        }
+      ]
+    }
+  ]
+}

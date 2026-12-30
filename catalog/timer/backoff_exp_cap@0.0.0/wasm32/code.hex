@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 1c                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 0f 62 61 63 6b 6f 66 66 5f 65 78 70 5f 63 61 70 00 00 ; export "backoff_exp_cap" func 0
+003a: 0a 3d                                                 ; code section (61 bytes)
+003c: 01                                                    ; 1 body
+003d: 3b                                                    ; body size (59 bytes)
+003e: 01 02 7e                                              ; 2 i64 locals: 3=prod, 4=cap64
+0041: 20 00 45 04 40 41 00 0f 0b                            ; if base == 0 return 0
+004a: 20 00 20 02 4f 04 40 20 02 0f 0b                      ; if base >=u cap return cap
+0055: 20 01 41 20 4f 04 40 20 02 0f 0b                      ; if attempt >=u 32 return cap
+0060: 20 00 ad 20 01 ad 86 22 03                            ; prod = (u64)base << (u64)attempt
+0069: 20 02 ad 22 04                                        ; cap64 = (u64)cap
+006e: 56 04 40 20 02 0f 0b                                  ; if prod >u cap64 return cap
+0075: 20 03 a7                                              ; (i32)prod
+0078: 0b                                                    ; end

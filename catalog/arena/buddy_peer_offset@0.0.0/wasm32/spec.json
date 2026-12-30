@@ -1,0 +1,33 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "offset", "kind": "int", "sort": "u64" },
+    { "name": "order", "kind": "int", "sort": "u64" }
+  ],
+  "returns": [{ "name": "peer_or_err", "sort": "u64" }],
+  "lets": {
+    "blk": { "op": "shl", "a": { "op": "lit", "sort": "u64", "v": 1 }, "b": { "op": "param", "name": "order" } },
+    "mask": { "op": "sub", "a": { "op": "let", "name": "blk" }, "b": { "op": "lit", "sort": "u64", "v": 1 } },
+    "ok": {
+      "op": "and",
+      "args": [
+        { "op": "ule", "a": { "op": "param", "name": "order" }, "b": { "op": "lit", "sort": "u64", "v": 60 } },
+        { "op": "eq", "a": { "op": "bitand", "a": { "op": "param", "name": "offset" }, "b": { "op": "let", "name": "mask" } }, "b": { "op": "lit", "sort": "u64", "v": 0 } }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "peer_or_err" },
+      "b": {
+        "op": "ite",
+        "cond": { "op": "let", "name": "ok" },
+        "then": { "op": "bitxor", "a": { "op": "param", "name": "offset" }, "b": { "op": "let", "name": "blk" } },
+        "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" }
+      }
+    }
+  ]
+}

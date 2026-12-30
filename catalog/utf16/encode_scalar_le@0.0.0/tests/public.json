@@ -1,0 +1,152 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ascii_A",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "cp": 65
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "4100aaaa"
+      }
+    },
+    {
+      "name": "euro_20ac",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "cp": 8364
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "ac20aaaa"
+      }
+    },
+    {
+      "name": "grinning_1f600",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "cp": 128512
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "3dd800de"
+      }
+    },
+    {
+      "name": "max_10ffff",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "cp": 1114111
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "ffdbffdf"
+      }
+    },
+    {
+      "name": "surr_reject",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "cp": 55296
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "cap_1_bmp_fail",
+      "buffers": {
+        "dst": "aa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 1
+        },
+        "cap": 1,
+        "cp": 65
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "aa"
+      }
+    },
+    {
+      "name": "cap_3_supp_fail",
+      "buffers": {
+        "dst": "aaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "cap": 3,
+        "cp": 128512
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "aaaaaa"
+      }
+    }
+  ]
+}

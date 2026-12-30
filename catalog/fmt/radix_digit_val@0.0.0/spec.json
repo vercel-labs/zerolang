@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "val" },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            { "op": "ult", "a": { "op": "param", "name": "radix" }, "b": { "op": "lit", "sort": "u64", "v": 2 } },
+            { "op": "ugt", "a": { "op": "param", "name": "radix" }, "b": { "op": "lit", "sort": "u64", "v": 36 } }
+          ]
+        },
+        "then": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "and",
+            "args": [
+              { "op": "uge", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 48 } },
+              { "op": "ule", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 57 } },
+              {
+                "op": "ult",
+                "a": { "op": "sub", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 48 } },
+                "b": { "op": "param", "name": "radix" }
+              }
+            ]
+          },
+          "then": { "op": "sub", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 48 } },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "and",
+              "args": [
+                { "op": "uge", "a": { "op": "bitor", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 32 } }, "b": { "op": "lit", "sort": "u64", "v": 97 } },
+                { "op": "ule", "a": { "op": "bitor", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 32 } }, "b": { "op": "lit", "sort": "u64", "v": 122 } },
+                {
+                  "op": "ult",
+                  "a": {
+                    "op": "add",
+                    "a": { "op": "sub", "a": { "op": "bitor", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 32 } }, "b": { "op": "lit", "sort": "u64", "v": 97 } },
+                    "b": { "op": "lit", "sort": "u64", "v": 10 }
+                  },
+                  "b": { "op": "param", "name": "radix" }
+                }
+              ]
+            },
+            "then": {
+              "op": "add",
+              "a": { "op": "sub", "a": { "op": "bitor", "a": { "op": "param", "name": "ch" }, "b": { "op": "lit", "sort": "u64", "v": 32 } }, "b": { "op": "lit", "sort": "u64", "v": 97 } },
+              "b": { "op": "lit", "sort": "u64", "v": 10 }
+            },
+            "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffff" }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_base",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:10",
+            "i32:5000"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "attempt_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:100",
+            "i32:0",
+            "i32:5000"
+          ],
+          "expected": "i32:100"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "attempt_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:100",
+            "i32:3",
+            "i32:5000"
+          ],
+          "expected": "i32:800"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "clamped",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:100",
+            "i32:10",
+            "i32:5000"
+          ],
+          "expected": "i32:5000"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "huge_attempt",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:100",
+            "i32:60000"
+          ],
+          "expected": "i32:60000"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "base_gt_cap",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:9000",
+            "i32:0",
+            "i32:5000"
+          ],
+          "expected": "i32:5000"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

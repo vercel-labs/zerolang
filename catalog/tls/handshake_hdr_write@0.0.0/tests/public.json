@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "client_hello",
+      "buffers": {
+        "out": "aaaaaaaaaaaa"
+      },
+      "params": {
+        "ht": 1,
+        "body_len": 66051,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 6
+        },
+        "out_len": 6
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "out": "01010203aaaa"
+      }
+    },
+    {
+      "name": "key_update",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "ht": 24,
+        "body_len": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "out": "18000001"
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "out": "aaaaaa"
+      },
+      "params": {
+        "ht": 1,
+        "body_len": 10,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 3
+        },
+        "out_len": 3
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaa"
+      }
+    },
+    {
+      "name": "bad_ht",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "ht": 9,
+        "body_len": 10,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "over_24bit",
+      "buffers": {
+        "out": "aaaaaaaa"
+      },
+      "params": {
+        "ht": 1,
+        "body_len": 16777216,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "out_len": 4
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "out": "aaaaaaaa"
+      }
+    }
+  ]
+}
