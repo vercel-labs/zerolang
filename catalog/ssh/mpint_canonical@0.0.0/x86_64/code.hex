@@ -1,0 +1,24 @@
+; ssh/mpint_canonical (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if canonical RFC 4251 §5 mpint value octets, else 0
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 2a          ; jz ret1
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 48 83 fe 01    ; cmp rsi, 1
+000c: 75 06          ; jne two
+000e: 85 c0          ; test eax, eax
+0010: 74 23          ; jz ret0
+0012: eb 1b          ; jmp ret1
+0014: 0f b6 57 01    ; two: movzx edx, byte ptr [rdi + 1]
+0018: 85 c0          ; test eax, eax
+001a: 75 07          ; jnz chk_ff
+001c: f6 c2 80       ; test dl, 0x80
+001f: 74 14          ; jz ret0
+0021: eb 0c          ; jmp ret1
+0023: 3d ff 00 00 00 ; chk_ff: cmp eax, 0xff
+0028: 75 05          ; jne ret1
+002a: f6 c2 80       ; test dl, 0x80
+002d: 75 06          ; jnz ret0
+002f: b8 01 00 00 00 ; ret1: mov eax, 1
+0034: c3             ; ret
+0035: 31 c0          ; ret0: xor eax, eax
+0037: c3             ; ret

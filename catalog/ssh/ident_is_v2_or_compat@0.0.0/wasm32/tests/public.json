@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d322e30"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "v2_exact",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d322e302d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "v2_openssh",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d322e302d4f70656e5353485f392e360d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:21"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "compat_short",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d312e3939"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:8"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "compat_ok",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d312e39392d436973636f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:14"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "v1_5",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "5353482d312e352d6f6c64"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:11"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
