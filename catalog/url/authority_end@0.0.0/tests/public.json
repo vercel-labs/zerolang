@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "b": "" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "auth_end": 0 } },
+    { "name": "host_then_slash", "buffers": { "b": "6578616d706c652e636f6d2f70617468" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 16 }, "len": 16 }, "returns": { "auth_end": 11 } },
+    { "name": "host_port_then_query", "buffers": { "b": "686f73743a383038303f613d31" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "auth_end": 9 } },
+    { "name": "userinfo_host_then_frag", "buffers": { "b": "75406823736563" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "auth_end": 3 } },
+    { "name": "no_delim", "buffers": { "b": "5b3a3a315d3a343433" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "auth_end": 9 } },
+    { "name": "leading_slash", "buffers": { "b": "2f746d70" }, "params": { "buf": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "auth_end": 0 } }
+  ]
+}

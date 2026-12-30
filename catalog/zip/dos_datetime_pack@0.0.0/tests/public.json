@@ -1,0 +1,159 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "epoch_1980_01_01_00_00_00",
+      "params": {
+        "year_off": 0,
+        "month": 1,
+        "day": 1,
+        "hour": 0,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": 2162688
+      }
+    },
+    {
+      "name": "date_2026_12_30_14_35_59",
+      "params": {
+        "year_off": 46,
+        "month": 12,
+        "day": 30,
+        "hour": 14,
+        "min": 35,
+        "sec": 59
+      },
+      "returns": {
+        "packed": 1570665597
+      }
+    },
+    {
+      "name": "max_2107_12_31_23_59_58",
+      "params": {
+        "year_off": 127,
+        "month": 12,
+        "day": 31,
+        "hour": 23,
+        "min": 59,
+        "sec": 58
+      },
+      "returns": {
+        "packed": 4288659325
+      }
+    },
+    {
+      "name": "bad_year_128",
+      "params": {
+        "year_off": 128,
+        "month": 1,
+        "day": 1,
+        "hour": 0,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_month_0",
+      "params": {
+        "year_off": 0,
+        "month": 0,
+        "day": 1,
+        "hour": 0,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_month_13",
+      "params": {
+        "year_off": 0,
+        "month": 13,
+        "day": 1,
+        "hour": 0,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_day_0",
+      "params": {
+        "year_off": 0,
+        "month": 1,
+        "day": 0,
+        "hour": 0,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_day_32",
+      "params": {
+        "year_off": 0,
+        "month": 1,
+        "day": 32,
+        "hour": 0,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_hour_24",
+      "params": {
+        "year_off": 0,
+        "month": 1,
+        "day": 1,
+        "hour": 24,
+        "min": 0,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_min_60",
+      "params": {
+        "year_off": 0,
+        "month": 1,
+        "day": 1,
+        "hour": 0,
+        "min": 60,
+        "sec": 0
+      },
+      "returns": {
+        "packed": -1
+      }
+    },
+    {
+      "name": "bad_sec_60",
+      "params": {
+        "year_off": 0,
+        "month": 1,
+        "day": 1,
+        "hour": 0,
+        "min": 0,
+        "sec": 60
+      },
+      "returns": {
+        "packed": -1
+      }
+    }
+  ]
+}

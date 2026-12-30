@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "conjugate_pair_hermitian_hkt",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f0000003f0000803e000040bf000000409a99193fcdcc4c3f000000000000803e000040bf0000803f0000003f000000409a9919bfcdcc4cbf00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2",
+            "i32:128",
+            "i32:1067450368"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "51105abf94750dbf4cc0a9be97d6023fba55e2be74732e3fbf174dbf7935193f51105abf94750d3f4cc0a9be97d602bfba55e2be74732ebfbf174dbf7935193f"
+        }
+      ]
+    },
+    {
+      "name": "oob_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:600",
+            "i32:128",
+            "i32:1067450368"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

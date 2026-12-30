@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "nul_regular", "steps": [{ "args": ["i32:0"], "expected": "i32:1" }] },
+    { "name": "zero_regular", "steps": [{ "args": ["i32:48"], "expected": "i32:1" }] },
+    { "name": "symlink_2", "steps": [{ "args": ["i32:50"], "expected": "i32:3" }] },
+    { "name": "dir_5", "steps": [{ "args": ["i32:53"], "expected": "i32:6" }] },
+    { "name": "fifo_6", "steps": [{ "args": ["i32:54"], "expected": "i32:7" }] },
+    { "name": "pax_x", "steps": [{ "args": ["i32:120"], "expected": "i32:8" }] },
+    { "name": "pax_g", "steps": [{ "args": ["i32:103"], "expected": "i32:8" }] },
+    { "name": "gnu_L", "steps": [{ "args": ["i32:76"], "expected": "i32:8" }] },
+    { "name": "gnu_K", "steps": [{ "args": ["i32:75"], "expected": "i32:8" }] },
+    { "name": "unknown_7", "steps": [{ "args": ["i32:55"], "expected": "i32:0" }] }
+  ]
+}

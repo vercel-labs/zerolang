@@ -1,0 +1,21 @@
+; rat/bigint_sub (linux-x86_64, zerolang-leaf-v1)
+; rdi=a, rsi=b, rdx=dst, rcx=len, r8=bin -> rax = bout (0|1) or -1
+0000: 49 83 f8 01       ; cmp r8, 1
+0004: 77 2b             ; ja fail
+0006: 45 31 c9          ; xor r9d, r9d
+0009: 4c 89 c0          ; mov rax, r8
+000c: 49 39 c9          ; loop: cmp r9, rcx
+000f: 73 1f             ; jae done
+0011: 46 0f b6 14 0f    ; movzx r10d, byte ptr [rdi + r9]
+0016: 46 0f b6 1c 0e    ; movzx r11d, byte ptr [rsi + r9]
+001b: 45 29 da          ; sub r10d, r11d
+001e: 41 29 c2          ; sub r10d, eax
+0021: 46 88 14 0a       ; mov byte ptr [rdx + r9], r10b
+0025: 44 89 d0          ; mov eax, r10d
+0028: c1 e8 1f          ; shr eax, 31
+002b: 49 ff c1          ; inc r9
+002e: eb dc             ; jmp loop
+0030: c3                ; done: ret
+0031: 31 c0             ; fail: xor eax, eax
+0033: 48 ff c8          ; dec rax
+0036: c3                ; ret

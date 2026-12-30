@@ -1,0 +1,21 @@
+; rat/bigint_shl1 (linux-x86_64, zerolang-leaf-v1)
+; rdi=a, rsi=dst, rdx=len, rcx=cin -> rax = shifted-out MSB (0|1) or -1
+0000: 48 83 f9 01    ; cmp rcx, 1
+0004: 77 29          ; ja fail
+0006: 45 31 c0       ; xor r8d, r8d
+0009: 48 89 c8       ; mov rax, rcx
+000c: 49 39 d0       ; loop: cmp r8, rdx
+000f: 73 1d          ; jae done
+0011: 46 0f b6 0c 07 ; movzx r9d, byte ptr [rdi + r8]
+0016: 41 d1 e1       ; shl r9d, 1
+0019: 41 09 c1       ; or r9d, eax
+001c: 46 88 0c 06    ; mov byte ptr [rsi + r8], r9b
+0020: 44 89 c8       ; mov eax, r9d
+0023: c1 e8 08       ; shr eax, 8
+0026: 83 e0 01       ; and eax, 1
+0029: 49 ff c0       ; inc r8
+002c: eb de          ; jmp loop
+002e: c3             ; done: ret
+002f: 31 c0          ; fail: xor eax, eax
+0031: 48 ff c8       ; dec rax
+0034: c3             ; ret

@@ -1,0 +1,30 @@
+; url/percent_encoded_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = sum(is_unreserved(buf[i]) ? 1 : 3)
+0000: 31 c0          ; xor eax, eax
+0002: 31 c9          ; xor ecx, ecx
+0004: 48 39 f1       ; loop: cmp rcx, rsi
+0007: 73 44          ; jae done (0x4d)
+0009: 0f b6 14 0f    ; movzx edx, byte ptr [rdi + rcx]
+000d: 41 89 d0       ; mov r8d, edx
+0010: 41 83 c8 20    ; or r8d, 0x20
+0014: 41 83 e8 61    ; sub r8d, 0x61
+0018: 41 83 f8 19    ; cmp r8d, 25
+001c: 76 27          ; jbe add1 (0x45)
+001e: 41 89 d0       ; mov r8d, edx
+0021: 41 83 e8 30    ; sub r8d, 0x30
+0025: 41 83 f8 09    ; cmp r8d, 9
+0029: 76 1a          ; jbe add1 (0x45)
+002b: 83 fa 2d       ; cmp edx, 0x2d
+002e: 74 15          ; je add1 (0x45)
+0030: 83 fa 2e       ; cmp edx, 0x2e
+0033: 74 10          ; je add1 (0x45)
+0035: 83 fa 5f       ; cmp edx, 0x5f
+0038: 74 0b          ; je add1 (0x45)
+003a: 83 fa 7e       ; cmp edx, 0x7e
+003d: 74 06          ; je add1 (0x45)
+003f: 48 83 c0 03    ; add rax, 3
+0043: eb 03          ; jmp next (0x48)
+0045: 48 ff c0       ; add1: inc rax
+0048: 48 ff c1       ; next: inc rcx
+004b: eb b7          ; jmp loop (0x04)
+004d: c3             ; done: ret

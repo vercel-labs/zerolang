@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ord"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "d1"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "d2"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "name": "n1"
+              },
+              "b": {
+                "op": "param",
+                "name": "d2"
+              }
+            },
+            "b": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "name": "n2"
+              },
+              "b": {
+                "op": "param",
+                "name": "d1"
+              }
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "name": "n1"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "d2"
+                }
+              },
+              "b": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "name": "n2"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "d1"
+                }
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 2
+            },
+            "else": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3
+            }
+          }
+        }
+      }
+    }
+  ]
+}

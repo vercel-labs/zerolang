@@ -1,0 +1,18 @@
+0000: 48 89 d0             ; mov rax, rdx
+0003: 48 c1 e8 03          ; shr rax, 3
+0007: 48 39 f0             ; cmp rax, rsi
+000a: 73 22                ; jae einval (-> 002e)
+000c: 25 ff 1f 00 00       ; and eax, 0x1fff
+0011: 48 39 f0             ; cmp rax, rsi
+0014: 73 18                ; jae einval (-> 002e)
+0016: 89 d1                ; mov ecx, edx
+0018: 83 e1 07             ; and ecx, 7
+001b: ba 01 00 00 00       ; mov edx, 1
+0020: d3 e2                ; shl edx, cl
+0022: 0f b6 0c 07          ; movzx ecx, byte ptr [rdi+rax]
+0026: 31 d1                ; xor ecx, edx
+0028: 88 0c 07             ; mov [rdi+rax], cl
+002b: 31 c0                ; xor eax, eax
+002d: c3                   ; ret
+002e: 48 c7 c0 ea ff ff ff ; einval: mov rax, -22
+0035: c3                   ; ret

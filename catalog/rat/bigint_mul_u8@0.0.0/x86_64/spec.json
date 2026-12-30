@@ -1,0 +1,88 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "ite",
+      "cond": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "m"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 255
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "cin"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 255
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ule",
+            "a": {
+              "op": "result",
+              "name": "cout"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 255
+            }
+          },
+          {
+            "op": "frame_outside",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "param",
+              "name": "len"
+            }
+          }
+        ]
+      },
+      "else": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "result",
+              "name": "cout"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffff"
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,393 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "phys",
+  "name": "particle_step_trail_3d",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "phys/particle_step_trail_3d",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "phys/particle_step_trail_3d",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0c71b31fc26fa6b8b28f35e43d6fc660fb774a5689d5d4f4cabc53816ecc52ab",
+        "code_bytes": 324,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "particles",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rsi"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "rdx",
+              "name": "cfg",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "alive",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "r9",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rsi"
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:f5980a46aa93726e5f2b079dd4187ef716d70660adb080244657cef959d0424d",
+        "tests/public.json": "sha256:0625b196226a521d2232f5dd2efdfc8e69af44ca62616cc47d27e108d1d4bc48",
+        "x86_64/code.hex": "sha256:2f2af95166e9aa171bd845b35cb2e13647f4b94c799c31e43525581212c9d62d"
+      },
+      "bundle_digest": "sha256:4c7eb6097ed9fd14c23064565a881d700f60cd96dd66a74c05b23d9a4505630d",
+      "tests_digest": "sha256:1479be339b39899258776a1304cbd47c5b8e32cca92a5947aecaa5ab780dfab8"
+    },
+    "arm64": {
+      "id": "phys-arm64/particle_step_trail_3d",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "phys-arm64/particle_step_trail_3d",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5f12fe262a377c3d8490c800662c137f55d540812a471465e4f9d2efe664d2ea",
+        "code_bytes": 248,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "particles",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "count",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "x2",
+              "name": "cfg",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "alive",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x3",
+            "x4",
+            "x6",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x5",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x1"
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:a4978ec44ec55201d03fbc87fbb085b4b3614f13ddd6f499f35d9eb242a07eeb",
+        "intent.md": "sha256:f5980a46aa93726e5f2b079dd4187ef716d70660adb080244657cef959d0424d",
+        "tests/public.json": "sha256:0625b196226a521d2232f5dd2efdfc8e69af44ca62616cc47d27e108d1d4bc48"
+      },
+      "bundle_digest": "sha256:fae65fad28816780138c1734dfdd1ac65ba2e1094ade2c1dff4c5f18056bd025",
+      "tests_digest": "sha256:1479be339b39899258776a1304cbd47c5b8e32cca92a5947aecaa5ab780dfab8"
+    },
+    "wasm32": {
+      "id": "phys-wasm/particle_step_trail_3d",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "phys-wasm/particle_step_trail_3d",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:8824eee07aa2ecc1ae0bf999d2f77c5bbaea8c0487973e9128163ca1aa8d30b1",
+        "code_bytes": 425,
+        "export": "particle_step_trail_3d",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "particles",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "cfg",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "alive",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "files": {
+        "intent.md": "sha256:f5980a46aa93726e5f2b079dd4187ef716d70660adb080244657cef959d0424d",
+        "wasm32/code.hex": "sha256:8ed7fce9d6756e242da3d33f5c9c275a3b3a0c0125fd875ca3b4367156ace1ec",
+        "wasm32/tests/public.json": "sha256:acc115eb159b5b834e0144cdfb44a8aa39c320ae9b82abaa607777f2c12dd4d9"
+      },
+      "bundle_digest": "sha256:7ff8558c7f07ed19d688bc8971ad5dfd3eb0350623ab1ad69bfd2c25102e8b62",
+      "tests_digest": "sha256:7f459c28da65c295c3ace040a49b045cf9e3764078ab36e12510c96d8d4108f9"
+    }
+  }
+}

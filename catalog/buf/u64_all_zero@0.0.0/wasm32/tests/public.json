@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "all_zeros",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:4"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "first_nz",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000000000000000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:3"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "last_nz",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000000000000000000000000000000000000080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:3"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "single_zero",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "oob_ptr_guard",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57345",
+            "i64:1"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

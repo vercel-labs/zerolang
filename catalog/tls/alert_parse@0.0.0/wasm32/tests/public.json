@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "short",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "02"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "warning_close_notify",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0100"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:256"
+        }
+      ]
+    },
+    {
+      "name": "fatal_decode_err",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0232"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:562"
+        }
+      ]
+    },
+    {
+      "name": "bad_level_0",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_level_3",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0328"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

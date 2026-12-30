@@ -23,8 +23,11 @@ import {
   MAX_ALIGN,
   MAX_STACK_SLOTS,
   MAX_TRACKED,
+  MAX_WALK_COEFF,
   SINT32_MIN,
   SINT64_MIN,
+  withScaledUpper,
+  type ScaledUpperLen,
   addSignedVals,
   assertNever,
   clobberBelowRsp,
@@ -459,7 +462,16 @@ function evalX64IrExpr(
             const hi = av.hi * mult;
             if (lo >= 0 && hi <= MAX_TRACKED) {
               const al = Math.min(MAX_ALIGN, (av.align ?? 1) * mult);
-              return intVal(lo, hi, null, null, al);
+              let scaled: ScaledUpperLen | undefined = undefined;
+              if (mult >= 2 && mult <= MAX_WALK_COEFF && av.maxMinusLen !== null) {
+                const sm = av.maxMinusLen * mult;
+                if (Number.isSafeInteger(sm)) scaled = { scale: mult, max: sm };
+              } else if (av.scaledMaxMinusLen !== undefined) {
+                const ns = av.scaledMaxMinusLen.scale * mult;
+                const sm = av.scaledMaxMinusLen.max * mult;
+                if (ns <= MAX_WALK_COEFF && Number.isSafeInteger(sm)) scaled = { scale: ns, max: sm };
+              }
+              return withScaledUpper(intVal(lo, hi, null, null, al), scaled);
             }
           }
           return topVal();

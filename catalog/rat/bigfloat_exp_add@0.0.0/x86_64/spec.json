@@ -1,0 +1,97 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "exp"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "e1"
+            },
+            "b": {
+              "op": "param",
+              "name": "e2"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1073741824
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ugt",
+            "a": {
+              "op": "sub",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "e1"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "e2"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1073741824
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 2147483647
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xfffffffffffffffe"
+          },
+          "else": {
+            "op": "sub",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "e1"
+              },
+              "b": {
+                "op": "param",
+                "name": "e2"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1073741824
+            }
+          }
+        }
+      }
+    }
+  ]
+}

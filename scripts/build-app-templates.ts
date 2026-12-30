@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { verifyPinnedHostShims } from "../src/xplat/shim-attestation.ts";
+
 const ROOT: string = fileURLToPath(new URL("..", import.meta.url));
 
 export type AppTemplateTargetId = "linux-x86_64" | "darwin-aarch64" | "win32-x86_64";
@@ -306,6 +308,10 @@ export function buildAppTemplate(
   } = {},
 ): BuildAppTemplateResult {
   const root = opts.root ?? ROOT;
+  const shimCheck = verifyPinnedHostShims(root);
+  if (!shimCheck.ok) {
+    return { ok: false, code: shimCheck.code, message: shimCheck.message };
+  }
   const outDir = resolve(opts.outDir ?? join(root, "dist"));
   try {
     assertNotSymlinkIfExists(outDir, "out-dir");

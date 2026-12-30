@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7e                            ; (i32, i32) -> i64
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0027: 0d 62 61 73 65 32 35 36 5f 70 61 72 73 65 00 00 ; export "base256_parse" func 0
+0037: 0a 9e 01                                        ; code section
+003a: 01                                              ; 1 body
+003b: 9b 01                                           ; body size (155)
+003d: 00                                              ; 0 locals
+003e: 20 01 41 0c 49 04 40 42 7f 0f 0b                ; if len <u 12: return -1
+0049: 20 01 41 0c 4b 04 40 42 7f 0f 0b                ; if len >u 12: return -1
+0054: 20 00 2d 00 00 41 80 01 47 04 40 42 7f 0f 0b    ; if buf[0] != 0x80: return -1
+0063: 20 00 2d 00 01 04 40 42 7f 0f 0b                ; if buf[1] != 0: return -1
+006e: 20 00 2d 00 02 04 40 42 7f 0f 0b                ; if buf[2] != 0: return -1
+0079: 20 00 2d 00 03 04 40 42 7f 0f 0b                ; if buf[3] != 0: return -1
+0084: 20 00 2d 00 04 41 80 01 4f 04 40 42 7f 0f 0b    ; if buf[4] >=u 128: return -1
+0093: 20 00 31 00 04                                  ; b4
+0098: 42 08 86 20 00 31 00 05 84                      ; (acc << 8) | b5
+00a1: 42 08 86 20 00 31 00 06 84                      ; (acc << 8) | b6
+00aa: 42 08 86 20 00 31 00 07 84                      ; (acc << 8) | b7
+00b3: 42 08 86 20 00 31 00 08 84                      ; (acc << 8) | b8
+00bc: 42 08 86 20 00 31 00 09 84                      ; (acc << 8) | b9
+00c5: 42 08 86 20 00 31 00 0a 84                      ; (acc << 8) | b10
+00ce: 42 08 86 20 00 31 00 0b 84                      ; (acc << 8) | b11
+00d7: 0b                                              ; end

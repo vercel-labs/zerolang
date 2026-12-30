@@ -1,0 +1,62 @@
+; tar-arm64/format_classify (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = hdr, x1 = len -> x0 = 1:USTAR, 2:PAX, 3:GNU, 4:V7, 0:unknown/short
+0000: 3f 00 08 f1 ; cmp x1, #512
+0004: 23 07 00 54 ; b.lo ret0
+0008: 02 04 44 39 ; ldrb w2, [x0, #257]
+000c: 5f d4 01 71 ; cmp w2, #0x75
+0010: a1 04 00 54 ; b.ne chk_v7
+0014: 02 08 44 39 ; ldrb w2, [x0, #258]
+0018: 5f cc 01 71 ; cmp w2, #0x73
+001c: 61 06 00 54 ; b.ne ret0
+0020: 02 0c 44 39 ; ldrb w2, [x0, #259]
+0024: 5f d0 01 71 ; cmp w2, #0x74
+0028: 01 06 00 54 ; b.ne ret0
+002c: 02 10 44 39 ; ldrb w2, [x0, #260]
+0030: 5f 84 01 71 ; cmp w2, #0x61
+0034: a1 05 00 54 ; b.ne ret0
+0038: 02 14 44 39 ; ldrb w2, [x0, #261]
+003c: 5f c8 01 71 ; cmp w2, #0x72
+0040: 41 05 00 54 ; b.ne ret0
+0044: 02 18 44 39 ; ldrb w2, [x0, #262]
+0048: c2 01 00 35 ; cbnz w2, chk_gnu
+004c: 02 1c 44 39 ; ldrb w2, [x0, #263]
+0050: 5f c0 00 71 ; cmp w2, #0x30
+0054: a1 04 00 54 ; b.ne ret0
+0058: 02 20 44 39 ; ldrb w2, [x0, #264]
+005c: 5f c0 00 71 ; cmp w2, #0x30
+0060: 41 04 00 54 ; b.ne ret0
+0064: 02 70 42 39 ; ldrb w2, [x0, #156]
+0068: 5f e0 01 71 ; cmp w2, #0x78
+006c: a0 03 00 54 ; b.eq ret2
+0070: 5f 9c 01 71 ; cmp w2, #0x67
+0074: 60 03 00 54 ; b.eq ret2
+0078: 20 00 80 d2 ; movz x0, #1
+007c: c0 03 5f d6 ; ret
+0080: 5f 80 00 71 ; chk_gnu: cmp w2, #0x20
+0084: 21 03 00 54 ; b.ne ret0
+0088: 02 1c 44 39 ; ldrb w2, [x0, #263]
+008c: 5f 80 00 71 ; cmp w2, #0x20
+0090: c1 02 00 54 ; b.ne ret0
+0094: 02 20 44 39 ; ldrb w2, [x0, #264]
+0098: 82 02 00 35 ; cbnz w2, ret0
+009c: 60 00 80 d2 ; movz x0, #3
+00a0: c0 03 5f d6 ; ret
+00a4: 03 08 44 39 ; chk_v7: ldrb w3, [x0, #258]
+00a8: 42 00 03 2a ; orr w2, w2, w3
+00ac: 03 0c 44 39 ; ldrb w3, [x0, #259]
+00b0: 42 00 03 2a ; orr w2, w2, w3
+00b4: 03 10 44 39 ; ldrb w3, [x0, #260]
+00b8: 42 00 03 2a ; orr w2, w2, w3
+00bc: 03 14 44 39 ; ldrb w3, [x0, #261]
+00c0: 42 00 03 2a ; orr w2, w2, w3
+00c4: 03 18 44 39 ; ldrb w3, [x0, #262]
+00c8: 42 00 03 2a ; orr w2, w2, w3
+00cc: e2 00 00 35 ; cbnz w2, ret0
+00d0: 02 00 40 39 ; ldrb w2, [x0, #0]
+00d4: a2 00 00 34 ; cbz w2, ret0
+00d8: 80 00 80 d2 ; movz x0, #4
+00dc: c0 03 5f d6 ; ret
+00e0: 40 00 80 d2 ; ret2: movz x0, #2
+00e4: c0 03 5f d6 ; ret
+00e8: 00 00 80 d2 ; ret0: movz x0, #0
+00ec: c0 03 5f d6 ; ret

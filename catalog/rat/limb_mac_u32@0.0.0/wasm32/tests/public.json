@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zeros",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "small",
+      "steps": [
+        {
+          "args": [
+            "i32:7",
+            "i32:9",
+            "i32:5",
+            "i32:3"
+          ],
+          "expected": "i64:71"
+        }
+      ]
+    },
+    {
+      "name": "exact_max_u64",
+      "steps": [
+        {
+          "args": [
+            "i32:-1",
+            "i32:-1",
+            "i32:-1",
+            "i32:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

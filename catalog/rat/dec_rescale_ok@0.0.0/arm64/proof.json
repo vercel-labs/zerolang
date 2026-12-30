@@ -1,0 +1,152 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "val": "x0",
+    "delta_scale": "x1"
+  },
+  "ret_bindings": {
+    "ok": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x24",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "delta_scale"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x4",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "val"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "delta_scale"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "1844674407370955161"
+            }
+          },
+          {
+            "op": "ne",
+            "a": {
+              "op": "param",
+              "name": "val"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "delta_scale"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 19
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "delta_scale"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "val"
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "1844674407370955161"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

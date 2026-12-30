@@ -1287,6 +1287,16 @@ typedef struct {
 #endif
 } guest_plan;
 #define MAX_REGIONS 64
+#define MAX_CANARY_BYTES 64
+#define MIN_CANARY_BYTES 8
+#define MAX_CANARY_SLOTS 32
+typedef struct {
+  uint64_t addr;
+  uint32_t len;
+  uint32_t side;    /* 1 = head/underflow, 2 = tail/overflow */
+  uint32_t exp_off; /* offset into g_canary_head or g_canary_tail */
+  uint32_t _pad;
+} canary_slot;
 typedef struct {
   uint64_t base, len, file_off, file_size;
   uint32_t name, perms;
@@ -1298,7 +1308,10 @@ typedef struct {
   volatile int64_t root, fs, fixture, output;
   volatile int region_count;
   volatile region_rec region[MAX_REGIONS];
+  volatile int canary_slot_count;
+  volatile canary_slot canary_slots[MAX_CANARY_SLOTS];
 } shared_page;
+_Static_assert(sizeof(shared_page) <= PAGE, "shared_page must fit in one PAGE");
 enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
        OUT_STEP_LIMIT, OUT_RSS_LIMIT, OUT_THREAD_LIMIT, OUT_SETUP, OUT_NONE };
 /* offset, rax, rdi, rsi, rcx, rdx, r8, r9, r10, r11, rflags */
@@ -1380,6 +1393,31 @@ static int read_vecs(int pid, uint8_t out[16][16]) {
 
 /* Where the parent writes the input region back, or NULL when the caller asked for none. */
 static const char *g_dump_input_path = NULL;
+static uint32_t g_canary_len = 0;
+static uint8_t g_canary_head[MAX_CANARY_BYTES];
+static uint8_t g_canary_tail[MAX_CANARY_BYTES];
+
+static int parse_canary_hex(const char *hex, uint8_t out[MAX_CANARY_BYTES], uint32_t *len_out) {
+  if (hex == NULL) return -1;
+  size_t n = strlen(hex);
+  if ((n % 2) != 0) return -1;
+  size_t bytes = n / 2;
+  if (bytes < MIN_CANARY_BYTES || bytes > MAX_CANARY_BYTES) return -1;
+  for (size_t i = 0; i < bytes; i++) {
+    char hi_c = hex[i * 2];
+    char lo_c = hex[i * 2 + 1];
+    int hi = (hi_c >= '0' && hi_c <= '9') ? (hi_c - '0')
+           : (hi_c >= 'a' && hi_c <= 'f') ? (hi_c - 'a' + 10)
+           : (hi_c >= 'A' && hi_c <= 'F') ? (hi_c - 'A' + 10) : -1;
+    int lo = (lo_c >= '0' && lo_c <= '9') ? (lo_c - '0')
+           : (lo_c >= 'a' && lo_c <= 'f') ? (lo_c - 'a' + 10)
+           : (lo_c >= 'A' && lo_c <= 'F') ? (lo_c - 'A' + 10) : -1;
+    if (hi < 0 || lo < 0) return -1;
+    out[i] = (uint8_t)((hi << 4) | lo);
+  }
+  *len_out = (uint32_t)bytes;
+  return 0;
+}
 /* A catalog case writes its writable spans, so the caller can ask for a writable input
  * region. The default stays a read-only buffer, which is the leaf ABI every verifier
  * receipt was written against. */
@@ -1816,6 +1854,29 @@ static int map_segments(const elf_image *img, const uint8_t *file, uint64_t file
                      MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (got == MAP_FAILED || got != (void *)(uintptr_t)seg->base) return -1;
     if (seg->file_size > 0) memcpy(got, file + seg->file_off, seg->file_size);
+    if (g_canary_len > 0 && (seg->flags & PF_W) != 0 && (seg->flags & PF_X) == 0) {
+      if (seg->page_off > 0 && g_share->canary_slot_count < MAX_CANARY_SLOTS) {
+        uint32_t head_len = g_canary_len < seg->page_off ? g_canary_len : (uint32_t)seg->page_off;
+        uint32_t exp_off = g_canary_len - head_len;
+        uint64_t off_in_page = seg->page_off - head_len;
+        memcpy((uint8_t *)got + off_in_page, g_canary_head + exp_off, head_len);
+        int idx = g_share->canary_slot_count++;
+        g_share->canary_slots[idx].addr = seg->base + off_in_page;
+        g_share->canary_slots[idx].len = head_len;
+        g_share->canary_slots[idx].side = 1;
+        g_share->canary_slots[idx].exp_off = exp_off;
+      }
+      if (seg->mem_size < seg->len && g_share->canary_slot_count < MAX_CANARY_SLOTS) {
+        uint64_t slack = seg->len - seg->mem_size;
+        uint32_t tail_len = g_canary_len < slack ? g_canary_len : (uint32_t)slack;
+        memcpy((uint8_t *)got + seg->mem_size, g_canary_tail, tail_len);
+        int idx = g_share->canary_slot_count++;
+        g_share->canary_slots[idx].addr = seg->base + seg->mem_size;
+        g_share->canary_slots[idx].len = tail_len;
+        g_share->canary_slots[idx].side = 2;
+        g_share->canary_slots[idx].exp_off = 0;
+      }
+    }
     if ((seg->flags & PF_X) != 0) __builtin___clear_cache((char *)got, (char *)got + seg->len);
     int prot = segment_protection(seg->flags);
     if (prot != (PROT_READ | PROT_WRITE) && mprotect(got, seg->len, prot) != 0) return -1;
@@ -2949,8 +3010,71 @@ typedef struct {
   uint64_t cov_steps, cov_max_steps;
   uint32_t cov_prev_off;
   int cov_have_prev, cov_truncated, cov_saturated, cov_code_modified, cov_text_verified;
+  int canary_violated, canary_checked;
+  uint32_t canary_byte_offset, canary_expected_byte, canary_actual_byte;
   capture out, err, pipe_out;
 } run_state;
+
+/* Reads back every armed guest-memory canary slot from the live exiting thread via PTRACE_PEEKDATA
+ * and compares each byte against g_canary_head / g_canary_tail. Records any 1-byte underflow/overflow
+ * corruption (even non-faulting writes inside the same writable page). */
+static void verify_guest_canaries_intact(pid_t tid, run_state *st) {
+  if (g_share == NULL || g_canary_len == 0) return;
+  st->canary_checked = 1;
+  int count = g_share->canary_slot_count;
+  if (count < 0) count = 0;
+  if (count > MAX_CANARY_SLOTS) count = MAX_CANARY_SLOTS;
+  int has_underflow = (st->canary_violated & 1) != 0;
+  int has_overflow = (st->canary_violated & 2) != 0;
+  int recorded_first = st->canary_violated != 0;
+  for (int s = 0; s < count; s++) {
+    uint64_t addr = g_share->canary_slots[s].addr;
+    uint32_t len = g_share->canary_slots[s].len;
+    uint32_t side = g_share->canary_slots[s].side;
+    uint32_t exp_off = g_share->canary_slots[s].exp_off;
+    if (len == 0 || len > g_canary_len || exp_off + len > g_canary_len) continue;
+    const uint8_t *expected = (side == 1) ? (g_canary_head + exp_off) : (g_canary_tail + exp_off);
+    uint32_t off = 0;
+    while (off < len) {
+      uint64_t cur_addr = addr + off;
+      uint64_t aligned = cur_addr & ~(uint64_t)7;
+      uint32_t lead = (uint32_t)(cur_addr - aligned);
+      uint32_t take = 8 - lead;
+      if (take > len - off) take = len - off;
+      errno = 0;
+      long word = ptrace(PTRACE_PEEKDATA, tid, (void *)(uintptr_t)aligned, NULL);
+      if (word == -1 && errno != 0) {
+        if (side == 1) has_underflow = 1;
+        else has_overflow = 1;
+        if (!recorded_first) {
+          recorded_first = 1;
+          st->canary_byte_offset = off;
+          st->canary_expected_byte = expected[off];
+          st->canary_actual_byte = 0;
+        }
+        break;
+      }
+      uint8_t buf[8];
+      memcpy(buf, &word, sizeof buf);
+      for (uint32_t b = 0; b < take; b++) {
+        uint8_t got_b = buf[lead + b];
+        uint8_t exp_b = expected[off + b];
+        if (got_b != exp_b) {
+          if (side == 1) has_underflow = 1;
+          else has_overflow = 1;
+          if (!recorded_first) {
+            recorded_first = 1;
+            st->canary_byte_offset = off + b;
+            st->canary_expected_byte = exp_b;
+            st->canary_actual_byte = got_b;
+          }
+        }
+      }
+      off += take;
+    }
+  }
+  st->canary_violated = (has_underflow ? 1 : 0) | (has_overflow ? 2 : 0);
+}
 
 /* Hard byte ceiling on exit-time executable text verification (bounds memory/CPU work). */
 #define MAX_COV_VERIFY_BYTES ((uint64_t)16 * 1024 * 1024)
@@ -3804,13 +3928,15 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     return;
   }
   unsigned long ptrace_opts = PTRACE_O_EXITKILL | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
-  if (st->cov_insns != NULL) ptrace_opts |= PTRACE_O_TRACEEXIT;
+  if (st->cov_insns != NULL || g_canary_len > 0) ptrace_opts |= PTRACE_O_TRACEEXIT;
   ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)ptrace_opts);
   /* Snapshot the setup metadata into supervisor-private memory and release the shared page
    * before resuming the child for its first instruction. */
   memcpy(&g_share_snap, (const void *)g_share, sizeof g_share_snap);
   if (g_share_snap.region_count < 0) g_share_snap.region_count = 0;
   if (g_share_snap.region_count > MAX_REGIONS) g_share_snap.region_count = MAX_REGIONS;
+  if (g_share_snap.canary_slot_count < 0) g_share_snap.canary_slot_count = 0;
+  if (g_share_snap.canary_slot_count > MAX_CANARY_SLOTS) g_share_snap.canary_slot_count = MAX_CANARY_SLOTS;
   munmap(g_share, PAGE);
   g_share = &g_share_snap;
   /* The debug registers are the supervisor's, and they start clean: every slot the caller
@@ -3945,6 +4071,12 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         } else {
           st->cov_text_verified = 1;
         }
+      }
+      if (g_canary_len > 0) {
+        /* Re-verify canaries on every exiting thread (including the thread group leader / last
+         * surviving thread) so a worker exiting cleanly never masks a later overwrite by a
+         * surviving thread. */
+        verify_guest_canaries_intact(tid, st);
       }
       ptrace(PTRACE_CONT, tid, NULL, NULL);
       continue;
@@ -7007,6 +7139,7 @@ int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
+  uint32_t canary_head_len = 0, canary_tail_len = 0;
   const char *require_isa_arg = NULL;
   const char *require_features_arg = NULL;
   const char *safe_write_target = NULL, *safe_write_root = NULL, *safe_mkdir_target = NULL;
@@ -7173,6 +7306,12 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--pipe-in") == 0) g_pipe_in_hex = v;
     else if (strcmp(a, "--pipe-out-cap") == 0) g_pipe_out_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
+    else if (strcmp(a, "--canary-head-hex") == 0) {
+      if (parse_canary_hex(v, g_canary_head, &canary_head_len) != 0) return fail(2, "usage", "--canary-head-hex");
+    }
+    else if (strcmp(a, "--canary-tail-hex") == 0) {
+      if (parse_canary_hex(v, g_canary_tail, &canary_tail_len) != 0) return fail(2, "usage", "--canary-tail-hex");
+    }
     else if (strcmp(a, "--calls") == 0) {
       char *end = NULL;
       unsigned long parsed = strtoul(v, &end, 10);
@@ -7326,6 +7465,11 @@ int main(int argc, char **argv) {
     return run_safe_write(safe_write_target, safe_write_root);
   }
   if (elf_path == NULL && elf_mode_given) return fail(2, "usage", "--elf-mode requires --elf");
+  if (canary_head_len > 0 || canary_tail_len > 0) {
+    if (elf_path == NULL) return fail(2, "usage", "--canary-head-hex/--canary-tail-hex require --elf");
+    if (canary_head_len != canary_tail_len) return fail(2, "usage", "--canary-head-hex and --canary-tail-hex must have equal length");
+    g_canary_len = canary_head_len;
+  }
   if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
   if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
   if (elf_path != NULL &&
@@ -8327,6 +8471,10 @@ int main(int argc, char **argv) {
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(1, "cov-code-modified", "executable text bytes could not be verified at exit during coverage collection");
   }
+  if (g_canary_len > 0 && (st.outcome == OUT_EXITED || st.outcome == OUT_RETURNED) && !st.canary_checked) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(1, "canary-check-missing", "armed guest-memory canaries were not verified at process exit");
+  }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};
     if (copy_output_stage(output_stage, output_path, export_err, sizeof export_err) != 0) {
@@ -8414,6 +8562,11 @@ int main(int argc, char **argv) {
            elf_path != NULL ? "elf" : "leaf", (unsigned long long)g_share->entry, st.hw_armed);
   if (max_virtual_bytes_given) {
     out_addf(&b, ",\"memoryEnforcement\":\"%s\"", mem_enforcement_name(mem_enforcement));
+  }
+  if (st.canary_violated != 0) {
+    const char *side = st.canary_violated == 3 ? "both" : (st.canary_violated == 1 ? "underflow" : "overflow");
+    out_addf(&b, ",\"canaryViolation\":{\"side\":\"%s\",\"byteOffset\":%u,\"expectedByte\":%u,\"actualByte\":%u}",
+             side, st.canary_byte_offset, st.canary_expected_byte, st.canary_actual_byte);
   }
   /* The debug slots the run armed, in the order the caller named them, and every stop they
    * took. Both are always present, as [] when the run named none, so a reply has one shape. */

@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "http", "mem_writes": [{ "offset": 16, "hex": "68747470" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] },
+    { "name": "HTTPS_upper", "mem_writes": [{ "offset": 16, "hex": "4854545053" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:2" }] },
+    { "name": "ws", "mem_writes": [{ "offset": 16, "hex": "7773" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:3" }] },
+    { "name": "wss", "mem_writes": [{ "offset": 16, "hex": "577353" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:4" }] },
+    { "name": "ftp", "mem_writes": [{ "offset": 16, "hex": "667470" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:5" }] },
+    { "name": "file", "mem_writes": [{ "offset": 16, "hex": "46494c45" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:6" }] },
+    { "name": "mailto_none", "mem_writes": [{ "offset": 16, "hex": "6d61696c746f" }], "steps": [{ "args": ["i32:16", "i32:6"], "expected": "i32:0" }] },
+    { "name": "empty_none", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] }
+  ]
+}

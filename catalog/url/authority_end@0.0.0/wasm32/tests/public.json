@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "host_then_slash", "mem_writes": [{ "offset": 16, "hex": "6578616d706c652e636f6d2f70617468" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i32:11" }] },
+    { "name": "host_port_then_query", "mem_writes": [{ "offset": 16, "hex": "686f73743a383038303f613d31" }], "steps": [{ "args": ["i32:16", "i32:13"], "expected": "i32:9" }] },
+    { "name": "userinfo_host_then_frag", "mem_writes": [{ "offset": 16, "hex": "75406823736563" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:3" }] },
+    { "name": "no_delim", "mem_writes": [{ "offset": 16, "hex": "5b3a3a315d3a343433" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:9" }] }
+  ]
+}

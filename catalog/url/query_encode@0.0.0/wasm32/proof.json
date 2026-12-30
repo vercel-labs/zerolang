@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "invariants": [
+    {
+      "label": "qenc_loop",
+      "offset": "0x22",
+      "ranking": { "op": "sub", "a": { "op": "zext", "target": "u64", "x": { "op": "param", "name": "src_len" } }, "b": { "op": "zext", "target": "u64", "x": { "op": "reg", "name": "local4", "sort": "u32" } } },
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "eq", "a": { "op": "reg", "name": "local0", "sort": "u32" }, "b": { "op": "param", "name": "dst" } },
+          { "op": "eq", "a": { "op": "reg", "name": "local1", "sort": "u32" }, "b": { "op": "param", "name": "src" } },
+          { "op": "eq", "a": { "op": "reg", "name": "local2", "sort": "u32" }, "b": { "op": "param", "name": "buf_len" } },
+          { "op": "eq", "a": { "op": "reg", "name": "local3", "sort": "u32" }, "b": { "op": "param", "name": "src_len" } },
+          { "op": "ule", "a": { "op": "param", "name": "src_len" }, "b": { "op": "param", "name": "buf_len" } },
+          { "op": "ule", "a": { "op": "reg", "name": "local4", "sort": "u32" }, "b": { "op": "param", "name": "src_len" } },
+          { "op": "ule", "a": { "op": "reg", "name": "local5", "sort": "u32" }, "b": { "op": "param", "name": "buf_len" } },
+          { "op": "uge", "a": { "op": "reg", "name": "local5", "sort": "u32" }, "b": { "op": "reg", "name": "local4", "sort": "u32" } },
+          { "op": "ule", "a": { "op": "reg", "name": "local5", "sort": "u32" }, "b": { "op": "mul", "a": { "op": "reg", "name": "local4", "sort": "u32" }, "b": { "op": "lit", "sort": "u32", "v": 3 } } }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "div_zero",
+      "params": {
+        "rem": 0,
+        "div": 0
+      },
+      "returns": {
+        "inc": -1
+      }
+    },
+    {
+      "name": "rem_ge_div",
+      "params": {
+        "rem": 10,
+        "div": 10
+      },
+      "returns": {
+        "inc": -1
+      }
+    },
+    {
+      "name": "below_half",
+      "params": {
+        "rem": 4,
+        "div": 10
+      },
+      "returns": {
+        "inc": 0
+      }
+    },
+    {
+      "name": "exact_half",
+      "params": {
+        "rem": 5,
+        "div": 10
+      },
+      "returns": {
+        "inc": 0
+      }
+    },
+    {
+      "name": "above_half",
+      "params": {
+        "rem": 6,
+        "div": 10
+      },
+      "returns": {
+        "inc": 1
+      }
+    }
+  ]
+}

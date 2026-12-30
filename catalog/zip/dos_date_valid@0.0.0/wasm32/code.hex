@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 1b                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0e 64 6f 73 5f 64 61 74 65 5f 76 61 6c 69 64 00 00 ; export "dos_date_valid" func 0
+0037: 0a 7e                                              ; code section
+0039: 01                                                 ; 1 body
+003a: 7c                                                 ; body size (124)
+003b: 01 03 7f                                           ; 3 i32 locals: 1=m, 2=day, 3=maxd
+003e: 20 00 41 05 76 41 0f 71 22 01                      ; m = (d >>u 5) & 15
+0048: 45 04 40 41 00 0f 0b                               ; if m == 0: return 0
+004f: 20 01 41 0c 4b 04 40 41 00 0f 0b                   ; if m >u 12: return 0
+005a: 20 00 41 1f 71 22 02                               ; day = d & 31
+0061: 45 04 40 41 00 0f 0b                               ; if day == 0: return 0
+0068: 41 1f 21 03                                        ; maxd = 31
+006c: 20 01 41 02 46 04 40                               ; if m == 2
+0073: 41 1c 21 03                                        ; maxd = 28
+0077: 20 00 41 09 76 41 03 71 45                         ; ((d >>u 9) & 3) == 0
+0080: 20 00 41 09 76 41 f8 00 47 71                      ; & ((d >>u 9) != 120)
+008a: 04 40 41 1d 21 03 0b                               ; if leap: maxd = 29
+0091: 05                                                 ; else
+0092: 20 01 41 04 46 20 01 41 06 46 72                   ; (m == 4) | (m == 6)
+009d: 20 01 41 09 46 72 20 01 41 0b 46 72                ; | (m == 9) | (m == 11)
+00a9: 04 40 41 1e 21 03 0b                               ; if 30-day month: maxd = 30
+00b0: 0b                                                 ; end if m == 2
+00b1: 20 02 20 03 4d 0b                                  ; return day <=u maxd; end

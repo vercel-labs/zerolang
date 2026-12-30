@@ -2757,6 +2757,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.guardHeap = true;
       continue;
     }
+    if (flag === "--guided") {
+      options.guided = true;
+      continue;
+    }
     const value: string | undefined = args[i + 1];
     if (value === undefined) {
       return fuzzUsage(flag + " needs a value");
@@ -2877,6 +2881,12 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
         return fuzzUsage("--max-virtual-bytes must be a positive integer up to 16 GiB");
       }
       options.maxVirtualBytes = count;
+    } else if (flag === "--canary-bytes") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 8 || count > 64) {
+        return fuzzUsage("--canary-bytes must be an integer between 8 and 64");
+      }
+      options.canaryBytes = count;
     } else if (flag === "--cgroup-root") {
       options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
@@ -2910,6 +2920,9 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
   }
   if (options.guardHeap === true && options.elfMode !== "dynamic-pie") {
     return fuzzUsage("--guard-heap requires --elf-mode dynamic-pie");
+  }
+  if (options.canaryBytes !== undefined && options.guided !== true) {
+    return fuzzUsage("--canary-bytes requires --guided");
   }
   options.limits = clampLimits(options.limits);
   /* The generator must not build an input the helper would refuse. */

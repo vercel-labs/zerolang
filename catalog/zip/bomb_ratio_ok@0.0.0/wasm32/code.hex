@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 09                                           ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                      ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                           ; function section
+0015: 01 00                                           ; 1 func: type 0
+0017: 05 04                                           ; memory section
+0019: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001d: 07 1a                                           ; export section
+001f: 02                                              ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0029: 0d 62 6f 6d 62 5f 72 61 74 69 6f 5f 6f 6b 00 00 ; export "bomb_ratio_ok" func 0
+0039: 0a 2c                                           ; code section
+003b: 01                                              ; 1 body
+003c: 2a                                              ; body size (42)
+003d: 00                                              ; 0 locals
+003e: 20 01 20 03 4b 04 40 41 00 0f 0b                ; if uncomp >u max_uncomp: return 0
+0049: 20 01 45 04 40 41 01 0f 0b                      ; if uncomp == 0: return 1
+0052: 20 00 45 04 40 41 00 0f 0b                      ; if comp == 0: return 0
+005b: 20 01 ad 20 00 ad 20 02 ad 7e 58 0b             ; u64(uncomp) <=u u64(comp)*u64(max_ratio); end

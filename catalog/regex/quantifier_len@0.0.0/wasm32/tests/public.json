@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "star", "mem_writes": [{ "offset": 16, "hex": "2a61" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:1" }] },
+    { "name": "lazy_star", "mem_writes": [{ "offset": 16, "hex": "2a3f61" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:2" }] },
+    { "name": "possessive_plus", "mem_writes": [{ "offset": 16, "hex": "2b2b" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:2" }] },
+    { "name": "lazy_qmark", "mem_writes": [{ "offset": 16, "hex": "3f3f" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:2" }] },
+    { "name": "exact_brace", "mem_writes": [{ "offset": 16, "hex": "7b337d78" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:3" }] },
+    { "name": "open_upper_lazy", "mem_writes": [{ "offset": 16, "hex": "7b332c7d3f" }], "steps": [{ "args": ["i32:16", "i32:5"], "expected": "i32:5" }] },
+    { "name": "range_possessive", "mem_writes": [{ "offset": 16, "hex": "7b322c31307d2b7a" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:7" }] },
+    { "name": "empty_brace_rejected", "mem_writes": [{ "offset": 16, "hex": "7b7d" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] },
+    { "name": "missing_min_rejected", "mem_writes": [{ "offset": 16, "hex": "7b2c337d" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] },
+    { "name": "two_commas_rejected", "mem_writes": [{ "offset": 16, "hex": "7b312c322c337d" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
+    { "name": "unclosed_brace_rejected", "mem_writes": [{ "offset": 16, "hex": "7b3132" }], "steps": [{ "args": ["i32:16", "i32:3"], "expected": "i32:0" }] },
+    { "name": "literal_char_rejected", "mem_writes": [{ "offset": 16, "hex": "612a" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] }
+  ]
+}

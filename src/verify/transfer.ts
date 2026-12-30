@@ -20,6 +20,8 @@ import {
   SINT32_MIN,
   SINT64_MIN,
   WALK_CAP,
+  withScaledUpper,
+  type ScaledUpperLen,
   addRegBound,
   addRegDiff,
   addRegSumLen,
@@ -2234,7 +2236,16 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
           if (dst.hi * factor <= MAX_TRACKED) {
             const nextAlign = dst.align * factor;
             const align = nextAlign > MAX_ALIGN ? MAX_ALIGN : nextAlign;
-            value = intVal(dst.lo * factor, dst.hi * factor, null, null, align);
+            let scaled: ScaledUpperLen | undefined = undefined;
+            if (factor >= 2 && factor <= MAX_WALK_COEFF && dst.maxMinusLen !== null) {
+              const sm = dst.maxMinusLen * factor;
+              if (Number.isSafeInteger(sm)) scaled = { scale: factor, max: sm };
+            } else if (dst.scaledMaxMinusLen !== undefined) {
+              const ns = dst.scaledMaxMinusLen.scale * factor;
+              const sm = dst.scaledMaxMinusLen.max * factor;
+              if (ns <= MAX_WALK_COEFF && Number.isSafeInteger(sm)) scaled = { scale: ns, max: sm };
+            }
+            value = withScaledUpper(intVal(dst.lo * factor, dst.hi * factor, null, null, align), scaled);
           }
         } else {
           const signLimit = Math.pow(2, insn.opWidth - 1) - 1;

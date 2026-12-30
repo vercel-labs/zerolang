@@ -1,0 +1,41 @@
+0000: 89 f1                ; mov ecx, esi
+0002: 83 f9 7f             ; cmp ecx, 0x7f
+0005: 76 50                ; jbe w1 (-> 0057)
+0007: 89 ca                ; mov edx, ecx
+0009: 81 ca 80 00 00 00    ; or edx, 0x80
+000f: 88 17                ; mov [rdi], dl
+0011: c1 e9 07             ; shr ecx, 7
+0014: 83 f9 7f             ; cmp ecx, 0x7f
+0017: 76 46                ; jbe w2 (-> 005f)
+0019: 89 ca                ; mov edx, ecx
+001b: 81 ca 80 00 00 00    ; or edx, 0x80
+0021: 88 57 01             ; mov [rdi+1], dl
+0024: c1 e9 07             ; shr ecx, 7
+0027: 83 f9 7f             ; cmp ecx, 0x7f
+002a: 76 3c                ; jbe w3 (-> 0068)
+002c: 89 ca                ; mov edx, ecx
+002e: 81 ca 80 00 00 00    ; or edx, 0x80
+0034: 88 57 02             ; mov [rdi+2], dl
+0037: c1 e9 07             ; shr ecx, 7
+003a: 83 f9 7f             ; cmp ecx, 0x7f
+003d: 76 32                ; jbe w4 (-> 0071)
+003f: 89 ca                ; mov edx, ecx
+0041: 81 ca 80 00 00 00    ; or edx, 0x80
+0047: 88 57 03             ; mov [rdi+3], dl
+004a: c1 e9 07             ; shr ecx, 7
+004d: 88 4f 04             ; mov [rdi+4], cl
+0050: b8 05 00 00 00       ; mov eax, 5
+0055: eb 23                ; jmp done (-> 007a)
+0057: 88 0f                ; w1: mov [rdi], cl
+0059: b8 01 00 00 00       ; mov eax, 1
+005e: c3                   ; ret
+005f: 88 4f 01             ; w2: mov [rdi+1], cl
+0062: b8 02 00 00 00       ; mov eax, 2
+0067: c3                   ; ret
+0068: 88 4f 02             ; w3: mov [rdi+2], cl
+006b: b8 03 00 00 00       ; mov eax, 3
+0070: c3                   ; ret
+0071: 88 4f 03             ; w4: mov [rdi+3], cl
+0074: b8 04 00 00 00       ; mov eax, 4
+0079: c3                   ; ret
+007a: c3                   ; done: ret

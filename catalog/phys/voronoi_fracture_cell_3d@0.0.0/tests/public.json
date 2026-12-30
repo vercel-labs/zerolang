@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "four_sites_bisector",
+      "buffers": {
+        "query": "0000c03f000000000000000000000000",
+        "sites": "00000000000000000000000000000000000080400000000000000000000000000000803f000000000000000000000000000000000000a0400000000000000000",
+        "out_cell": "00000000000000000000000000000000"
+      },
+      "params": {
+        "query": {
+          "buffer": "query",
+          "offset": 0,
+          "len": 16
+        },
+        "sites": {
+          "buffer": "sites",
+          "offset": 0,
+          "len": 64
+        },
+        "count": 4,
+        "out_cell": {
+          "buffer": "out_cell",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "id1": 2
+      },
+      "post": {
+        "out_cell": "02000000000000000000003f0000803f"
+      }
+    }
+  ]
+}

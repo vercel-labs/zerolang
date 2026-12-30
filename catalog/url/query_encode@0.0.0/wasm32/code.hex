@@ -1,0 +1,56 @@
+; url-wasm/query_encode (wasm32-core, zerolang-wasm32-simd-v1)
+; (dst: i32, src: i32, buf_len: i32, src_len: i32) -> i32 (written or -1)
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                     ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                          ; func section
+0015: 01 00                                                          ; func 0 -> type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 19                                                          ; export section (25B)
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory"
+0029: 0c 71 75 65 72 79 5f 65 6e 63 6f 64 65 00 00                   ; export "query_encode"
+0038: 0a ca 02                                                       ; code section (330B)
+003b: 01                                                             ; 1 body
+003c: c7 02                                                          ; body size (327B)
+003e: 01 05 7f                                                       ; 5 i32 locals: 4=i, 5=out, 6=c, 7=n, 8=p
+0041: 20 03 20 02 4b 04 40 41 7f 0f 0b                               ; if (src_len >u buf_len) return -1
+004c: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                            ; if (buf_len >u 4096) return -1
+0058: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b                ; if (dst >u 65536 - buf_len) return -1
+0068: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b                ; if (src >u 65536 - buf_len) return -1
+0078: 02 40                                                          ; block $done
+007a: 03 40                                                          ; loop $scan
+007c: 20 04 20 03 4f 0d 01                                           ; if (i >=u src_len) br $done
+0083: 20 01 20 04 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b          ; p = src + i; guard p >=u 65536
+0095: 20 08 2d 00 00 21 06                                           ; c = mem[p]
+009c: 20 06 41 20 72 41 e1 00 6b 41 19 4d                            ; ((c|0x20)-0x61) <=u 25
+00a8: 20 06 41 30 6b 41 09 4d 72                                     ; | ((c-0x30) <=u 9)
+00b1: 20 06 41 2d 46 72                                              ; | (c=='-')
+00b7: 20 06 41 2e 46 72                                              ; | (c=='.')
+00bd: 20 06 41 df 00 46 72                                           ; | (c=='_')
+00c4: 20 06 41 fe 00 46 72                                           ; | (c=='~')
+00cb: 20 06 41 20 46 72                                              ; | (c==' ')
+00d1: 04 40                                                          ; if (unreserved || space)
+00d3: 20 05 20 02 4f 04 40 41 7f 0f 0b                               ; if (out >=u buf_len) return -1
+00de: 20 00 20 05 6a 22 08 41 80 80 04 4f 04 40 41 7f 0f 0b          ; p = dst + out; guard p >=u 65536
+00f0: 20 08 41 2b 20 06 20 06 41 20 46 1b 3a 00 00                   ; mem[p] = (c==' ' ? '+' : c)
+00ff: 20 05 41 01 6a 21 05                                           ; out += 1
+0106: 05                                                             ; else
+0107: 20 02 41 03 49 04 40 41 7f 0f 0b                               ; if (buf_len <u 3) return -1
+0112: 20 05 20 02 41 03 6b 4b 04 40 41 7f 0f 0b                      ; if (out >u buf_len - 3) return -1
+0120: 20 00 20 05 6a 22 08 41 fe ff 03 4f 04 40 41 7f 0f 0b          ; p = dst + out; guard p >=u 65534
+0132: 20 08 41 25 3a 00 00                                           ; mem[p] = '%'
+0139: 20 06 41 04 76 22 07 41 30 41 37 20 07 41 0a 49 1b 6a 21 07    ; hi hex
+014d: 20 08 20 07 3a 00 01                                           ; mem[p+1] = hi
+0154: 20 06 41 0f 71 22 07 41 30 41 37 20 07 41 0a 49 1b 6a 21 07    ; lo hex
+0168: 20 08 20 07 3a 00 02                                           ; mem[p+2] = lo
+016f: 20 05 41 03 6a 21 05                                           ; out += 3
+0176: 0b                                                             ; end if
+0177: 20 04 41 01 6a 21 04                                           ; i += 1
+017e: 0c 00                                                          ; br $scan
+0180: 0b                                                             ; end loop
+0181: 0b                                                             ; end block
+0182: 20 05                                                          ; result out
+0184: 0b                                                             ; end func

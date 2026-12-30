@@ -1,0 +1,100 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_19",
+      "buffers": {
+        "buf": "504b0607000000000000000000000000010000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 19
+        },
+        "len": 19
+      },
+      "returns": {
+        "eocd64_off": {
+          "u64": "18446744073709551615"
+        }
+      }
+    },
+    {
+      "name": "bad_sig",
+      "buffers": {
+        "buf": "504b050600000000000000000000000001000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "eocd64_off": {
+          "u64": "18446744073709551615"
+        }
+      }
+    },
+    {
+      "name": "zero_off",
+      "buffers": {
+        "buf": "504b060700000000000000000000000001000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "eocd64_off": {
+          "u64": "0"
+        }
+      }
+    },
+    {
+      "name": "off_16gib",
+      "buffers": {
+        "buf": "504b060700000000000000000400000001000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "eocd64_off": {
+          "u64": "17179869184"
+        }
+      }
+    },
+    {
+      "name": "bit63_rejected",
+      "buffers": {
+        "buf": "504b060700000000000000000000008001000000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "eocd64_off": {
+          "u64": "18446744073709551615"
+        }
+      }
+    }
+  ]
+}

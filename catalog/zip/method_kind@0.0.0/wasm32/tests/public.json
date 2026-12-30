@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "store_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "deflate_8",
+      "steps": [
+        {
+          "args": [
+            "i32:8"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "bzip2_12",
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "lzma_14",
+      "steps": [
+        {
+          "args": [
+            "i32:14"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "zstd_93",
+      "steps": [
+        {
+          "args": [
+            "i32:93"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "unknown_99",
+      "steps": [
+        {
+          "args": [
+            "i32:99"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

@@ -165,6 +165,13 @@ export type GuestIsolation = {
   fs: boolean;
 };
 
+export type GuestCanaryViolation = {
+  side: "underflow" | "overflow" | "both";
+  byteOffset: number;
+  expectedByte: number;
+  actualByte: number;
+};
+
 export type GuestCoverage = {
   steps: number;
   truncated: boolean;
@@ -236,6 +243,8 @@ export type GuestRun = {
   trace: TraceStep[];
   /** Present when the helper ran with `--coverage` on a leaf (`--code`). */
   coverage?: GuestCoverage;
+  /** Present when armed guest-memory canaries detected a non-faulting buffer corruption at exit. */
+  canaryViolation?: GuestCanaryViolation | null;
   /** Present when `--max-virtual-bytes` was explicitly requested. */
   memoryEnforcement?: MemoryEnforcementMode;
   /** Microseconds of wall clock, measured by the helper. */

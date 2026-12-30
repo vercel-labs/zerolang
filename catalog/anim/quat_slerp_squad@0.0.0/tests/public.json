@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "slerp_antipodal_45deg",
+      "buffers": {
+        "quats": "0000000000000000000000000000803f0000000000000000f30435bff30435bf0000000000000000000000000000803f0000000000000000000000000000803f",
+        "out_q": "00000000000000000000000000000000"
+      },
+      "params": {
+        "quats": {
+          "buffer": "quats",
+          "offset": 0,
+          "len": 64
+        },
+        "t_bits": 1056964608,
+        "mode": 0,
+        "out_q": {
+          "buffer": "out_q",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "out_q": "000000000000000016efc33e60836c3f"
+      }
+    },
+    {
+      "name": "squad_cubic_t0_4",
+      "buffers": {
+        "quats": "0000000000000000000000000000803f0000000000000000f304353ff304353f0000000000000000ee83843eea46773f00000000000000000000003fd7b35d3f",
+        "out_q": "00000000000000000000000000000000"
+      },
+      "params": {
+        "quats": {
+          "buffer": "quats",
+          "offset": 0,
+          "len": 64
+        },
+        "t_bits": 1053609165,
+        "mode": 1,
+        "out_q": {
+          "buffer": "out_q",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "out_q": "00000000000000005567aa3ed467713f"
+      }
+    }
+  ]
+}

@@ -1,0 +1,214 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "zero_1b",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "result": {
+          "u64": "0x0"
+        }
+      }
+    },
+    {
+      "name": "max_1b_127",
+      "buffers": {
+        "buf": "7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "result": {
+          "u64": "0x7f"
+        }
+      }
+    },
+    {
+      "name": "val_128_2b",
+      "buffers": {
+        "buf": "8001"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "result": {
+          "u64": "0x80"
+        }
+      }
+    },
+    {
+      "name": "val_300_2b",
+      "buffers": {
+        "buf": "ac02"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "result": {
+          "u64": "0x12c"
+        }
+      }
+    },
+    {
+      "name": "val_624485_3b",
+      "buffers": {
+        "buf": "e58e26"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "result": {
+          "u64": "0x98765"
+        }
+      }
+    },
+    {
+      "name": "max_4b",
+      "buffers": {
+        "buf": "ffffff7f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "result": {
+          "u64": "0xfffffff"
+        }
+      }
+    },
+    {
+      "name": "max_u32_5b",
+      "buffers": {
+        "buf": "ffffffff0f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffff"
+        }
+      }
+    },
+    {
+      "name": "truncated_1b",
+      "buffers": {
+        "buf": "80"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "overflow_5th_byte_0x10",
+      "buffers": {
+        "buf": "8080808010"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffffffffffff"
+        }
+      }
+    },
+    {
+      "name": "overflow_5th_byte_cont",
+      "buffers": {
+        "buf": "8080808080"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "result": {
+          "u64": "0xffffffffffffffff"
+        }
+      }
+    }
+  ]
+}

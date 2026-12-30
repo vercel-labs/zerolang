@@ -1,0 +1,51 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1b                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 0e 71 75 61 6e 74 69 66 69 65 72 5f 6c 65 6e 00 00       ; export "quantifier_len" func 0
+0038: 0a d8 01                                                 ; code section
+003b: 01                                                       ; 1 body
+003c: d5 01                                                    ; body size
+003e: 01 03 7f                                                 ; 3 i32 locals: 2=pos, 3=c, 4=st
+0041: 20 01 45 04 40 41 00 0f 0b                               ; if len == 0 return 0
+004a: 41 01 21 02                                              ; pos = 1
+004e: 20 00 2d 00 00 21 03                                     ; c = buf[0]
+0055: 02 40                                                    ; block $chk_mod
+0057: 20 03 41 2a 46 20 03 41 2b 46 72 20 03 41 3f 46 72 0d 00 ; if c in {'*','+','?'} br $chk_mod
+006a: 20 03 41 fb 00 47 04 40 41 00 0f 0b                      ; if c != '{' return 0
+0076: 02 40                                                    ; block $fail
+0078: 03 40                                                    ; loop $scan
+007a: 20 02 20 01 4f 0d 01                                     ; if pos >=u len br $fail
+0081: 20 00 20 02 6a 2d 00 00 21 03                            ; c = buf[pos]
+008b: 02 40                                                    ; block $next
+008d: 20 03 41 30 6b 41 09 4d 04 40                            ; if (c - '0') <=u 9
+0097: 20 04 45 04 40 41 01 21 04 0b                            ; if st == 0 st = 1
+00a1: 0c 01 0b                                                 ; br $next; end
+00a4: 20 03 41 2c 46 04 40                                     ; if c == ','
+00ab: 20 04 41 01 47 04 40 41 00 0f 0b                         ; if st != 1 return 0
+00b6: 41 02 21 04 0c 01 0b                                     ; st = 2; br $next; end
+00bd: 20 03 41 fd 00 46 04 40                                  ; if c == '}'
+00c5: 20 04 45 04 40 41 00 0f 0b                               ; if st == 0 return 0
+00ce: 20 02 41 01 6a 21 02 0c 04 0b                            ; pos += 1; br $chk_mod; end
+00d8: 41 00 0f                                                 ; return 0
+00db: 0b                                                       ; end $next
+00dc: 20 02 41 01 6a 21 02                                     ; pos += 1
+00e3: 0c 00                                                    ; br $scan
+00e5: 0b                                                       ; end $scan
+00e6: 0b                                                       ; end $fail
+00e7: 41 00 0f                                                 ; return 0
+00ea: 0b                                                       ; end $chk_mod
+00eb: 20 02 20 01 49 04 40                                     ; if pos <u len
+00f2: 20 00 20 02 6a 2d 00 00 22 03                            ; c = buf[pos]
+00fc: 41 3f 46 20 03 41 2b 46 72 04 40                         ; if c == '?' || c == '+'
+0107: 20 02 41 01 6a 21 02 0b                                  ; pos += 1; end
+010f: 0b                                                       ; end if
+0110: 20 02                                                    ; result pos
+0112: 0b                                                       ; end

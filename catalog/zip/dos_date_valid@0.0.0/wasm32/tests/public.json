@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "jan_1_1980",
+      "steps": [
+        {
+          "args": [
+            "i32:33"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "leap_2000_feb29",
+      "steps": [
+        {
+          "args": [
+            "i32:10333"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "leap_2024_feb29",
+      "steps": [
+        {
+          "args": [
+            "i32:22621"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "nonleap_2025_feb29",
+      "steps": [
+        {
+          "args": [
+            "i32:23133"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "century_2100_feb29_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:61533"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "century_2100_feb28_valid",
+      "steps": [
+        {
+          "args": [
+            "i32:61532"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "apr_30_valid",
+      "steps": [
+        {
+          "args": [
+            "i32:23710"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "apr_31_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:23711"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "month_0_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:23567"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "month_13_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:23969"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "day_0_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:23584"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dec_31_2107",
+      "steps": [
+        {
+          "args": [
+            "i32:65439"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

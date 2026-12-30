@@ -1,0 +1,89 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty_entry_ok",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:100",
+            "i32:1048576"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "zero_comp_nonzero_uncomp_bomb",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1",
+            "i32:100",
+            "i32:1048576"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "exact_ratio_ok",
+      "steps": [
+        {
+          "args": [
+            "i32:1000",
+            "i32:100000",
+            "i32:100",
+            "i32:1048576"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ratio_exceeded_bomb",
+      "steps": [
+        {
+          "args": [
+            "i32:1000",
+            "i32:100001",
+            "i32:100",
+            "i32:1048576"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "max_uncomp_exceeded",
+      "steps": [
+        {
+          "args": [
+            "i32:100000",
+            "i32:1048577",
+            "i32:100",
+            "i32:1048576"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "large_u32_no_overflow",
+      "steps": [
+        {
+          "args": [
+            "i32:100000000",
+            "i32:4000000000",
+            "i32:50",
+            "i32:4294967295"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

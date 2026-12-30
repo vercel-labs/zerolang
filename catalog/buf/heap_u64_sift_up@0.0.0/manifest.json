@@ -254,6 +254,63 @@
       },
       "bundle_digest": "sha256:48d43ac423592bf2b4a6e4c90f256fbad20a6e72fa6ef78cafc272d26704bbe9",
       "tests_digest": "sha256:2f9340d611ba5c9353108d36d5b7802662945bb68049083080387e8734be6211"
+    },
+    "wasm32": {
+      "id": "buf-wasm/heap_u64_sift_up",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "buf-wasm/heap_u64_sift_up",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:88607c7a4849b50a458eac1ba7e6a67b57f095d62fe6ceadbc691dad1ff2cbde",
+        "code_bytes": 228,
+        "export": "heap_u64_sift_up",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "arr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i64"
+            },
+            {
+              "index": 2,
+              "name": "idx",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "final_idx",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 16
+        }
+      },
+      "files": {
+        "intent.md": "sha256:0b67d5c25208b954d18fe9f2f96d8fb932ce256f07781f4762cbdf3f610abd85",
+        "wasm32/code.hex": "sha256:00de51389841ac538f6192bc0c3a7e8dde98f996d9e63cbc1917a1f8dca3189c",
+        "wasm32/tests/public.json": "sha256:5c79bb1ff81dfab0e190aa60ee48a7e48592a434ae2d89ab792169b5ebef3c01"
+      },
+      "bundle_digest": "sha256:720d28b85597abc4f6b70212b55bff152fbe250e663a91e034e96795dfdfcf85",
+      "tests_digest": "sha256:ef42ae1bd19fb900847afd0f8b5b02eb5845a56465e7ea3f425374c5376b4a92"
     }
   }
 }

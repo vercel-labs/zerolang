@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "hermite",
+      "buffers": {
+        "params": "000000000000803f00000040000080bf0000000000000000000000000000803e",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 32
+        },
+        "mode": 0,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "out": "0000003f00003040"
+      }
+    },
+    {
+      "name": "bezier",
+      "buffers": {
+        "params": "000000000000003f0000c03f000000400000000000000000000000000000003f",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 32
+        },
+        "mode": 1,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "out": "0000803f00001040"
+      }
+    },
+    {
+      "name": "tcb",
+      "buffers": {
+        "params": "000080bf00000000000000400000a0400000803e000000bfcdcccc3dcdcccc3e",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 32
+        },
+        "mode": 2,
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "out": "2f4c363f7c3f0b40"
+      }
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+; zip/extra_field_find (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len, rdx = target_id -> rax = TLV offset of matching extra field, or -1
+0000: 48 83 fe 04       ; cmp rsi, 4
+0004: 72 3a             ; jb fail
+0006: 4c 8d 4e fc       ; lea r9, [rsi - 4]
+000a: 31 c9             ; xor ecx, ecx
+000c: 45 31 c0          ; xor r8d, r8d
+000f: 48 39 f1          ; loop: cmp rcx, rsi
+0012: 73 2c             ; jae fail
+0014: 4c 39 c1          ; cmp rcx, r8
+0017: 75 1e             ; jne next
+0019: 4c 39 c9          ; cmp rcx, r9
+001c: 77 22             ; ja fail
+001e: 0f b7 44 0f 02    ; movzx eax, word ptr [rdi + rcx + 2]
+0023: 4c 8d 44 01 04    ; lea r8, [rcx + rax + 4]
+0028: 49 39 f0          ; cmp r8, rsi
+002b: 77 13             ; ja fail
+002d: 44 0f b7 14 0f    ; movzx r10d, word ptr [rdi + rcx]
+0032: 49 39 d2          ; cmp r10, rdx
+0035: 74 05             ; je found
+0037: 48 ff c1          ; next: inc rcx
+003a: eb d3             ; jmp loop
+003c: 48 89 c8          ; found: mov rax, rcx
+003f: c3                ; ret
+0040: 31 c0             ; fail: xor eax, eax
+0042: 48 ff c8          ; dec rax
+0045: c3                ; ret

@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "max_1b_127",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:127"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "min_2b_128",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:128"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "max_2b_16383",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16383"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "min_3b_16384",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:16384"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "min_4b_2pow21",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2097152"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "min_5b_2pow28",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:268435456"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "min_6b_2pow35",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:34359738368"
+          ],
+          "expected": "i64:6"
+        }
+      ]
+    },
+    {
+      "name": "min_7b_2pow42",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4398046511104"
+          ],
+          "expected": "i64:7"
+        }
+      ]
+    },
+    {
+      "name": "min_8b_2pow49",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:562949953421312"
+          ],
+          "expected": "i64:8"
+        }
+      ]
+    },
+    {
+      "name": "min_9b_2pow56",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:72057594037927936"
+          ],
+          "expected": "i64:9"
+        }
+      ]
+    },
+    {
+      "name": "max_9b_2pow63m1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:9223372036854775807"
+          ],
+          "expected": "i64:9"
+        }
+      ]
+    },
+    {
+      "name": "min_10b_2pow63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:10"
+        }
+      ]
+    },
+    {
+      "name": "max_u64",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1"
+          ],
+          "expected": "i64:10"
+        }
+      ]
+    }
+  ]
+}

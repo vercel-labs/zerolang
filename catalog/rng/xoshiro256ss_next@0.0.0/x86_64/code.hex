@@ -1,0 +1,32 @@
+0000: 4c 8b 07             ; mov r8, [rdi]            ; s0
+0003: 4c 8b 4f 08          ; mov r9, [rdi+8]          ; s1
+0007: 4c 8b 57 10          ; mov r10, [rdi+16]        ; s2
+000b: 4c 8b 5f 18          ; mov r11, [rdi+24]        ; s3
+000f: 4c 89 c8             ; mov rax, r9              ; s1
+0012: 48 89 c1             ; mov rcx, rax
+0015: 48 c1 e1 02          ; shl rcx, 2
+0019: 48 01 c8             ; add rax, rcx             ; s1 * 5
+001c: 48 89 c1             ; mov rcx, rax
+001f: 48 c1 e1 07          ; shl rcx, 7
+0023: 48 c1 e8 39          ; shr rax, 57
+0027: 48 09 c8             ; or rax, rcx              ; rotl(s1*5, 7)
+002a: 48 89 c1             ; mov rcx, rax
+002d: 48 c1 e1 03          ; shl rcx, 3
+0031: 48 01 c8             ; add rax, rcx             ; * 9
+0034: 4c 89 ce             ; mov rsi, r9
+0037: 48 c1 e6 11          ; shl rsi, 17              ; t = s1 << 17
+003b: 4d 31 c2             ; xor r10, r8              ; s2 ^= s0
+003e: 4d 31 cb             ; xor r11, r9              ; s3 ^= s1
+0041: 4d 31 d1             ; xor r9, r10              ; s1 ^= s2
+0044: 4d 31 d8             ; xor r8, r11              ; s0 ^= s3
+0047: 49 31 f2             ; xor r10, rsi             ; s2 ^= t
+004a: 4c 89 d9             ; mov rcx, r11
+004d: 48 c1 e1 2d          ; shl rcx, 45
+0051: 4c 89 da             ; mov rdx, r11
+0054: 48 c1 ea 13          ; shr rdx, 19
+0058: 48 09 d1             ; or rcx, rdx              ; rotl(s3, 45)
+005b: 4c 89 07             ; mov [rdi], r8
+005e: 4c 89 4f 08          ; mov [rdi+8], r9
+0062: 4c 89 57 10          ; mov [rdi+16], r10
+0066: 48 89 4f 18          ; mov [rdi+24], rcx
+006a: c3                   ; ret

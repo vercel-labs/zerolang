@@ -1,0 +1,13 @@
+; fmt/u64_dec_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (u64) -> rax = exact number of decimal digits (1..20)
+0000: b8 01 00 00 00 ; mov eax, 1
+0005: b9 0a 00 00 00 ; mov ecx, 10
+000a: 48 39 cf       ; loop: cmp rdi, rcx
+000d: 72 11          ; jb done
+000f: 83 c0 01       ; add eax, 1
+0012: 83 f8 14       ; cmp eax, 20
+0015: 74 09          ; je done
+0017: 48 8d 0c 89    ; lea rcx, [rcx + rcx*4]
+001b: 48 01 c9       ; add rcx, rcx
+001e: eb ea          ; jmp loop
+0020: c3             ; done: ret
