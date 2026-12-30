@@ -1,0 +1,126 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {},
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "seq"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "param",
+            "name": "len"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 20
+          }
+        },
+        "then": {
+          "op": "bitor",
+          "a": {
+            "op": "bitor",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 4
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 24
+              }
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 5
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 16
+              }
+            }
+          },
+          "b": {
+            "op": "bitor",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 6
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 7
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      }
+    }
+  ]
+}

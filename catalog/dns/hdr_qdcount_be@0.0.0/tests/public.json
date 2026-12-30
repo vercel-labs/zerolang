@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "short_11", "buffers": { "pkt": "1234010000010000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "qdcount": -1 } },
+    { "name": "one_question", "buffers": { "pkt": "123401000001000000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "qdcount": 1 } },
+    { "name": "five_questions", "buffers": { "pkt": "123401000005000000000000" }, "params": { "pkt": { "buffer": "pkt", "offset": 0, "len": 12 }, "len": 12 }, "returns": { "qdcount": 5 } }
+  ]
+}

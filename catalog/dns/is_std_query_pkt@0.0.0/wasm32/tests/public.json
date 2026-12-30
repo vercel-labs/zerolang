@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "std_query_high_offset", "mem_writes": [{ "offset": 65524, "hex": "123401000001000000000000" }], "steps": [{ "args": ["i32:65524", "i32:12"], "expected": "i32:1" }] },
+    { "name": "response_rejected", "mem_writes": [{ "offset": 16, "hex": "123481800001000100000000" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:0" }] },
+    { "name": "zero_qdcount_rejected", "mem_writes": [{ "offset": 16, "hex": "123401000000000000000000" }], "steps": [{ "args": ["i32:16", "i32:12"], "expected": "i32:0" }] }
+  ]
+}

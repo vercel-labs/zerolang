@@ -220,6 +220,58 @@
       },
       "bundle_digest": "sha256:ec9f4604a7a9c3858250c31ffd5ea04e31da2e81c778616a6f7d26092c16b211",
       "tests_digest": "sha256:f325a7e75f97910591d5ffcf6250ccd0050c8a41980ab20e22d9b8e3a83c1591"
+    },
+    "wasm32": {
+      "id": "jpeg-wasm/is_jfif_app0",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "jpeg-wasm/is_jfif_app0",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8fef43a85c894014ee0ec64fcb61f7331ac28f86e1aa893cb85ad3297ada2dce",
+        "code_bytes": 116,
+        "export": "is_jfif_app0",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "valid",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:5980dadabad4855300362cf2518476500a5f5a719ad02206be9ea24a72bcab00",
+        "wasm32/code.hex": "sha256:fbc18874211de2fcf6083219765b9e3384d3e5cc320bb8555c103f636d981c48",
+        "wasm32/spec.json": "sha256:29e31bc9b63489273658f50a4721c47e8f850f4a74258a52c356ea936a32fe1d",
+        "wasm32/tests/public.json": "sha256:2032b149da3b55f89b13d491ebb57ae095b13f3819eefab65e6b0751f2a5dd73"
+      },
+      "bundle_digest": "sha256:3e176f6ec6df25b149abcbf4b391f1d1febbaac4cd3d665c64efacc485dc9508",
+      "tests_digest": "sha256:10c049941cf1f99b84c34db1ed70f56b94cc3511b6d7c42ef4b94e53f69e112e"
     }
   }
 }

@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1b                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0e 68 64 72 5f 61 6e 63 6f 75 6e 74 5f 62 65 00 00             ; export "hdr_ancount_be" func 0
+0038: 0a 2a                                                          ; code section
+003a: 01                                                             ; 1 body
+003b: 28                                                             ; body size
+003c: 00                                                             ; 0 locals
+003d: 20 01 41 0c 49 04 40 41 7f 0f 0b                               ; if len <u 12 return -1
+0048: 20 00 41 f4 ff 03 4b 04 40 41 7f 0f 0b                         ; if pkt >u 65524 return -1
+0055: 20 00 2d 00 06 41 08 74 20 00 2d 00 07 72 0b                   ; return (pkt[6]<<8)|pkt[7]; end

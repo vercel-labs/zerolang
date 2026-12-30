@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "pcp": 0,
+        "dei": 0,
+        "vid": 0
+      },
+      "returns": {
+        "tci": 0
+      }
+    },
+    {
+      "name": "typical",
+      "params": {
+        "pcp": 5,
+        "dei": 1,
+        "vid": 100
+      },
+      "returns": {
+        "tci": 45156
+      }
+    },
+    {
+      "name": "max",
+      "params": {
+        "pcp": 7,
+        "dei": 1,
+        "vid": 4095
+      },
+      "returns": {
+        "tci": 65535
+      }
+    },
+    {
+      "name": "bad_pcp",
+      "params": {
+        "pcp": 8,
+        "dei": 0,
+        "vid": 1
+      },
+      "returns": {
+        "tci": -1
+      }
+    },
+    {
+      "name": "bad_dei",
+      "params": {
+        "pcp": 0,
+        "dei": 2,
+        "vid": 1
+      },
+      "returns": {
+        "tci": -1
+      }
+    },
+    {
+      "name": "bad_vid",
+      "params": {
+        "pcp": 0,
+        "dei": 0,
+        "vid": 4096
+      },
+      "returns": {
+        "tci": -1
+      }
+    }
+  ]
+}

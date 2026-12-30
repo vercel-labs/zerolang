@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 18                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0b 69 73 5f 72 65 74 72 79 5f 76 31 00 00                      ; export "is_retry_v1" func 0
+0035: 0a 90 01                                                       ; code section
+0038: 01                                                             ; 1 body
+0039: 8d 01                                                          ; body size
+003b: 01 03 7f                                                       ; locals: off(2), p(3), s(4) : i32
+003e: 20 01 41 17 49 04 40 41 00 0f 0b                               ; if len <u 23 return 0
+0049: 20 00 41 fa ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65530 return 0
+0056: 20 00 2d 00 00 41 f0 01 71 41 f0 01 47 04 40 41 00 0f 0b       ; if (buf[0]&0xf0) != 0xf0 return 0
+0069: 20 00 28 00 01 41 80 80 80 08 47 04 40 41 00 0f 0b             ; if ver != 0x01000000 return 0
+007a: 20 00 2d 00 05 22 02 41 14 4b 04 40 41 00 0f 0b                ; d = buf[5]; if d >u 20 return 0
+008a: 20 02 41 06 6a 22 02 20 01 4f 04 40 41 00 0f 0b                ; off = d + 6; if off >=u len return 0
+009a: 20 00 20 02 6a 22 03 41 ff ff 03 4b 04 40 41 00 0f 0b          ; p = buf + off; if p >u 65535 return 0
+00ac: 20 03 2d 00 00 22 04 41 14 4b 04 40 41 00 0f 0b                ; s = *p; if s >u 20 return 0
+00bc: 20 01 20 02 20 04 6a 41 11 6a 4f 0b                            ; return len >=u (off + s + 17); end

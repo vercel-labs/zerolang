@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mask_api_key_keep4",
+      "buffers": { "src": "736b5f6c6976655f31323334", "out": "000000000000000000000000" },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 12 },
+        "src_len": 12,
+        "keep_tail": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 12 },
+        "out_cap": 12
+      },
+      "returns": { "written": 12 },
+      "post": { "out": "2a2a2a2a2a2a2a2a31323334" }
+    },
+    {
+      "name": "short_secret_all_masked",
+      "buffers": { "src": "61626364", "out": "00000000" },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 4 },
+        "src_len": 4,
+        "keep_tail": 4,
+        "out": { "buffer": "out", "offset": 0, "len": 4 },
+        "out_cap": 4
+      },
+      "returns": { "written": 4 },
+      "post": { "out": "2a2a2a2a" }
+    },
+    {
+      "name": "keep_zero_all_masked",
+      "buffers": { "src": "736563726574", "out": "000000000000" },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 6 },
+        "src_len": 6,
+        "keep_tail": 0,
+        "out": { "buffer": "out", "offset": 0, "len": 6 },
+        "out_cap": 6
+      },
+      "returns": { "written": 6 },
+      "post": { "out": "2a2a2a2a2a2a" }
+    },
+    {
+      "name": "short_cap_fails_closed",
+      "buffers": { "src": "736563726574", "out": "aaaaaaaa" },
+      "params": {
+        "src": { "buffer": "src", "offset": 0, "len": 6 },
+        "src_len": 6,
+        "keep_tail": 2,
+        "out": { "buffer": "out", "offset": 0, "len": 4 },
+        "out_cap": 4
+      },
+      "returns": { "written": -1 },
+      "post": { "out": "aaaaaaaa" }
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 08                                                    ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                  ; (i32, i32, i32) -> i32
+0012: 03 02                                                    ; function section
+0014: 01 00                                                    ; func 0 -> type 0
+0016: 05 04                                                    ; memory section
+0018: 01 01 01 01                                              ; 1 page min=1 max=1
+001c: 07 1c                                                    ; export section
+001e: 02                                                       ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0028: 0f 75 6e 65 73 63 61 70 65 5f 64 71 75 6f 74 65 00 00    ; export "unescape_dquote" func 0
+003a: 0a 8b 02                                                 ; code section
+003d: 01 88 02                                                 ; 1 body
+0040: 01 05 7f                                                 ; 5 i32 locals: 3=i, 4=w, 5=esc, 6=b, 7=addr
+0043: 20 02 41 80 20 4b 04 40 41 7f 0f 0b                      ; if len >u 4096 return -1
+004f: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b          ; if dst >u (65536 - len) return -1
+005f: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                   ; if dst >u 65536 return -1
+006c: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 7f 0f 0b          ; if src >u (65536 - len) return -1
+007c: 02 40 03 40                                              ; block + loop
+0080: 20 03 20 02 4f 0d 01                                     ; if i >=u len break
+0087: 20 01 20 03 6a 2d 00 00 21 06                            ; b = src[i]
+0091: 20 05 04 40                                              ; if esc
+0095: 41 00 21 05                                              ; esc = 0
+0099: 41 0a 20 06 20 06 41 ee 00 46 1b 21 06                   ; 'n' -> LF
+00a6: 41 0d 20 06 20 06 41 f2 00 46 1b 21 06                   ; 'r' -> CR
+00b3: 41 09 20 06 20 06 41 f4 00 46 1b 21 06                   ; 't' -> TAB
+00c0: 41 00 20 06 20 06 41 30 46 1b 21 06                      ; '0' -> NUL
+00cc: 20 04 20 02 4f 04 40 41 7f 0f 0b                         ; if w >=u len return -1
+00d7: 20 00 20 04 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b    ; addr = dst+w; if addr >=u 65536 return -1
+00e9: 20 07 20 06 3a 00 00 20 04 41 01 6a 21 04 05             ; mem[addr] = b; w++; else
+00f8: 20 06 41 dc 00 46 04 40 41 01 21 05 05                   ; if b == '\\' esc = 1 else
+0105: 20 04 20 02 4f 04 40 41 7f 0f 0b                         ; if w >=u len return -1
+0110: 20 00 20 04 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b    ; addr = dst+w; if addr >=u 65536 return -1
+0122: 20 07 20 06 3a 00 00 20 04 41 01 6a 21 04 0b 0b          ; mem[addr] = b; w++; end; end
+0132: 20 03 41 01 6a 21 03 0c 00 0b 0b                         ; i++; continue; end; end
+013d: 20 05 04 40 41 7f 0f 0b                                  ; if esc return -1
+0145: 20 04 0b                                                 ; return w; end

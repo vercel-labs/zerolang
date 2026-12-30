@@ -1,0 +1,59 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "params": {
+        "flags_frag": 0
+      },
+      "returns": {
+        "mf": 0
+      }
+    },
+    {
+      "name": "df_only",
+      "params": {
+        "flags_frag": 16384
+      },
+      "returns": {
+        "mf": 0
+      }
+    },
+    {
+      "name": "mf_only",
+      "params": {
+        "flags_frag": 8192
+      },
+      "returns": {
+        "mf": 1
+      }
+    },
+    {
+      "name": "df_and_mf",
+      "params": {
+        "flags_frag": 24576
+      },
+      "returns": {
+        "mf": 1
+      }
+    },
+    {
+      "name": "offset_only",
+      "params": {
+        "flags_frag": 8191
+      },
+      "returns": {
+        "mf": 0
+      }
+    },
+    {
+      "name": "all_ones",
+      "params": {
+        "flags_frag": 65535
+      },
+      "returns": {
+        "mf": 1
+      }
+    }
+  ]
+}

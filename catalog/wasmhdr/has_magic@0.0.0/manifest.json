@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:6e9aeed9d48777250d7cb156189bf048dc4bc200f96b355ed206cce92af36fcc",
       "tests_digest": "sha256:7b1ac1d365f7dd0b4afee339175fab819a9a9f9cada69ea9e85f5beb6f84e7bb"
+    },
+    "wasm32": {
+      "id": "wasmhdr-wasm/has_magic",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasmhdr-wasm/has_magic",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:214151f4d793c8311e5bbb1db4bcc66f916c1019bff52d1a160f467ae37fa2e8",
+        "code_bytes": 93,
+        "export": "has_magic",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d175e91d1742af3004d8a191bdeeffc76b576ff352112bc1e49f74a846dfd4d9",
+        "wasm32/code.hex": "sha256:40e601da5b05344fdd97b3d5ad4b4bf27d4d48a89127a81638148a53877ad2b7",
+        "wasm32/spec.json": "sha256:02c175e5d73c0753904c2b1c28f9427cbb845f72443bfcba1b0a0d0128fbb42a",
+        "wasm32/tests/public.json": "sha256:1d870af76788782ee278f97326bd4c0735f4da60620aa934baf189470a3e1cb2"
+      },
+      "bundle_digest": "sha256:0505dd044d8885b3edabc58d3b55c7ab9056873a3c8df0a68bf6ec0910669dd2",
+      "tests_digest": "sha256:b66ce386085b912bb85da389303c222c25fb2a8ae0261b12b7b77c1587a14696"
     }
   }
 }

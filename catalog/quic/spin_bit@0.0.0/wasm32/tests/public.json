@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "spin_0", "steps": [{ "args": ["i32:64"], "expected": "i32:0" }] },
+    { "name": "spin_1", "steps": [{ "args": ["i32:96"], "expected": "i32:1" }] },
+    { "name": "spin_1_all_ones", "steps": [{ "args": ["i32:127"], "expected": "i32:1" }] }
+  ]
+}

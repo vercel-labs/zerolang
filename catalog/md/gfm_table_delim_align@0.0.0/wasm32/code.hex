@@ -1,0 +1,36 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; 1 func: type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001b: 07 22                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 15 67 66 6d 5f 74 61 62 6c 65 5f 64 65 6c 69 6d 5f 61 6c 69 67 6e 00 00 ; export "gfm_table_delim_align" func 0
+003f: 0a f0 01                                                                ; code section
+0042: 01 ed 01                                                                ; 1 body
+0045: 01 06 7f                                                                ; 6 i32 locals (2=i, 3=flags, 4=dashes, 5=st, 6=p, 7=c)
+0048: 20 01 41 80 20 4b 04 40 41 00 0f 0b                                     ; if len > 4096 ret 0
+0054: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 00 0f 0b                         ; if cell > 65536 - len ret 0
+0064: 02 40 03 40                                                             ; outer block + scan loop
+0068: 20 02 20 01 4f 0d 01                                                    ; if i >= len exit
+006f: 20 00 20 02 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b                   ; p = cell + i; if p >= 65536 ret 0
+0081: 20 06 2d 00 00 21 07                                                    ; c = mem[p]
+0088: 20 05 45 04 40                                                          ; if st == 0 (leading ws / optional ':')
+008d: 20 07 41 20 46 20 07 41 09 46 72 04 40 05                               ; if sp/tab ok
+009b: 20 07 41 3a 46 04 40 41 01 21 03 41 01 21 05 05                         ; else if ':' flags=1, st=1
+00ab: 20 07 41 2d 46 04 40 41 01 21 04 41 01 21 05 05 41 00 0f 0b 0b 0b       ; else if '-' dashes=1, st=1 else ret 0
+00c1: 05                                                                      ; else (st == 1 dashes, or st == 2 trailing ws)
+00c2: 20 05 41 01 46 04 40                                                    ; if st == 1 (dashes)
+00c9: 20 07 41 2d 46 04 40 20 04 41 01 6a 21 04 05                            ; if '-' dashes++
+00d8: 20 07 41 3a 46 04 40 20 03 41 02 72 21 03 41 02 21 05 05                ; else if ':' flags|=2, st=2
+00eb: 20 07 41 20 46 20 07 41 09 46 72 04 40 41 02 21 05 05 41 00 0f 0b 0b 0b ; else if sp/tab st=2 else ret 0
+0103: 05                                                                      ; else (st == 2 trailing ws)
+0104: 20 07 41 20 46 20 07 41 09 46 72 45 04 40 41 00 0f 0b                   ; if !sp/tab ret 0
+0116: 0b 0b                                                                   ; end ifs
+0118: 20 02 41 01 6a 21 02 0c 00 0b 0b                                        ; i++; continue
+0123: 20 04 45 04 40 41 00 0f 0b                                              ; if dashes == 0 ret 0
+012c: 20 03 41 01 6a 0b                                                       ; ret flags + 1

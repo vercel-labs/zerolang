@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "example_com", "buffers": { "b": "6578616d706c652e636f6d" }, "params": { "dom": { "buffer": "b", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "valid": 1 } },
+    { "name": "sub_hyphen", "buffers": { "b": "6d782d312e76657263656c2e636f6d" }, "params": { "dom": { "buffer": "b", "offset": 0, "len": 15 }, "len": 15 }, "returns": { "valid": 1 } },
+    { "name": "leading_dash", "buffers": { "b": "2d612e636f6d" }, "params": { "dom": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "valid": 0 } },
+    { "name": "trailing_dash_label", "buffers": { "b": "612d2e636f6d" }, "params": { "dom": { "buffer": "b", "offset": 0, "len": 6 }, "len": 6 }, "returns": { "valid": 0 } },
+    { "name": "double_dot", "buffers": { "b": "612e2e62" }, "params": { "dom": { "buffer": "b", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "valid": 0 } }
+  ]
+}

@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 15                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 08 64 63 69 64 5f 6c 65 6e 00 00                               ; export "dcid_len" func 0
+0032: 0a 4e                                                          ; code section
+0034: 01                                                             ; 1 body
+0035: 4c                                                             ; body size
+0036: 01 01 7f                                                       ; local: d(2) : i32
+0039: 20 01 41 06 49 04 40 41 7f 0f 0b                               ; if len <u 6 return -1
+0044: 20 00 41 fa ff 03 4b 04 40 41 7f 0f 0b                         ; if buf >u 65530 return -1
+0051: 20 00 2d 00 00 41 80 01 71 45 04 40 41 7f 0f 0b                ; if (buf[0] & 0x80) == 0 return -1
+0061: 20 00 2d 00 05 22 02 41 14 4b 04 40 41 7f 0f 0b                ; d = buf[5]; if d >u 20 return -1
+0071: 20 01 20 02 41 06 6a 49 04 40 41 7f 0f 0b                      ; if len <u (d + 6) return -1
+007f: 20 02 0b                                                       ; return d; end

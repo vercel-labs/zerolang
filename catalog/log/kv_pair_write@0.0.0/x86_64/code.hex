@@ -1,0 +1,129 @@
+; log/kv_pair_write (linux-x86_64, zerolang-func-v2)
+; rdi=key, rsi=key_len, rdx=val, rcx=val_len, r8=out, r9=out_cap -> rax=written or -1
+0000: 48 85 f6             ; test rsi, rsi
+0003: 75 08                ; jnz p1_init (000d)
+0005: 48 c7 c0 ff ff ff ff ; fail0: mov rax, -1
+000c: c3                   ; ret
+000d: 45 31 d2             ; p1_init: xor r10d, r10d
+0010: 49 39 f2             ; p1: cmp r10, rsi
+0013: 73 1c                ; jae p2_init (0031)
+0015: 42 0f b6 04 17       ; movzx eax, byte ptr [rdi + r10]
+001a: 83 f8 3d             ; cmp eax, '='
+001d: 74 e6                ; je fail0 (0005)
+001f: 83 f8 22             ; cmp eax, '"'
+0022: 74 e1                ; je fail0 (0005)
+0024: 83 e8 21             ; sub eax, 0x21
+0027: 83 f8 5d             ; cmp eax, 0x5d
+002a: 77 d9                ; ja fail0 (0005)
+002c: 49 ff c2             ; inc r10
+002f: eb df                ; jmp p1 (0010)
+0031: 45 31 db             ; p2_init: xor r11d, r11d
+0034: 48 85 c9             ; test rcx, rcx
+0037: 75 07                ; jnz p2_start (0040)
+0039: 41 81 cb 00 00 01 00 ; or r11d, 0x10000
+0040: 45 31 d2             ; p2_start: xor r10d, r10d
+0043: 49 39 ca             ; p2: cmp r10, rcx
+0046: 73 3c                ; jae p2_done (0084)
+0048: 42 0f b6 04 12       ; movzx eax, byte ptr [rdx + r10]
+004d: 83 f8 22             ; cmp eax, '"'
+0050: 74 23                ; je p2_esc (0075)
+0052: 83 f8 5c             ; cmp eax, '\\'
+0055: 74 1e                ; je p2_esc (0075)
+0057: 83 f8 0a             ; cmp eax, '\n'
+005a: 74 19                ; je p2_esc (0075)
+005c: 83 f8 0d             ; cmp eax, '\r'
+005f: 74 14                ; je p2_esc (0075)
+0061: 83 f8 09             ; cmp eax, '\t'
+0064: 74 0f                ; je p2_esc (0075)
+0066: 83 f8 3d             ; cmp eax, '='
+0069: 74 0d                ; je p2_q (0078)
+006b: 83 e8 21             ; sub eax, 0x21
+006e: 83 f8 5d             ; cmp eax, 0x5d
+0071: 77 05                ; ja p2_q (0078)
+0073: eb 0a                ; jmp p2_next (007f)
+0075: 41 ff c3             ; p2_esc: inc r11d
+0078: 41 81 cb 00 00 01 00 ; p2_q: or r11d, 0x10000
+007f: 49 ff c2             ; p2_next: inc r10
+0082: eb bf                ; jmp p2 (0043)
+0084: 48 8d 44 0e 01       ; p2_done: lea rax, [rsi + rcx + 1]
+0089: 41 f7 c3 00 00 01 00 ; test r11d, 0x10000
+0090: 74 0f                ; jz chk_cap (00a1)
+0092: 45 89 da             ; mov r10d, r11d
+0095: 41 81 e2 ff ff 00 00 ; and r10d, 0xffff
+009c: 4a 8d 44 10 02       ; lea rax, [rax + r10 + 2]
+00a1: 4c 39 c8             ; chk_cap: cmp rax, r9
+00a4: 76 08                ; jbe p3_init (00ae)
+00a6: 48 c7 c0 ff ff ff ff ; fail1: mov rax, -1
+00ad: c3                   ; ret
+00ae: 41 c1 eb 10          ; p3_init: shr r11d, 16
+00b2: 45 31 d2             ; xor r10d, r10d
+00b5: 49 39 f2             ; p3: cmp r10, rsi
+00b8: 73 13                ; jae p3_eq (00cd)
+00ba: 42 0f b6 04 17       ; movzx eax, byte ptr [rdi + r10]
+00bf: 4d 39 ca             ; cmp r10, r9
+00c2: 73 e2                ; jae fail1 (00a6)
+00c4: 43 88 04 10          ; mov byte ptr [r8 + r10], al
+00c8: 49 ff c2             ; inc r10
+00cb: eb e8                ; jmp p3 (00b5)
+00cd: 4c 89 d0             ; p3_eq: mov rax, r10
+00d0: 4c 39 c8             ; cmp rax, r9
+00d3: 73 d1                ; jae fail1 (00a6)
+00d5: 41 c6 04 00 3d       ; mov byte ptr [r8 + rax], '='
+00da: 48 ff c0             ; inc rax
+00dd: 45 85 db             ; test r11d, r11d
+00e0: 75 24                ; jnz p4_quoted (0106)
+00e2: 45 31 d2             ; xor r10d, r10d
+00e5: 49 39 ca             ; p4_bare: cmp r10, rcx
+00e8: 73 16                ; jae done_bare (0100)
+00ea: 42 0f b6 3c 12       ; movzx edi, byte ptr [rdx + r10]
+00ef: 4c 39 c8             ; cmp rax, r9
+00f2: 73 b2                ; jae fail1 (00a6)
+00f4: 41 88 3c 00          ; mov byte ptr [r8 + rax], dil
+00f8: 48 ff c0             ; inc rax
+00fb: 49 ff c2             ; inc r10
+00fe: eb e5                ; jmp p4_bare (00e5)
+0100: 4c 39 c8             ; done_bare: cmp rax, r9
+0103: 77 a1                ; ja fail1 (00a6)
+0105: c3                   ; ret
+0106: 4c 39 c8             ; p4_quoted: cmp rax, r9
+0109: 73 72                ; jae fail2 (017d)
+010b: 41 c6 04 00 22       ; mov byte ptr [r8 + rax], '"'
+0110: 48 ff c0             ; inc rax
+0113: 45 31 d2             ; xor r10d, r10d
+0116: 49 39 ca             ; p4_q: cmp r10, rcx
+0119: 73 4f                ; jae p4_qend (016a)
+011b: 42 0f b6 3c 12       ; movzx edi, byte ptr [rdx + r10]
+0120: 83 ff 22             ; cmp edi, '"'
+0123: 74 27                ; je emit_esc (014c)
+0125: 83 ff 5c             ; cmp edi, '\\'
+0128: 74 22                ; je emit_esc (014c)
+012a: 83 ff 0a             ; cmp edi, '\n'
+012d: 75 07                ; jne chk_cr (0136)
+012f: bf 6e 00 00 00       ; mov edi, 'n'
+0134: eb 16                ; jmp emit_esc (014c)
+0136: 83 ff 0d             ; chk_cr: cmp edi, '\r'
+0139: 75 07                ; jne chk_tab (0142)
+013b: bf 72 00 00 00       ; mov edi, 'r'
+0140: eb 0a                ; jmp emit_esc (014c)
+0142: 83 ff 09             ; chk_tab: cmp edi, '\t'
+0145: 75 12                ; jne emit_ch (0159)
+0147: bf 74 00 00 00       ; mov edi, 't'
+014c: 4c 39 c8             ; emit_esc: cmp rax, r9
+014f: 73 2c                ; jae fail2 (017d)
+0151: 41 c6 04 00 5c       ; mov byte ptr [r8 + rax], '\\'
+0156: 48 ff c0             ; inc rax
+0159: 4c 39 c8             ; emit_ch: cmp rax, r9
+015c: 73 1f                ; jae fail2 (017d)
+015e: 41 88 3c 00          ; mov byte ptr [r8 + rax], dil
+0162: 48 ff c0             ; inc rax
+0165: 49 ff c2             ; inc r10
+0168: eb ac                ; jmp p4_q (0116)
+016a: 4c 39 c8             ; p4_qend: cmp rax, r9
+016d: 73 0e                ; jae fail2 (017d)
+016f: 41 c6 04 00 22       ; mov byte ptr [r8 + rax], '"'
+0174: 48 ff c0             ; inc rax
+0177: 4c 39 c8             ; cmp rax, r9
+017a: 77 01                ; ja fail2 (017d)
+017c: c3                   ; ret
+017d: 48 c7 c0 ff ff ff ff ; fail2: mov rax, -1
+0184: c3                   ; ret

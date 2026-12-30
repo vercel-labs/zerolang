@@ -1,0 +1,39 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> i32
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func: type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001b: 07 1a                                                 ; export section
+001d: 02                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0027: 0d 63 6f 64 65 5f 73 70 61 6e 5f 65 6e 64 00 00       ; export "code_span_end" func 0
+0037: 0a aa 01                                              ; code section
+003a: 01 a7 01                                              ; 1 body
+003d: 01 06 7f                                              ; 6 i32 locals (2=i, 3=open_k, 4=run, 5=st, 6=p, 7=c)
+0040: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                   ; if len > 4096 ret -1
+004c: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b       ; if buf > 65536 - len ret -1
+005c: 02 40 03 40                                           ; outer block + scan loop
+0060: 20 02 20 01 4f 0d 01                                  ; if i >= len exit
+0067: 20 00 20 02 6a 22 06 41 80 80 04 4f 04 40 41 7f 0f 0b ; p = buf + i; if p >= 65536 ret -1
+0079: 20 06 2d 00 00 21 07                                  ; c = mem[p]
+0080: 20 05 45 04 40                                        ; if st == 0 (opening run)
+0085: 20 07 41 e0 00 46 04 40                               ; if c == '`'
+008d: 20 03 41 01 6a 21 03                                  ; open_k++
+0094: 05                                                    ; else (first non-backtick)
+0095: 20 03 45 04 40 41 7f 0f 0b                            ; if open_k == 0 ret -1
+009e: 41 01 21 05                                           ; st = 1
+00a2: 0b                                                    ; end if c == '`'
+00a3: 05                                                    ; else (st == 1: scanning for closing run)
+00a4: 20 07 41 e0 00 46 04 40                               ; if c == '`'
+00ac: 20 04 41 01 6a 21 04                                  ; run++
+00b3: 05                                                    ; else (non-backtick ends run)
+00b4: 20 04 20 03 46 04 40 20 02 0f 0b                      ; if run == open_k ret i
+00bf: 41 00 21 04                                           ; run = 0
+00c3: 0b                                                    ; end if c == '`'
+00c4: 0b                                                    ; end if st == 0
+00c5: 20 02 41 01 6a 21 02 0c 00 0b 0b                      ; i++; continue
+00d0: 20 05 41 01 46 20 04 20 03 46 71 04 40 20 02 0f 0b    ; if st==1 && run==open_k ret i
+00e1: 41 7f 0b                                              ; ret -1

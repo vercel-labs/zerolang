@@ -1,0 +1,75 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 09                                                                ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                           ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                ; function section
+0015: 01 00                                                                ; 1 func: type 0
+0017: 05 04                                                                ; memory section
+0019: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001d: 07 21                                                                ; export section
+001f: 02                                                                   ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0029: 14 6c 7a 34 5f 62 6c 6f 63 6b 5f 64 65 63 6f 6d 70 72 65 73 73 00 00 ; export "lz4_block_decompress" func 0
+0040: 0a f0 04                                                             ; code section
+0043: 01                                                                   ; 1 body
+0044: ed 04                                                                ; body size
+0046: 01 0b 7f                                                             ; 11 i32 locals (4=sp, 5=dp, 6=tok, 7=lit, 8=mlen, 9=off, 10=b, 11=saddr, 12=daddr, 13=ok, 14=iter)
+0049: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; if buf_cap >u 65536 return -1
+0056: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; if dst >u 65536 return -1
+0063: 20 00 20 01 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                      ; if dst + buf_cap >u 65536 return -1
+0073: 20 03 20 01 4b 04 40 41 7f 0f 0b                                     ; if src_len >u buf_cap return -1
+007e: 20 02 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; if src >u 65536 return -1
+008b: 20 02 20 03 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                      ; if src + src_len >u 65536 return -1
+009b: 02 40 03 40                                                          ; block $done; loop $seq
+009f: 20 0e 20 03 4f 0d 01                                                 ; br_if $done (iter >=u src_len)
+00a6: 20 04 20 03 4f 0d 01                                                 ; br_if $done (sp >=u src_len)
+00ad: 20 02 20 04 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b                ; saddr = src + sp; guard < 65536
+00bf: 20 0b 2d 00 00 22 06 41 04 76 21 07                                  ; tok = mem[saddr]; lit = tok >>u 4
+00cb: 20 06 41 0f 71 21 08                                                 ; mlen = tok & 15
+00d2: 20 04 41 01 6a 21 04                                                 ; sp++
+00d9: 20 07 41 0f 46 04 40                                                 ; if lit == 15: read ext literal len
+00e0: 41 00 21 0d                                                          ; ok = 0
+00e4: 02 40 03 40                                                          ; block $el; loop $ell
+00e8: 20 04 20 03 4f 0d 01                                                 ; br_if $el (sp >=u src_len)
+00ef: 20 02 20 04 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b                ; saddr = src + sp; guard < 65536
+0101: 20 0b 2d 00 00 22 0a 20 07 6a 22 07 20 01 4b 04 40 41 7f 0f 0b       ; b = mem[saddr]; lit += b; if lit >u buf_cap return -1
+0116: 20 04 41 01 6a 21 04                                                 ; sp++
+011d: 20 0a 41 ff 01 47 04 40 41 01 21 0d 0c 02 0b                         ; if b != 255 { ok=1; br $el }
+012c: 0c 00 0b 0b                                                          ; continue ext lit loop; end
+0130: 20 0d 45 04 40 41 7f 0f 0b 0b                                        ; if ok == 0 return -1; end if
+013a: 20 04 20 07 6a 20 03 4b 20 05 20 07 6a 20 01 4b 72 04 40 41 7f 0f 0b ; if sp+lit >u src_len || dp+lit >u buf_cap return -1
+0151: 02 40 03 40                                                          ; block $lc; loop $lcl
+0155: 20 07 45 0d 01                                                       ; br_if $lc (lit == 0)
+015a: 20 02 20 04 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b                ; saddr = src + sp; guard < 65536
+016c: 20 00 20 05 6a 22 0c 41 80 80 04 4f 04 40 41 7f 0f 0b                ; daddr = dst + dp; guard < 65536
+017e: 20 0c 20 0b 2d 00 00 3a 00 00                                        ; mem[daddr] = mem[saddr]
+0188: 20 04 41 01 6a 21 04 20 05 41 01 6a 21 05 20 07 41 01 6b 21 07 0c 00 ; sp++; dp++; lit--; br $lcl
+019f: 0b 0b                                                                ; end loop; end block
+01a1: 20 04 20 03 46 0d 01                                                 ; br_if $done (sp == src_len)
+01a8: 20 04 41 02 6a 20 03 4b 04 40 41 7f 0f 0b                            ; if sp + 2 >u src_len return -1
+01b6: 20 02 20 04 6a 22 0b 41 fe ff 03 4b 04 40 41 7f 0f 0b                ; saddr = src + sp; guard <= 65534
+01c8: 20 0b 2f 00 00 21 09                                                 ; off = mem16[saddr]
+01cf: 20 04 41 02 6a 21 04                                                 ; sp += 2
+01d6: 20 09 45 20 09 20 05 4b 72 04 40 41 7f 0f 0b                         ; if off == 0 || off >u dp return -1
+01e5: 20 08 41 0f 46 04 40                                                 ; if mlen == 15: read ext match len
+01ec: 41 00 21 0d                                                          ; ok = 0
+01f0: 02 40 03 40                                                          ; block $em; loop $eml
+01f4: 20 04 20 03 4f 0d 01                                                 ; br_if $em (sp >=u src_len)
+01fb: 20 02 20 04 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b                ; saddr = src + sp; guard < 65536
+020d: 20 0b 2d 00 00 22 0a 20 08 6a 22 08 20 01 4b 04 40 41 7f 0f 0b       ; b = mem[saddr]; mlen += b; if mlen >u buf_cap return -1
+0222: 20 04 41 01 6a 21 04                                                 ; sp++
+0229: 20 0a 41 ff 01 47 04 40 41 01 21 0d 0c 02 0b                         ; if b != 255 { ok=1; br $em }
+0238: 0c 00 0b 0b                                                          ; continue ext match loop; end
+023c: 20 0d 45 04 40 41 7f 0f 0b 0b                                        ; if ok == 0 return -1; end if
+0246: 20 08 41 04 6a 22 08 20 05 6a 20 01 4b 04 40 41 7f 0f 0b             ; mlen += 4; if dp + mlen >u buf_cap return -1
+0259: 02 40 03 40                                                          ; block $mc; loop $mcl
+025d: 20 08 45 0d 01                                                       ; br_if $mc (mlen == 0)
+0262: 20 00 20 05 20 09 6b 6a 22 0b 41 80 80 04 4f 04 40 41 7f 0f 0b       ; saddr = dst + (dp - off); guard < 65536
+0277: 20 00 20 05 6a 22 0c 41 80 80 04 4f 04 40 41 7f 0f 0b                ; daddr = dst + dp; guard < 65536
+0289: 20 0c 20 0b 2d 00 00 3a 00 00                                        ; mem[daddr] = mem[saddr]
+0293: 20 05 41 01 6a 21 05 20 08 41 01 6b 21 08 0c 00                      ; dp++; mlen--; br $mcl
+02a3: 0b 0b                                                                ; end loop; end block
+02a5: 20 0e 41 01 6a 21 0e 0c 00                                           ; iter++; br $seq
+02ae: 0b 0b                                                                ; end loop; end block
+02b0: 20 05                                                                ; result dp
+02b2: 0b                                                                   ; end

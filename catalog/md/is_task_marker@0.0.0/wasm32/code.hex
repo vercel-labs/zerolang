@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 07                                                                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                     ; (i32, i32) -> i32
+0011: 03 02                                                                                                    ; function section
+0013: 01 00                                                                                                    ; 1 func: type 0
+0015: 05 04                                                                                                    ; memory section
+0017: 01 01 01 01                                                                                              ; 1 mem: min=1 max=1
+001b: 07 1b                                                                                                    ; export section
+001d: 02                                                                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" mem 0
+0027: 0e 69 73 5f 74 61 73 6b 5f 6d 61 72 6b 65 72 00 00                                                       ; export "is_task_marker" func 0
+0038: 0a 93 01                                                                                                 ; code section
+003b: 01 90 01                                                                                                 ; 1 body
+003e: 01 01 7f                                                                                                 ; 1 i32 local (2=c)
+0041: 20 01 41 04 49 20 01 41 80 20 4b 72 04 40 41 7f 0f 0b                                                    ; if len < 4 || len > 4096 ret -1
+0053: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                                                          ; if buf > 65536 - len ret -1
+0063: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b                                                                   ; if buf > 65532 ret -1
+0070: 20 00 2d 00 00 41 db 00 47 20 00 2d 00 02 41 dd 00 47 72 04 40 41 7f 0f 0b                               ; if buf[0]!='['||buf[2]!=']' ret -1
+0089: 20 00 2d 00 03 22 02 41 20 46 20 02 41 09 46 72 20 02 41 0a 46 72 20 02 41 0d 46 72 45 04 40 41 7f 0f 0b ; if !ws(buf[3]) ret -1
+00ac: 20 00 2d 00 01 22 02 41 20 46 04 40 41 00 0f 0b                                                          ; if buf[1]==' ' ret 0
+00bc: 20 02 41 20 72 41 f8 00 46 04 40 41 01 0f 0b                                                             ; if (buf[1]|0x20)=='x' ret 1
+00cb: 41 7f 0b                                                                                                 ; ret -1

@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "icmp_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "tcp_6",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:6"
+          ],
+          "expected": "i64:2"
+        }
+      ]
+    },
+    {
+      "name": "udp_17",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:17"
+          ],
+          "expected": "i64:3"
+        }
+      ]
+    },
+    {
+      "name": "gre_47",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:47"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "esp_50",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:50"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "ah_51",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:51"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "icmpv6_58",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:58"
+          ],
+          "expected": "i64:6"
+        }
+      ]
+    },
+    {
+      "name": "hopopt_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "sctp_132",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:132"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_255",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:255"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

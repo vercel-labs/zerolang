@@ -1,0 +1,14 @@
+; dns/is_std_query_pkt (linux-x86_64, zerolang-leaf-v1)
+; rdi = pkt, rsi = len -> rax = 1 if len >= 12, QR=0, OPCODE=0, QDCOUNT >= 1, else 0
+0000: 48 83 fe 0c    ; cmp rsi, 12
+0004: 72 18          ; jb ret0 (001e)
+0006: f6 47 02 f8    ; test byte ptr [rdi + 2], 0xf8
+000a: 75 12          ; jnz ret0 (001e)
+000c: 0f b6 47 04    ; movzx eax, byte ptr [rdi + 4]
+0010: 0f b6 4f 05    ; movzx ecx, byte ptr [rdi + 5]
+0014: 09 c8          ; or eax, ecx
+0016: 74 06          ; jz ret0 (001e)
+0018: b8 01 00 00 00 ; mov eax, 1
+001d: c3             ; ret
+001e: 31 c0          ; ret0: xor eax, eax
+0020: c3             ; ret

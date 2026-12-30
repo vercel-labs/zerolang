@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 07                                                                                              ; type section
+000a: 01 60 02 7f 7f 01 7e                                                                               ; (i32, i32) -> i64
+0011: 03 02                                                                                              ; function section
+0013: 01 00                                                                                              ; 1 func: type 0
+0015: 05 04                                                                                              ; memory section
+0017: 01 01 01 01                                                                                        ; 1 mem: min=1 max=1
+001b: 07 14                                                                                              ; export section
+001d: 02                                                                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0027: 07 61 63 6b 5f 6e 75 6d 00 00                                                                      ; export "ack_num" func 0
+0031: 0a 5a                                                                                              ; code section
+0033: 01                                                                                                 ; 1 body
+0034: 58                                                                                                 ; body size
+0035: 00                                                                                                 ; 0 locals
+0036: 20 01 41 14 49 04 40 42 7f 0f 0b                                                                   ; if len <u 20 return -1
+0041: 20 01 41 80 80 04 4b 04 40 42 7f 0f 0b                                                             ; if len >u 65536 return -1
+004e: 20 00 41 ec ff 03 4b 04 40 42 7f 0f 0b                                                             ; if buf >u 65516 return -1
+005b: 20 00 20 01 6a 41 80 80 04 4b 04 40 42 7f 0f 0b                                                    ; if buf + len >u 65536 return -1
+006b: 20 00 2d 00 08 41 18 74 20 00 2d 00 09 41 10 74 72 20 00 2d 00 0a 41 08 74 72 20 00 2d 00 0b 72 ad ; result u64(BE32[buf+8])
+008c: 0b                                                                                                 ; end

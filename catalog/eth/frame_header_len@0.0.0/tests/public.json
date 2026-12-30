@@ -1,0 +1,124 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_13",
+      "buffers": {
+        "buf": "00112233445566778899aabb08"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    },
+    {
+      "name": "untagged_ipv4",
+      "buffers": {
+        "buf": "00112233445566778899aabb0800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "hdr_len": 14
+      }
+    },
+    {
+      "name": "eth8023_len",
+      "buffers": {
+        "buf": "00112233445566778899aabb05dc"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    },
+    {
+      "name": "vlan_trunc",
+      "buffers": {
+        "buf": "00112233445566778899aabb81000064"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    },
+    {
+      "name": "vlan_ipv4",
+      "buffers": {
+        "buf": "00112233445566778899aabb810000640800"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "hdr_len": 18
+      }
+    },
+    {
+      "name": "ad_ipv6",
+      "buffers": {
+        "buf": "00112233445566778899aabb88a8000a86dd"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "hdr_len": 18
+      }
+    },
+    {
+      "name": "vlan_bad_inner",
+      "buffers": {
+        "buf": "00112233445566778899aabb810000640500"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "hdr_len": -1
+      }
+    }
+  ]
+}

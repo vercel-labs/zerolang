@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "allow_simple", "params": { "tokens": 10, "capacity": 100, "refill": 5, "cost": 7 }, "returns": { "remaining": 8 } },
+    { "name": "clamp_to_capacity", "params": { "tokens": 90, "capacity": 100, "refill": 50, "cost": 30 }, "returns": { "remaining": 70 } },
+    { "name": "deny_insufficient", "params": { "tokens": 5, "capacity": 100, "refill": 3, "cost": 9 }, "returns": { "remaining": { "u64": "18446744073709551615" } } },
+    { "name": "overflow_refill_clamps", "params": { "tokens": 50, "capacity": 100, "refill": { "u64": "18446744073709551615" }, "cost": 100 }, "returns": { "remaining": 0 } },
+    { "name": "invalid_capacity_above_i64max", "params": { "tokens": 10, "capacity": { "u64": "9223372036854775808" }, "refill": 0, "cost": 1 }, "returns": { "remaining": { "u64": "18446744073709551615" } } }
+  ]
+}

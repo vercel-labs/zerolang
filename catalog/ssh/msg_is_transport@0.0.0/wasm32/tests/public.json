@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "disc",
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "kex",
+      "steps": [
+        {
+          "args": [
+            "i32:20"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "max_49",
+      "steps": [
+        {
+          "args": [
+            "i32:49"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "auth_50",
+      "steps": [
+        {
+          "args": [
+            "i32:50"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ff",
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

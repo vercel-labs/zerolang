@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "phase_0", "steps": [{ "args": ["i32:64"], "expected": "i32:0" }] },
+    { "name": "phase_1", "steps": [{ "args": ["i32:68"], "expected": "i32:1" }] },
+    { "name": "phase_1_max", "steps": [{ "args": ["i32:127"], "expected": "i32:1" }] }
+  ]
+}

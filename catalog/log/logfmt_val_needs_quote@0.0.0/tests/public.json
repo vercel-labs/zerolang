@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "val": "" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "needs_quote": 1 } },
+    { "name": "bare_ok", "buffers": { "val": "696e666f" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "needs_quote": 0 } },
+    { "name": "has_space", "buffers": { "val": "6869207468657265" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "needs_quote": 1 } },
+    { "name": "has_equals", "buffers": { "val": "613d62" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "needs_quote": 1 } },
+    { "name": "has_quote", "buffers": { "val": "612262" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "needs_quote": 1 } },
+    { "name": "has_backslash", "buffers": { "val": "615c62" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "needs_quote": 1 } },
+    { "name": "has_newline", "buffers": { "val": "610a62" }, "params": { "val": { "buffer": "val", "offset": 0, "len": 3 }, "len": 3 }, "returns": { "needs_quote": 1 } }
+  ]
+}

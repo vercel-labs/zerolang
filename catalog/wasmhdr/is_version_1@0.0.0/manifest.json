@@ -218,6 +218,58 @@
       },
       "bundle_digest": "sha256:fe1f58ec11fc3fa347d0bdbc5f2ffb94a893c2ca1c95c695ff7780ed4931252b",
       "tests_digest": "sha256:045cd5c768b46c40915479b97a27b453bf516c4d3f00f629f3b8803f8d3eef88"
+    },
+    "wasm32": {
+      "id": "wasmhdr-wasm/is_version_1",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "wasmhdr-wasm/is_version_1",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8339f6b8e7e7a987f44b25ec20e741351aa9b26541d9393bda20898639748788",
+        "code_bytes": 105,
+        "export": "is_version_1",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "buf",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "result",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "pure"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d3c08f8052b76b008596fce924ec6ae7ebad4e2414a23bb7f1e210dbf4084fe4",
+        "wasm32/code.hex": "sha256:65f8083e6f42b3ebc4fd8f87d9be14458d528a03899fd29f4b18166610619515",
+        "wasm32/spec.json": "sha256:bd831acd55a31e839acd6f08ae424ffd20edde1eb08e90c397f38ea75e774df7",
+        "wasm32/tests/public.json": "sha256:29470e5e06666db6c4eb53b525b9eacdbc010e4170257049a412a50c5e5f5ffe"
+      },
+      "bundle_digest": "sha256:5d154d765123c9938dad626e572f05a1560eda82582c6a9b7b7b69c0df0cef61",
+      "tests_digest": "sha256:9bccf11ccd7983fa9c6943b4f7dc4d02f5796553aeb06cd3793f1199d34d96e6"
     }
   }
 }
