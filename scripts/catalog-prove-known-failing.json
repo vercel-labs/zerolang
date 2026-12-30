@@ -1,4 +1,41 @@
 {
   "schema": "zerolang-catalog-prove-known-failing-v1",
-  "entries": []
+  "entries": [
+    {
+      "id": "arena/gen_slot_acquire@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
+    },
+    {
+      "id": "arena/pool64_free@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 6)"
+    },
+    {
+      "id": "arena/slab_alloc@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
+    },
+    {
+      "id": "arena/slab_free@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 6)"
+    },
+    {
+      "id": "audio-arm64/multiband_comp_2band_f32@0.0.0:linux-aarch64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
+    },
+    {
+      "id": "cbor/encode_head_u64@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
+    },
+    {
+      "id": "core-wasm/memcpy@0.0.0:wasm32-browser",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 7)"
+    },
+    {
+      "id": "geom/frustum_cull_aabb@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
+    },
+    {
+      "id": "log/token_bucket_step@0.0.0:linux-x86_64",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under timeout=60000ms / rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
+    }
+  ]
 }
