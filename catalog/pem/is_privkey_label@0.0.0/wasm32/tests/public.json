@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "privkey_high_offset", "mem_writes": [{ "offset": 65525, "hex": "50524956415445204b4559" }], "steps": [{ "args": ["i32:65525", "i32:11"], "expected": "i32:1" }] },
+    { "name": "cert_rejected", "mem_writes": [{ "offset": 16, "hex": "4345525449464943415445" }], "steps": [{ "args": ["i32:16", "i32:11"], "expected": "i32:0" }] }
+  ]
+}

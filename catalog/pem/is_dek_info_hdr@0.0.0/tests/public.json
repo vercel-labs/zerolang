@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "dek_info_aes", "buffers": { "buf": "44454b2d496e666f3a20414553" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 13 }, "len": 13 }, "returns": { "valid": 1 } },
+    { "name": "short_8", "buffers": { "buf": "44454b2d496e666f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "valid": 0 } },
+    { "name": "wrong_hdr", "buffers": { "buf": "50726f632d547970653a" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 10 }, "len": 10 }, "returns": { "valid": 0 } }
+  ]
+}

@@ -1,0 +1,6 @@
+; pem/is_b64_pad_char (linux-x86_64, zerolang-leaf-v1)
+; rdi = ch (0..255) -> rax = 1 if '=' (0x3d), else 0
+0000: 31 c0    ; xor eax, eax
+0002: 83 ff 3d ; cmp edi, 0x3d
+0005: 0f 94 c0 ; sete al
+0008: c3       ; ret

@@ -1,0 +1,14 @@
+; pem-arm64/pem_line_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = index of first CR (0x0d) or LF (0x0a) in [buf, buf + len), else len
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: 02 01 00 54 ; b.hs done (0028)
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 7f 28 00 71 ; cmp w3, #0x0a
+0014: a0 00 00 54 ; b.eq done (0028)
+0018: 7f 34 00 71 ; cmp w3, #0x0d
+001c: 60 00 00 54 ; b.eq done (0028)
+0020: 42 04 00 91 ; add x2, x2, #1
+0024: f8 ff ff 17 ; b loop (0004)
+0028: e0 03 02 aa ; done: mov x0, x2
+002c: c0 03 5f d6 ; ret
