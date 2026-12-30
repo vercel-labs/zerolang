@@ -656,10 +656,20 @@ export function buildScopedOffsetsPayload(report: OffsetCheck, scope: ResolvedSc
  *   - If passing, prints concise scoped verdict.
  *   - If failing, prints full failure and reports whether it fell inside or outside the scope.
  */
+export type ScopedSecondCheckerSummary = {
+  readonly checker_id: string;
+  readonly accepted: boolean;
+  readonly code: string;
+  readonly insnCount: number;
+  readonly reason: string | null;
+  readonly statement_id: string;
+};
+
 export function buildScopedVerifyLeafPayload(
   result: VerifyResult,
   scope: ResolvedScope,
   source: SourceContext | null,
+  secondChecker: ScopedSecondCheckerSummary | null = null,
 ): string {
   const keptInsns: InstructionSummary[] = [];
   let omittedInstructions = 0;
@@ -689,6 +699,7 @@ export function buildScopedVerifyLeafPayload(
       },
       instructions: keptInsns,
       facts: result.facts,
+      second_checker: secondChecker !== null ? secondChecker : undefined,
     });
   }
   const failLine = source !== null ? source.line : result.sourceLine;
@@ -714,6 +725,7 @@ export function buildScopedVerifyLeafPayload(
       failureInScope: inScope,
       omittedInstructions,
     },
+    second_checker: secondChecker !== null ? secondChecker : undefined,
   });
 }
 

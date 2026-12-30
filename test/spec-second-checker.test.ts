@@ -199,4 +199,42 @@ test("CLI: zero verify-leaf --second-checker runs independent spec second checke
   assert.equal(jDis.ok, false);
   assert.equal(jDis.code, "second-checker-rejected");
   assert.equal(jDis.second_checker?.accepted, false);
+
+  // 4. Positive + Negative (--scope + --second-checker security regression):
+  //    Passing --scope MUST NOT bypass --second-checker!
+  const scopedOk = runCli(["verify-leaf", "--hex", "31 c0 c3", "--scope", "0x0..0x3", "--second-checker"]);
+  assert.equal(scopedOk.status, 0, scopedOk.stdout + scopedOk.stderr);
+  const jScopedOk = JSON.parse(scopedOk.stdout) as typeof jX64;
+  assert.equal(jScopedOk.ok, true);
+  assert.equal(jScopedOk.second_checker?.accepted, true);
+
+  //    memchr passes primary verify-leaf with --scope, so combining --scope + --second-checker
+  //    MUST still fail closed with exit 1 and code "second-checker-rejected" (both full and --compact).
+  const scopedPrimaryOnly = runCli(["verify-leaf", "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex", "--scope", "0x0..0x4"]);
+  assert.equal(scopedPrimaryOnly.status, 0, scopedPrimaryOnly.stdout + scopedPrimaryOnly.stderr);
+
+  const scopedDisagree = runCli([
+    "verify-leaf",
+    "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex",
+    "--scope", "0x0..0x4",
+    "--second-checker",
+  ]);
+  assert.equal(scopedDisagree.status, 1, "--scope + --second-checker must fail closed on second-checker rejection");
+  const jScopedDis = JSON.parse(scopedDisagree.stdout) as typeof jDis;
+  assert.equal(jScopedDis.ok, false);
+  assert.equal(jScopedDis.code, "second-checker-rejected");
+  assert.equal(jScopedDis.second_checker?.accepted, false);
+
+  const scopedCompactDisagree = runCli([
+    "verify-leaf",
+    "--file", "catalog/core/memchr@0.0.0/x86_64/code.hex",
+    "--scope", "0x0..0x4",
+    "--second-checker",
+    "--compact",
+  ]);
+  assert.equal(scopedCompactDisagree.status, 1, "--scope + --second-checker --compact must fail closed");
+  const jScopedCompactDis = JSON.parse(scopedCompactDisagree.stdout) as typeof jDis;
+  assert.equal(jScopedCompactDis.ok, false);
+  assert.equal(jScopedCompactDis.code, "second-checker-rejected");
+  assert.equal(jScopedCompactDis.second_checker?.accepted, false);
 });
