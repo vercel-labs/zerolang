@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "stereo_family0_48khz_neg_gain",
+      "buffers": {
+        "buf": "4f707573486561640102380180bb000000ff00",
+        "out": "00000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 19 },
+        "len": 19,
+        "out": { "buffer": "out", "offset": 0, "len": 28 }
+      },
+      "returns": { "consumed": 19 },
+      "post": {
+        "out": "020000003801000080bb000000ffffff000000000100000001000000"
+      }
+    },
+    {
+      "name": "surround_51_family1",
+      "buffers": {
+        "buf": "4f707573486561640106380180bb00000000010402000401020305",
+        "out": "00000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 27 },
+        "len": 27,
+        "out": { "buffer": "out", "offset": 0, "len": 28 }
+      },
+      "returns": { "consumed": 27 },
+      "post": {
+        "out": "060000003801000080bb000000000000010000000400000002000000"
+      }
+    },
+    {
+      "name": "family0_3ch_fails_closed",
+      "buffers": {
+        "buf": "4f707573486561640103380180bb0000000000",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 19 },
+        "len": 19,
+        "out": { "buffer": "out", "offset": 0, "len": 28 }
+      },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "bad_version_2_fails_closed",
+      "buffers": {
+        "buf": "4f707573486561640202380180bb0000000000",
+        "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "buf": { "buffer": "buf", "offset": 0, "len": 19 },
+        "len": 19,
+        "out": { "buffer": "out", "offset": 0, "len": 28 }
+      },
+      "returns": { "consumed": -1 },
+      "post": { "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+    }
+  ]
+}

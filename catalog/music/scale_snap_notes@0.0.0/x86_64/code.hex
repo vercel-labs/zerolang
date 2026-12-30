@@ -1,0 +1,83 @@
+0000: 53                   ; push rbx
+0001: 41 54                ; push r12
+0003: 48 81 fe 00 04 00 00 ; cmp rsi,0x400
+000a: 0f 87 ef 00 00 00    ; ja 0xff
+0010: 48 83 fa 0b          ; cmp rdx,0xb
+0014: 0f 87 e5 00 00 00    ; ja 0xff
+001a: 48 85 c9             ; test rcx,rcx
+001d: 0f 84 dc 00 00 00    ; je 0xff
+0023: 48 81 f9 ff 0f 00 00 ; cmp rcx,0xfff
+002a: 0f 87 cf 00 00 00    ; ja 0xff
+0030: 45 31 c0             ; xor r8d,r8d
+0033: 49 39 f0             ; cmp r8,rsi
+0036: 73 10                ; jae 0x48
+0038: 42 80 3c 07 7f       ; cmp BYTE PTR [rdi+r8*1],0x7f
+003d: 0f 87 bc 00 00 00    ; ja 0xff
+0043: 49 ff c0             ; inc r8
+0046: eb eb                ; jmp 0x33
+0048: 41 89 c9             ; mov r9d,ecx
+004b: 89 c8                ; mov eax,ecx
+004d: 89 d1                ; mov ecx,edx
+004f: d3 e0                ; shl eax,cl
+0051: b9 0c 00 00 00       ; mov ecx,0xc
+0056: 29 d1                ; sub ecx,edx
+0058: 41 d3 e9             ; shr r9d,cl
+005b: 44 09 c8             ; or eax,r9d
+005e: 25 ff 0f 00 00       ; and eax,0xfff
+0063: 41 89 c1             ; mov r9d,eax
+0066: 45 31 c0             ; xor r8d,r8d
+0069: 49 39 f0             ; cmp r8,rsi
+006c: 0f 83 86 00 00 00    ; jae 0xf8
+0072: 46 0f b6 14 07       ; movzx r10d,BYTE PTR [rdi+r8*1]
+0077: 45 69 da ab 00 00 00 ; imul r11d,r10d,0xab
+007e: 41 c1 eb 0b          ; shr r11d,0xb
+0082: 45 6b db 0c          ; imul r11d,r11d,0xc
+0086: 44 89 d3             ; mov ebx,r10d
+0089: 44 29 db             ; sub ebx,r11d
+008c: 89 d9                ; mov ecx,ebx
+008e: 44 89 c8             ; mov eax,r9d
+0091: d3 e8                ; shr eax,cl
+0093: a8 01                ; test al,0x1
+0095: 75 59                ; jne 0xf0
+0097: 41 bc 01 00 00 00    ; mov r12d,0x1
+009d: 41 83 fc 0b          ; cmp r12d,0xb
+00a1: 77 4d                ; ja 0xf0
+00a3: 45 39 e2             ; cmp r10d,r12d
+00a6: 72 1c                ; jb 0xc4
+00a8: 8d 4b 0c             ; lea ecx,[rbx+0xc]
+00ab: 44 29 e1             ; sub ecx,r12d
+00ae: 83 f9 0c             ; cmp ecx,0xc
+00b1: 72 03                ; jb 0xb6
+00b3: 83 e9 0c             ; sub ecx,0xc
+00b6: 44 89 c8             ; mov eax,r9d
+00b9: d3 e8                ; shr eax,cl
+00bb: a8 01                ; test al,0x1
+00bd: 74 05                ; je 0xc4
+00bf: 45 29 e2             ; sub r10d,r12d
+00c2: eb 28                ; jmp 0xec
+00c4: 43 8d 04 22          ; lea eax,[r10+r12*1]
+00c8: 83 f8 7f             ; cmp eax,0x7f
+00cb: 77 1a                ; ja 0xe7
+00cd: 42 8d 0c 23          ; lea ecx,[rbx+r12*1]
+00d1: 83 f9 0c             ; cmp ecx,0xc
+00d4: 72 03                ; jb 0xd9
+00d6: 83 e9 0c             ; sub ecx,0xc
+00d9: 44 89 c8             ; mov eax,r9d
+00dc: d3 e8                ; shr eax,cl
+00de: a8 01                ; test al,0x1
+00e0: 74 05                ; je 0xe7
+00e2: 45 01 e2             ; add r10d,r12d
+00e5: eb 05                ; jmp 0xec
+00e7: 41 ff c4             ; inc r12d
+00ea: eb b1                ; jmp 0x9d
+00ec: 46 88 14 07          ; mov BYTE PTR [rdi+r8*1],r10b
+00f0: 49 ff c0             ; inc r8
+00f3: e9 71 ff ff ff       ; jmp 0x69
+00f8: 48 89 f0             ; mov rax,rsi
+00fb: 41 5c                ; pop r12
+00fd: 5b                   ; pop rbx
+00fe: c3                   ; ret
+00ff: 48 c7 c0 ff ff ff ff ; mov rax,-1
+0106: 41 5c                ; pop r12
+0108: 5b                   ; pop rbx
+0109: c3                   ; ret

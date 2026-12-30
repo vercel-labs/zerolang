@@ -1,0 +1,26 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "stereo_family0_48khz_neg_gain",
+      "mem_writes": [{ "offset": 16, "hex": "4f707573486561640102380180bb000000ff00" }],
+      "steps": [{ "args": ["i32:16", "i32:19", "i32:64"], "expected": "i32:19" }],
+      "mem_checks": [{ "offset": 64, "hex": "020000003801000080bb000000ffffff000000000100000001000000" }]
+    },
+    {
+      "name": "surround_51_family1",
+      "mem_writes": [{ "offset": 16, "hex": "4f707573486561640106380180bb00000000010402000401020305" }],
+      "steps": [{ "args": ["i32:16", "i32:27", "i32:64"], "expected": "i32:27" }],
+      "mem_checks": [{ "offset": 64, "hex": "060000003801000080bb000000000000010000000400000002000000" }]
+    },
+    {
+      "name": "family0_3ch_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "4f707573486561640103380180bb0000000000" },
+        { "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:19", "i32:64"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }]
+    }
+  ]
+}
