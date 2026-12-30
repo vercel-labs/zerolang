@@ -12,10 +12,10 @@
         "id": "img/ripple_normal_disp_q8",
         "version": "0.0.0",
         "target": "linux-x86_64",
-        "isa_profile": "zerolang-func-v2",
+        "isa_profile": "zerolang-leaf-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:f1afe4055a0a7a6973856d883fd328c1fd74dd2c904fd58e02dee7eb4509f381",
-        "code_bytes": 149,
+        "code_sha256": "sha256:03dc41ba435eaeb593dbfd6f507139d15b6573e7cb0611e79b314589cf8c6e57",
+        "code_bytes": 122,
         "rodata": null,
         "allowed_entry_offsets": [
           0
@@ -108,9 +108,9 @@
         "intent.md": "sha256:cba4b421779ed7aef520f47457e29cd790baefaba19bbba50e0d57e3f6f1e3af",
         "spec.json": "sha256:f00acf798d9db70bbb28a574ff36968d85710c9a852bc114a8cd64e10d25c9a2",
         "tests/public.json": "sha256:9b37dfc36dd3374899b808f5f5b6e41aba1f6e5877dd63d018e43aeb4ff7183b",
-        "x86_64/code.hex": "sha256:58381695df9c87e37e6b001e2833e4bade73fcb89b55b90a630e39d6c90e3ba5"
+        "x86_64/code.hex": "sha256:7c24186e0da74bb8e2d55be911f027a774f8f586b0c156986ef98ea74fe1dc02"
       },
-      "bundle_digest": "sha256:e05411594039473f289753a945fc4554f3b40acaa87d3233d23d65e0ce2b77e2",
+      "bundle_digest": "sha256:e3981ecf5a2966eb3c6d09b52ae43a5fb0decdc5cfbfeb58a8533a4da7a65e84",
       "tests_digest": "sha256:1cfcef2df4d2545021c0f58e19750b84f76d65d4eb44b6da1da3395497fe9603"
     },
     "arm64": {
