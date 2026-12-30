@@ -1,0 +1,107 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "cmf",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "window_bytes",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "cmf"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 255
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "window_bytes"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "cmf"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 127
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "cmf"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 15
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 8
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "shl",
+          "a": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 256
+          },
+          "b": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "cmf"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 4
+            }
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

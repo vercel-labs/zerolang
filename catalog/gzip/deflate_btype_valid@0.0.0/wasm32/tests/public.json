@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "stored_nonfinal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "stored_final",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "fixed_nonfinal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "fixed_final",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dynamic_nonfinal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "dynamic_final",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "reserved_nonfinal",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:6"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_final",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:7"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "reserved_highbits",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:254"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dynamic_highbits",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:253"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}
