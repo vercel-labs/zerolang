@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "odd_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "even_2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:10"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "odd_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:12"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_valid",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2147483632"
+          ],
+          "expected": "i32:2147483640"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_rejected",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2147483633"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
