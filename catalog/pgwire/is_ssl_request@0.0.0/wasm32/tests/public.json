@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "valid_ssl", "mem_writes": [{ "offset": 16, "hex": "0000000804d2162f" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:1" }] },
+    { "name": "short_7", "mem_writes": [{ "offset": 16, "hex": "0000000804d216" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:0" }] },
+    { "name": "cancel_not_ssl", "mem_writes": [{ "offset": 16, "hex": "0000001004d2162e" }], "steps": [{ "args": ["i32:16", "i32:8"], "expected": "i32:0" }] },
+    { "name": "high_offset_65528", "mem_writes": [{ "offset": 65528, "hex": "0000000804d2162f" }], "steps": [{ "args": ["i32:65528", "i32:8"], "expected": "i32:1" }] }
+  ]
+}
