@@ -1001,6 +1001,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "regex/nfa_step", code: "capacity-overflow" },
   { id: "regex-arm64/nfa_step", code: "illegal-memory-access" },
   { id: "regex/quantifier_bounds", code: "capacity-overflow" },
+  // Stdlib `jwt/` multi-buffer routines (`zerolang-func-v2` / `disjoint_pairs`);
+  // all verified under their own v2 contracts and Z3 proofs in `test/catalog-stdlib-jwt.test.ts`.
+  { id: "jwt/b64url_decode", code: "capacity-overflow" },
+  { id: "jwt/b64url_encode", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
