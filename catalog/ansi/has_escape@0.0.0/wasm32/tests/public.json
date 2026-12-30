@@ -80,6 +80,24 @@
           "expected": "i64:0"
         }
       ]
+    },
+    {
+      "name": "high_offset_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65530,
+          "hex": "68691b5b306d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65530",
+            "i64:6"
+          ],
+          "expected": "i64:1"
+        }
+      ]
     }
   ]
 }

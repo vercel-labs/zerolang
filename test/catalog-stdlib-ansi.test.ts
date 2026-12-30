@@ -101,4 +101,8 @@ test("wasm32 ansi classifiers and sequence scanners partition ECMA-48 bytes accu
   const sample = Buffer.from("\x1b[38;2;255;128;0mhello");
   csi.memories[0]!.bytes.set(sample, 32);
   assert.equal(readI64((callExport(csi, "csi_seq_len", [i32Val(32), i64Val(BigInt(sample.length))]) as { status: "returned"; values: WasmValue[] }).values[0]!), 17n);
+  // High-offset (> 49152) buffer ending at the very end of the 64 KiB page (offset 65536 - len).
+  const hiOff = 65536 - sample.length;
+  csi.memories[0]!.bytes.set(sample, hiOff);
+  assert.equal(readI64((callExport(csi, "csi_seq_len", [i32Val(hiOff), i64Val(BigInt(sample.length))]) as { status: "returned"; values: WasmValue[] }).values[0]!), 17n);
 });

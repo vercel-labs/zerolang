@@ -152,6 +152,24 @@
           "expected": "i64:0"
         }
       ]
+    },
+    {
+      "name": "high_offset_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65529,
+          "hex": "1b5d303b686907"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65529",
+            "i64:7"
+          ],
+          "expected": "i64:7"
+        }
+      ]
     }
   ]
 }

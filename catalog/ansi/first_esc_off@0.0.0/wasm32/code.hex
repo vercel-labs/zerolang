@@ -10,12 +10,14 @@
 001d: 02                                                    ; 2 exports
 001e: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
 0027: 0d 66 69 72 73 74 5f 65 73 63 5f 6f 66 66 00 00       ; export "first_esc_off" func 0
-0037: 0a 5a                                                 ; code section (90 bytes)
-0039: 01 58                                                 ; 1 body (88 bytes)
-003b: 01 02 7f                                              ; 2=n, 3=i (3B)
-003e: 20 01 42 80 80 01 56 04 40 42 7f 0f 0b                ; if len >u 16384 return -1 (13B)
-004b: 20 01 a7 22 02 41 80 80 01 4b 04 40 42 7f 0f 0b       ; n=i32(len); if n >u 16384 return -1 (16B)
-005b: 20 00 41 80 80 03 4b 04 40 42 7f 0f 0b                ; if buf >u 49152 return -1 (13B)
-0068: 02 40 03 40 20 03 20 02 4f 0d 01                      ; block; loop; if i >=u n br 1 (11B)
-0073: 20 00 20 03 6a 2d 00 00 41 1b 46 04 40 20 03 ad 0f 0b ; if buf[i]==0x1b return zext(i) (18B)
-0085: 20 03 41 01 6a 21 03 0c 00 0b 0b 42 7f 0b             ; i+=1; br 0; return -1 (14B)
+0037: 0a 79                                                 ; code section (121 bytes)
+0039: 01 77                                                 ; 1 body (119 bytes)
+003b: 01 03 7f                                              ; 2=n, 3=i, 4=p (3B)
+003e: 20 01 42 80 80 04 56 04 40 42 7f 0f 0b                ; if len >u 65536 return -1 (13B)
+004b: 20 01 a7 22 02 41 80 80 04 4b 04 40 42 7f 0f 0b       ; n=i32(len); if n >u 65536 return -1 (16B)
+005b: 20 00 41 80 80 04 4b 04 40 42 7f 0f 0b                ; if buf >u 65536 return -1 (13B)
+0068: 20 00 20 02 6a 41 80 80 04 4b 04 40 42 7f 0f 0b       ; if buf + n >u 65536 return -1 (16B)
+0078: 02 40 03 40 20 03 20 02 4f 0d 01                      ; block; loop; if i >=u n br 1 (11B)
+0083: 20 00 20 03 6a 22 04 41 80 80 04 4f 04 40 42 7f 0f 0b ; p=buf+i; if p >=u 65536 return -1 (18B)
+0095: 20 04 2d 00 00 41 1b 46 04 40 20 03 ad 0f 0b          ; if mem[p]==0x1b return zext(i) (15B)
+00a4: 20 03 41 01 6a 21 03 0c 00 0b 0b 42 7f 0b             ; i+=1; br 0; return -1 (14B)
