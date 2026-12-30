@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "plus", "steps": [{ "args": ["i32:43"], "expected": "i32:1" }] },
+    { "name": "minus", "steps": [{ "args": ["i32:45"], "expected": "i32:1" }] },
+    { "name": "colon", "steps": [{ "args": ["i32:58"], "expected": "i32:1" }] },
+    { "name": "dollar", "steps": [{ "args": ["i32:36"], "expected": "i32:1" }] },
+    { "name": "star", "steps": [{ "args": ["i32:42"], "expected": "i32:1" }] },
+    { "name": "resp3_map_false", "steps": [{ "args": ["i32:37"], "expected": "i32:0" }] },
+    { "name": "resp3_null_false", "steps": [{ "args": ["i32:95"], "expected": "i32:0" }] }
+  ]
+}
