@@ -278,6 +278,63 @@
       },
       "bundle_digest": "sha256:fb89de53ca0f3c58737b0e06e71a366cd8a0170a380b113fe2633d84c28099c8",
       "tests_digest": "sha256:79f351bd6d3a03d494934e0e504dbf9ad388862cd644638cd1c6bb39e6ea57ee"
+    },
+    "wasm32": {
+      "id": "math-wasm/u128_add",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "math-wasm/u128_add",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0c52b7317adea99d99f964004ffbb6c60b5bc7b0ccd61f0e920785277aba5bca",
+        "code_bytes": 178,
+        "export": "u128_add",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "out",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "a",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "b",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "carry",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:afa6eefc37f29bc5b84849583e0873167d479f353836660859715eb41f395a06",
+        "wasm32/code.hex": "sha256:af3b990fd645cfa3fe17eb5705348b514344b947476247903bcf189e813d0705",
+        "wasm32/spec.json": "sha256:68898f76700fa6d9c5614f23cf416ac091c3a3b132bf08739b28d178e2f228d4",
+        "wasm32/tests/public.json": "sha256:da6a5352a389d400d183320b6829a4b14d46fe270adc46a037c41c053e3df614"
+      },
+      "bundle_digest": "sha256:a169b652d558f33cfc1224d7c9a878e41930555e865e57b10e110840af2b33b7",
+      "tests_digest": "sha256:caa78ce6f2d1b3dc1d44780858a8fb6e59fd4c8105374559f958f831d710ccb2"
     }
   }
 }

@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0"
+          ],
+          "expected": "i64:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1"
+          ],
+          "expected": "i64:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "two",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:2"
+          ],
+          "expected": "i64:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "three",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:3"
+          ],
+          "expected": "i64:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "exact_4096",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4096"
+          ],
+          "expected": "i64:4096"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "4097_to_8192",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4097"
+          ],
+          "expected": "i64:8192"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "exact_2p63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "overflow_gt_2p63",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775807"
+          ],
+          "expected": "i64:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
