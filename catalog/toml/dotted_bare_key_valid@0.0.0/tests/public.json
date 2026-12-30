@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "key": ""
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "single",
+      "buffers": {
+        "key": "6e616d65"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dotted_3",
+      "buffers": {
+        "key": "706879736963616c2e636f6c6f722e6865785f31"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 20
+        },
+        "len": 20
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "numeric_segs",
+      "buffers": {
+        "key": "332e3134313539"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "leading_dot",
+      "buffers": {
+        "key": "2e61"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "trailing_dot",
+      "buffers": {
+        "key": "612e"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "double_dot",
+      "buffers": {
+        "key": "612e2e62"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "space_rejected",
+      "buffers": {
+        "key": "612e2062"
+      },
+      "params": {
+        "key": {
+          "buffer": "key",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}
