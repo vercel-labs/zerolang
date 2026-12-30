@@ -1,0 +1,51 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "bits9",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "packed",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "packed"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "result",
+            "name": "packed"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 73215
+          }
+        }
+      ]
+    }
+  ]
+}

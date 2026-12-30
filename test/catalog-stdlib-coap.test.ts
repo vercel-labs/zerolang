@@ -49,9 +49,9 @@ function asI32(v: WasmValue): number {
   return v.a | 0;
 }
 
-test("Stdlib Area (coap): all 12 bundles validate in v3 layout (x86_64, arm64, wasm32), have 0 IR shadow diffs, and pass qualifyCatalog", () => {
+test("Stdlib Area (coap): all bundles validate in v3 layout (x86_64, arm64, wasm32), have 0 IR shadow diffs, and pass qualifyCatalog", () => {
   const entries = readdirSync(COAP_DIR).filter((e) => e.endsWith("@0.0.0")).sort();
-  assert.equal(entries.length, 12, "expected 12 catalog/coap bundles at 100% 3-arch parity");
+  assert.ok(entries.length >= 12, "expected at least 12 catalog/coap bundles at 100% 3-arch parity");
 
   for (const entry of entries) {
     const dir = join(COAP_DIR, entry);

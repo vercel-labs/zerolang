@@ -1,0 +1,233 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "text_plain",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "746578742f706c61696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:10"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "app_vnd_json_param",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6170706c69636174696f6e2f766e642e6170692b6a736f6e3b20636861727365743d7574662d38"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:39"
+          ],
+          "expected": "i32:11"
+        }
+      ]
+    },
+    {
+      "name": "svg_plus_xml",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "696d6167652f7376672b786d6c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:13"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "multipart_ws",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "6d756c7469706172742f666f726d2d64617461203b20626f756e646172793d616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:34"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "leading_slash",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2f706c61696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "missing_subtype",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "746578742f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "missing_subtype_before_semi",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "746578742f3b613d31"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:9"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "no_slash",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "74657874706c61696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:9"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "double_slash",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "612f622f63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_char_in_type",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "74654078742f706c61696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:11"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_char_in_subtype",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "746578742f706c3a61696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:11"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "high_offset_end_of_page",
+      "mem_writes": [
+        {
+          "offset": 65531,
+          "hex": "612f623b63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65531",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

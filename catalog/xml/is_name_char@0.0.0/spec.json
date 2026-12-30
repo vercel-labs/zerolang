@@ -20,62 +20,91 @@
               "op": "or",
               "args": [
                 {
-                  "op": "and",
+                  "op": "or",
                   "args": [
                     {
-                      "op": "uge",
-                      "a": {
-                        "op": "param",
-                        "name": "ch"
-                      },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 65
-                      }
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "uge",
+                          "a": {
+                            "op": "param",
+                            "name": "ch"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 65
+                          }
+                        },
+                        {
+                          "op": "ule",
+                          "a": {
+                            "op": "param",
+                            "name": "ch"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 90
+                          }
+                        }
+                      ]
                     },
                     {
-                      "op": "ule",
-                      "a": {
-                        "op": "param",
-                        "name": "ch"
-                      },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 90
-                      }
+                      "op": "and",
+                      "args": [
+                        {
+                          "op": "uge",
+                          "a": {
+                            "op": "param",
+                            "name": "ch"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 97
+                          }
+                        },
+                        {
+                          "op": "ule",
+                          "a": {
+                            "op": "param",
+                            "name": "ch"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 122
+                          }
+                        }
+                      ]
                     }
                   ]
                 },
                 {
-                  "op": "and",
-                  "args": [
-                    {
-                      "op": "uge",
-                      "a": {
-                        "op": "param",
-                        "name": "ch"
-                      },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 97
-                      }
-                    },
-                    {
-                      "op": "ule",
-                      "a": {
-                        "op": "param",
-                        "name": "ch"
-                      },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 122
-                      }
-                    }
-                  ]
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "ch"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 58
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "ch"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 95
+                  }
                 }
               ]
             },
@@ -130,30 +159,6 @@
                 "op": "lit",
                 "sort": "u64",
                 "v": 46
-              }
-            },
-            {
-              "op": "eq",
-              "a": {
-                "op": "param",
-                "name": "ch"
-              },
-              "b": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 58
-              }
-            },
-            {
-              "op": "eq",
-              "a": {
-                "op": "param",
-                "name": "ch"
-              },
-              "b": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 95
               }
             }
           ]

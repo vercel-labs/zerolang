@@ -1,0 +1,7 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "privkey_ok", "buffers": { "buf": "50524956415445204b4559" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "is_privkey": 1 } },
+    { "name": "cert_rejected", "buffers": { "buf": "4345525449464943415445" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "is_privkey": 0 } }
+  ]
+}

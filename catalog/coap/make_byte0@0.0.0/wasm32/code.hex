@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7f 7f 01 7f                         ; (i32, i32) -> i32
+0011: 03 02                                        ; function section
+0013: 01 00                                        ; 1 func: type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001b: 07 17                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0027: 0a 6d 61 6b 65 5f 62 79 74 65 30 00 00       ; export "make_byte0" func 0
+0034: 0a 1e                                        ; code section (30 bytes)
+0036: 01                                           ; 1 body
+0037: 1c                                           ; body size (28 bytes)
+0038: 00                                           ; 0 locals
+0039: 41 c0 00 20 00 41 04 74 72 20 01 72 41 7f    ; 0x40 | (mtype << 4) | tkl, -1
+0047: 20 00 41 03 4d 20 01 41 08 4d 71 1b          ; select(..., (mtype<=3) & (tkl<=8))
+0053: 0b                                           ; end
