@@ -463,10 +463,12 @@
       "proof_notes": "Verified arm64 implementation of geom/mesh_bevel_vertex@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:2b2e07c5334a738771cd28d439204c858194c81d46a4bd984f55a048dc60d498",
+        "arm64/proof.json": "sha256:86189c52e264489dd8c4c93a4a71604931fcc52046316ac88ef85fa81e956dd2",
+        "arm64/spec.json": "sha256:40f8f5ad521f6e980df564adc3c92ecaab9a6b699aa18f35c5b2244960685955",
         "intent.md": "sha256:d161bfc01d1da9008bbc914d57151c66b91e26b9c8d227ca6db294fc922a210e",
         "tests/public.json": "sha256:9946073ff982fab1a300b80f23e9a6c60e387f90304cda08d170fb2c2f1ccfcc"
       },
-      "bundle_digest": "sha256:fcdf98289b537ca43c504c82fdef10f610ea1086d4abbb175c12350e3fb933d0",
+      "bundle_digest": "sha256:28c6bb8296104b65bda9fa98bf8e4125511567805713f5c3edb4f076b1e425d6",
       "tests_digest": "sha256:e2249d7103d564b2596351cf18bb70d3ef883677dd6d4cbecbc28cae7c44905c"
     },
     "wasm32": {

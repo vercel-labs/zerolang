@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "impulse_center", "params": { "p0": 0, "p1": 0, "p2": 255, "p3": 0, "p4": 0 }, "returns": { "out": 96 } },
+    { "name": "flat_white", "params": { "p0": 255, "p1": 255, "p2": 255, "p3": 255, "p4": 255 }, "returns": { "out": 255 } },
+    { "name": "smooth_peak", "params": { "p0": 10, "p1": 40, "p2": 100, "p3": 40, "p4": 10 }, "returns": { "out": 59 } },
+    { "name": "flat_black", "params": { "p0": 0, "p1": 0, "p2": 0, "p3": 0, "p4": 0 }, "returns": { "out": 0 } }
+  ]
+}

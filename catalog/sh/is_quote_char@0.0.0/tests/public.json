@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "sq", "params": { "ch": 39 }, "returns": { "is_quote": 1 } },
+    { "name": "dq", "params": { "ch": 34 }, "returns": { "is_quote": 1 } },
+    { "name": "bs", "params": { "ch": 92 }, "returns": { "is_quote": 1 } },
+    { "name": "backtick_0", "params": { "ch": 96 }, "returns": { "is_quote": 0 } }
+  ]
+}

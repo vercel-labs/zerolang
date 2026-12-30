@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "star", "steps": [{ "args": ["i32:42"], "expected": "i32:1" }] },
+    { "name": "qmark", "steps": [{ "args": ["i32:63"], "expected": "i32:1" }] },
+    { "name": "lbrack", "steps": [{ "args": ["i32:91"], "expected": "i32:1" }] },
+    { "name": "rbrack_0", "steps": [{ "args": ["i32:93"], "expected": "i32:0" }] }
+  ]
+}

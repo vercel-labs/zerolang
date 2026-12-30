@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "sq", "steps": [{ "args": ["i32:39"], "expected": "i32:1" }] },
+    { "name": "dq", "steps": [{ "args": ["i32:34"], "expected": "i32:1" }] },
+    { "name": "bs", "steps": [{ "args": ["i32:92"], "expected": "i32:1" }] },
+    { "name": "backtick_0", "steps": [{ "args": ["i32:96"], "expected": "i32:0" }] }
+  ]
+}
