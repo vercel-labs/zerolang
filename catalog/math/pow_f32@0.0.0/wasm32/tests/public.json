@@ -1,0 +1,100 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_zero",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f3baa3840abaaaa3ecdcc4c3e2549123e1872313ff0fd753e4758633d5b951d3cffc3ae3a0000fcc20000fe42000000000000003f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "f32:0",
+            "f32:0"
+          ],
+          "expected": "f32:1"
+        }
+      ]
+    },
+    {
+      "name": "zero_pos",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f3baa3840abaaaa3ecdcc4c3e2549123e1872313ff0fd753e4758633d5b951d3cffc3ae3a0000fcc20000fe42000000000000003f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "f32:0",
+            "f32:2.4000000953674316"
+          ],
+          "expected": "f32:0"
+        }
+      ]
+    },
+    {
+      "name": "srgb_mid",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f3baa3840abaaaa3ecdcc4c3e2549123e1872313ff0fd753e4758633d5b951d3cffc3ae3a0000fcc20000fe42000000000000003f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "f32:0.21400000154972076",
+            "f32:0.4166666567325592"
+          ],
+          "expected": "f32:0.5260242223739624"
+        }
+      ]
+    },
+    {
+      "name": "pow2_10",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f3baa3840abaaaa3ecdcc4c3e2549123e1872313ff0fd753e4758633d5b951d3cffc3ae3a0000fcc20000fe42000000000000003f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "f32:2",
+            "f32:10"
+          ],
+          "expected": "f32:1024"
+        }
+      ]
+    },
+    {
+      "name": "inv_sq",
+      "mem_writes": [
+        {
+          "offset": 0,
+          "hex": "0000803f3baa3840abaaaa3ecdcc4c3e2549123e1872313ff0fd753e4758633d5b951d3cffc3ae3a0000fcc20000fe42000000000000003f0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "f32:10",
+            "f32:-2"
+          ],
+          "expected": "f32:0.009999988600611687"
+        }
+      ]
+    }
+  ]
+}
