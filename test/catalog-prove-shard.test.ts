@@ -7,8 +7,12 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import {
+  CATALOG_PROVE_KNOWN_FAILING_SCHEMA,
   CATALOG_PROVE_SHARD_SCHEMA,
   discoverCatalogProofObligations,
+  evaluateShardOutcomes,
+  parseKnownFailingLedger,
+  reconcileCatalogInventory,
   reconcileObligationShards,
   shardObligations,
   type CatalogProveShardReport,
@@ -199,3 +203,116 @@ test(
     }
   },
 );
+
+test("reconcileCatalogInventory matches live catalog and fails closed on orphan or missing spec.json", () => {
+  const all = discoverCatalogProofObligations();
+  const liveInv = reconcileCatalogInventory(all);
+  assert.equal(liveInv.ok, true, liveInv.ok ? "" : liveInv.message);
+  if (liveInv.ok) {
+    assert.equal(liveInv.discoveredObligations, all.length);
+    assert.equal(liveInv.manifestSpecEntries, all.length);
+    assert.ok(liveInv.diskSpecFiles > 0);
+  }
+
+  // Negative 1: orphan unsealed spec.json on disk must fail inventory reconciliation.
+  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-inv-"));
+  try {
+    const okDst = join(tmp, "math", "rotl_u64@0.0.0");
+    mkdirSync(join(tmp, "math"), { recursive: true });
+    copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), okDst);
+
+    const okObls = discoverCatalogProofObligations(tmp, tmp);
+    assert.equal(okObls.length, 1);
+    const okInv = reconcileCatalogInventory(okObls, tmp, tmp);
+    assert.equal(okInv.ok, true);
+
+    const orphanDir = join(tmp, "orphan", "unsealed@0.0.0");
+    mkdirSync(orphanDir, { recursive: true });
+    writeFileSync(join(orphanDir, "spec.json"), '{"schema":"zerolang-spec-v1","ensures":[]}\n', "utf8");
+    const badInv = reconcileCatalogInventory(okObls, tmp, tmp);
+    assert.equal(badInv.ok, false);
+    if (!badInv.ok) {
+      assert.match(badInv.message, /unsealed or orphaned spec\.json/);
+    }
+
+    // Negative 2: manifest declaring spec.json whose file was removed must throw during discovery.
+    rmSync(join(okDst, "spec.json"));
+    assert.throws(() => discoverCatalogProofObligations(tmp, tmp), /manifest declares spec\.json, but file is missing/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog-prove-shard --list flushes every obligation line cleanly over a pipe", () => {
+  const all = discoverCatalogProofObligations();
+  const res = spawnSync(
+    process.execPath,
+    ["scripts/catalog-prove-shard.ts", "--list", "--shard", "1", "--shards", "1"],
+    {
+      cwd: ROOT,
+      encoding: "utf8",
+      maxBuffer: 32 * 1024 * 1024,
+    },
+  );
+  assert.equal(res.status, 0, `expected exit 0 from --list: ${res.stderr}`);
+  const lines = res.stdout.trimEnd().split("\n");
+  assert.equal(lines.length, all.length, `piped --list truncated output: got ${String(lines.length)}, expected ${String(all.length)}`);
+  assert.equal(lines[0], all[0]!.obligationId);
+  assert.equal(lines[lines.length - 1], all[all.length - 1]!.obligationId);
+});
+
+test("known-failing ledger validates checked-in file and enforces shrink-only fail-closed rules", () => {
+  const all = discoverCatalogProofObligations();
+  const allIds = new Set(all.map((o) => o.obligationId));
+  const rawCheckedIn = readFileSync(join(ROOT, "scripts/catalog-prove-known-failing.json"), "utf8");
+  const checkedIn = parseKnownFailingLedger(rawCheckedIn, allIds);
+  assert.equal(checkedIn.ok, true, checkedIn.ok ? "" : checkedIn.message);
+
+  // Negative: stale ID, duplicate ID, unsorted IDs.
+  const stale = parseKnownFailingLedger(
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: "no/such@0.0.0:linux-x86_64", reason: "test" }] }),
+    allIds,
+  );
+  assert.equal(stale.ok, false);
+
+  const idA = all[0]!.obligationId;
+  const idB = all[1]!.obligationId;
+  const unsorted = parseKnownFailingLedger(
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: idB, reason: "b" }, { id: idA, reason: "a" }] }),
+    allIds,
+  );
+  assert.equal(unsorted.ok, false);
+
+  const dup = parseKnownFailingLedger(
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: idA, reason: "a" }, { id: idA, reason: "a2" }] }),
+    allIds,
+  );
+  assert.equal(dup.ok, false);
+
+  // Outcome evaluation: known failure passes; unexpected failure fails; unexpectedly proved fails (shrink-only).
+  const kfSet = new Set([idA]);
+  const knownOnly = evaluateShardOutcomes(
+    [
+      { obligationId: idA, target: "linux-x86_64", ok: false, verdict: "TIMEOUT", elapsedMs: 1, message: "timeout" },
+      { obligationId: idB, target: "linux-x86_64", ok: true, verdict: "PROVED", elapsedMs: 1, message: null },
+    ],
+    kfSet,
+  );
+  assert.equal(knownOnly.ok, true);
+  assert.equal(knownOnly.knownFailed, 1);
+  assert.equal(knownOnly.unexpectedFailed, 0);
+
+  const unexpectedFail = evaluateShardOutcomes(
+    [{ obligationId: idB, target: "linux-x86_64", ok: false, verdict: "REFUTED", elapsedMs: 1, message: "bad" }],
+    kfSet,
+  );
+  assert.equal(unexpectedFail.ok, false);
+  assert.equal(unexpectedFail.unexpectedFailed, 1);
+
+  const shrinkRequired = evaluateShardOutcomes(
+    [{ obligationId: idA, target: "linux-x86_64", ok: true, verdict: "PROVED", elapsedMs: 1, message: null }],
+    kfSet,
+  );
+  assert.equal(shrinkRequired.ok, false);
+  assert.deepEqual(shrinkRequired.unexpectedlyProved, [idA]);
+});
