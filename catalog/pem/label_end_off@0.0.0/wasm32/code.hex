@@ -1,0 +1,44 @@
+; pem-wasm/label_end_off (wasm32-core, zerolang-wasm32-simd-v1)
+; (buf: i32, len: i32) -> i32 (byte offset of closing "-----" >= 12, or -1)
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; func section
+0013: 01 00                                           ; func 0 -> type 0
+0015: 05 04                                           ; memory section
+0017: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001b: 07 1a                                           ; export section (26B)
+001d: 02                                              ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory"
+0027: 0d 6c 61 62 65 6c 5f 65 6e 64 5f 6f 66 66 00 00 ; export "label_end_off"
+0037: 0a e1 01                                        ; code section (225B)
+003a: 01                                              ; 1 body
+003b: de 01                                           ; body size (222B)
+003d: 01 03 7f                                        ; 3 locals: 2=i, 3=dashes, 4=c
+0040: 20 01 41 0b 49 04 40 41 7f 0f 0b                ; if (len <u 11) return -1
+004b: 20 00 2d 00 00 41 2d 46                         ; buf[0]=='-'
+0053: 20 00 2d 00 01 41 2d 46 71                      ; && buf[1]=='-'
+005c: 20 00 2d 00 02 41 2d 46 71                      ; && buf[2]=='-'
+0065: 20 00 2d 00 03 41 2d 46 71                      ; && buf[3]=='-'
+006e: 20 00 2d 00 04 41 2d 46 71                      ; && buf[4]=='-'
+0077: 20 00 2d 00 05 41 c2 00 46 71                   ; && buf[5]=='B'
+0081: 20 00 2d 00 06 41 c5 00 46 71                   ; && buf[6]=='E'
+008b: 20 00 2d 00 07 41 c7 00 46 71                   ; && buf[7]=='G'
+0095: 20 00 2d 00 08 41 c9 00 46 71                   ; && buf[8]=='I'
+009f: 20 00 2d 00 09 41 ce 00 46 71                   ; && buf[9]=='N'
+00a9: 20 00 2d 00 0a 41 20 46 71                      ; && buf[10]==' '
+00b2: 45 04 40 41 7f 0f 0b                            ; if (!prefix) return -1
+00b9: 41 0b 21 02                                     ; i = 11
+00bd: 02 40 03 40                                     ; block $done; loop $scan
+00c1: 20 02 20 01 4f 0d 01                            ; if (i >=u len) br $done
+00c8: 20 00 20 02 6a 2d 00 00 22 04                   ; c = buf[i]
+00d2: 41 2d 46 04 40                                  ; if (c == '-')
+00d7: 20 03 41 01 6a 22 03 41 05 46 04 40             ; if ((dashes += 1) == 5)
+00e3: 20 02 41 04 6b 41 0b 4d 04 40 41 7f 0f 0b       ; if (i - 4 <=u 11) return -1
+00f1: 20 02 41 04 6b 0f 0b                            ; return i - 4; end
+00f8: 05                                              ; else
+00f9: 20 04 41 20 6b 41 de 00 4b 04 40 41 7f 0f 0b    ; if ((c - 0x20) >u 0x5e) return -1
+0108: 41 00 21 03 0b                                  ; dashes = 0; end
+010d: 20 02 41 01 6a 21 02 0c 00 0b 0b                ; i += 1; br 0; end; end
+0118: 41 7f 0b                                        ; return -1; end
