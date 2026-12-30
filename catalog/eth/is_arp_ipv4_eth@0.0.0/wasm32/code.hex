@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                              ; magic \0asm
+0004: 01 00 00 00                                              ; version 1
+0008: 01 07                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                     ; (i32, i32) -> i32
+0011: 03 02                                                    ; function section
+0013: 01 00                                                    ; 1 func: type 0
+0015: 05 04                                                    ; memory section
+0017: 01 01 01 01                                              ; 1 mem: min=1 max=1
+001b: 07 1c                                                    ; export section
+001d: 02                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" mem 0
+0027: 0f 69 73 5f 61 72 70 5f 69 70 76 34 5f 65 74 68 00 00    ; export "is_arp_ipv4_eth" func 0
+0039: 0a 4f                                                    ; code section
+003b: 01                                                       ; 1 body
+003c: 4d                                                       ; body size (77)
+003d: 01 01 7f                                                 ; local 2: i32 op
+0040: 20 00 41 e4 ff 03 4b 04 40 41 00 0f 0b                   ; if buf >u 65508: return 0
+004d: 20 01 41 1c 49 04 40 41 00 0f 0b                         ; if len <u 28: return 0
+0058: 20 00 28 00 00 41 80 82 20 47 04 40 41 00 0f 0b          ; if u32le(buf[0..4]) != 0x00080100: return 0
+0068: 20 00 2f 00 04 41 86 08 47 04 40 41 00 0f 0b             ; if u16le(buf[4..6]) != 0x0406: return 0
+0077: 20 00 2f 00 06 22 02 41 80 02 46 20 02 41 80 04 46 72 0b ; return op==0x0100 || op==0x0200; end

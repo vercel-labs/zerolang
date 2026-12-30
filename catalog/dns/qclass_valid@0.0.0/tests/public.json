@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "in_1", "params": { "qclass": 1 }, "returns": { "valid": 1 } },
+    { "name": "cs_obsolete_2", "params": { "qclass": 2 }, "returns": { "valid": 0 } },
+    { "name": "ch_3", "params": { "qclass": 3 }, "returns": { "valid": 1 } },
+    { "name": "hs_4", "params": { "qclass": 4 }, "returns": { "valid": 1 } },
+    { "name": "none_254", "params": { "qclass": 254 }, "returns": { "valid": 1 } },
+    { "name": "any_255", "params": { "qclass": 255 }, "returns": { "valid": 1 } },
+    { "name": "bad_256", "params": { "qclass": 256 }, "returns": { "valid": 0 } }
+  ]
+}

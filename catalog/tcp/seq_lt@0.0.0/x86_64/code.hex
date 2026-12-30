@@ -1,0 +1,6 @@
+; tcp/seq_lt (linux-x86_64, zerolang-leaf-v1)
+; rdi = a (u32), rsi = b (u32) -> rax = 1 if (int32_t)(a - b) < 0, else 0
+0000: 89 f8    ; mov eax, edi
+0002: 29 f0    ; sub eax, esi
+0004: c1 e8 1f ; shr eax, 31
+0007: c3       ; ret

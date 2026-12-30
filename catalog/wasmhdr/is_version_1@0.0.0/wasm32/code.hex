@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7f 7f 01 7f                         ; (i32, i32) -> i32
+0011: 03 02                                        ; function section
+0013: 01 00                                        ; func 0 -> type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 memory, min=1, max=1 page
+001b: 07 19                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; "memory" -> mem 0
+0027: 0c 69 73 5f 76 65 72 73 69 6f 6e 5f 31 00 00 ; "is_version_1" -> func 0
+0036: 0a 31                                        ; code section
+0038: 01                                           ; 1 body
+0039: 2f                                           ; body size
+003a: 00                                           ; 0 locals
+003b: 20 01 41 08 49 04 40 41 00 0f 0b             ; if len <u 8 return 0
+0046: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b       ; if buf >u 65528 return 0
+0053: 20 00 28 00 00 41 80 c2 cd eb 06 46          ; u32[buf] == 0x6d736100
+005f: 20 00 28 00 04 41 01 46 71 0b                ; && u32[buf+4] == 1, end

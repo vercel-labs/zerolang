@@ -1,0 +1,65 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "equal_0",
+      "params": {
+        "a": 0,
+        "b": 0
+      },
+      "returns": {
+        "lt": 0
+      }
+    },
+    {
+      "name": "simple_lt",
+      "params": {
+        "a": 100,
+        "b": 200
+      },
+      "returns": {
+        "lt": 1
+      }
+    },
+    {
+      "name": "simple_gt",
+      "params": {
+        "a": 200,
+        "b": 100
+      },
+      "returns": {
+        "lt": 0
+      }
+    },
+    {
+      "name": "wraparound_lt",
+      "params": {
+        "a": 4294967280,
+        "b": 16
+      },
+      "returns": {
+        "lt": 1
+      }
+    },
+    {
+      "name": "wraparound_gt",
+      "params": {
+        "a": 16,
+        "b": 4294967280
+      },
+      "returns": {
+        "lt": 0
+      }
+    },
+    {
+      "name": "half_ring_edge",
+      "params": {
+        "a": 0,
+        "b": 2147483648
+      },
+      "returns": {
+        "lt": 1
+      }
+    }
+  ]
+}

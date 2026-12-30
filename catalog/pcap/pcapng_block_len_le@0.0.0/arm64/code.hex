@@ -1,0 +1,14 @@
+; pcap-arm64/pcapng_block_len_le (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = validated u32le PCAPng block_total_length (>= 12, % 4 == 0, <= len) at buf[4..8), else -1
+0000: 3f 30 00 f1 ; cmp x1, #12
+0004: 23 01 00 54 ; b.lo fail
+0008: 00 04 40 b9 ; ldr w0, [x0, #4]
+000c: 1f 30 00 f1 ; cmp x0, #12
+0010: c3 00 00 54 ; b.lo fail
+0014: 1f 04 00 72 ; tst w0, #3
+0018: 81 00 00 54 ; b.ne fail
+001c: 1f 00 01 eb ; cmp x0, x1
+0020: 48 00 00 54 ; b.hi fail
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 92 ; fail: movn x0, #0
+002c: c0 03 5f d6 ; ret

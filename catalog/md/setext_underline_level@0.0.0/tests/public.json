@@ -1,0 +1,158 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "line": ""
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "level": 0
+      }
+    },
+    {
+      "name": "eq_1",
+      "buffers": {
+        "line": "3d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "level": 1
+      }
+    },
+    {
+      "name": "eq_3_indent_ws",
+      "buffers": {
+        "line": "2020203d3d3d20090d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "level": 1
+      }
+    },
+    {
+      "name": "dash_1",
+      "buffers": {
+        "line": "2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "level": 2
+      }
+    },
+    {
+      "name": "dash_3_lf",
+      "buffers": {
+        "line": "202d2d2d0a"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "level": 2
+      }
+    },
+    {
+      "name": "indent_4_rejected",
+      "buffers": {
+        "line": "202020203d3d3d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "level": 0
+      }
+    },
+    {
+      "name": "mixed_rejected",
+      "buffers": {
+        "line": "3d3d2d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "level": 0
+      }
+    },
+    {
+      "name": "internal_sp_rejected",
+      "buffers": {
+        "line": "2d202d202d"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "level": 0
+      }
+    },
+    {
+      "name": "trailing_text_rejected",
+      "buffers": {
+        "line": "3d3d3d2078"
+      },
+      "params": {
+        "line": {
+          "buffer": "line",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "level": 0
+      }
+    }
+  ]
+}

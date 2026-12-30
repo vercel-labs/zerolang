@@ -1,0 +1,14 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 06                                                                         ; type section
+000a: 01 60 01 7f 01 7f                                                             ; (i32) -> i32
+0010: 03 02                                                                         ; function section
+0012: 01 00                                                                         ; 1 func: type 0
+0014: 07 1b                                                                         ; export section
+0016: 01                                                                            ; 1 export
+0017: 17 64 69 73 63 6f 6e 6e 65 63 74 5f 72 65 61 73 6f 6e 5f 76 61 6c 69 64 00 00 ; export "disconnect_reason_valid" func 0
+0031: 0a 0c                                                                         ; code section
+0033: 01                                                                            ; 1 body
+0034: 0a                                                                            ; body size (10)
+0035: 00                                                                            ; 0 locals
+0036: 20 00 41 01 6b 41 0e 4d 0b                                                    ; (code - 1) <=u 14; end

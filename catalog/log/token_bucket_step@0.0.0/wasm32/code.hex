@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 09                                                          ; type section
+000a: 01 60 04 7e 7e 7e 7e 01 7e                                     ; (i64, i64, i64, i64) -> i64
+0013: 03 02                                                          ; function section
+0015: 01 00                                                          ; func 0 -> type 0
+0017: 05 04                                                          ; memory section
+0019: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001d: 07 1e                                                          ; export section
+001f: 02                                                             ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0029: 11 74 6f 6b 65 6e 5f 62 75 63 6b 65 74 5f 73 74 65 70 00 00    ; export "token_bucket_step" func 0
+003d: 0a 38                                                          ; code section (56 bytes)
+003f: 01                                                             ; 1 body
+0040: 36                                                             ; body size (54 bytes)
+0041: 01 01 7e                                                       ; local: avail (4) : i64
+0044: 20 01 42 00 53 04 40 42 7f 0f 0b                               ; if capacity <s 0 return -1
+004f: 20 00 20 02 7c 22 04                                           ; avail = tokens + refill
+0056: 20 00 54 20 04 20 01 56 72 04 40 20 01 21 04 0b                ; if avail <u tokens || avail >u capacity avail = capacity
+0066: 20 04 20 03 54 04 40 42 7f 0f 0b                               ; if avail <u cost return -1
+0071: 20 04 20 03 7d 0b                                              ; return avail - cost; end

@@ -1,0 +1,190 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "pad_len"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "payload_len"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 32768
+              }
+            },
+            {
+              "op": "or",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "block_size"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 8
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "block_size"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 16
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "block_size"
+              },
+              "b": {
+                "op": "bitand",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "payload_len"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 5
+                  }
+                },
+                "b": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "block_size"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4
+            }
+          },
+          "then": {
+            "op": "add",
+            "a": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "block_size"
+              },
+              "b": {
+                "op": "bitand",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "payload_len"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 5
+                  }
+                },
+                "b": {
+                  "op": "sub",
+                  "a": {
+                    "op": "param",
+                    "name": "block_size"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "block_size"
+            }
+          },
+          "else": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "block_size"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "payload_len"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 5
+                }
+              },
+              "b": {
+                "op": "sub",
+                "a": {
+                  "op": "param",
+                  "name": "block_size"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            }
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      }
+    }
+  ]
+}

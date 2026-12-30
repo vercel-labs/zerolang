@@ -1,0 +1,62 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "flags_frag",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "off_bytes",
+      "sort": "u64"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "flags_frag"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65535
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "off_bytes"
+      },
+      "b": {
+        "op": "shl",
+        "a": {
+          "op": "bitand",
+          "a": {
+            "op": "param",
+            "name": "flags_frag"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8191
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      }
+    }
+  ]
+}

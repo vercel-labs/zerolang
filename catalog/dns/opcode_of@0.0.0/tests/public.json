@@ -1,0 +1,8 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "query_0", "params": { "flags": 256 }, "returns": { "opcode": 0 } },
+    { "name": "status_2", "params": { "flags": 4096 }, "returns": { "opcode": 2 } },
+    { "name": "update_5", "params": { "flags": 43008 }, "returns": { "opcode": 5 } }
+  ]
+}

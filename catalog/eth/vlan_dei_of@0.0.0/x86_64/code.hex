@@ -1,0 +1,6 @@
+; eth/vlan_dei_of (linux-x86_64, zerolang-leaf-v1)
+; rdi = tci (0..65535) -> rax = 1-bit IEEE 802.1Q DEI ((tci >> 12) & 1)
+0000: 89 f8    ; mov eax, edi
+0002: c1 e8 0c ; shr eax, 12
+0005: 83 e0 01 ; and eax, 1
+0008: c3       ; ret

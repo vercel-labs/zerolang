@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "allow_simple", "steps": [{ "args": ["i64:10", "i64:100", "i64:5", "i64:7"], "expected": "i64:8" }] },
+    { "name": "clamp_to_capacity", "steps": [{ "args": ["i64:90", "i64:100", "i64:50", "i64:30"], "expected": "i64:70" }] },
+    { "name": "deny_insufficient", "steps": [{ "args": ["i64:5", "i64:100", "i64:3", "i64:9"], "expected": "i64:-1" }] },
+    { "name": "overflow_refill_clamps", "steps": [{ "args": ["i64:50", "i64:100", "i64:-1", "i64:100"], "expected": "i64:0" }] },
+    { "name": "invalid_capacity_above_i64max", "steps": [{ "args": ["i64:10", "i64:-9223372036854775808", "i64:0", "i64:1"], "expected": "i64:-1" }] }
+  ]
+}

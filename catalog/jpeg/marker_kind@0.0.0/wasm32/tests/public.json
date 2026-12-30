@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "soi_d8",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:216"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sof0_c0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:192"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sof2_c2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:194"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dht_c4",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:196"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "jpg_c8_other",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:200"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dac_cc_other",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:204"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "dqt_db",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:219"
+          ],
+          "expected": "i32:3"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "sos_da",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:218"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "app1_e1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:225"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "com_fe",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:254"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

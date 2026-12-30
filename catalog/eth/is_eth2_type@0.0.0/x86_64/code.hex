@@ -1,0 +1,6 @@
+; eth/is_eth2_type (linux-x86_64, zerolang-leaf-v1)
+; rdi = et (0..65535) -> rax = 1 if et >= 0x0600, else 0
+0000: 31 c0             ; xor eax, eax
+0002: 81 ff 00 06 00 00 ; cmp edi, 0x0600
+0008: 0f 93 c0          ; setae al
+000b: c3                ; ret

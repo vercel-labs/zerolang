@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "empty", "buffers": { "buf": "" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 0 }, "len": 0 }, "returns": { "valid": 0 } },
+    { "name": "http_requests_total", "buffers": { "buf": "687474705f72657175657374735f746f74616c" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 19 }, "len": 19 }, "returns": { "valid": 1 } },
+    { "name": "colon_rule_name", "buffers": { "buf": "3a6a6f623a72617465356d" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "valid": 1 } },
+    { "name": "leading_digit_rejected", "buffers": { "buf": "396d6574726963" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 7 }, "len": 7 }, "returns": { "valid": 0 } },
+    { "name": "hyphen_rejected", "buffers": { "buf": "687474702d726571" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "valid": 0 } },
+    { "name": "dot_rejected", "buffers": { "buf": "687474702e726571" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "valid": 0 } }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "valid_min_retry_23", "buffers": { "buf": "f00000000100000102030405060708090a0b0c0d0e0f10" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 23 }, "len": 23 }, "returns": { "is_retry": 1 } },
+    { "name": "short_missing_tag_22", "buffers": { "buf": "f00000000100000102030405060708090a0b0c0d0e0f" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 22 }, "len": 22 }, "returns": { "is_retry": 0 } },
+    { "name": "initial_not_retry", "buffers": { "buf": "c00000000100000102030405060708090a0b0c0d0e0f10" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 23 }, "len": 23 }, "returns": { "is_retry": 0 } },
+    { "name": "dcid_2_needs_25_bytes", "buffers": { "buf": "ff0000000102aabb000102030405060708090a0b0c0d0e0f10" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 25 }, "len": 25 }, "returns": { "is_retry": 1 } }
+  ]
+}

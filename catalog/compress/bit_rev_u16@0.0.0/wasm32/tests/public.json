@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nbits_0_err",
+      "steps": [
+        {
+          "args": [
+            "i32:5",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "nbits_16_err",
+      "steps": [
+        {
+          "args": [
+            "i32:5",
+            "i32:16"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "1bit_0",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "1bit_1",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "7bit_sym257",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:7"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "8bit_0x0c",
+      "steps": [
+        {
+          "args": [
+            "i32:12",
+            "i32:8"
+          ],
+          "expected": "i32:48"
+        }
+      ]
+    },
+    {
+      "name": "9bit_0x190_rev",
+      "steps": [
+        {
+          "args": [
+            "i32:19",
+            "i32:9"
+          ],
+          "expected": "i32:400"
+        }
+      ]
+    },
+    {
+      "name": "15bit_max",
+      "steps": [
+        {
+          "args": [
+            "i32:32767",
+            "i32:15"
+          ],
+          "expected": "i32:32767"
+        }
+      ]
+    },
+    {
+      "name": "15bit_lsb",
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:15"
+          ],
+          "expected": "i32:16384"
+        }
+      ]
+    }
+  ]
+}

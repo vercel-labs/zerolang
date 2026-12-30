@@ -1,0 +1,14 @@
+; eth-arm64/vlan_tci_pack (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = pcp, x1 = dei, x2 = vid -> x0 = (pcp<<13)|(dei<<12)|vid if pcp<=7 && dei<=1 && vid<=4095, else -1
+0000: 1f 1c 00 71 ; cmp w0, #7
+0004: 28 01 00 54 ; b.hi fail
+0008: 3f 04 00 71 ; cmp w1, #1
+000c: e8 00 00 54 ; b.hi fail
+0010: 5f fc 3f 71 ; cmp w2, #0xfff
+0014: a8 00 00 54 ; b.hi fail
+0018: 00 48 13 53 ; lsl w0, w0, #13
+001c: 00 30 01 2a ; orr w0, w0, w1, lsl #12
+0020: 00 00 02 2a ; orr w0, w0, w2
+0024: c0 03 5f d6 ; ret
+0028: 00 00 80 92 ; fail: movn x0, #0
+002c: c0 03 5f d6 ; ret

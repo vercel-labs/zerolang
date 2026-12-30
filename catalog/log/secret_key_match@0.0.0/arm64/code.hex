@@ -1,0 +1,45 @@
+; log-arm64/secret_key_match (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = key, x1 = len -> x0 = 1 if contains key|pass|auth|token|secret|cookie (ASCII CI), else 0
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: 82 04 00 54  ; b.hs ret_zero (009c)
+0010: 06 68 62 38  ; ldrb w6, [x0, x2]
+0014: c6 00 1b 32  ; orr w6, w6, #0x20
+0018: c3 20 03 aa  ; orr x3, x6, x3, lsl #8
+001c: 64 5c 00 12  ; and w4, w3, #0xffffff
+0020: 25 af 8c 52  ; movz w5, #0x6579
+0024: 65 0d a0 72  ; movk w5, #0x006b, lsl #16 ("key")
+0028: 9f 00 05 6b  ; cmp w4, w5
+002c: c0 03 00 54  ; b.eq ret_one (00a4)
+0030: 65 6e 8e 52  ; movz w5, #0x7373
+0034: 25 0c ae 72  ; movk w5, #0x7061, lsl #16 ("pass")
+0038: 7f 00 05 6b  ; cmp w3, w5
+003c: 40 03 00 54  ; b.eq ret_one (00a4)
+0040: 05 8d 8e 52  ; movz w5, #0x7468
+0044: a5 2e ac 72  ; movk w5, #0x6175, lsl #16 ("auth")
+0048: 7f 00 05 6b  ; cmp w3, w5
+004c: c0 02 00 54  ; b.eq ret_one (00a4)
+0050: 64 9c 40 92  ; and x4, x3, #0xffffffffff
+0054: c5 ad 8c d2  ; movz x5, #0x656e
+0058: 65 ed ad f2  ; movk x5, #0x6f6b, lsl #16
+005c: 85 0e c0 f2  ; movk x5, #0x0074, lsl #32 ("token")
+0060: 9f 00 05 eb  ; cmp x4, x5
+0064: 00 02 00 54  ; b.eq ret_one (00a4)
+0068: 64 bc 40 92  ; and x4, x3, #0xffffffffffff
+006c: 85 ae 8c d2  ; movz x5, #0x6574
+0070: 45 6e ac f2  ; movk x5, #0x6372, lsl #16
+0074: a5 6c ce f2  ; movk x5, #0x7365, lsl #32 ("secret")
+0078: 9f 00 05 eb  ; cmp x4, x5
+007c: 40 01 00 54  ; b.eq ret_one (00a4)
+0080: a5 2c 8d d2  ; movz x5, #0x6965
+0084: 65 ed ad f2  ; movk x5, #0x6f6b, lsl #16
+0088: e5 6d cc f2  ; movk x5, #0x636f, lsl #32 ("cookie")
+008c: 9f 00 05 eb  ; cmp x4, x5
+0090: a0 00 00 54  ; b.eq ret_one (00a4)
+0094: 42 04 00 91  ; add x2, x2, #1
+0098: dc ff ff 17  ; b loop (0008)
+009c: 00 00 80 d2  ; ret_zero: movz x0, #0
+00a0: c0 03 5f d6  ; ret
+00a4: 20 00 80 d2  ; ret_one: movz x0, #1
+00a8: c0 03 5f d6  ; ret

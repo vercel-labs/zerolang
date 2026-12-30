@@ -1,0 +1,60 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "syn",
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "syn_with_ecn",
+      "steps": [
+        {
+          "args": [
+            "i32:194"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "syn_ack",
+      "steps": [
+        {
+          "args": [
+            "i32:18"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "syn_fin",
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ack_only",
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

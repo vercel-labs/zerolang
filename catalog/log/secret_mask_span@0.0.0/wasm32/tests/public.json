@@ -1,0 +1,32 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mask_api_key_keep4",
+      "mem_writes": [
+        { "offset": 16, "hex": "736b5f6c6976655f31323334" },
+        { "offset": 64, "hex": "000000000000000000000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:12", "i32:4", "i32:64", "i32:12"], "expected": "i32:12" }],
+      "mem_checks": [{ "offset": 64, "hex": "2a2a2a2a2a2a2a2a31323334" }]
+    },
+    {
+      "name": "short_secret_all_masked",
+      "mem_writes": [
+        { "offset": 16, "hex": "61626364" },
+        { "offset": 64, "hex": "00000000" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:4", "i32:4", "i32:64", "i32:4"], "expected": "i32:4" }],
+      "mem_checks": [{ "offset": 64, "hex": "2a2a2a2a" }]
+    },
+    {
+      "name": "short_cap_fails_closed",
+      "mem_writes": [
+        { "offset": 16, "hex": "736563726574" },
+        { "offset": 64, "hex": "aaaaaaaa" }
+      ],
+      "steps": [{ "args": ["i32:16", "i32:6", "i32:2", "i32:64", "i32:4"], "expected": "i32:-1" }],
+      "mem_checks": [{ "offset": 64, "hex": "aaaaaaaa" }]
+    }
+  ]
+}

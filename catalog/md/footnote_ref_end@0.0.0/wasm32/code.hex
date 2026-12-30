@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7f                                                       ; (i32, i32) -> i32
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; 1 func: type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001b: 07 1d                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0027: 10 66 6f 6f 74 6e 6f 74 65 5f 72 65 66 5f 65 6e 64 00 00                   ; export "footnote_ref_end" func 0
+003a: 0a b4 01                                                                   ; code section
+003d: 01 b1 01                                                                   ; 1 body
+0040: 01 03 7f                                                                   ; 3 i32 locals (2=i, 3=p, 4=c)
+0043: 20 01 41 04 49 20 01 41 80 20 4b 72 04 40 41 7f 0f 0b                      ; if len < 4 || len > 4096 ret -1
+0055: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b                            ; if buf > 65536 - len ret -1
+0065: 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                                     ; if buf > 65534 ret -1
+0072: 20 00 2d 00 00 41 db 00 47 20 00 2d 00 01 41 de 00 47 72 04 40 41 7f 0f 0b ; if buf[0]!='['||buf[1]!='^' ret -1
+008b: 41 02 21 02                                                                ; i = 2
+008f: 02 40 03 40                                                                ; outer block + scan loop
+0093: 20 02 20 01 4f 0d 01                                                       ; if i >= len exit
+009a: 20 00 20 02 6a 22 03 41 80 80 04 4f 04 40 41 7f 0f 0b                      ; p = buf + i; if p >= 65536 ret -1
+00ac: 20 03 2d 00 00 21 04                                                       ; c = mem[p]
+00b3: 20 04 41 dd 00 46 04 40                                                    ; if c == ']'
+00bb: 20 02 41 03 49 04 40 41 7f 0f 0b                                           ; if i < 3 ret -1
+00c6: 20 02 0f 0b                                                                ; ret i
+00ca: 20 04 41 20 4d 20 04 41 db 00 46 72 20 04 41 ff 00 46 72 04 40 41 7f 0f 0b ; if c<=0x20 || '[' || 0x7f ret -1
+00e3: 20 02 41 01 6a 21 02 0c 00 0b 0b                                           ; i++; continue
+00ee: 41 7f 0b                                                                   ; ret -1
