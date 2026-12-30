@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 08                                                          ; type section
+000a: 01 60 03 7f 7e 7e 01 7e                                        ; (arr: i32, len: i64, target: i64) -> index: i64
+0012: 03 02                                                          ; function section
+0014: 01 00                                                          ; 1 func: type 0
+0016: 05 04                                                          ; memory section
+0018: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001c: 07 19                                                          ; export section
+001e: 02                                                             ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0028: 0c 75 36 34 5f 69 6e 64 65 78 5f 6f 66 00 00                   ; export "u64_index_of" func 0
+0037: 0a 55                                                          ; code section (85 bytes)
+0039: 01 53                                                          ; 1 body (83 bytes)
+003b: 01 01 7f                                                       ; 3=i(i32)
+003e: 20 01 42 80 08 56 04 40 42 7f 0f 0b                            ; if len >u 1024 return -1
+004a: 20 00 41 80 c0 03 4b 04 40 42 7f 0f 0b                         ; if arr >u 57344 return -1
+0057: 02 40 03 40 20 03 20 01 a7 4f 0d 01                            ; block; loop; if i >=u len br 1
+0063: 20 03 41 80 08 4f 0d 01                                        ; if i >=u 1024 br 1
+006b: 20 00 20 03 41 03 74 6a 29 00 00 20 02 51 04 40 20 03 ad 0f 0b ; if arr[i]==target return zext(i)
+0080: 20 03 41 01 6a 21 03 0c 00 0b 0b 42 7f 0b                      ; i+=1; br 0; end; end; return -1

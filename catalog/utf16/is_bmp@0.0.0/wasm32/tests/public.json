@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "nul",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_before_surr",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:55295"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "surr_start",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:55296"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "surr_end",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57343"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_after_surr",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57344"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "supp_min",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65536"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_scalar",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114111"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

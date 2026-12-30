@@ -1,0 +1,140 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "app_data_tls12",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:23",
+            "i32:771",
+            "i32:16",
+            "i32:32",
+            "i32:8"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "1703030010aaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "handshake_max",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:22",
+            "i32:769",
+            "i32:18432",
+            "i32:32",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "1603014800"
+        }
+      ]
+    },
+    {
+      "name": "short_out",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:22",
+            "i32:771",
+            "i32:10",
+            "i32:32",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "bad_ct",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:25",
+            "i32:771",
+            "i32:10",
+            "i32:32",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "over_plen",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:23",
+            "i32:771",
+            "i32:18433",
+            "i32:32",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaa"
+        }
+      ]
+    }
+  ]
+}

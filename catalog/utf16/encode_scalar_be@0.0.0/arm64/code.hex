@@ -1,0 +1,38 @@
+; utf16-arm64/encode_scalar_be (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst, x1 = cap, x2 = cp (u32) -> x0 = bytes written (2 or 4) or -1
+0000: e3 ff 9f d2 ; movz x3, #0xffff
+0004: 03 02 a0 f2 ; movk x3, #0x10, lsl #16
+0008: 5f 00 03 eb ; cmp x2, x3
+000c: e8 03 00 54 ; b.hi fail (+31 -> 0x88)
+0010: 03 00 9b d2 ; movz x3, #0xd800
+0014: 44 00 03 cb ; sub x4, x2, x3
+0018: 9f fc 1f f1 ; cmp x4, #0x7ff
+001c: 69 03 00 54 ; b.ls fail (+27 -> 0x88)
+0020: e4 ff 9f d2 ; movz x4, #0xffff
+0024: 5f 00 04 eb ; cmp x2, x4
+0028: 08 01 00 54 ; b.hi supp (+8 -> 0x48)
+002c: 3f 08 00 f1 ; cmp x1, #2
+0030: c3 02 00 54 ; b.lo fail (+22 -> 0x88)
+0034: 45 fc 48 d3 ; lsr x5, x2, #8
+0038: 05 00 00 39 ; strb w5, [x0]
+003c: 02 04 00 39 ; strb w2, [x0, #1]
+0040: 40 00 80 d2 ; mov x0, #2
+0044: c0 03 5f d6 ; ret
+0048: 3f 10 00 f1 ; supp: cmp x1, #4
+004c: e3 01 00 54 ; b.lo fail (+15 -> 0x88)
+0050: 44 40 40 d1 ; sub x4, x2, #0x10000
+0054: 85 fc 4a d3 ; lsr x5, x4, #10
+0058: a5 00 03 8b ; add x5, x5, x3
+005c: a6 fc 48 d3 ; lsr x6, x5, #8
+0060: 06 00 00 39 ; strb w6, [x0]
+0064: 05 04 00 39 ; strb w5, [x0, #1]
+0068: 84 24 40 92 ; and x4, x4, #0x3ff
+006c: 03 80 9b d2 ; movz x3, #0xdc00
+0070: 84 00 03 8b ; add x4, x4, x3
+0074: 86 fc 48 d3 ; lsr x6, x4, #8
+0078: 06 08 00 39 ; strb w6, [x0, #2]
+007c: 04 0c 00 39 ; strb w4, [x0, #3]
+0080: 80 00 80 d2 ; mov x0, #4
+0084: c0 03 5f d6 ; ret
+0088: 00 00 80 92 ; fail: movn x0, #0
+008c: c0 03 5f d6 ; ret

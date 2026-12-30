@@ -1,0 +1,9 @@
+; timer/jitter_full_mix (linux-x86_64, zerolang-leaf-v1)
+; rdi = delay (u32), rsi = mix (u32) -> rax = ((u64)delay * (u64)(mix & 0xffff)) >> 16
+0000: 89 f8             ; mov eax, edi
+0002: 89 f1             ; mov ecx, esi
+0004: 81 e1 ff ff 00 00 ; and ecx, 0xffff
+000a: 48 0f af c1       ; imul rax, rcx
+000e: 48 c1 e8 10       ; shr rax, 16
+0012: 89 c0             ; mov eax, eax
+0014: c3                ; ret

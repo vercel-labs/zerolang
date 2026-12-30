@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ascii_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_max_lo",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:55295"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "surr_start",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:55296"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "surr_end",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57343"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "emoji",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128512"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_scalar",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114111"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "out_of_range",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114112"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

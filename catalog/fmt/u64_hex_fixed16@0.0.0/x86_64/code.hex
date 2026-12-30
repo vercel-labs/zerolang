@@ -1,0 +1,27 @@
+; fmt/u64_hex_fixed16 (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst, rsi = cap, rdx = val (u64), rcx = upper -> rax = 16 or -1
+0000: 48 83 fe 10       ; cmp rsi, 16
+0004: 73 06             ; jae ok
+0006: 31 c0             ; xor eax, eax
+0008: 48 ff c8          ; dec rax
+000b: c3                ; ret
+000c: 41 b8 57 00 00 00 ; ok: mov r8d, 0x57
+0012: 41 b9 37 00 00 00 ; mov r9d, 0x37
+0018: 48 85 c9          ; test rcx, rcx
+001b: 4d 0f 45 c1       ; cmovne r8, r9
+001f: 45 31 d2          ; xor r10d, r10d
+0022: b9 3c 00 00 00    ; mov ecx, 60
+0027: 48 89 d0          ; loop: mov rax, rdx
+002a: 48 d3 e8          ; shr rax, cl
+002d: 48 83 e0 0f       ; and rax, 0x0f
+0031: 4d 8d 1c 00       ; lea r11, [r8 + rax]
+0035: 48 83 f8 09       ; cmp rax, 9
+0039: 48 8d 40 30       ; lea rax, [rax + 0x30]
+003d: 49 0f 47 c3       ; cmova rax, r11
+0041: 42 88 04 17       ; mov byte ptr [rdi + r10], al
+0045: 49 ff c2          ; inc r10
+0048: 83 e9 04          ; sub ecx, 4
+004b: 49 83 fa 10       ; cmp r10, 16
+004f: 72 d6             ; jb loop
+0051: b8 10 00 00 00    ; mov eax, 16
+0056: c3                ; ret

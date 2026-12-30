@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                             ; magic \0asm
+0004: 01 00 00 00                                                             ; version 1
+0008: 01 07                                                                   ; type section
+000a: 01 60 02 7f 7f 01 7f                                                    ; (i32, i32) -> i32
+0011: 03 02                                                                   ; function section
+0013: 01 00                                                                   ; 1 func: type 0
+0015: 05 04                                                                   ; memory section
+0017: 01 01 01 01                                                             ; 1 mem: min=1 max=1
+001b: 07 22                                                                   ; export section
+001d: 02                                                                      ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" mem 0
+0027: 15 69 73 5f 70 75 6e 79 63 6f 64 65 5f 61 63 65 5f 6c 61 62 65 6c 00 00 ; export "is_punycode_ace_label" func 0
+003f: 0a 52                                                                   ; code section (82 bytes)
+0041: 01                                                                      ; 1 body
+0042: 50                                                                      ; body size (80 bytes)
+0043: 00                                                                      ; 0 locals
+0044: 20 01 41 04 49 04 40 41 00 0f 0b                                        ; if len <u 4 return 0
+004f: 20 01 41 3f 4b 04 40 41 00 0f 0b                                        ; if len >u 63 return 0
+005a: 20 00 41 fc ff 03 4b 04 40 41 00 0f 0b                                  ; if buf >u 65532 return 0
+0067: 20 00 2d 00 00 41 20 72 41 f8 00 46                                     ; (buf[0] | 0x20) == 'x'
+0073: 20 00 2d 00 01 41 20 72 41 ee 00 46 71                                  ; && (buf[1] | 0x20) == 'n'
+0080: 20 00 2d 00 02 41 2d 46 71                                              ; && buf[2] == '-'
+0089: 20 00 2d 00 03 41 2d 46 71                                              ; && buf[3] == '-'
+0092: 0b                                                                      ; end

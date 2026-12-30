@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7f 7e 7e 01 7e                                              ; (hdr_pair: i32, req_size: i64, min_split: i64) -> rem_or_err: i64
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; 1 func: type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001c: 07 21                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0028: 14 66 72 65 65 6c 69 73 74 5f 62 6c 6f 63 6b 5f 73 70 6c 69 74 00 00 ; export "freelist_block_split" func 0
+003f: 0a 90 01                                                             ; code section (144 bytes)
+0042: 01 8d 01                                                             ; 1 body (141 bytes)
+0045: 01 03 7e                                                             ; 3 i64 locals: 3=cur, 4=thresh, 5=rem
+0048: 20 00 41 f0 ff 03 4b 04 40 42 6a 0f 0b                               ; if hdr_pair >u 65520 return -22 (13B)
+0055: 20 00 29 00 00 21 03                                                 ; cur = [hdr_pair+0] (7B)
+005c: 20 03 42 3f 88 42 00 52                                              ; (cur >> 63) != 0 (8B)
+0064: 20 03 20 01 84 20 02 84 42 01 83 42 00 52 72                         ; | (((cur|req|min) & 1) != 0) (15B)
+0073: 20 01 42 02 54 72                                                    ; | (req <u 2) (6B)
+0079: 04 40 42 6a 0f 0b                                                    ; if invalid return -22 (6B)
+007f: 20 01 20 02 7c 21 04                                                 ; thresh = req + min_split (7B)
+0086: 20 04 20 01 54 04 40 42 6a 0f 0b                                     ; if thresh <u req return -22 (11B)
+0091: 20 03 20 01 54 04 40 42 75 0f 0b                                     ; if cur <u req return -11 (11B)
+009c: 20 02 42 02 5a 20 03 20 04 5a 71 04 40                               ; if min_split>=2 & cur>=thresh (13B)
+00a9: 20 03 20 01 7d 21 05                                                 ; rem = cur - req (7B)
+00b0: 20 00 20 01 42 01 84 37 00 00                                        ; [hdr+0] = req | 1 (10B)
+00ba: 20 00 20 05 37 00 08                                                 ; [hdr+8] = rem (7B)
+00c1: 20 05 0f 0b                                                          ; return rem; end (4B)
+00c5: 20 00 20 03 42 01 84 37 00 00                                        ; [hdr+0] = cur | 1 (10B)
+00cf: 42 00 0b                                                             ; return 0 (3B)

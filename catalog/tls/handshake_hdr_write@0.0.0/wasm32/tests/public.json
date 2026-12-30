@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "client_hello",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:66051",
+            "i32:32",
+            "i32:6"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "01010203aaaa"
+        }
+      ]
+    },
+    {
+      "name": "key_update",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:24",
+            "i32:1",
+            "i32:32",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "18000001"
+        }
+      ]
+    },
+    {
+      "name": "short",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:10",
+            "i32:32",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "aaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "bad_ht",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:9",
+            "i32:10",
+            "i32:32",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ]
+    },
+    {
+      "name": "over_24bit",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:1",
+            "i32:16777216",
+            "i32:32",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 32,
+          "hex": "aaaaaaaa"
+        }
+      ]
+    }
+  ]
+}

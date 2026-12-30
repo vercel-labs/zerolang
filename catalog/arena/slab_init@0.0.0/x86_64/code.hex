@@ -1,0 +1,15 @@
+0000: 48 89 f1             ; mov rcx, rsi
+0003: 48 83 e9 01          ; sub rcx, 1
+0007: 48 81 f9 ff 0f 00 00 ; cmp rcx, 4095            ; (cap - 1) >u 4095 iff cap==0 || cap>4096
+000e: 77 15                ; ja err (-> 0025)
+0010: 48 89 37             ; mov [rdi], rsi           ; cap=rsi, used=0
+0013: 48 c7 c0 ff ff ff ff ; mov rax, -1
+001a: 48 c1 e0 20          ; shl rax, 32              ; 0xffffffff00000000
+001e: 48 89 47 08          ; mov [rdi+8], rax         ; bump=0, free_head=0xffffffff
+0022: 31 c0                ; xor eax, eax
+0024: c3                   ; ret
+0025: 31 c0                ; err: xor eax, eax
+0027: 48 89 07             ; mov [rdi], rax
+002a: 48 89 47 08          ; mov [rdi+8], rax
+002e: 48 c7 c0 ea ff ff ff ; mov rax, -22
+0035: c3                   ; ret

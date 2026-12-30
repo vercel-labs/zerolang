@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7e 7e 01 7e                               ; (arr: i32, len: i64, val: i64) -> written: i64
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 15                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 08 75 36 34 5f 66 69 6c 6c 00 00                      ; export "u64_fill" func 0
+0033: 0a 4d                                                 ; code section (77 bytes)
+0035: 01 4b                                                 ; 1 body (75 bytes)
+0037: 01 01 7f                                              ; 3=i(i32)
+003a: 20 01 42 80 08 56 04 40 42 00 0f 0b                   ; if len >u 1024 return 0
+0046: 20 00 41 80 c0 03 4b 04 40 42 00 0f 0b                ; if arr >u 57344 return 0
+0053: 02 40 03 40 20 03 20 01 a7 4f 0d 01                   ; block; loop; if i >=u len br 1
+005f: 20 03 41 80 08 4f 0d 01                               ; if i >=u 1024 br 1
+0067: 20 00 20 03 41 03 74 6a 20 02 37 00 00                ; arr[i] = val
+0074: 20 03 41 01 6a 21 03 0c 00 0b 0b 20 01 0b             ; i+=1; br 0; end; end; return len

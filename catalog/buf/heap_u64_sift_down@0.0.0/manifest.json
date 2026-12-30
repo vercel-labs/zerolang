@@ -254,6 +254,63 @@
       },
       "bundle_digest": "sha256:b5d455cbfd4a3f7f79d24c27acea6fefc2674c54bddc36b37213e21cf3938ccc",
       "tests_digest": "sha256:0d7e8606d0341af9842d0704de26d70dd1ef28886c3914147ead48cabef20a27"
+    },
+    "wasm32": {
+      "id": "buf-wasm/heap_u64_sift_down",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "buf-wasm/heap_u64_sift_down",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:1a66660dad08f721b06232acd0a6c4f164f243fe1341c741cc64c24d8cac70e4",
+        "code_bytes": 303,
+        "export": "heap_u64_sift_down",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "arr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "count",
+              "type": "i64"
+            },
+            {
+              "index": 2,
+              "name": "idx",
+              "type": "i64"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "final_idx",
+              "type": "i64"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 16
+        }
+      },
+      "files": {
+        "intent.md": "sha256:d5d4a69840f628c1847d8128abe8cef3f76771e8620ad97850f090e1928a6c63",
+        "wasm32/code.hex": "sha256:60c6a7147e4aebeb851304754fb243812a5365a74b244a54476db9a8636752a2",
+        "wasm32/tests/public.json": "sha256:bef13a9307b264615ccfbd055e161b08dd9cdf9128c865c2c79de90a4345a352"
+      },
+      "bundle_digest": "sha256:ed4ebde4732eaad761e529178d6fbc8dbcbd8e06e2914ae1dfc0cf388a2630ae",
+      "tests_digest": "sha256:13e0235a374576710358d9c9b46c379d0664511b9b82ece66914d5d199f236a6"
     }
   }
 }

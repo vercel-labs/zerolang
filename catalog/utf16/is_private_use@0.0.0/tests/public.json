@@ -1,0 +1,95 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "before_bmp",
+      "params": {
+        "cp": 57343
+      },
+      "returns": {
+        "pua": 0
+      }
+    },
+    {
+      "name": "bmp_start",
+      "params": {
+        "cp": 57344
+      },
+      "returns": {
+        "pua": 1
+      }
+    },
+    {
+      "name": "bmp_end",
+      "params": {
+        "cp": 63743
+      },
+      "returns": {
+        "pua": 1
+      }
+    },
+    {
+      "name": "after_bmp",
+      "params": {
+        "cp": 63744
+      },
+      "returns": {
+        "pua": 0
+      }
+    },
+    {
+      "name": "p15_start",
+      "params": {
+        "cp": 983040
+      },
+      "returns": {
+        "pua": 1
+      }
+    },
+    {
+      "name": "p15_end",
+      "params": {
+        "cp": 1048573
+      },
+      "returns": {
+        "pua": 1
+      }
+    },
+    {
+      "name": "p15_nonchar",
+      "params": {
+        "cp": 1048574
+      },
+      "returns": {
+        "pua": 0
+      }
+    },
+    {
+      "name": "p16_start",
+      "params": {
+        "cp": 1048576
+      },
+      "returns": {
+        "pua": 1
+      }
+    },
+    {
+      "name": "p16_end",
+      "params": {
+        "cp": 1114109
+      },
+      "returns": {
+        "pua": 1
+      }
+    },
+    {
+      "name": "p16_nonchar",
+      "params": {
+        "cp": 1114110
+      },
+      "returns": {
+        "pua": 0
+      }
+    }
+  ]
+}

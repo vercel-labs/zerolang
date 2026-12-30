@@ -1,0 +1,51 @@
+; der/utctime_valid (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = 1 if valid RFC 5280 UTCTime (YYMMDDHHMMSSZ), else 0
+0000: 48 83 fe 0d    ; cmp rsi, 13
+0004: 75 75          ; jne ret0
+0006: 80 7f 0c 5a    ; cmp byte ptr [rdi + 12], 0x5a ('Z')
+000a: 75 6f          ; jne ret0
+000c: 31 c9          ; xor ecx, ecx
+000e: 48 83 f9 0c    ; loop: cmp rcx, 12
+0012: 73 11          ; jae chk_f
+0014: 0f b6 04 0f    ; movzx eax, byte ptr [rdi + rcx]
+0018: 83 e8 30       ; sub eax, 0x30
+001b: 83 f8 09       ; cmp eax, 9
+001e: 77 5b          ; ja ret0
+0020: 48 ff c1       ; inc rcx
+0023: eb e9          ; jmp loop
+0025: 80 7f 08 35    ; chk_f: cmp byte ptr [rdi + 8], '5'
+0029: 77 50          ; ja ret0
+002b: 80 7f 0a 35    ; cmp byte ptr [rdi + 10], '5'
+002f: 77 4a          ; ja ret0
+0031: 8a 47 02       ; mov al, byte ptr [rdi + 2] (M0)
+0034: 8a 4f 03       ; mov cl, byte ptr [rdi + 3] (M1)
+0037: 3c 30          ; cmp al, '0'
+0039: 75 07          ; jne m1
+003b: 80 f9 30       ; cmp cl, '0'
+003e: 74 3b          ; je ret0
+0040: eb 09          ; jmp d_chk
+0042: 3c 31          ; m1: cmp al, '1'
+0044: 75 35          ; jne ret0
+0046: 80 f9 32       ; cmp cl, '2'
+0049: 77 30          ; ja ret0
+004b: 8a 47 04       ; d_chk: mov al, byte ptr [rdi + 4] (D0)
+004e: 8a 4f 05       ; mov cl, byte ptr [rdi + 5] (D1)
+0051: 3c 30          ; cmp al, '0'
+0053: 75 07          ; jne d3
+0055: 80 f9 30       ; cmp cl, '0'
+0058: 74 21          ; je ret0
+005a: eb 0b          ; jmp h_chk
+005c: 3c 33          ; d3: cmp al, '3'
+005e: 77 1b          ; ja ret0
+0060: 72 05          ; jb h_chk
+0062: 80 f9 31       ; cmp cl, '1'
+0065: 77 14          ; ja ret0
+0067: 80 7f 06 32    ; h_chk: cmp byte ptr [rdi + 6], '2'
+006b: 77 0e          ; ja ret0
+006d: 72 06          ; jb ok
+006f: 80 7f 07 33    ; cmp byte ptr [rdi + 7], '3'
+0073: 77 06          ; ja ret0
+0075: b8 01 00 00 00 ; ok: mov eax, 1
+007a: c3             ; ret
+007b: 31 c0          ; ret0: xor eax, eax
+007d: c3             ; ret

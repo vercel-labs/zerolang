@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "before_bmp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57343"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_start",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:57344"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_end",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:63743"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "after_bmp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:63744"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p15_start",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:983040"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p15_end",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1048573"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p15_nonchar",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1048574"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p16_start",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1048576"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p16_end",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114109"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "p16_nonchar",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114110"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

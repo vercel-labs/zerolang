@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "alloc_slot_0_from_fresh",
+      "mem_writes": [{ "offset": 16, "hex": "00000000000000000800000000000000ff00000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:0" }],
+      "mem_checks": [{ "offset": 16, "hex": "01000000000000000800000000000000fe00000000000000" }]
+    },
+    {
+      "name": "alloc_lowest_free_slot_3",
+      "mem_writes": [{ "offset": 16, "hex": "03000000000000000800000000000000f800000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:3" }],
+      "mem_checks": [{ "offset": 16, "hex": "04000000000000000800000000000000f000000000000000" }]
+    },
+    {
+      "name": "alloc_slot_63",
+      "mem_writes": [{ "offset": 16, "hex": "3f0000000000000040000000000000000000000000000080" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:63" }],
+      "mem_checks": [{ "offset": 16, "hex": "400000000000000040000000000000000000000000000000" }]
+    },
+    {
+      "name": "exhausted_eagain",
+      "mem_writes": [{ "offset": 16, "hex": "080000000000000008000000000000000000000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:-11" }],
+      "mem_checks": [{ "offset": 16, "hex": "080000000000000008000000000000000000000000000000" }]
+    },
+    {
+      "name": "corrupt_cap_0_einval",
+      "mem_writes": [{ "offset": 16, "hex": "00000000000000000000000000000000ff00000000000000" }],
+      "steps": [{ "args": ["i32:16"], "expected": "i64:-22" }]
+    },
+    {
+      "name": "oob_ptr_einval",
+      "mem_writes": [],
+      "steps": [{ "args": ["i32:65513"], "expected": "i64:-22" }]
+    }
+  ]
+}

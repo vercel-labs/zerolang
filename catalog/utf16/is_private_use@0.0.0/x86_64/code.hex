@@ -1,0 +1,15 @@
+; utf16/is_private_use (linux-x86_64, zerolang-leaf-v1)
+; rdi = cp (u32) -> rax = 1 if Unicode Private Use Area (U+E000..U+F8FF, U+F0000..U+FFFFD, U+100000..U+10FFFD), else 0
+0000: 8d 87 00 20 ff ff ; lea eax, [rdi - 0xe000]
+0006: 3d ff 18 00 00    ; cmp eax, 0x18ff
+000b: 76 1d             ; jbe ret1
+000d: 8d 87 00 00 f1 ff ; lea eax, [rdi - 0xf0000]
+0013: 3d fd ff 00 00    ; cmp eax, 0xfffd
+0018: 76 10             ; jbe ret1
+001a: 8d 87 00 00 f0 ff ; lea eax, [rdi - 0x100000]
+0020: 3d fd ff 00 00    ; cmp eax, 0xfffd
+0025: 76 03             ; jbe ret1
+0027: 31 c0             ; xor eax, eax
+0029: c3                ; ret
+002a: b8 01 00 00 00    ; ret1: mov eax, 1
+002f: c3                ; ret

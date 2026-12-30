@@ -1,0 +1,187 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "tab",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "cr",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:13"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "space",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "nel",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:133"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "nbsp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:160"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ogham",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:5760"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "en_quad",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8192"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "hair",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8202"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "zwsp_no",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8203"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "lsep",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8232"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "nnbsp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8239"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "mmsp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:8287"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ideo",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:12288"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ascii_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}

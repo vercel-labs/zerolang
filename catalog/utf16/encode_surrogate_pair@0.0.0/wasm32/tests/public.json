@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "min_supp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65536"
+          ],
+          "expected": "i32:-603924480"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "grinning",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:128512"
+          ],
+          "expected": "i32:-570369987"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "max_supp",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114111"
+          ],
+          "expected": "i32:-536880129"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "bmp_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65535"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "ascii_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "out_of_range",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1114112"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
