@@ -58,5 +58,5 @@
 01bb: 0c 00                                                                                                       ; br $scan
 01bd: 0b                                                                                                          ; end loop
 01be: 0b                                                                                                          ; end block
-01bf: 20 0e                                                                                                       ; return next
+01bf: 20 0e                                                                                                       ; result next
 01c1: 0b                                                                                                          ; end

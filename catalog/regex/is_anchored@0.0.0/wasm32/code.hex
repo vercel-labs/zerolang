@@ -30,5 +30,5 @@
 0094: 0b                                                 ; end block
 0095: 20 04 41 01 71 45 04 40 20 02 41 02 72 21 02 0b    ; if (cnt & 1) == 0 mask |= 2
 00a5: 0b                                                 ; end if
-00a6: 20 02                                              ; return mask
+00a6: 20 02                                              ; result mask
 00a8: 0b                                                 ; end

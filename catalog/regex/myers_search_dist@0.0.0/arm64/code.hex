@@ -1,9 +1,9 @@
 ; regex-arm64/myers_search_dist (linux-aarch64, zerolang-func-arm64-v2)
 ; x0 = peq (2048 B, align 8), x1 = pat_len (1..64), x2 = text (span x3), x3 = text_len -> x0 = min_dist | -1
 ; preserve x1, x2, x3; clobber x0, x4..x14, flags
-0000: c1 05 00 b4 ; cbz x1, fail (0xb8)
+0000: c1 05 00 b4 ; cbz x1, fail
 0004: 3f 00 01 f1 ; cmp x1, #64
-0008: 88 05 00 54 ; b.hi fail (0xb8)
+0008: 88 05 00 54 ; b.hi fail
 000c: e4 03 00 aa ; mov x4, x0           ; peq
 0010: e0 03 01 aa ; mov x0, x1           ; best = pat_len
 0014: e6 03 01 aa ; mov x6, x1           ; score = pat_len
@@ -13,9 +13,8 @@
 0024: 29 00 80 d2 ; mov x9, #1
 0028: 29 21 ce 9a ; lslv x9, x9, x14     ; high_bit = 1 << (pat_len - 1)
 002c: 05 00 80 d2 ; mov x5, #0           ; i = 0
-; loop (0x30):
-0030: bf 00 03 eb ; cmp x5, x3
-0034: 02 04 00 54 ; b.hs done (0xb4)
+0030: bf 00 03 eb ; loop: cmp x5, x3
+0034: 02 04 00 54 ; b.hs done
 0038: 4a 68 65 38 ; ldrb w10, [x2, x5]   ; ch = text[i]
 003c: 4a 1d 00 12 ; and w10, w10, #255
 0040: 4a f1 7d d3 ; lsl x10, x10, #3
@@ -30,28 +29,23 @@
 0064: ec 03 2c aa ; mvn x12, x12         ; ~(Xh | Pv)
 0068: 8c 01 08 aa ; orr x12, x12, x8     ; Ph = Mv | ~(Xh | Pv)
 006c: 9f 01 09 ea ; tst x12, x9          ; Ph & high_bit
-0070: 60 00 00 54 ; b.eq chk_mh (0x7c)
+0070: 60 00 00 54 ; b.eq chk_mh
 0074: c6 04 00 91 ; add x6, x6, #1
-0078: 04 00 00 14 ; b chk_best (0x88)
-; chk_mh (0x7c):
-007c: bf 01 09 ea ; tst x13, x9          ; Mh & high_bit
-0080: 40 00 00 54 ; b.eq chk_best (0x88)
+0078: 04 00 00 14 ; b chk_best
+007c: bf 01 09 ea ; chk_mh: tst x13, x9          ; Mh & high_bit
+0080: 40 00 00 54 ; b.eq chk_best
 0084: c6 04 00 d1 ; sub x6, x6, #1
-; chk_best (0x88):
-0088: df 00 00 eb ; cmp x6, x0
-008c: 42 00 00 54 ; b.hs adv_vec (0x94)
+0088: df 00 00 eb ; chk_best: cmp x6, x0
+008c: 42 00 00 54 ; b.hs adv_vec
 0090: e0 03 06 aa ; mov x0, x6           ; best = score
-; adv_vec (0x94):
-0094: 8c f9 7f d3 ; lsl x12, x12, #1     ; Ph <<= 1
+0094: 8c f9 7f d3 ; adv_vec: lsl x12, x12, #1     ; Ph <<= 1
 0098: ad f9 7f d3 ; lsl x13, x13, #1     ; Mh <<= 1
 009c: 88 01 0b 8a ; and x8, x12, x11     ; Mv = Ph & Xv
 00a0: 67 01 0c aa ; orr x7, x11, x12     ; Xv | Ph
 00a4: e7 03 27 aa ; mvn x7, x7           ; ~(Xv | Ph)
 00a8: e7 00 0d aa ; orr x7, x7, x13      ; Pv = Mh | ~(Xv | Ph)
 00ac: a5 04 00 91 ; add x5, x5, #1
-00b0: e0 ff ff 17 ; b loop (0x30)
-; done (0xb4):
-00b4: c0 03 5f d6 ; ret
-; fail (0xb8):
-00b8: 00 00 80 92 ; mov x0, #-1
+00b0: e0 ff ff 17 ; b loop
+00b4: c0 03 5f d6 ; done: ret
+00b8: 00 00 80 92 ; fail: mov x0, #-1
 00bc: c0 03 5f d6 ; ret

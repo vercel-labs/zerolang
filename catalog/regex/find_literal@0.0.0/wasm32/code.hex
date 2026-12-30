@@ -39,5 +39,5 @@
 00f1: 0c 00                                                          ; br $outer
 00f3: 0b                                                             ; end loop $outer
 00f4: 0b                                                             ; end block $outer_done
-00f5: 41 7f                                                          ; return -1
+00f5: 41 7f                                                          ; result -1
 00f7: 0b                                                             ; end

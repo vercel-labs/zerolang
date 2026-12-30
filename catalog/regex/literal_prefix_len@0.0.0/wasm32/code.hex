@@ -35,5 +35,5 @@
 00b1: 0c 00                                                          ; br $scan
 00b3: 0b                                                             ; end loop
 00b4: 0b                                                             ; end block
-00b5: 20 02                                                          ; return i
+00b5: 20 02                                                          ; result i
 00b7: 0b                                                             ; end

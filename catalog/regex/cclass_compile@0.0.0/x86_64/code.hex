@@ -1,174 +1,174 @@
 ; regex/cclass_compile (linux-x86_64, zerolang-func-v2)
 ; rdi = buf (span rsi), rsi = len, rdx = out_bitmap32 (32 B, align 8) -> rax = consumed | -1
 ; stack_bytes: 40 (push rbx, r12, r13, r14, r15)
-0000: 53                         ; push rbx
-0001: 41 54                      ; push r12
-0003: 41 55                      ; push r13
-0005: 41 56                      ; push r14
-0007: 41 57                      ; push r15
-0009: 48 83 fe 03                ; cmp rsi, 3
-000d: 0f 82 93 02 00 00          ; jb fail (0x2a6)
-0013: 0f b6 07                   ; movzx eax, byte ptr [rdi]
-0016: 3c 5b                      ; cmp al, 0x5b
-0018: 0f 85 88 02 00 00          ; jne fail (0x2a6)
-001e: 31 c0                      ; xor eax, eax
-0020: 48 89 02                   ; mov qword ptr [rdx], rax
-0023: 48 89 42 08                ; mov qword ptr [rdx + 8], rax
-0027: 48 89 42 10                ; mov qword ptr [rdx + 16], rax
-002b: 48 89 42 18                ; mov qword ptr [rdx + 24], rax
-002f: b8 01 00 00 00             ; mov eax, 1
-0034: 45 31 c9                   ; xor r9d, r9d
-0037: 45 31 d2                   ; xor r10d, r10d
-003a: 0f b6 4f 01                ; movzx ecx, byte ptr [rdi + 1]
-003e: 83 f9 5e                   ; cmp ecx, 0x5e
-0041: 75 09                      ; jne set_first (0x4c)
-0043: 41 b9 01 00 00 00          ; mov r9d, 1
-0049: 48 ff c0                   ; inc rax
-004c: 49 89 c0                   ; set_first: mov r8, rax
-004f: 48 39 f0                   ; loop: cmp rax, rsi
-0052: 0f 83 4e 02 00 00          ; jae fail (0x2a6)
-0058: 44 0f b6 1c 07             ; movzx r11d, byte ptr [rdi + rax]
-005d: 41 83 fb 5d                ; cmp r11d, 0x5d
-0061: 75 2c                      ; jne chk_dash (0x8f)
-0063: 4c 39 c0                   ; cmp rax, r8
-0066: 74 27                      ; je chk_dash (0x8f)
-0068: 41 f6 c1 04                ; test r9b, 4
-006c: 74 04                      ; jz chk_neg (0x72)
-006e: 80 4a 05 20                ; or byte ptr [rdx + 5], 0x20
-0072: 41 f6 c1 01                ; chk_neg: test r9b, 1
-0076: 74 0f                      ; jz finish_ok (0x87)
-0078: 48 f7 12                   ; not qword ptr [rdx]
-007b: 48 f7 52 08                ; not qword ptr [rdx + 8]
-007f: 48 f7 52 10                ; not qword ptr [rdx + 16]
-0083: 48 f7 52 18                ; not qword ptr [rdx + 24]
-0087: 48 ff c0                   ; finish_ok: inc rax
-008a: e9 1c 02 00 00             ; jmp epilogue (0x2ab)
-008f: 41 83 fb 2d                ; chk_dash: cmp r11d, 0x2d
-0093: 75 15                      ; jne chk_bslash (0xaa)
-0095: 41 f6 c1 02                ; test r9b, 2
-0099: 74 0f                      ; jz chk_bslash (0xaa)
-009b: 41 f6 c1 04                ; test r9b, 4
-009f: 75 09                      ; jnz chk_bslash (0xaa)
-00a1: 41 83 c9 04                ; or r9d, 4
-00a5: e9 f4 01 00 00             ; jmp next_i (0x29e)
-00aa: 41 83 fb 5c                ; chk_bslash: cmp r11d, 0x5c
-00ae: 0f 85 89 01 00 00          ; jne emit_atom (0x23d)
-00b4: 48 ff c0                   ; inc rax
-00b7: 48 39 f0                   ; cmp rax, rsi
-00ba: 0f 83 e6 01 00 00          ; jae fail (0x2a6)
-00c0: 44 0f b6 1c 07             ; movzx r11d, byte ptr [rdi + rax]
-00c5: 41 83 fb 6e                ; cmp r11d, 0x6e
-00c9: 75 0b                      ; jne esc_r (0xd6)
-00cb: 41 bb 0a 00 00 00          ; mov r11d, 10
-00d1: e9 67 01 00 00             ; jmp emit_atom (0x23d)
-00d6: 41 83 fb 72                ; esc_r: cmp r11d, 0x72
-00da: 75 0b                      ; jne esc_t (0xe7)
-00dc: 41 bb 0d 00 00 00          ; mov r11d, 13
-00e2: e9 56 01 00 00             ; jmp emit_atom (0x23d)
-00e7: 41 83 fb 74                ; esc_t: cmp r11d, 0x74
-00eb: 75 0b                      ; jne esc_f (0xf8)
-00ed: 41 bb 09 00 00 00          ; mov r11d, 9
-00f3: e9 45 01 00 00             ; jmp emit_atom (0x23d)
-00f8: 41 83 fb 66                ; esc_f: cmp r11d, 0x66
-00fc: 75 0b                      ; jne esc_v (0x109)
-00fe: 41 bb 0c 00 00 00          ; mov r11d, 12
-0104: e9 34 01 00 00             ; jmp emit_atom (0x23d)
-0109: 41 83 fb 76                ; esc_v: cmp r11d, 0x76
-010d: 75 0b                      ; jne esc_d (0x11a)
-010f: 41 bb 0b 00 00 00          ; mov r11d, 11
-0115: e9 23 01 00 00             ; jmp emit_atom (0x23d)
-011a: 41 83 fb 64                ; esc_d: cmp r11d, 0x64
-011e: 75 1c                      ; jne esc_D (0x13c)
-0120: 41 f6 c1 04                ; test r9b, 4
-0124: 0f 85 7c 01 00 00          ; jnz fail (0x2a6)
+0000: 53                            ; push rbx
+0001: 41 54                         ; push r12
+0003: 41 55                         ; push r13
+0005: 41 56                         ; push r14
+0007: 41 57                         ; push r15
+0009: 48 83 fe 03                   ; cmp rsi, 3
+000d: 0f 82 93 02 00 00             ; jb fail (0x2a6)
+0013: 0f b6 07                      ; movzx eax, byte ptr [rdi]
+0016: 3c 5b                         ; cmp al, 0x5b
+0018: 0f 85 88 02 00 00             ; jne fail (0x2a6)
+001e: 31 c0                         ; xor eax, eax
+0020: 48 89 02                      ; mov qword ptr [rdx], rax
+0023: 48 89 42 08                   ; mov qword ptr [rdx + 8], rax
+0027: 48 89 42 10                   ; mov qword ptr [rdx + 16], rax
+002b: 48 89 42 18                   ; mov qword ptr [rdx + 24], rax
+002f: b8 01 00 00 00                ; mov eax, 1
+0034: 45 31 c9                      ; xor r9d, r9d
+0037: 45 31 d2                      ; xor r10d, r10d
+003a: 0f b6 4f 01                   ; movzx ecx, byte ptr [rdi + 1]
+003e: 83 f9 5e                      ; cmp ecx, 0x5e
+0041: 75 09                         ; jne set_first (0x4c)
+0043: 41 b9 01 00 00 00             ; mov r9d, 1
+0049: 48 ff c0                      ; inc rax
+004c: 49 89 c0                      ; set_first: mov r8, rax
+004f: 48 39 f0                      ; loop: cmp rax, rsi
+0052: 0f 83 4e 02 00 00             ; jae fail (0x2a6)
+0058: 44 0f b6 1c 07                ; movzx r11d, byte ptr [rdi + rax]
+005d: 41 83 fb 5d                   ; cmp r11d, 0x5d
+0061: 75 2c                         ; jne chk_dash (0x8f)
+0063: 4c 39 c0                      ; cmp rax, r8
+0066: 74 27                         ; je chk_dash (0x8f)
+0068: 41 f6 c1 04                   ; test r9b, 4
+006c: 74 04                         ; jz chk_neg (0x72)
+006e: 80 4a 05 20                   ; or byte ptr [rdx + 5], 0x20
+0072: 41 f6 c1 01                   ; chk_neg: test r9b, 1
+0076: 74 0f                         ; jz finish_ok (0x87)
+0078: 48 f7 12                      ; not qword ptr [rdx]
+007b: 48 f7 52 08                   ; not qword ptr [rdx + 8]
+007f: 48 f7 52 10                   ; not qword ptr [rdx + 16]
+0083: 48 f7 52 18                   ; not qword ptr [rdx + 24]
+0087: 48 ff c0                      ; finish_ok: inc rax
+008a: e9 1c 02 00 00                ; jmp epilogue (0x2ab)
+008f: 41 83 fb 2d                   ; chk_dash: cmp r11d, 0x2d
+0093: 75 15                         ; jne chk_bslash (0xaa)
+0095: 41 f6 c1 02                   ; test r9b, 2
+0099: 74 0f                         ; jz chk_bslash (0xaa)
+009b: 41 f6 c1 04                   ; test r9b, 4
+009f: 75 09                         ; jnz chk_bslash (0xaa)
+00a1: 41 83 c9 04                   ; or r9d, 4
+00a5: e9 f4 01 00 00                ; jmp next_i (0x29e)
+00aa: 41 83 fb 5c                   ; chk_bslash: cmp r11d, 0x5c
+00ae: 0f 85 89 01 00 00             ; jne emit_atom (0x23d)
+00b4: 48 ff c0                      ; inc rax
+00b7: 48 39 f0                      ; cmp rax, rsi
+00ba: 0f 83 e6 01 00 00             ; jae fail (0x2a6)
+00c0: 44 0f b6 1c 07                ; movzx r11d, byte ptr [rdi + rax]
+00c5: 41 83 fb 6e                   ; cmp r11d, 0x6e
+00c9: 75 0b                         ; jne esc_r (0xd6)
+00cb: 41 bb 0a 00 00 00             ; mov r11d, 10
+00d1: e9 67 01 00 00                ; jmp emit_atom (0x23d)
+00d6: 41 83 fb 72                   ; esc_r: cmp r11d, 0x72
+00da: 75 0b                         ; jne esc_t (0xe7)
+00dc: 41 bb 0d 00 00 00             ; mov r11d, 13
+00e2: e9 56 01 00 00                ; jmp emit_atom (0x23d)
+00e7: 41 83 fb 74                   ; esc_t: cmp r11d, 0x74
+00eb: 75 0b                         ; jne esc_f (0xf8)
+00ed: 41 bb 09 00 00 00             ; mov r11d, 9
+00f3: e9 45 01 00 00                ; jmp emit_atom (0x23d)
+00f8: 41 83 fb 66                   ; esc_f: cmp r11d, 0x66
+00fc: 75 0b                         ; jne esc_v (0x109)
+00fe: 41 bb 0c 00 00 00             ; mov r11d, 12
+0104: e9 34 01 00 00                ; jmp emit_atom (0x23d)
+0109: 41 83 fb 76                   ; esc_v: cmp r11d, 0x76
+010d: 75 0b                         ; jne esc_d (0x11a)
+010f: 41 bb 0b 00 00 00             ; mov r11d, 11
+0115: e9 23 01 00 00                ; jmp emit_atom (0x23d)
+011a: 41 83 fb 64                   ; esc_d: cmp r11d, 0x64
+011e: 75 1c                         ; jne esc_D (0x13c)
+0120: 41 f6 c1 04                   ; test r9b, 4
+0124: 0f 85 7c 01 00 00             ; jnz fail (0x2a6)
 012a: 49 bc 00 00 00 00 00 00 ff 03 ; movabs r12, 0x03ff000000000000
-0134: 4c 09 22                   ; or qword ptr [rdx], r12
-0137: e9 fb 00 00 00             ; jmp short_done (0x237)
-013c: 41 83 fb 44                ; esc_D: cmp r11d, 0x44
-0140: 75 34                      ; jne esc_w (0x176)
-0142: 41 f6 c1 04                ; test r9b, 4
-0146: 0f 85 5a 01 00 00          ; jnz fail (0x2a6)
+0134: 4c 09 22                      ; or qword ptr [rdx], r12
+0137: e9 fb 00 00 00                ; jmp short_done (0x237)
+013c: 41 83 fb 44                   ; esc_D: cmp r11d, 0x44
+0140: 75 34                         ; jne esc_w (0x176)
+0142: 41 f6 c1 04                   ; test r9b, 4
+0146: 0f 85 5a 01 00 00             ; jnz fail (0x2a6)
 014c: 49 bc ff ff ff ff ff ff 00 fc ; movabs r12, ~0x03ff000000000000
-0156: 4c 09 22                   ; or qword ptr [rdx], r12
-0159: 48 c7 42 08 ff ff ff ff    ; mov qword ptr [rdx + 8], -1
-0161: 48 c7 42 10 ff ff ff ff    ; mov qword ptr [rdx + 16], -1
-0169: 48 c7 42 18 ff ff ff ff    ; mov qword ptr [rdx + 24], -1
-0171: e9 c1 00 00 00             ; jmp short_done (0x237)
-0176: 41 83 fb 77                ; esc_w: cmp r11d, 0x77
-017a: 75 2a                      ; jne esc_W (0x1a6)
-017c: 41 f6 c1 04                ; test r9b, 4
-0180: 0f 85 20 01 00 00          ; jnz fail (0x2a6)
+0156: 4c 09 22                      ; or qword ptr [rdx], r12
+0159: 48 c7 42 08 ff ff ff ff       ; mov qword ptr [rdx + 8], -1
+0161: 48 c7 42 10 ff ff ff ff       ; mov qword ptr [rdx + 16], -1
+0169: 48 c7 42 18 ff ff ff ff       ; mov qword ptr [rdx + 24], -1
+0171: e9 c1 00 00 00                ; jmp short_done (0x237)
+0176: 41 83 fb 77                   ; esc_w: cmp r11d, 0x77
+017a: 75 2a                         ; jne esc_W (0x1a6)
+017c: 41 f6 c1 04                   ; test r9b, 4
+0180: 0f 85 20 01 00 00             ; jnz fail (0x2a6)
 0186: 49 bc 00 00 00 00 00 00 ff 03 ; movabs r12, 0x03ff000000000000
-0190: 4c 09 22                   ; or qword ptr [rdx], r12
+0190: 4c 09 22                      ; or qword ptr [rdx], r12
 0193: 49 bc fe ff ff 87 fe ff ff 07 ; movabs r12, 0x07fffffe87fffffe
-019d: 4c 09 62 08                ; or qword ptr [rdx + 8], r12
-01a1: e9 91 00 00 00             ; jmp short_done (0x237)
-01a6: 41 83 fb 57                ; esc_W: cmp r11d, 0x57
-01aa: 75 37                      ; jne esc_s (0x1e3)
-01ac: 41 f6 c1 04                ; test r9b, 4
-01b0: 0f 85 f0 00 00 00          ; jnz fail (0x2a6)
+019d: 4c 09 62 08                   ; or qword ptr [rdx + 8], r12
+01a1: e9 91 00 00 00                ; jmp short_done (0x237)
+01a6: 41 83 fb 57                   ; esc_W: cmp r11d, 0x57
+01aa: 75 37                         ; jne esc_s (0x1e3)
+01ac: 41 f6 c1 04                   ; test r9b, 4
+01b0: 0f 85 f0 00 00 00             ; jnz fail (0x2a6)
 01b6: 49 bc ff ff ff ff ff ff 00 fc ; movabs r12, ~0x03ff000000000000
-01c0: 4c 09 22                   ; or qword ptr [rdx], r12
+01c0: 4c 09 22                      ; or qword ptr [rdx], r12
 01c3: 49 bc 01 00 00 78 01 00 00 f8 ; movabs r12, ~0x07fffffe87fffffe
-01cd: 4c 09 62 08                ; or qword ptr [rdx + 8], r12
-01d1: 48 c7 42 10 ff ff ff ff    ; mov qword ptr [rdx + 16], -1
-01d9: 48 c7 42 18 ff ff ff ff    ; mov qword ptr [rdx + 24], -1
-01e1: eb 54                      ; jmp short_done (0x237)
-01e3: 41 83 fb 73                ; esc_s: cmp r11d, 0x73
-01e7: 75 19                      ; jne esc_S (0x202)
-01e9: 41 f6 c1 04                ; test r9b, 4
-01ed: 0f 85 b3 00 00 00          ; jnz fail (0x2a6)
+01cd: 4c 09 62 08                   ; or qword ptr [rdx + 8], r12
+01d1: 48 c7 42 10 ff ff ff ff       ; mov qword ptr [rdx + 16], -1
+01d9: 48 c7 42 18 ff ff ff ff       ; mov qword ptr [rdx + 24], -1
+01e1: eb 54                         ; jmp short_done (0x237)
+01e3: 41 83 fb 73                   ; esc_s: cmp r11d, 0x73
+01e7: 75 19                         ; jne esc_S (0x202)
+01e9: 41 f6 c1 04                   ; test r9b, 4
+01ed: 0f 85 b3 00 00 00             ; jnz fail (0x2a6)
 01f3: 49 bc 00 3e 00 00 01 00 00 00 ; movabs r12, 0x0000000100003e00
-01fd: 4c 09 22                   ; or qword ptr [rdx], r12
-0200: eb 35                      ; jmp short_done (0x237)
-0202: 41 83 fb 53                ; esc_S: cmp r11d, 0x53
-0206: 75 35                      ; jne emit_atom (0x23d)
-0208: 41 f6 c1 04                ; test r9b, 4
-020c: 0f 85 94 00 00 00          ; jnz fail (0x2a6)
+01fd: 4c 09 22                      ; or qword ptr [rdx], r12
+0200: eb 35                         ; jmp short_done (0x237)
+0202: 41 83 fb 53                   ; esc_S: cmp r11d, 0x53
+0206: 75 35                         ; jne emit_atom (0x23d)
+0208: 41 f6 c1 04                   ; test r9b, 4
+020c: 0f 85 94 00 00 00             ; jnz fail (0x2a6)
 0212: 49 bc ff c1 ff ff fe ff ff ff ; movabs r12, ~0x0000000100003e00
-021c: 4c 09 22                   ; or qword ptr [rdx], r12
-021f: 48 c7 42 08 ff ff ff ff    ; mov qword ptr [rdx + 8], -1
-0227: 48 c7 42 10 ff ff ff ff    ; mov qword ptr [rdx + 16], -1
-022f: 48 c7 42 18 ff ff ff ff    ; mov qword ptr [rdx + 24], -1
-0237: 41 83 e1 fd                ; short_done: and r9d, ~2
-023b: eb 61                      ; jmp next_i (0x29e)
-023d: 41 f6 c1 04                ; emit_atom: test r9b, 4
-0241: 74 38                      ; jz emit_single (0x27b)
-0243: 45 39 d3                   ; cmp r11d, r10d
-0246: 72 5e                      ; jb fail (0x2a6)
-0248: 45 89 d4                   ; mov r12d, r10d
-024b: 45 8d 6b 01                ; lea r13d, [r11 + 1]
-024f: 45 39 ec                   ; r_loop: cmp r12d, r13d
-0252: 73 21                      ; jae r_done (0x275)
-0254: 45 89 e6                   ; mov r14d, r12d
-0257: 41 c1 ee 03                ; shr r14d, 3
-025b: 41 83 e6 1f                ; and r14d, 31
-025f: 44 89 e1                   ; mov ecx, r12d
-0262: 83 e1 07                   ; and ecx, 7
-0265: bb 01 00 00 00             ; mov ebx, 1
-026a: d3 e3                      ; shl ebx, cl
-026c: 42 08 1c 32                ; or byte ptr [rdx + r14], bl
-0270: 41 ff c4                   ; inc r12d
-0273: eb da                      ; jmp r_loop (0x24f)
-0275: 41 83 e1 f9                ; r_done: and r9d, ~6
-0279: eb 23                      ; jmp next_i (0x29e)
-027b: 45 89 de                   ; emit_single: mov r14d, r11d
-027e: 41 c1 ee 03                ; shr r14d, 3
-0282: 41 83 e6 1f                ; and r14d, 31
-0286: 44 89 d9                   ; mov ecx, r11d
-0289: 83 e1 07                   ; and ecx, 7
-028c: bb 01 00 00 00             ; mov ebx, 1
-0291: d3 e3                      ; shl ebx, cl
-0293: 42 08 1c 32                ; or byte ptr [rdx + r14], bl
-0297: 45 89 da                   ; mov r10d, r11d
-029a: 41 83 c9 02                ; or r9d, 2
-029e: 48 ff c0                   ; next_i: inc rax
-02a1: e9 a9 fd ff ff             ; jmp loop (0x4f)
-02a6: 31 c0                      ; fail: xor eax, eax
-02a8: 48 ff c8                   ; dec rax
-02ab: 41 5f                      ; epilogue: pop r15
-02ad: 41 5e                      ; pop r14
-02af: 41 5d                      ; pop r13
-02b1: 41 5c                      ; pop r12
-02b3: 5b                         ; pop rbx
-02b4: c3                         ; ret
+021c: 4c 09 22                      ; or qword ptr [rdx], r12
+021f: 48 c7 42 08 ff ff ff ff       ; mov qword ptr [rdx + 8], -1
+0227: 48 c7 42 10 ff ff ff ff       ; mov qword ptr [rdx + 16], -1
+022f: 48 c7 42 18 ff ff ff ff       ; mov qword ptr [rdx + 24], -1
+0237: 41 83 e1 fd                   ; short_done: and r9d, ~2
+023b: eb 61                         ; jmp next_i (0x29e)
+023d: 41 f6 c1 04                   ; emit_atom: test r9b, 4
+0241: 74 38                         ; jz emit_single (0x27b)
+0243: 45 39 d3                      ; cmp r11d, r10d
+0246: 72 5e                         ; jb fail (0x2a6)
+0248: 45 89 d4                      ; mov r12d, r10d
+024b: 45 8d 6b 01                   ; lea r13d, [r11 + 1]
+024f: 45 39 ec                      ; r_loop: cmp r12d, r13d
+0252: 73 21                         ; jae r_done (0x275)
+0254: 45 89 e6                      ; mov r14d, r12d
+0257: 41 c1 ee 03                   ; shr r14d, 3
+025b: 41 83 e6 1f                   ; and r14d, 31
+025f: 44 89 e1                      ; mov ecx, r12d
+0262: 83 e1 07                      ; and ecx, 7
+0265: bb 01 00 00 00                ; mov ebx, 1
+026a: d3 e3                         ; shl ebx, cl
+026c: 42 08 1c 32                   ; or byte ptr [rdx + r14], bl
+0270: 41 ff c4                      ; inc r12d
+0273: eb da                         ; jmp r_loop (0x24f)
+0275: 41 83 e1 f9                   ; r_done: and r9d, ~6
+0279: eb 23                         ; jmp next_i (0x29e)
+027b: 45 89 de                      ; emit_single: mov r14d, r11d
+027e: 41 c1 ee 03                   ; shr r14d, 3
+0282: 41 83 e6 1f                   ; and r14d, 31
+0286: 44 89 d9                      ; mov ecx, r11d
+0289: 83 e1 07                      ; and ecx, 7
+028c: bb 01 00 00 00                ; mov ebx, 1
+0291: d3 e3                         ; shl ebx, cl
+0293: 42 08 1c 32                   ; or byte ptr [rdx + r14], bl
+0297: 45 89 da                      ; mov r10d, r11d
+029a: 41 83 c9 02                   ; or r9d, 2
+029e: 48 ff c0                      ; next_i: inc rax
+02a1: e9 a9 fd ff ff                ; jmp loop (0x4f)
+02a6: 31 c0                         ; fail: xor eax, eax
+02a8: 48 ff c8                      ; dec rax
+02ab: 41 5f                         ; epilogue: pop r15
+02ad: 41 5e                         ; pop r14
+02af: 41 5d                         ; pop r13
+02b1: 41 5c                         ; pop r12
+02b3: 5b                            ; pop rbx
+02b4: c3                            ; ret

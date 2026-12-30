@@ -107,5 +107,5 @@
 03c0: 0c 00                                                          ; br $scan
 03c2: 0b                                                             ; end $scan
 03c3: 0b                                                             ; end $fail
-03c4: 41 7f                                                          ; return -1
+03c4: 41 7f                                                          ; result -1
 03c6: 0b                                                             ; end

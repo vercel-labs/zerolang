@@ -3,65 +3,54 @@
 ; preserve x1, x2, x3; clobber x0, x4..x13, flags
 0000: e4 03 00 aa ; mov x4, x0
 0004: 00 00 80 d2 ; mov x0, #0
-0008: 41 06 00 b4 ; cbz x1, done (0xd0)
+0008: 41 06 00 b4 ; cbz x1, done
 000c: 3f 00 01 f1 ; cmp x1, #64
-0010: 08 06 00 54 ; b.hi done (0xd0)
+0010: 08 06 00 54 ; b.hi done
 0014: e0 03 02 aa ; mov x0, x2           ; mask
 0018: 28 00 80 d2 ; mov x8, #1
 001c: 3f 00 01 f1 ; cmp x1, #64
-0020: 80 00 00 54 ; b.eq mask_ready (0x30)
+0020: 80 00 00 54 ; b.eq mask_ready
 0024: 0c 21 c1 9a ; lslv x12, x8, x1
 0028: 8c 05 00 d1 ; sub x12, x12, #1
 002c: 00 00 0c 8a ; and x0, x0, x12
-; mask_ready (0x30):
-0030: 05 00 80 d2 ; mov x5, #0           ; pass = 0
-; outer_loop (0x34):
-0034: bf 00 01 eb ; cmp x5, x1
-0038: c2 04 00 54 ; b.hs done (0xd0)
+0030: 05 00 80 d2 ; mask_ready: mov x5, #0           ; pass = 0
+0034: bf 00 01 eb ; outer_loop: cmp x5, x1
+0038: c2 04 00 54 ; b.hs done
 003c: e6 03 00 aa ; mov x6, x0           ; next_mask = mask
 0040: 07 00 80 d2 ; mov x7, #0           ; s = 0
-; inner_loop (0x44):
-0044: ff 00 01 eb ; cmp x7, x1
-0048: a2 03 00 54 ; b.hs inner_done (0xbc)
+0044: ff 00 01 eb ; inner_loop: cmp x7, x1
+0048: a2 03 00 54 ; b.hs inner_done
 004c: 0c 24 c7 9a ; lsrv x12, x0, x7
-0050: 2c 03 00 36 ; tbz w12, #0, next_s (0xb4)
+0050: 2c 03 00 36 ; tbz w12, #0, next_s
 0054: e9 f0 7d d3 ; lsl x9, x7, #3       ; off = s * 8
 0058: 8d 00 09 8b ; add x13, x4, x9      ; ptr = prog + s*8
 005c: aa 01 40 39 ; ldrb w10, [x13]      ; op
 0060: 5f 15 00 71 ; cmp w10, #5          ; SPLIT
-0064: 01 01 00 54 ; b.ne chk_bol (0x84)
+0064: 01 01 00 54 ; b.ne chk_bol
 0068: ab 11 40 39 ; ldrb w11, [x13, #4]  ; o0
 006c: 7f 01 01 eb ; cmp x11, x1
-0070: 62 00 00 54 ; b.hs split_o1 (0x7c)
+0070: 62 00 00 54 ; b.hs split_o1
 0074: 0c 21 cb 9a ; lslv x12, x8, x11
 0078: c6 00 0c aa ; orr x6, x6, x12
-; split_o1 (0x7c):
-007c: ab 15 40 39 ; ldrb w11, [x13, #5]  ; o1
-0080: 09 00 00 14 ; b add_o (0xa4)
-; chk_bol (0x84):
-0084: 5f 19 00 71 ; cmp w10, #6          ; BOL
-0088: 61 00 00 54 ; b.ne chk_eol (0x94)
-008c: 43 01 00 36 ; tbz w3, #0, next_s (0xb4)
-0090: 04 00 00 14 ; b load_o0 (0xa0)
-; chk_eol (0x94):
-0094: 5f 1d 00 71 ; cmp w10, #7          ; EOL
-0098: e1 00 00 54 ; b.ne next_s (0xb4)
-009c: c3 00 08 36 ; tbz w3, #1, next_s (0xb4)
-; load_o0 (0xa0):
-00a0: ab 11 40 39 ; ldrb w11, [x13, #4]  ; o0
-; add_o (0xa4):
-00a4: 7f 01 01 eb ; cmp x11, x1
-00a8: 62 00 00 54 ; b.hs next_s (0xb4)
+007c: ab 15 40 39 ; split_o1: ldrb w11, [x13, #5]  ; o1
+0080: 09 00 00 14 ; b add_o
+0084: 5f 19 00 71 ; chk_bol: cmp w10, #6          ; BOL
+0088: 61 00 00 54 ; b.ne chk_eol
+008c: 43 01 00 36 ; tbz w3, #0, next_s
+0090: 04 00 00 14 ; b load_o0
+0094: 5f 1d 00 71 ; chk_eol: cmp w10, #7          ; EOL
+0098: e1 00 00 54 ; b.ne next_s
+009c: c3 00 08 36 ; tbz w3, #1, next_s
+00a0: ab 11 40 39 ; load_o0: ldrb w11, [x13, #4]  ; o0
+00a4: 7f 01 01 eb ; add_o: cmp x11, x1
+00a8: 62 00 00 54 ; b.hs next_s
 00ac: 0c 21 cb 9a ; lslv x12, x8, x11
 00b0: c6 00 0c aa ; orr x6, x6, x12
-; next_s (0xb4):
-00b4: e7 04 00 91 ; add x7, x7, #1
-00b8: e3 ff ff 17 ; b inner_loop (0x44)
-; inner_done (0xbc):
-00bc: 1f 00 06 eb ; cmp x0, x6
-00c0: 80 00 00 54 ; b.eq done (0xd0)
+00b4: e7 04 00 91 ; next_s: add x7, x7, #1
+00b8: e3 ff ff 17 ; b inner_loop
+00bc: 1f 00 06 eb ; inner_done: cmp x0, x6
+00c0: 80 00 00 54 ; b.eq done
 00c4: e0 03 06 aa ; mov x0, x6
 00c8: a5 04 00 91 ; add x5, x5, #1
-00cc: da ff ff 17 ; b outer_loop (0x34)
-; done (0xd0):
-00d0: c0 03 5f d6 ; ret
+00cc: da ff ff 17 ; b outer_loop
+00d0: c0 03 5f d6 ; done: ret

@@ -29,5 +29,5 @@
 008b: 0c 00                                              ; br $scan
 008d: 0b                                                 ; end loop
 008e: 0b                                                 ; end block
-008f: 41 00                                              ; return 0
+008f: 41 00                                              ; result 0
 0091: 0b                                                 ; end

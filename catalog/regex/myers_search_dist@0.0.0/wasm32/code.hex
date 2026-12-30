@@ -47,5 +47,5 @@
 0144: 0c 00                                                          ; br $scan
 0146: 0b                                                             ; end loop
 0147: 0b                                                             ; end block
-0148: 20 06                                                          ; return best
+0148: 20 06                                                          ; result best
 014a: 0b                                                             ; end

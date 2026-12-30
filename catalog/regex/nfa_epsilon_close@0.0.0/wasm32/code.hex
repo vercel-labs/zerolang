@@ -50,5 +50,5 @@
 014f: 0c 00                                                                   ; br $outer
 0151: 0b                                                                      ; end loop $outer
 0152: 0b                                                                      ; end block $outer_done
-0153: 20 09                                                                   ; return mask
+0153: 20 09                                                                   ; result mask
 0155: 0b                                                                      ; end

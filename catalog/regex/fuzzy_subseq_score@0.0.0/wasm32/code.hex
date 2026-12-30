@@ -48,5 +48,5 @@
 016d: 0b                                                                                              ; end block
 016e: 20 06 20 01 49 04 40 41 7f 0f 0b                                                                ; if pi <u pat_len return -1
 0179: 20 04 41 01 48 04 40 41 01 0f 0b                                                                ; if score <s 1 return 1
-0184: 20 04                                                                                           ; return score
+0184: 20 04                                                                                           ; result score
 0186: 0b                                                                                              ; end

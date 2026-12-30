@@ -39,5 +39,5 @@
 00d2: 0c 00                                                          ; br $p_loop
 00d4: 0b                                                             ; end loop
 00d5: 0b                                                             ; end block
-00d6: 41 00                                                          ; return 0
+00d6: 41 00                                                          ; result 0
 00d8: 0b                                                             ; end

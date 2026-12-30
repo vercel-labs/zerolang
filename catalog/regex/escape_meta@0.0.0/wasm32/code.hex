@@ -42,5 +42,5 @@
 0119: 0c 00                                                          ; br $scan
 011b: 0b                                                             ; end loop
 011c: 0b                                                             ; end block
-011d: 20 05                                                          ; return w
+011d: 20 05                                                          ; result w
 011f: 0b                                                             ; end

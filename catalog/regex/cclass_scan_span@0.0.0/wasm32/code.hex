@@ -28,5 +28,5 @@
 00ab: 0c 00                                                          ; br $scan
 00ad: 0b                                                             ; end loop
 00ae: 0b                                                             ; end block
-00af: 20 03                                                          ; return i
+00af: 20 03                                                          ; result i
 00b1: 0b                                                             ; end

@@ -3,36 +3,32 @@
 ; preserve x1; clobber x0, x2, x3, x4, flags
 0000: e2 03 00 aa ; mov x2, x0           ; base = pat
 0004: 00 00 80 d2 ; mov x0, #0           ; i = 0
-; loop (0x08):
-0008: 1f 00 01 eb ; cmp x0, x1
-000c: 62 03 00 54 ; b.hs done (0x78)
+0008: 1f 00 01 eb ; loop: cmp x0, x1
+000c: 62 03 00 54 ; b.hs done
 0010: 43 68 60 38 ; ldrb w3, [x2, x0]    ; c = pat[i]
 0014: 7f 90 00 71 ; cmp w3, #0x24        ; '$'
-0018: 00 03 00 54 ; b.eq done (0x78)
+0018: 00 03 00 54 ; b.eq done
 001c: 64 a0 00 51 ; sub w4, w3, #0x28
 0020: 9f 0c 00 71 ; cmp w4, #3           ; '(', ')', '*', '+'
-0024: a9 01 00 54 ; b.ls meta (0x58)
+0024: a9 01 00 54 ; b.ls meta
 0028: 7f b8 00 71 ; cmp w3, #0x2e        ; '.'
-002c: 60 02 00 54 ; b.eq done (0x78)
+002c: 60 02 00 54 ; b.eq done
 0030: 7f fc 00 71 ; cmp w3, #0x3f        ; '?'
-0034: 20 01 00 54 ; b.eq meta (0x58)
+0034: 20 01 00 54 ; b.eq meta
 0038: 64 6c 01 51 ; sub w4, w3, #0x5b
 003c: 9f 0c 00 71 ; cmp w4, #3           ; '[', '\', ']', '^'
-0040: c9 01 00 54 ; b.ls done (0x78)
+0040: c9 01 00 54 ; b.ls done
 0044: 64 ec 01 51 ; sub w4, w3, #0x7b
 0048: 9f 08 00 71 ; cmp w4, #2           ; '{', '|', '}'
-004c: 69 00 00 54 ; b.ls meta (0x58)
+004c: 69 00 00 54 ; b.ls meta
 0050: 00 04 00 91 ; add x0, x0, #1
-0054: ed ff ff 17 ; b loop (0x08)
-; meta (0x58):
-0058: 00 01 00 b4 ; cbz x0, done (0x78)
+0054: ed ff ff 17 ; b loop
+0058: 00 01 00 b4 ; meta: cbz x0, done (0x78)
 005c: 7f a8 00 71 ; cmp w3, #0x2a        ; '*'
-0060: a0 00 00 54 ; b.eq dec_ret (0x74)
+0060: a0 00 00 54 ; b.eq dec_ret
 0064: 7f fc 00 71 ; cmp w3, #0x3f        ; '?'
-0068: 60 00 00 54 ; b.eq dec_ret (0x74)
+0068: 60 00 00 54 ; b.eq dec_ret
 006c: 7f ec 01 71 ; cmp w3, #0x7b        ; '{'
-0070: 41 00 00 54 ; b.ne done (0x78)
-; dec_ret (0x74):
-0074: 00 04 00 d1 ; sub x0, x0, #1
-; done (0x78):
-0078: c0 03 5f d6 ; ret
+0070: 41 00 00 54 ; b.ne done
+0074: 00 04 00 d1 ; dec_ret: sub x0, x0, #1
+0078: c0 03 5f d6 ; done: ret

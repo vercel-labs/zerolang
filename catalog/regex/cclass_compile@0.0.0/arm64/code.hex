@@ -2,11 +2,11 @@
 ; x0 = buf (span x1), x1 = len, x2 = out_bitmap32 (32 B, align 8) -> x0 = consumed | -1
 ; preserve x1, x2; clobber x0, x3..x14, flags
 0000: 3f 0c 00 f1 ; cmp x1, #3
-0004: a3 17 00 54 ; b.lo fail (0x2f8)
+0004: a3 17 00 54 ; b.lo fail
 0008: e3 03 00 aa ; mov x3, x0
 000c: 67 00 40 39 ; ldrb w7, [x3]
 0010: ff 6c 01 71 ; cmp w7, #0x5b
-0014: 21 17 00 54 ; b.ne fail (0x2f8)
+0014: 21 17 00 54 ; b.ne fail
 0018: 5f 00 00 f9 ; str xzr, [x2]
 001c: 5f 04 00 f9 ; str xzr, [x2, #8]
 0020: 5f 08 00 f9 ; str xzr, [x2, #16]
@@ -16,26 +16,22 @@
 0030: 06 00 80 52 ; mov w6, #0
 0034: 67 04 40 39 ; ldrb w7, [x3, #1]
 0038: ff 78 01 71 ; cmp w7, #0x5e
-003c: 61 00 00 54 ; b.ne set_first (0x48)
+003c: 61 00 00 54 ; b.ne set_first
 0040: 25 00 80 52 ; mov w5, #1
 0044: 40 00 80 d2 ; mov x0, #2
-; set_first (0x48):
-0048: e4 03 00 aa ; mov x4, x0
-; loop (0x4c):
-004c: 1f 00 01 eb ; cmp x0, x1
-0050: 42 15 00 54 ; b.hs fail (0x2f8)
+0048: e4 03 00 aa ; set_first: mov x4, x0
+004c: 1f 00 01 eb ; loop: cmp x0, x1
+0050: 42 15 00 54 ; b.hs fail
 0054: 67 68 60 38 ; ldrb w7, [x3, x0]
 0058: ff 74 01 71 ; cmp w7, #0x5d
-005c: c1 02 00 54 ; b.ne chk_dash (0xb4)
+005c: c1 02 00 54 ; b.ne chk_dash
 0060: 1f 00 04 eb ; cmp x0, x4
-0064: 80 02 00 54 ; b.eq chk_dash (0xb4)
-; close_class (0x68):
-0068: 85 00 10 36 ; tbz w5, #2, chk_neg (0x78)
+0064: 80 02 00 54 ; b.eq chk_dash
+0068: 85 00 10 36 ; close_class: tbz w5, #2, chk_neg (0x78)
 006c: 48 14 40 39 ; ldrb w8, [x2, #5]
 0070: 08 01 1b 32 ; orr w8, w8, #0x20
 0074: 48 14 00 39 ; strb w8, [x2, #5]
-; chk_neg (0x78):
-0078: a5 01 00 36 ; tbz w5, #0, finish_ok (0xac)
+0078: a5 01 00 36 ; chk_neg: tbz w5, #0, finish_ok (0xac)
 007c: 48 00 40 f9 ; ldr x8, [x2]
 0080: e8 03 28 aa ; mvn x8, x8
 0084: 48 00 00 f9 ; str x8, [x2]
@@ -48,60 +44,51 @@
 00a0: 48 0c 40 f9 ; ldr x8, [x2, #24]
 00a4: e8 03 28 aa ; mvn x8, x8
 00a8: 48 0c 00 f9 ; str x8, [x2, #24]
-; finish_ok (0xac):
-00ac: 00 04 00 91 ; add x0, x0, #1
+00ac: 00 04 00 91 ; finish_ok: add x0, x0, #1
 00b0: c0 03 5f d6 ; ret
-; chk_dash (0xb4):
-00b4: ff b4 00 71 ; cmp w7, #0x2d
-00b8: a1 00 00 54 ; b.ne chk_bslash (0xcc)
-00bc: 85 00 08 36 ; tbz w5, #1, chk_bslash (0xcc)
-00c0: 65 00 10 37 ; tbnz w5, #2, chk_bslash (0xcc)
+00b4: ff b4 00 71 ; chk_dash: cmp w7, #0x2d
+00b8: a1 00 00 54 ; b.ne chk_bslash
+00bc: 85 00 08 36 ; tbz w5, #1, chk_bslash
+00c0: 65 00 10 37 ; tbnz w5, #2, chk_bslash
 00c4: a5 00 1e 32 ; orr w5, w5, #4
-00c8: 8a 00 00 14 ; b next_i (0x2f0)
-; chk_bslash (0xcc):
-00cc: ff 70 01 71 ; cmp w7, #0x5c
-00d0: 21 0d 00 54 ; b.ne emit_atom (0x274)
+00c8: 8a 00 00 14 ; b next_i
+00cc: ff 70 01 71 ; chk_bslash: cmp w7, #0x5c
+00d0: 21 0d 00 54 ; b.ne emit_atom
 00d4: 00 04 00 91 ; add x0, x0, #1
 00d8: 1f 00 01 eb ; cmp x0, x1
-00dc: e2 10 00 54 ; b.hs fail (0x2f8)
+00dc: e2 10 00 54 ; b.hs fail
 00e0: 67 68 60 38 ; ldrb w7, [x3, x0]
 00e4: ff b8 01 71 ; cmp w7, #0x6e
-00e8: 61 00 00 54 ; b.ne esc_r (0xf4)
+00e8: 61 00 00 54 ; b.ne esc_r
 00ec: 47 01 80 52 ; mov w7, #10
-00f0: 61 00 00 14 ; b emit_atom (0x274)
-; esc_r (0xf4):
-00f4: ff c8 01 71 ; cmp w7, #0x72
-00f8: 61 00 00 54 ; b.ne esc_t (0x104)
+00f0: 61 00 00 14 ; b emit_atom
+00f4: ff c8 01 71 ; esc_r: cmp w7, #0x72
+00f8: 61 00 00 54 ; b.ne esc_t
 00fc: a7 01 80 52 ; mov w7, #13
-0100: 5d 00 00 14 ; b emit_atom (0x274)
-; esc_t (0x104):
-0104: ff d0 01 71 ; cmp w7, #0x74
-0108: 61 00 00 54 ; b.ne esc_f (0x114)
+0100: 5d 00 00 14 ; b emit_atom
+0104: ff d0 01 71 ; esc_t: cmp w7, #0x74
+0108: 61 00 00 54 ; b.ne esc_f
 010c: 27 01 80 52 ; mov w7, #9
-0110: 59 00 00 14 ; b emit_atom (0x274)
-; esc_f (0x114):
-0114: ff 98 01 71 ; cmp w7, #0x66
-0118: 61 00 00 54 ; b.ne esc_v (0x124)
+0110: 59 00 00 14 ; b emit_atom
+0114: ff 98 01 71 ; esc_f: cmp w7, #0x66
+0118: 61 00 00 54 ; b.ne esc_v
 011c: 87 01 80 52 ; mov w7, #12
-0120: 55 00 00 14 ; b emit_atom (0x274)
-; esc_v (0x124):
-0124: ff d8 01 71 ; cmp w7, #0x76
-0128: 61 00 00 54 ; b.ne esc_d (0x134)
+0120: 55 00 00 14 ; b emit_atom
+0124: ff d8 01 71 ; esc_v: cmp w7, #0x76
+0128: 61 00 00 54 ; b.ne esc_d
 012c: 67 01 80 52 ; mov w7, #11
-0130: 51 00 00 14 ; b emit_atom (0x274)
-; esc_d (0x134):
-0134: ff 90 01 71 ; cmp w7, #0x64
-0138: e1 00 00 54 ; b.ne esc_D (0x154)
-013c: e5 0d 10 37 ; tbnz w5, #2, fail (0x2f8)
+0130: 51 00 00 14 ; b emit_atom
+0134: ff 90 01 71 ; esc_d: cmp w7, #0x64
+0138: e1 00 00 54 ; b.ne esc_D
+013c: e5 0d 10 37 ; tbnz w5, #2, fail
 0140: ec 7f e0 d2 ; movz x12, #0x03ff, lsl #48
 0144: 48 00 40 f9 ; ldr x8, [x2]
 0148: 08 01 0c aa ; orr x8, x8, x12
 014c: 48 00 00 f9 ; str x8, [x2]
-0150: 47 00 00 14 ; b short_done (0x26c)
-; esc_D (0x154):
-0154: ff 10 01 71 ; cmp w7, #0x44
-0158: 81 01 00 54 ; b.ne esc_w (0x188)
-015c: e5 0c 10 37 ; tbnz w5, #2, fail (0x2f8)
+0150: 47 00 00 14 ; b short_done
+0154: ff 10 01 71 ; esc_D: cmp w7, #0x44
+0158: 81 01 00 54 ; b.ne esc_w
+015c: e5 0c 10 37 ; tbnz w5, #2, fail
 0160: ec 7f e0 d2 ; movz x12, #0x03ff, lsl #48
 0164: ec 03 2c aa ; mvn x12, x12
 0168: 48 00 40 f9 ; ldr x8, [x2]
@@ -111,11 +98,10 @@
 0178: 4e 04 00 f9 ; str x14, [x2, #8]
 017c: 4e 08 00 f9 ; str x14, [x2, #16]
 0180: 4e 0c 00 f9 ; str x14, [x2, #24]
-0184: 3a 00 00 14 ; b short_done (0x26c)
-; esc_w (0x188):
-0188: ff dc 01 71 ; cmp w7, #0x77
-018c: c1 01 00 54 ; b.ne esc_W (0x1c4)
-0190: 45 0b 10 37 ; tbnz w5, #2, fail (0x2f8)
+0184: 3a 00 00 14 ; b short_done
+0188: ff dc 01 71 ; esc_w: cmp w7, #0x77
+018c: c1 01 00 54 ; b.ne esc_W
+0190: 45 0b 10 37 ; tbnz w5, #2, fail
 0194: ec 7f e0 d2 ; movz x12, #0x03ff, lsl #48
 0198: 48 00 40 f9 ; ldr x8, [x2]
 019c: 08 01 0c aa ; orr x8, x8, x12
@@ -127,11 +113,10 @@
 01b4: 48 04 40 f9 ; ldr x8, [x2, #8]
 01b8: 08 01 0d aa ; orr x8, x8, x13
 01bc: 48 04 00 f9 ; str x8, [x2, #8]
-01c0: 2b 00 00 14 ; b short_done (0x26c)
-; esc_W (0x1c4):
-01c4: ff 5c 01 71 ; cmp w7, #0x57
-01c8: 61 02 00 54 ; b.ne esc_s (0x214)
-01cc: 65 09 10 37 ; tbnz w5, #2, fail (0x2f8)
+01c0: 2b 00 00 14 ; b short_done
+01c4: ff 5c 01 71 ; esc_W: cmp w7, #0x57
+01c8: 61 02 00 54 ; b.ne esc_s
+01cc: 65 09 10 37 ; tbnz w5, #2, fail
 01d0: ec 7f e0 d2 ; movz x12, #0x03ff, lsl #48
 01d4: ec 03 2c aa ; mvn x12, x12
 01d8: 48 00 40 f9 ; ldr x8, [x2]
@@ -148,21 +133,19 @@
 0204: 0e 00 80 92 ; mov x14, #-1
 0208: 4e 08 00 f9 ; str x14, [x2, #16]
 020c: 4e 0c 00 f9 ; str x14, [x2, #24]
-0210: 17 00 00 14 ; b short_done (0x26c)
-; esc_s (0x214):
-0214: ff cc 01 71 ; cmp w7, #0x73
-0218: 01 01 00 54 ; b.ne esc_S (0x238)
-021c: e5 06 10 37 ; tbnz w5, #2, fail (0x2f8)
+0210: 17 00 00 14 ; b short_done
+0214: ff cc 01 71 ; esc_s: cmp w7, #0x73
+0218: 01 01 00 54 ; b.ne esc_S
+021c: e5 06 10 37 ; tbnz w5, #2, fail
 0220: 0c c0 87 d2 ; movz x12, #0x3e00
 0224: 2c 00 c0 f2 ; movk x12, #1, lsl #32
 0228: 48 00 40 f9 ; ldr x8, [x2]
 022c: 08 01 0c aa ; orr x8, x8, x12
 0230: 48 00 00 f9 ; str x8, [x2]
-0234: 0e 00 00 14 ; b short_done (0x26c)
-; esc_S (0x238):
-0238: ff 4c 01 71 ; cmp w7, #0x53
-023c: c1 01 00 54 ; b.ne emit_atom (0x274)
-0240: c5 05 10 37 ; tbnz w5, #2, fail (0x2f8)
+0234: 0e 00 00 14 ; b short_done
+0238: ff 4c 01 71 ; esc_S: cmp w7, #0x53
+023c: c1 01 00 54 ; b.ne emit_atom
+0240: c5 05 10 37 ; tbnz w5, #2, fail
 0244: 0c c0 87 d2 ; movz x12, #0x3e00
 0248: 2c 00 c0 f2 ; movk x12, #1, lsl #32
 024c: ec 03 2c aa ; mvn x12, x12
@@ -173,20 +156,17 @@
 0260: 4e 04 00 f9 ; str x14, [x2, #8]
 0264: 4e 08 00 f9 ; str x14, [x2, #16]
 0268: 4e 0c 00 f9 ; str x14, [x2, #24]
-; short_done (0x26c):
-026c: a5 78 1e 12 ; and w5, w5, #~2
-0270: 20 00 00 14 ; b next_i (0x2f0)
-; emit_atom (0x274):
-0274: a5 02 10 36 ; tbz w5, #2, emit_single (0x2c8)
+026c: a5 78 1e 12 ; short_done: and w5, w5, #~2
+0270: 20 00 00 14 ; b next_i
+0274: a5 02 10 36 ; emit_atom: tbz w5, #2, emit_single (0x2c8)
 0278: ff 00 06 6b ; cmp w7, w6
-027c: e3 03 00 54 ; b.lo fail (0x2f8)
+027c: e3 03 00 54 ; b.lo fail
 0280: e8 03 06 aa ; mov x8, x6
 0284: e9 04 00 91 ; add x9, x7, #1
-; r_loop (0x288):
-0288: 1f 01 04 f1 ; cmp x8, #256
-028c: a2 01 00 54 ; b.hs r_done (0x2c0)
+0288: 1f 01 04 f1 ; r_loop: cmp x8, #256
+028c: a2 01 00 54 ; b.hs r_done
 0290: 1f 01 09 eb ; cmp x8, x9
-0294: 62 01 00 54 ; b.hs r_done (0x2c0)
+0294: 62 01 00 54 ; b.hs r_done
 0298: 0a 7d 03 53 ; lsr w10, w8, #3
 029c: 4a 11 00 12 ; and w10, w10, #31
 02a0: 4b 68 6a 38 ; ldrb w11, [x2, x10]
@@ -196,12 +176,10 @@
 02b0: 6b 01 0d 2a ; orr w11, w11, w13
 02b4: 4b 68 2a 38 ; strb w11, [x2, x10]
 02b8: 08 05 00 91 ; add x8, x8, #1
-02bc: f3 ff ff 17 ; b r_loop (0x288)
-; r_done (0x2c0):
-02c0: a5 74 1d 12 ; and w5, w5, #~6
-02c4: 0b 00 00 14 ; b next_i (0x2f0)
-; emit_single (0x2c8):
-02c8: ea 7c 03 53 ; lsr w10, w7, #3
+02bc: f3 ff ff 17 ; b r_loop
+02c0: a5 74 1d 12 ; r_done: and w5, w5, #~6
+02c4: 0b 00 00 14 ; b next_i
+02c8: ea 7c 03 53 ; emit_single: lsr w10, w7, #3
 02cc: 4a 11 00 12 ; and w10, w10, #31
 02d0: 4b 68 6a 38 ; ldrb w11, [x2, x10]
 02d4: ec 08 00 12 ; and w12, w7, #7
@@ -211,9 +189,7 @@
 02e4: 4b 68 2a 38 ; strb w11, [x2, x10]
 02e8: e6 03 07 2a ; mov w6, w7
 02ec: a5 00 1f 32 ; orr w5, w5, #2
-; next_i (0x2f0):
-02f0: 00 04 00 91 ; add x0, x0, #1
-02f4: 56 ff ff 17 ; b loop (0x4c)
-; fail (0x2f8):
-02f8: 00 00 80 92 ; mov x0, #-1
+02f0: 00 04 00 91 ; next_i: add x0, x0, #1
+02f4: 56 ff ff 17 ; b loop
+02f8: 00 00 80 92 ; fail: mov x0, #-1
 02fc: c0 03 5f d6 ; ret

@@ -67,5 +67,5 @@
 01d9: 20 02 20 05 36 02 00                                           ; out_bounds[0] = minv
 01e0: 20 02 20 06 36 02 04                                           ; out_bounds[4] = maxv
 01e7: 20 02 20 07 36 02 08                                           ; out_bounds[8] = flags
-01ee: 20 03                                                          ; return pos
+01ee: 20 03                                                          ; result pos
 01f0: 0b                                                             ; end
