@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty", "mem_writes": [], "steps": [{ "args": ["i32:16", "i32:0"], "expected": "i32:0" }] },
+    { "name": "two_dashes_only", "mem_writes": [{ "offset": 16, "hex": "2d2d" }], "steps": [{ "args": ["i32:16", "i32:2"], "expected": "i32:0" }] },
+    { "name": "part_boundary", "mem_writes": [{ "offset": 16, "hex": "2d2d626f756e64" }], "steps": [{ "args": ["i32:16", "i32:7"], "expected": "i32:1" }] },
+    { "name": "close_boundary", "mem_writes": [{ "offset": 16, "hex": "2d2d626f756e642d2d" }], "steps": [{ "args": ["i32:16", "i32:9"], "expected": "i32:2" }] },
+    { "name": "four_dashes_is_part", "mem_writes": [{ "offset": 16, "hex": "2d2d2d2d" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] }
+  ]
+}
