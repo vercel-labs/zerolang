@@ -1,0 +1,33 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 08                                                             ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                           ; (i32, i32, i32) -> i32
+0012: 03 02                                                             ; function section
+0014: 01 00                                                             ; 1 func: type 0
+0016: 05 04                                                             ; memory section
+0018: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001c: 07 20                                                             ; export section
+001e: 02                                                                ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0028: 13 72 67 62 38 5f 74 6f 5f 6c 75 6d 61 5f 62 74 32 30 32 30 00 00 ; export "rgb8_to_luma_bt2020" func 0
+003e: 0a bb 01                                                          ; code section
+0041: 01                                                                ; 1 body
+0042: b8 01                                                             ; body size
+0044: 01 03 7f                                                          ; 3 i32 locals (3=i, 4=saddr, 5=daddr)
+0047: 20 02 41 d5 aa 01 4b 04 40 41 7f 0f 0b                            ; if npixels >u 21845 return -1
+0054: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                            ; if src >u 65536 return -1
+0061: 20 01 20 02 41 03 6c 6a 41 80 80 04 4b 04 40 41 7f 0f 0b          ; if src + 3*npixels >u 65536 return -1
+0074: 20 00 41 80 80 04 4b 04 40 41 7f 0f 0b                            ; if dst >u 65536 return -1
+0081: 20 00 20 02 6a 41 80 80 04 4b 04 40 41 7f 0f 0b                   ; if dst + npixels >u 65536 return -1
+0091: 02 40 03 40                                                       ; block $done; loop $L
+0095: 20 03 20 02 4f 0d 01                                              ; br_if $done (i >=u npixels)
+009c: 20 01 20 03 41 03 6c 6a 22 04 41 fd ff 03 4b 04 40 41 7f 0f 0b    ; saddr = src + 3*i; guard <= 65533
+00b1: 20 00 20 03 6a 22 05 41 80 80 04 4f 04 40 41 7f 0f 0b             ; daddr = dst + i; guard < 65536
+00c3: 20 05 20 04 2d 00 00 41 d0 21 6c                                  ; daddr; 4304 * R
+00ce: 20 04 2d 00 01 41 e4 d6 00 6c 6a                                  ; + 11108 * G
+00d9: 20 04 2d 00 02 41 cc 07 6c 6a                                     ; + 972 * B
+00e3: 41 80 c0 00 6a 41 0e 76 3a 00 00                                  ; (+ 8192) >>u 14 -> mem[daddr]
+00ee: 20 03 41 01 6a 21 03 0c 00                                        ; i++; br $L
+00f7: 0b 0b                                                             ; end loop; end block
+00f9: 41 00                                                             ; result 0
+00fb: 0b                                                                ; end
