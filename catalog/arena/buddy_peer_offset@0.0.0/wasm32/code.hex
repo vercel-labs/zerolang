@@ -1,0 +1,19 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section
+000a: 01 60 02 7e 7e 01 7e                                        ; (offset: i64, order: i64) -> peer_or_err: i64
+0011: 03 02                                                       ; function section
+0013: 01 00                                                       ; 1 func: type 0
+0015: 05 04                                                       ; memory section
+0017: 01 01 01 01                                                 ; 1 mem: min=1 max=1
+001b: 07 1e                                                       ; export section
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; export "memory" mem 0
+0027: 11 62 75 64 64 79 5f 70 65 65 72 5f 6f 66 66 73 65 74 00 00 ; export "buddy_peer_offset" func 0
+003b: 0a 2e                                                       ; code section
+003d: 01 2c                                                       ; 1 body, 44 bytes
+003f: 01 01 7e                                                    ; 1 i64 local: 2=blk
+0042: 20 01 42 3c 56 04 40 42 7f 0f 0b                            ; if order >u 60 return -1
+004d: 42 01 20 01 86 21 02                                        ; blk = 1 << order
+0054: 20 00 20 02 42 01 7d 83 42 00 52 04 40 42 7f 0f 0b          ; if (offset & (blk - 1)) != 0 return -1
+0065: 20 00 20 02 85 0b                                           ; return offset ^ blk

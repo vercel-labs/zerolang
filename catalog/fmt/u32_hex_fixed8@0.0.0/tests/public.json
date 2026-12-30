@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_lower",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaa" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "cap": 8, "val": 0, "upper": 0 },
+      "returns": { "written": 8 },
+      "post": { "dst": "3030303030303030" }
+    },
+    {
+      "name": "deadbeef_lower",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaaaa" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 9 }, "cap": 9, "val": 3735928559, "upper": 0 },
+      "returns": { "written": 8 },
+      "post": { "dst": "6465616462656566aa" }
+    },
+    {
+      "name": "deadbeef_upper",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaa" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "cap": 8, "val": 3735928559, "upper": 1 },
+      "returns": { "written": 8 },
+      "post": { "dst": "4445414442454546" }
+    },
+    {
+      "name": "0x0123abcd_upper",
+      "buffers": { "dst": "aaaaaaaaaaaaaaaa" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 8 }, "cap": 8, "val": 19114957, "upper": 1 },
+      "returns": { "written": 8 },
+      "post": { "dst": "3031323341424344" }
+    },
+    {
+      "name": "cap_7_fails",
+      "buffers": { "dst": "aaaaaaaaaaaaaa" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 7 }, "cap": 7, "val": 42, "upper": 0 },
+      "returns": { "written": -1 },
+      "post": { "dst": "aaaaaaaaaaaaaa" }
+    },
+    {
+      "name": "cap_0_fails",
+      "buffers": { "dst": "" },
+      "params": { "dst": { "buffer": "dst", "offset": 0, "len": 0 }, "cap": 0, "val": 0, "upper": 0 },
+      "returns": { "written": -1 },
+      "post": { "dst": "" }
+    }
+  ]
+}

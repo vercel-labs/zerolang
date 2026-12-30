@@ -1,0 +1,13 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "zero_lower", "mem_writes": [], "steps": [{ "args": ["i32:0", "i32:0"], "expected": "i32:48" }], "mem_checks": [] },
+    { "name": "nine_upper", "mem_writes": [], "steps": [{ "args": ["i32:9", "i32:1"], "expected": "i32:57" }], "mem_checks": [] },
+    { "name": "ten_lower", "mem_writes": [], "steps": [{ "args": ["i32:10", "i32:0"], "expected": "i32:97" }], "mem_checks": [] },
+    { "name": "ten_upper", "mem_writes": [], "steps": [{ "args": ["i32:10", "i32:1"], "expected": "i32:65" }], "mem_checks": [] },
+    { "name": "thirtyfive_lower", "mem_writes": [], "steps": [{ "args": ["i32:35", "i32:0"], "expected": "i32:122" }], "mem_checks": [] },
+    { "name": "thirtyfive_upper", "mem_writes": [], "steps": [{ "args": ["i32:35", "i32:1"], "expected": "i32:90" }], "mem_checks": [] },
+    { "name": "invalid_36", "mem_writes": [], "steps": [{ "args": ["i32:36", "i32:0"], "expected": "i32:-1" }], "mem_checks": [] },
+    { "name": "invalid_255", "mem_writes": [], "steps": [{ "args": ["i32:255", "i32:1"], "expected": "i32:-1" }], "mem_checks": [] }
+  ]
+}

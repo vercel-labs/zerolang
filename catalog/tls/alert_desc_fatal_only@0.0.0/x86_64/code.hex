@@ -1,0 +1,18 @@
+; tls/alert_desc_fatal_only (linux-x86_64, zerolang-leaf-v1)
+; rdi = desc (0..255) -> rax = 1 if RFC 8446 §6.2 fatal-only AlertDescription, else 0
+0000: 83 ff 40                      ; cmp edi, 64
+0003: 73 13                         ; jae hi
+0005: 89 f9                         ; mov ecx, edi
+0007: 48 b8 00 04 50 00 00 fd 0f 00 ; movabs rax, 0x000ffd0000500400
+0011: 48 d3 e8                      ; shr rax, cl
+0014: 83 e0 01                      ; and eax, 1
+0017: c3                            ; ret
+0018: 81 ff 80 00 00 00             ; hi: cmp edi, 128
+001e: 73 14                         ; jae ret0
+0020: 8d 4f c0                      ; lea ecx, [rdi - 64]
+0023: 48 b8 c0 00 41 00 00 60 11 01 ; movabs rax, 0x01116000004100c0
+002d: 48 d3 e8                      ; shr rax, cl
+0030: 83 e0 01                      ; and eax, 1
+0033: c3                            ; ret
+0034: 31 c0                         ; ret0: xor eax, eax
+0036: c3                            ; ret

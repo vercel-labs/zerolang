@@ -1959,7 +1959,7 @@ export function resolveElfSymbol(
   }
 
   const chosen = distinct[0] as ElfSymbolEntry;
-  if (chosen.shndx === SHN_UNDEF || chosen.size === 0) {
+  if ((chosen.shndx === SHN_UNDEF && !chosen.executable) || chosen.size === 0) {
     return fail("elf-symbol-empty", `symbol "${symbolName}" is undefined or has size 0`);
   }
   if (chosen.fileOffset === null || !chosen.executable) {

@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "val",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "ai",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "ai"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "param",
+            "name": "val"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 24
+          }
+        },
+        "then": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "param",
+            "name": "val"
+          }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "ult",
+            "a": {
+              "op": "param",
+              "name": "val"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 256
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 24
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "param",
+                "name": "val"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 65536
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 25
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "ult",
+                "a": {
+                  "op": "param",
+                  "name": "val"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": "4294967296"
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 26
+              },
+              "else": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 27
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

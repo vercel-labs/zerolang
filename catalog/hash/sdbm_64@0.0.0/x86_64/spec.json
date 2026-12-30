@@ -1,0 +1,78 @@
+{
+  "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "h",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "add",
+        "a": {
+          "op": "sub",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "shl",
+              "a": {
+                "op": "acc"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 6
+              }
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "acc"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 16
+              }
+            }
+          },
+          "b": {
+            "op": "acc"
+          }
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "elem"
+          }
+        }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "hash"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "h",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+; der-arm64/integer_canonical (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = val, x1 = len -> x0 = 1 if minimal X.690 §8.3.2 two's-complement DER INTEGER bytes, else 0
+0000: a1 01 00 b4 ; cbz x1, ret0
+0004: 3f 04 00 f1 ; cmp x1, #1
+0008: 20 01 00 54 ; b.eq ret1
+000c: 02 00 40 39 ; ldrb w2, [x0]
+0010: 03 04 40 39 ; ldrb w3, [x0, #1]
+0014: 62 00 00 35 ; cbnz w2, chk_ff
+0018: e3 00 38 36 ; tbz w3, #7, ret0
+001c: 04 00 00 14 ; b ret1
+0020: 5f fc 03 71 ; chk_ff: cmp w2, #0xff
+0024: 41 00 00 54 ; b.ne ret1
+0028: 63 00 38 37 ; tbnz w3, #7, ret0
+002c: 20 00 80 52 ; ret1: movz w0, #1
+0030: c0 03 5f d6 ; ret
+0034: 00 00 80 52 ; ret0: movz w0, #0
+0038: c0 03 5f d6 ; ret

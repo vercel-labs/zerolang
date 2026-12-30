@@ -1,0 +1,187 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "tokens",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "capacity",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "refill",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "cost",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "rem",
+      "sort": "u32"
+    }
+  ],
+  "requires": [
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "tokens"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 2147483647
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "capacity"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 2147483647
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "refill"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 2147483647
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
+        "name": "cost"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 2147483647
+      }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "rem"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "uge",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "tokens"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "refill"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "capacity"
+              }
+            },
+            "then": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "tokens"
+              },
+              "b": {
+                "op": "param",
+                "name": "refill"
+              }
+            },
+            "else": {
+              "op": "param",
+              "name": "capacity"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "cost"
+          }
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "ite",
+            "cond": {
+              "op": "ult",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "param",
+                  "name": "tokens"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "refill"
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "capacity"
+              }
+            },
+            "then": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "tokens"
+              },
+              "b": {
+                "op": "param",
+                "name": "refill"
+              }
+            },
+            "else": {
+              "op": "param",
+              "name": "capacity"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "cost"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u32",
+          "v": "0xffffffff"
+        }
+      }
+    }
+  ]
+}

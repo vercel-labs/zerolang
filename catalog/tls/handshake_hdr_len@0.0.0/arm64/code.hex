@@ -1,0 +1,21 @@
+; tls-arm64/handshake_hdr_len (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = 24-bit big-endian handshake body length (0..16777215), or -1
+0000: 3f 10 00 f1 ; cmp x1, #4
+0004: 03 02 00 54 ; b.lo fail
+0008: 02 00 40 39 ; ldrb w2, [x0]
+000c: 5f 60 00 71 ; cmp w2, #24
+0010: a8 01 00 54 ; b.hi fail
+0014: c3 22 9f 52 ; movz w3, #0xf916
+0018: 23 22 a0 72 ; movk w3, #0x0111, lsl #16
+001c: 63 24 c2 1a ; lsr w3, w3, w2
+0020: 63 00 00 12 ; and w3, w3, #1
+0024: 03 01 00 34 ; cbz w3, fail
+0028: 02 04 40 39 ; ldrb w2, [x0, #1]
+002c: 03 08 40 39 ; ldrb w3, [x0, #2]
+0030: 04 0c 40 39 ; ldrb w4, [x0, #3]
+0034: 62 20 02 2a ; orr w2, w3, w2, lsl #8
+0038: 80 20 02 2a ; orr w0, w4, w2, lsl #8
+003c: 00 5c 00 12 ; and w0, w0, #0xffffff
+0040: c0 03 5f d6 ; ret
+0044: 00 00 80 92 ; fail: movn x0, #0
+0048: c0 03 5f d6 ; ret

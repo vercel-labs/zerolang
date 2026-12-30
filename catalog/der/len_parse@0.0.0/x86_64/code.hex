@@ -1,0 +1,43 @@
+; der/len_parse (linux-x86_64, zerolang-leaf-v1)
+; rdi = buf, rsi = len -> rax = canonical DER length value (0..0x7fffffff), or -1
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 63          ; jz fail
+0005: 0f b6 07       ; movzx eax, byte ptr [rdi]
+0008: 3c 7f          ; cmp al, 0x7f
+000a: 77 01          ; ja long
+000c: c3             ; ret
+000d: 2d 81 00 00 00 ; long: sub eax, 0x81 (k = 0..3)
+0012: 83 f8 03       ; cmp eax, 3
+0015: 77 51          ; ja fail
+0017: 48 8d 50 02    ; lea rdx, [rax + 2] (total = 2..5)
+001b: 48 39 d6       ; cmp rsi, rdx
+001e: 72 48          ; jb fail
+0020: 48 83 fe 02    ; cmp rsi, 2
+0024: 72 42          ; jb fail
+0026: 0f b6 47 01    ; movzx eax, byte ptr [rdi + 1]
+002a: 85 c0          ; test eax, eax
+002c: 74 3a          ; jz fail
+002e: 48 83 fa 02    ; cmp rdx, 2
+0032: 75 05          ; jne chk4
+0034: 3c 80          ; cmp al, 0x80
+0036: 72 30          ; jb fail
+0038: c3             ; ret
+0039: 48 83 fa 05    ; chk4: cmp rdx, 5
+003d: 75 04          ; jne go
+003f: 3c 7f          ; cmp al, 0x7f
+0041: 77 25          ; ja fail
+0043: b9 02 00 00 00 ; go: mov ecx, 2
+0048: 48 39 d1       ; loop: cmp rcx, rdx
+004b: 73 15          ; jae done
+004d: 48 39 f1       ; cmp rcx, rsi
+0050: 73 10          ; jae done
+0052: c1 e0 08       ; shl eax, 8
+0055: 44 0f b6 04 0f ; movzx r8d, byte ptr [rdi + rcx]
+005a: 44 09 c0       ; or eax, r8d
+005d: 48 ff c1       ; inc rcx
+0060: eb e6          ; jmp loop
+0062: 25 ff ff ff 7f ; done: and eax, 0x7fffffff
+0067: c3             ; ret
+0068: 31 c0          ; fail: xor eax, eax
+006a: 48 ff c8       ; dec rax
+006d: c3             ; ret

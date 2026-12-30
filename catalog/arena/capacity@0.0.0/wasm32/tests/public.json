@@ -1,0 +1,11 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "cap_4096", "mem_writes": [{ "offset": 16, "hex": "001000000000000080100000000000000020000000000000" }], "steps": [{ "args": ["i32:16"], "expected": "i64:4096" }] },
+    { "name": "cap_zero", "mem_writes": [{ "offset": 16, "hex": "001000000000000000100000000000000010000000000000" }], "steps": [{ "args": ["i32:16"], "expected": "i64:0" }] },
+    { "name": "cap_65536", "mem_writes": [{ "offset": 16, "hex": "000001000000000000000100000000000000020000000000" }], "steps": [{ "args": ["i32:16"], "expected": "i64:65536" }] },
+    { "name": "corrupt_end_lt_base", "mem_writes": [{ "offset": 16, "hex": "002000000000000000200000000000000010000000000000" }], "steps": [{ "args": ["i32:16"], "expected": "i64:0" }] },
+    { "name": "high_64bit_span", "mem_writes": [{ "offset": 64, "hex": "00000000000000800000000000000080ff00000000000080" }], "steps": [{ "args": ["i32:64"], "expected": "i64:255" }] },
+    { "name": "oob_ptr_returns_0", "mem_writes": [], "steps": [{ "args": ["i32:65513"], "expected": "i64:0" }] }
+  ]
+}

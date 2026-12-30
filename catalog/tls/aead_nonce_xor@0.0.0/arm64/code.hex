@@ -1,0 +1,19 @@
+; tls-arm64/aead_nonce_xor (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0=iv, x1=len, x2=seq (u64), x3=out -> x0 = 12 on success, -1 if len < 12
+0000: 3f 30 00 f1 ; cmp x1, #12
+0004: c3 01 00 54 ; b.lo fail
+0008: 05 00 40 b9 ; ldr w5, [x0]
+000c: 65 00 00 b9 ; str w5, [x3]
+0010: 47 fc 60 d3 ; lsr x7, x2, #32
+0014: e7 08 c0 5a ; rev w7, w7
+0018: 06 04 40 b9 ; ldr w6, [x0, #4]
+001c: c6 00 07 4a ; eor w6, w6, w7
+0020: 66 04 00 b9 ; str w6, [x3, #4]
+0024: 47 08 c0 5a ; rev w7, w2
+0028: 06 08 40 b9 ; ldr w6, [x0, #8]
+002c: c6 00 07 4a ; eor w6, w6, w7
+0030: 66 08 00 b9 ; str w6, [x3, #8]
+0034: 80 01 80 52 ; movz w0, #12
+0038: c0 03 5f d6 ; ret
+003c: 00 00 80 92 ; fail: movn x0, #0
+0040: c0 03 5f d6 ; ret
