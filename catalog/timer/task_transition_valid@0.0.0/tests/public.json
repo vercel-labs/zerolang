@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "spawn_0_1",
+      "params": {
+        "from": 0,
+        "to": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "dispatch_1_2",
+      "params": {
+        "from": 1,
+        "to": 2
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "yield_2_1",
+      "params": {
+        "from": 2,
+        "to": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "park_2_3",
+      "params": {
+        "from": 2,
+        "to": 3
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "finish_2_5",
+      "params": {
+        "from": 2,
+        "to": 5
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "wake_3_1",
+      "params": {
+        "from": 3,
+        "to": 1
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "cancel_4_5",
+      "params": {
+        "from": 4,
+        "to": 5
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "reclaim_5_0",
+      "params": {
+        "from": 5,
+        "to": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "bad_free_to_run",
+      "params": {
+        "from": 0,
+        "to": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_done_to_run",
+      "params": {
+        "from": 5,
+        "to": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_self_loop",
+      "params": {
+        "from": 2,
+        "to": 2
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "bad_oob",
+      "params": {
+        "from": 6,
+        "to": 1
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

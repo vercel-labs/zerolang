@@ -1,0 +1,38 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 08                                              ; type section
+000a: 01 60 03 7f 7f 7e 01 7e                            ; (hdr: i32, next_tbl: i32, cap: i64) -> slot_or_err: i64
+0012: 03 02                                              ; function section
+0014: 01 00                                              ; 1 func: type 0
+0016: 05 04                                              ; memory section
+0018: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001c: 07 17                                              ; export section
+001e: 02                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0028: 0a 73 6c 61 62 5f 61 6c 6c 6f 63 00 00             ; export "slab_alloc" func 0
+0035: 0a ff 01                                           ; code section (255 bytes)
+0038: 01 fc 01                                           ; 1 body (252 bytes)
+003b: 01 05 7f                                           ; 5 i32 locals: 3=cap32, 4=used, 5=bump, 6=head, 7=nxt
+003e: 20 00 41 f0 ff 03 4b 04 40 42 6a 0f 0b             ; if hdr >u 65520 return -22
+004b: 20 01 41 80 80 03 4b 04 40 42 6a 0f 0b             ; if next_tbl >u 49152 return -22
+0058: 20 02 50 20 02 42 80 20 56 72 04 40 42 6a 0f 0b    ; if cap == 0 | cap >u 4096 return -22
+0068: 20 02 a7 21 03                                     ; cap32 = wrap(cap)
+006d: 20 00 28 00 00 20 03 47 04 40 42 6a 0f 0b          ; if [hdr+0] != cap32 return -22
+007b: 20 00 28 00 04 21 04                               ; used = [hdr+4]
+0082: 20 00 28 00 08 21 05                               ; bump = [hdr+8]
+0089: 20 04 20 03 4b 20 05 20 03 4b 72 04 40 42 6a 0f 0b ; if used >u cap32 | bump >u cap32 return -22
+009a: 20 00 28 00 0c 21 06                               ; head = [hdr+12]
+00a1: 20 06 41 7f 47 04 40                               ; if head != -1
+00a8: 20 06 20 03 4f 20 04 20 03 4f 72 04 40 42 6a 0f 0b ; if head >=u cap32 | used >=u cap32 return -22
+00b9: 20 06 41 80 20 4f 04 40 42 6a 0f 0b                ; if head >=u 4096 return -22
+00c5: 20 01 20 06 41 02 74 6a 28 00 00 21 07             ; nxt = next_tbl[head]
+00d2: 20 01 20 06 41 02 74 6a 41 7e 36 00 00             ; next_tbl[head] = -2 (LIVE)
+00df: 20 00 20 04 41 01 6a 36 00 04                      ; [hdr+4] = used + 1
+00e9: 20 00 20 07 36 00 0c                               ; [hdr+12] = nxt
+00f0: 20 06 ad 0f 0b                                     ; return zext(head); end
+00f5: 20 05 20 03 4f 20 04 20 03 4f 72 04 40 42 75 0f 0b ; if bump >=u cap32 | used >=u cap32 return -11
+0106: 20 05 41 80 20 4f 04 40 42 6a 0f 0b                ; if bump >=u 4096 return -22
+0112: 20 01 20 05 41 02 74 6a 41 7e 36 00 00             ; next_tbl[bump] = -2 (LIVE)
+011f: 20 00 20 04 41 01 6a 36 00 04                      ; [hdr+4] = used + 1
+0129: 20 00 20 05 41 01 6a 36 00 08                      ; [hdr+8] = bump + 1
+0133: 20 05 ad 0b                                        ; return zext(bump)

@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "delay",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "mix",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "jittered",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "jittered"
+      },
+      "b": {
+        "op": "trunc",
+        "target": "u32",
+        "x": {
+          "op": "lshr",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "param",
+                "name": "delay"
+              }
+            },
+            "b": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "mix"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 65535
+                }
+              }
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 16
+          }
+        }
+      }
+    }
+  ]
+}

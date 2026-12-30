@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "empty_pat", "mem_writes": [{ "offset": 64, "hex": "616263" }], "steps": [{ "args": ["i32:16", "i32:0", "i32:64", "i32:3"], "expected": "i32:0" }] },
+    { "name": "pat_longer_than_text", "mem_writes": [{ "offset": 16, "hex": "616263" }, { "offset": 64, "hex": "6162" }], "steps": [{ "args": ["i32:16", "i32:3", "i32:64", "i32:2"], "expected": "i32:-1" }] },
+    { "name": "no_match", "mem_writes": [{ "offset": 16, "hex": "78797a" }, { "offset": 64, "hex": "616263" }], "steps": [{ "args": ["i32:16", "i32:3", "i32:64", "i32:3"], "expected": "i32:-1" }] },
+    { "name": "exact_prefix_ab", "mem_writes": [{ "offset": 16, "hex": "6162" }, { "offset": 64, "hex": "6162" }], "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:2"], "expected": "i32:72" }] },
+    { "name": "word_boundary_exact", "mem_writes": [{ "offset": 16, "hex": "6662" }, { "offset": 64, "hex": "666f6f5f626172" }], "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:7"], "expected": "i32:73" }] },
+    { "name": "word_boundary_case_fold", "mem_writes": [{ "offset": 16, "hex": "4642" }, { "offset": 64, "hex": "666f6f5f626172" }], "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:7"], "expected": "i32:69" }] },
+    { "name": "subseq_with_gap", "mem_writes": [{ "offset": 16, "hex": "667a" }, { "offset": 64, "hex": "666f6f2f6261725f62617a" }], "steps": [{ "args": ["i32:16", "i32:2", "i32:64", "i32:11"], "expected": "i32:51" }] }
+  ]
+}

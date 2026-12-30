@@ -1,0 +1,115 @@
+; regex/nfa_step (linux-x86_64, zerolang-func-v2)
+; rdi = prog (span rsi*8), rsi = n_states (0..64), rdx = cur_mask (u64), rcx = ch (0..255) -> rax = next_mask (u64)
+; stack_bytes: 40 (push rbx, r12, r13, r14, r15)
+0000: 53                         ; push rbx
+0001: 41 54                      ; push r12
+0003: 41 55                      ; push r13
+0005: 41 56                      ; push r14
+0007: 41 57                      ; push r15
+0009: 31 c0                      ; xor eax, eax
+000b: 48 85 f6                   ; test rsi, rsi
+000e: 0f 84 5f 01 00 00          ; jz epilogue (0x173)
+0014: 48 83 fe 40                ; cmp rsi, 64
+0018: 0f 87 55 01 00 00          ; ja epilogue (0x173)
+001e: 48 81 f9 ff 00 00 00       ; cmp rcx, 255
+0025: 0f 87 48 01 00 00          ; ja epilogue (0x173)
+002b: 49 89 c9                   ; mov r9, rcx
+002e: 41 bf 01 00 00 00          ; mov r15d, 1
+0034: 45 31 c0                   ; xor r8d, r8d
+0037: 49 39 f0                   ; loop: cmp r8, rsi
+003a: 0f 83 33 01 00 00          ; jae epilogue (0x173)
+0040: 48 89 d3                   ; mov rbx, rdx
+0043: 44 89 c1                   ; mov ecx, r8d
+0046: 48 d3 eb                   ; shr rbx, cl
+0049: f6 c3 01                   ; test bl, 1
+004c: 0f 84 19 01 00 00          ; jz next_s (0x16b)
+0052: 46 0f b6 54 c7 04          ; movzx r10d, byte ptr [rdi + r8*8 + 4]
+0058: 49 39 f2                   ; cmp r10, rsi
+005b: 0f 83 0a 01 00 00          ; jae next_s (0x16b)
+0061: 46 0f b6 1c c7             ; movzx r11d, byte ptr [rdi + r8*8]
+0066: 42 0f b6 5c c7 01          ; movzx ebx, byte ptr [rdi + r8*8 + 1]
+006c: 46 0f b6 64 c7 02          ; movzx r12d, byte ptr [rdi + r8*8 + 2]
+0072: 46 0f b6 6c c7 03          ; movzx r13d, byte ptr [rdi + r8*8 + 3]
+0078: 45 89 ce                   ; mov r14d, r9d
+007b: 41 f6 c5 01                ; test r13b, 1
+007f: 74 10                      ; jz c_ready (0x91)
+0081: 41 83 fe 41                ; cmp r14d, 0x41
+0085: 72 0a                      ; jb c_ready (0x91)
+0087: 41 83 fe 5a                ; cmp r14d, 0x5a
+008b: 77 04                      ; ja c_ready (0x91)
+008d: 41 83 ce 20                ; or r14d, 0x20
+0091: 41 83 fb 01                ; c_ready: cmp r11d, 1
+0095: 75 21                      ; jne chk_any (0xb8)
+0097: 41 f6 c5 01                ; test r13b, 1
+009b: 74 0d                      ; jz char_cmp (0xaa)
+009d: 83 fb 41                   ; cmp ebx, 0x41
+00a0: 72 08                      ; jb char_cmp (0xaa)
+00a2: 83 fb 5a                   ; cmp ebx, 0x5a
+00a5: 77 03                      ; ja char_cmp (0xaa)
+00a7: 83 cb 20                   ; or ebx, 0x20
+00aa: 41 39 de                   ; char_cmp: cmp r14d, ebx
+00ad: 0f 84 ac 00 00 00          ; je set_bit (0x15f)
+00b3: e9 b3 00 00 00             ; jmp next_s (0x16b)
+00b8: 41 83 fb 02                ; chk_any: cmp r11d, 2
+00bc: 75 17                      ; jne chk_range (0xd5)
+00be: 85 db                      ; test ebx, ebx
+00c0: 0f 85 99 00 00 00          ; jnz set_bit (0x15f)
+00c6: 41 83 f9 0a                ; cmp r9d, 10
+00ca: 0f 85 8f 00 00 00          ; jne set_bit (0x15f)
+00d0: e9 96 00 00 00             ; jmp next_s (0x16b)
+00d5: 41 83 fb 03                ; chk_range: cmp r11d, 3
+00d9: 75 13                      ; jne chk_class (0xee)
+00db: 41 39 de                   ; cmp r14d, ebx
+00de: 0f 82 87 00 00 00          ; jb next_s (0x16b)
+00e4: 45 39 e6                   ; cmp r14d, r12d
+00e7: 76 76                      ; jbe set_bit (0x15f)
+00e9: e9 7d 00 00 00             ; jmp next_s (0x16b)
+00ee: 41 83 fb 04                ; chk_class: cmp r11d, 4
+00f2: 75 77                      ; jne next_s (0x16b)
+00f4: 83 fb 05                   ; cmp ebx, 5
+00f7: 77 72                      ; ja next_s (0x16b)
+00f9: 89 d9                      ; mov ecx, ebx
+00fb: d1 e9                      ; shr ecx, 1
+00fd: 83 e3 01                   ; and ebx, 1
+0100: 45 31 db                   ; xor r11d, r11d
+0103: 85 c9                      ; test ecx, ecx
+0105: 75 0e                      ; jnz cls_w (0x115)
+0107: 45 8d 61 d0                ; cls_d: lea r12d, [r9 - 0x30]
+010b: 41 83 fc 09                ; cmp r12d, 9
+010f: 41 0f 96 c3                ; setbe r11b
+0113: eb 41                      ; jmp cls_inv (0x156)
+0115: 83 f9 01                   ; cls_w: cmp ecx, 1
+0118: 75 25                      ; jne cls_s (0x13f)
+011a: 45 8d 61 d0                ; lea r12d, [r9 - 0x30]
+011e: 41 83 fc 09                ; cmp r12d, 9
+0122: 76 2f                      ; jbe cls_yes (0x153)
+0124: 45 89 cc                   ; mov r12d, r9d
+0127: 41 83 cc 20                ; or r12d, 0x20
+012b: 41 83 ec 61                ; sub r12d, 0x61
+012f: 41 83 fc 19                ; cmp r12d, 25
+0133: 76 1e                      ; jbe cls_yes (0x153)
+0135: 41 83 f9 5f                ; cmp r9d, 0x5f
+0139: 41 0f 94 c3                ; sete r11b
+013d: eb 17                      ; jmp cls_inv (0x156)
+013f: 41 83 f9 20                ; cls_s: cmp r9d, 0x20
+0143: 74 0e                      ; je cls_yes (0x153)
+0145: 45 8d 61 f7                ; lea r12d, [r9 - 9]
+0149: 41 83 fc 04                ; cmp r12d, 4
+014d: 41 0f 96 c3                ; setbe r11b
+0151: eb 03                      ; jmp cls_inv (0x156)
+0153: 41 ff c3                   ; cls_yes: inc r11d
+0156: 41 31 db                   ; cls_inv: xor r11d, ebx
+0159: 41 83 e3 01                ; and r11d, 1
+015d: 74 0c                      ; jz next_s (0x16b)
+015f: 4c 89 fb                   ; set_bit: mov rbx, r15
+0162: 44 89 d1                   ; mov ecx, r10d
+0165: 48 d3 e3                   ; shl rbx, cl
+0168: 48 09 d8                   ; or rax, rbx
+016b: 49 ff c0                   ; next_s: inc r8
+016e: e9 c4 fe ff ff             ; jmp loop (0x37)
+0173: 41 5f                      ; epilogue: pop r15
+0175: 41 5e                      ; pop r14
+0177: 41 5d                      ; pop r13
+0179: 41 5c                      ; pop r12
+017b: 5b                         ; pop rbx
+017c: c3                         ; ret

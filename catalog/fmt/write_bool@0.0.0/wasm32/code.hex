@@ -1,0 +1,28 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 08                                        ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                      ; (i32, i32, i32) -> i32
+0012: 03 02                                        ; function section
+0014: 01 00                                        ; 1 func: type 0
+0016: 05 04                                        ; memory section
+0018: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001c: 07 17                                        ; export section
+001e: 02                                           ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0028: 0a 77 72 69 74 65 5f 62 6f 6f 6c 00 00       ; export "write_bool" func 0
+0035: 0a 5c                                        ; code section (92 bytes)
+0037: 01                                           ; 1 body
+0038: 5a                                           ; body size (90 bytes)
+0039: 00                                           ; 0 locals
+003a: 20 02 04 40                                  ; if val != 0
+003e: 20 01 41 04 49 04 40 41 7f 0f 0b             ; if cap <u 4 return -1
+0049: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b       ; if dst >u 65532 return -1
+0056: 20 00 41 f4 e4 d5 ab 06 36 00 00             ; i32.store(dst, "true")
+0061: 41 04 0f                                     ; return 4
+0064: 0b                                           ; end if
+0065: 20 01 41 05 49 04 40 41 7f 0f 0b             ; if cap <u 5 return -1
+0070: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b       ; if dst >u 65531 return -1
+007d: 20 00 41 e6 c2 b1 9b 07 36 00 00             ; i32.store(dst, "fals")
+0088: 20 00 41 e5 00 3a 00 04                      ; i32.store8(dst+4, 'e')
+0090: 41 05                                        ; i32.const 5
+0092: 0b                                           ; end

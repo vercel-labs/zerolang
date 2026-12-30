@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "hrr_exact",
+      "buffers": {
+        "buf": "0303cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 34
+        },
+        "len": 34
+      },
+      "returns": {
+        "is_hrr": 1
+      }
+    },
+    {
+      "name": "hrr_1bit_flip",
+      "buffers": {
+        "buf": "0303cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 34
+        },
+        "len": 34
+      },
+      "returns": {
+        "is_hrr": 0
+      }
+    },
+    {
+      "name": "wrong_ver",
+      "buffers": {
+        "buf": "0301cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 34
+        },
+        "len": 34
+      },
+      "returns": {
+        "is_hrr": 0
+      }
+    },
+    {
+      "name": "normal_sh",
+      "buffers": {
+        "buf": "03031111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 34
+        },
+        "len": 34
+      },
+      "returns": {
+        "is_hrr": 0
+      }
+    },
+    {
+      "name": "short",
+      "buffers": {
+        "buf": "0303cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 32
+        },
+        "len": 32
+      },
+      "returns": {
+        "is_hrr": 0
+      }
+    }
+  ]
+}

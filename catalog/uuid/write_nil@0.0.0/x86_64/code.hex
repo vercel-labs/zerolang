@@ -1,0 +1,4 @@
+0000: 31 c0                ; xor eax, eax
+0002: 48 89 07             ; mov [rdi], rax
+0005: 48 89 47 08          ; mov [rdi+8], rax
+0009: c3                   ; ret

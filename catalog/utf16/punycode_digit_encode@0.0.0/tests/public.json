@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_lo",
+      "params": {
+        "d": 0,
+        "upper": 0
+      },
+      "returns": {
+        "ch": 97
+      }
+    },
+    {
+      "name": "zero_up",
+      "params": {
+        "d": 0,
+        "upper": 1
+      },
+      "returns": {
+        "ch": 65
+      }
+    },
+    {
+      "name": "25_lo",
+      "params": {
+        "d": 25,
+        "upper": 0
+      },
+      "returns": {
+        "ch": 122
+      }
+    },
+    {
+      "name": "25_up",
+      "params": {
+        "d": 25,
+        "upper": 1
+      },
+      "returns": {
+        "ch": 90
+      }
+    },
+    {
+      "name": "26_dig0",
+      "params": {
+        "d": 26,
+        "upper": 0
+      },
+      "returns": {
+        "ch": 48
+      }
+    },
+    {
+      "name": "35_dig9",
+      "params": {
+        "d": 35,
+        "upper": 1
+      },
+      "returns": {
+        "ch": 57
+      }
+    },
+    {
+      "name": "36_bad",
+      "params": {
+        "d": 36,
+        "upper": 0
+      },
+      "returns": {
+        "ch": -1
+      }
+    },
+    {
+      "name": "255_bad",
+      "params": {
+        "d": 255,
+        "upper": 1
+      },
+      "returns": {
+        "ch": -1
+      }
+    }
+  ]
+}

@@ -538,6 +538,66 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "conditional alive-particle accumulator widens past max=256 in leaf IR return check",
   },
+  {
+    id: "regex/cclass_compile",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "nested ASCII range-fill loop inside character-class parser resets inner counter",
+  },
+  {
+    id: "regex-arm64/cclass_compile",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "AArch64 nested ASCII range-fill loop inside character-class parser resets inner counter",
+  },
+  {
+    id: "regex/escape_meta",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "two independent dynamic length drivers (`len` for input and `out_len` for output)",
+  },
+  {
+    id: "regex-arm64/escape_meta",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 two independent dynamic length drivers (`len` for input and `out_len` for output)",
+  },
+  {
+    id: "regex/find_literal",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "nested inner needle comparison loop inside outer haystack scan resets inner counter",
+  },
+  {
+    id: "regex-arm64/find_literal",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 dual dynamic length drivers (`hay_len` and `needle_len`)",
+  },
+  {
+    id: "regex/fuzzy_subseq_score",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "dual dynamic length drivers (`pat_len` and `text_len`)",
+  },
+  {
+    id: "regex-arm64/fuzzy_subseq_score",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "AArch64 dual dynamic length drivers (`pat_len` and `text_len`)",
+  },
+  {
+    id: "regex-arm64/nfa_epsilon_close",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 scaled `n_states * 8` NFA instruction table indexing",
+  },
+  {
+    id: "regex-arm64/nfa_step",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 scaled `n_states * 8` NFA instruction table indexing",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(

@@ -1,0 +1,53 @@
+; regex/shorthand_match (linux-x86_64, zerolang-leaf-v1)
+; rdi = cls_id (0=\d, 1=\D, 2=\w, 3=\W, 4=\s, 5=\S, 6=\h, 7=\v), rsi = ch (0..255) -> rax = 0 | 1
+0000: 31 c0                ; xor eax, eax
+0002: 48 81 fe ff 00 00 00 ; cmp rsi, 255
+0009: 77 74                ; ja done
+000b: 48 83 ff 07          ; cmp rdi, 7
+000f: 77 6e                ; ja done
+0011: 89 fa                ; mov edx, edi
+0013: d1 ea                ; shr edx, 1
+0015: 74 24                ; jz is_d (0x3b)
+0017: ff ca                ; dec edx
+0019: 74 2b                ; jz is_w (0x46)
+001b: ff ca                ; dec edx
+001d: 74 44                ; jz is_s (0x63)
+001f: 83 ff 06             ; cmp edi, 6
+0022: 75 0d                ; jne is_v (0x31)
+0024: 83 fe 20             ; cmp esi, 0x20
+0027: 74 05                ; je ret1 (0x2e)
+0029: 83 fe 09             ; cmp esi, 9
+002c: 75 51                ; jne done (0x7f)
+002e: ff c0                ; ret1: inc eax
+0030: c3                   ; ret
+0031: 8d 4e f6             ; is_v: lea ecx, [rsi - 10]
+0034: 83 f9 03             ; cmp ecx, 3
+0037: 0f 96 c0             ; setbe al
+003a: c3                   ; ret
+003b: 8d 4e d0             ; is_d: lea ecx, [rsi - 0x30]
+003e: 83 f9 09             ; cmp ecx, 9
+0041: 0f 96 c0             ; setbe al
+0044: eb 2f                ; jmp apply_inv (0x75)
+0046: 8d 4e d0             ; is_w: lea ecx, [rsi - 0x30]
+0049: 83 f9 09             ; cmp ecx, 9
+004c: 76 25                ; jbe set1_inv (0x73)
+004e: 89 f1                ; mov ecx, esi
+0050: 83 c9 20             ; or ecx, 0x20
+0053: 83 e9 61             ; sub ecx, 0x61
+0056: 83 f9 19             ; cmp ecx, 25
+0059: 76 18                ; jbe set1_inv (0x73)
+005b: 83 fe 5f             ; cmp esi, 0x5f
+005e: 0f 94 c0             ; sete al
+0061: eb 12                ; jmp apply_inv (0x75)
+0063: 83 fe 20             ; is_s: cmp esi, 0x20
+0066: 74 0b                ; je set1_inv (0x73)
+0068: 8d 4e f7             ; lea ecx, [rsi - 9]
+006b: 83 f9 04             ; cmp ecx, 4
+006e: 0f 96 c0             ; setbe al
+0071: eb 02                ; jmp apply_inv (0x75)
+0073: ff c0                ; set1_inv: inc eax
+0075: 89 fa                ; apply_inv: mov edx, edi
+0077: 83 e2 01             ; and edx, 1
+007a: 31 d0                ; xor eax, edx
+007c: 83 e0 01             ; and eax, 1
+007f: c3                   ; done: ret

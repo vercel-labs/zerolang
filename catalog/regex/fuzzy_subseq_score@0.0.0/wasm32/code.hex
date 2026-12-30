@@ -1,0 +1,52 @@
+0000: 00 61 73 6d                                                                                     ; magic \0asm
+0004: 01 00 00 00                                                                                     ; version 1
+0008: 01 09                                                                                           ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                      ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                                           ; function section
+0015: 01 00                                                                                           ; 1 func: type 0
+0017: 05 04                                                                                           ; memory section
+0019: 01 01 01 01                                                                                     ; 1 mem: min=1 max=1
+001d: 07 1f                                                                                           ; export section
+001f: 02                                                                                              ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                      ; export "memory" mem 0
+0029: 12 66 75 7a 7a 79 5f 73 75 62 73 65 71 5f 73 63 6f 72 65 00 00                                  ; export "fuzzy_subseq_score" func 0
+003e: 0a c6 02                                                                                        ; code section
+0041: 01                                                                                              ; 1 body
+0042: c3 02                                                                                           ; body size
+0044: 01 0a 7f                                                                                        ; 10 i32 locals: 4=score,5=ti,6=pi,7=consec,8=prev,9=t,10=p,11=tl,12=pl,13=addr
+0047: 20 01 45 04 40 41 00 0f 0b                                                                      ; if pat_len == 0 return 0
+0050: 20 01 20 03 4b 04 40 41 7f 0f 0b                                                                ; if pat_len >u text_len return -1
+005b: 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                                                          ; if pat_len >u 65536 return -1
+0068: 20 03 41 80 80 04 4b 04 40 41 7f 0f 0b                                                          ; if text_len >u 65536 return -1
+0075: 02 40                                                                                           ; block $done
+0077: 03 40                                                                                           ; loop $scan
+0079: 20 05 20 03 4f 0d 01                                                                            ; if ti >=u text_len br $done
+0080: 20 06 20 01 4f 0d 01                                                                            ; if pi >=u pat_len br $done
+0087: 20 02 20 05 6a 22 0d 41 80 80 04 4f 04 40 41 7f 0f 0b                                           ; addr = text + ti; if addr >=u 65536 return -1
+0099: 20 0d 2d 00 00 22 09 21 0b                                                                      ; t = mem[addr]; tl = t
+00a2: 20 00 20 06 6a 22 0d 41 80 80 04 4f 04 40 41 7f 0f 0b                                           ; addr = pat + pi; if addr >=u 65536 return -1
+00b4: 20 0d 2d 00 00 22 0a 21 0c                                                                      ; p = mem[addr]; pl = p
+00bd: 20 0b 41 c1 00 6b 41 19 4d 04 40 20 0b 41 20 72 21 0b 0b                                        ; if (tl - 'A') <=u 25 tl |= 0x20
+00d0: 20 0c 41 c1 00 6b 41 19 4d 04 40 20 0c 41 20 72 21 0c 0b                                        ; if (pl - 'A') <=u 25 pl |= 0x20
+00e3: 20 0b 20 0c 46 04 40                                                                            ; if tl == pl
+00ea: 20 04 41 10 6a 21 04                                                                            ; score += 16
+00f1: 20 09 20 0a 46 04 40 20 04 41 02 6a 21 04 0b                                                    ; if t == p score += 2
+0100: 20 05 45 04 40 20 04 41 18 6a 21 04 05                                                          ; if ti == 0 score += 24 else
+010d: 20 08 41 2f 46 20 08 41 df 00 46 72 20 08 41 2d 46 72 20 08 41 2e 46 72 20 08 41 20 46 72 04 40 ; if prev in {'/','_','-','.',' '}
+012d: 20 04 41 10 6a 21 04 0b 0b                                                                      ; score += 16; end; end
+0136: 20 07 04 40 20 04 41 0c 6a 21 04 0b                                                             ; if consec score += 12
+0142: 41 01 21 07                                                                                     ; consec = 1
+0146: 20 06 41 01 6a 21 06                                                                            ; pi += 1
+014d: 05                                                                                              ; else (mismatch)
+014e: 20 06 04 40 20 04 41 01 6b 21 04 0b                                                             ; if pi > 0 score -= 1
+015a: 41 00 21 07                                                                                     ; consec = 0
+015e: 0b                                                                                              ; end if tl == pl
+015f: 20 09 21 08                                                                                     ; prev = t
+0163: 20 05 41 01 6a 21 05                                                                            ; ti += 1
+016a: 0c 00                                                                                           ; br $scan
+016c: 0b                                                                                              ; end loop
+016d: 0b                                                                                              ; end block
+016e: 20 06 20 01 49 04 40 41 7f 0f 0b                                                                ; if pi <u pat_len return -1
+0179: 20 04 41 01 48 04 40 41 01 0f 0b                                                                ; if score <s 1 return 1
+0184: 20 04                                                                                           ; result score
+0186: 0b                                                                                              ; end

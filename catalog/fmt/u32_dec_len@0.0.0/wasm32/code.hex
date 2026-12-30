@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                               ; magic \0asm
+0004: 01 00 00 00                               ; version 1
+0008: 01 06                                     ; type section
+000a: 01 60 01 7f 01 7f                         ; (i32) -> i32
+0010: 03 02                                     ; function section
+0012: 01 00                                     ; 1 func: type 0
+0014: 05 04                                     ; memory section
+0016: 01 01 01 01                               ; 1 mem: min=1 max=1
+001a: 07 18                                     ; export section
+001c: 02                                        ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                ; export "memory" mem 0
+0026: 0b 75 33 32 5f 64 65 63 5f 6c 65 6e 00 00 ; export "u32_dec_len" func 0
+0034: 0a 4e                                     ; code section (78 bytes)
+0036: 01                                        ; 1 body
+0037: 4c                                        ; body size (76 bytes)
+0038: 00                                        ; 0 locals
+0039: 41 01                                     ; acc = 1
+003b: 20 00 41 0a 4f 6a                         ; acc += (v >=u 10)
+0041: 20 00 41 e4 00 4f 6a                      ; acc += (v >=u 100)
+0048: 20 00 41 e8 07 4f 6a                      ; acc += (v >=u 1000)
+004f: 20 00 41 90 ce 00 4f 6a                   ; acc += (v >=u 10000)
+0057: 20 00 41 a0 8d 06 4f 6a                   ; acc += (v >=u 100000)
+005f: 20 00 41 c0 84 3d 4f 6a                   ; acc += (v >=u 1000000)
+0067: 20 00 41 80 ad e2 04 4f 6a                ; acc += (v >=u 10000000)
+0070: 20 00 41 80 c2 d7 2f 4f 6a                ; acc += (v >=u 100000000)
+0079: 20 00 41 80 94 eb dc 03 4f 6a             ; acc += (v >=u 1000000000)
+0083: 0b                                        ; end
