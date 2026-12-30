@@ -1,0 +1,16 @@
+; chan/watermark_state (linux-x86_64, zerolang-leaf-v1)
+; rdi = used, rsi = low_wm, rdx = high_wm (u32) -> rax = 3(invalid), 2(high), 0(low), 1(mid)
+0000: 39 d6          ; cmp esi, edx
+0002: 77 17          ; ja ret3
+0004: 39 d7          ; cmp edi, edx
+0006: 73 0d          ; jae ret2
+0008: 39 f7          ; cmp edi, esi
+000a: 76 06          ; jbe ret0
+000c: b8 01 00 00 00 ; mov eax, 1
+0011: c3             ; ret
+0012: 31 c0          ; ret0: xor eax, eax
+0014: c3             ; ret
+0015: b8 02 00 00 00 ; ret2: mov eax, 2
+001a: c3             ; ret
+001b: b8 03 00 00 00 ; ret3: mov eax, 3
+0020: c3             ; ret

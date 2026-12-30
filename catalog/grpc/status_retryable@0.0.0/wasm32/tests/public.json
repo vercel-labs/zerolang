@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "ok_0", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] },
+    { "name": "deadline_4", "steps": [{ "args": ["i32:4"], "expected": "i32:1" }] },
+    { "name": "resource_8", "steps": [{ "args": ["i32:8"], "expected": "i32:1" }] },
+    { "name": "aborted_10", "steps": [{ "args": ["i32:10"], "expected": "i32:1" }] },
+    { "name": "unavailable_14", "steps": [{ "args": ["i32:14"], "expected": "i32:1" }] },
+    { "name": "internal_13", "steps": [{ "args": ["i32:13"], "expected": "i32:0" }] },
+    { "name": "unknown_17", "steps": [{ "args": ["i32:17"], "expected": "i32:0" }] }
+  ]
+}

@@ -1,0 +1,96 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "black_dark",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "white_light",
+      "steps": [
+        {
+          "args": [
+            "i32:255",
+            "i32:255",
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "gray127_dark",
+      "steps": [
+        {
+          "args": [
+            "i32:127",
+            "i32:127",
+            "i32:127"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "gray128_light",
+      "steps": [
+        {
+          "args": [
+            "i32:128",
+            "i32:128",
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "pure_red_dark",
+      "steps": [
+        {
+          "args": [
+            "i32:255",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "pure_green_light",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:255",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "pure_blue_dark",
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0",
+            "i32:255"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

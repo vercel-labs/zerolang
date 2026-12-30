@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "true_frame", "mem_writes": [{ "offset": 16, "hex": "23740d0a" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:1" }] },
+    { "name": "false_frame", "mem_writes": [{ "offset": 16, "hex": "23660d0a" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:0" }] },
+    { "name": "bad_char", "mem_writes": [{ "offset": 16, "hex": "23310d0a" }], "steps": [{ "args": ["i32:16", "i32:4"], "expected": "i32:-1" }] },
+    { "name": "high_offset_65532", "mem_writes": [{ "offset": 65532, "hex": "23740d0a" }], "steps": [{ "args": ["i32:65532", "i32:4"], "expected": "i32:1" }] }
+  ]
+}

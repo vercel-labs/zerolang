@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "trace_bin", "buffers": { "buf": "677270632d74726163652d62696e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 14 }, "len": 14 }, "returns": { "is_bin": 1 } },
+    { "name": "bare_dash_bin_rejected", "buffers": { "buf": "2d62696e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "is_bin": 0 } },
+    { "name": "ascii_header", "buffers": { "buf": "677270632d737461747573" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 11 }, "len": 11 }, "returns": { "is_bin": 0 } },
+    { "name": "min_len_5_a_bin", "buffers": { "buf": "612d62696e" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "is_bin": 1 } }
+  ]
+}

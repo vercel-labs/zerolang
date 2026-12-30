@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "valid_terminate", "buffers": { "buf": "5800000004" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "matched": 1 } },
+    { "name": "short_4", "buffers": { "buf": "58000000" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 4 }, "len": 4 }, "returns": { "matched": 0 } },
+    { "name": "bad_len_5", "buffers": { "buf": "5800000005" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "matched": 0 } },
+    { "name": "sync_not_terminate", "buffers": { "buf": "5300000004" }, "params": { "buf": { "buffer": "buf", "offset": 0, "len": 5 }, "len": 5 }, "returns": { "matched": 0 } }
+  ]
+}

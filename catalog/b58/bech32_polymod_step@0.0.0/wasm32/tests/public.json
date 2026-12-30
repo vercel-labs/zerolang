@@ -1,0 +1,83 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "init_1_val_3",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:3"
+          ],
+          "expected": "i64:35"
+        }
+      ]
+    },
+    {
+      "name": "zero_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bit0_gen",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:33554432",
+            "i64:0"
+          ],
+          "expected": "i64:996825010"
+        }
+      ]
+    },
+    {
+      "name": "all_5_gens",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1040187392",
+            "i64:31"
+          ],
+          "expected": "i64:349016404"
+        }
+      ]
+    },
+    {
+      "name": "mixed_vector",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:305419896",
+            "i64:19"
+          ],
+          "expected": "i64:10660732"
+        }
+      ]
+    },
+    {
+      "name": "high_bits_masked",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1073741823",
+            "i64:37"
+          ],
+          "expected": "i64:724725422"
+        }
+      ]
+    }
+  ]
+}

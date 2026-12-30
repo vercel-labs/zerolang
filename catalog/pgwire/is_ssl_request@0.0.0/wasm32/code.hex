@@ -1,0 +1,20 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1b                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0e 69 73 5f 73 73 6c 5f 72 65 71 75 65 73 74 00 00             ; export "is_ssl_request" func 0
+0038: 0a 35                                                          ; code section
+003a: 01                                                             ; 1 body
+003b: 33                                                             ; body size
+003c: 00                                                             ; 0 locals
+003d: 20 01 41 08 49 04 40 41 00 0f 0b                               ; if len <u 8 return 0
+0048: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b                         ; if buf >u 65528 return 0
+0055: 20 00 28 00 00 41 80 80 80 c0 00 46                            ; buf[0..4] == 0x08000000 (8 BE)
+0061: 20 00 28 00 04 41 84 a4 db f8 02 46 71 0b                      ; && buf[4..8] == 0x2f16d204 (80877103 BE); end

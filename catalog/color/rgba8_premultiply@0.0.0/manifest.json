@@ -300,6 +300,63 @@
       },
       "bundle_digest": "sha256:d994ae428d8835820127bab64bb6b107c16fa26241ebf27ec950559c0e9299b0",
       "tests_digest": "sha256:31ea99dbb9f081b5776bf5547086c1a9670f01e4acbb8b6b906a4a6ebe02fd87"
+    },
+    "wasm32": {
+      "id": "color-wasm/rgba8_premultiply",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "color-wasm/rgba8_premultiply",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:851c2a842df7bb81aea98465a8e2e4842624749e52b7d21ed6170ecac8008a32",
+        "code_bytes": 290,
+        "export": "rgba8_premultiply",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "dst",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "src",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "npixels",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "rc",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": "npixels"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:42f7d45d36007278bdd4086bae65e0674b18c6ddf6f10063b9e9410d42e62d7d",
+        "wasm32/code.hex": "sha256:564f1c91c6bcfb1c9da2f75ada71e42fd08375393b0ec1903f010e712f364c83",
+        "wasm32/tests/public.json": "sha256:1879bc5243032b808cbc8f3cf5ec751adcb8bea65b0ac97b1c256b6bec3cd582"
+      },
+      "bundle_digest": "sha256:7fd8e87c830e6ffcd5eab43115ac1c7a98c48fcb3161c8d5a4d2ddbeb9f01c32",
+      "tests_digest": "sha256:51141fc2c94e55de685f35c1822266be8bb0d0b7c70d889cc039354d881c6604"
     }
   }
 }

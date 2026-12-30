@@ -1,0 +1,9 @@
+0000: 1f 7c 00 f1          ; cmp x0, #0x1f
+0004: 89 00 00 54          ; b.ls ret_one (-> 0014)
+0008: 1f fc 01 f1          ; cmp x0, #0x7f
+000c: 40 00 00 54          ; b.eq ret_one (-> 0014)
+0010: 03 00 00 14          ; b ret_zero (-> 001c)
+0014: 20 00 80 d2          ; ret_one: movz x0, #1
+0018: c0 03 5f d6          ; ret
+001c: 00 00 80 d2          ; ret_zero: movz x0, #0
+0020: c0 03 5f d6          ; ret

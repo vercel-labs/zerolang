@@ -13,3 +13,9 @@ Classify any MessagePack format byte `b` (`0..255`) into its type family: `0`=ne
 
 - ABI: `x0 = b` (`0..255`) -> `x0 = kind` (`0..9`).
 - Edge cases: covers all 16 contiguous MessagePack format ranges across `0x00..0xff` with zero gaps.
+
+## wasm32
+
+Classify MessagePack format byte `b` (`0..255`) into type family `0..9`.
+
+- ABI: `(b: i32) -> kind: i32`.

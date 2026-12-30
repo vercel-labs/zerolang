@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "zero", "params": { "raw_len": 0 }, "returns": { "enc_len": 0 } },
+    { "name": "one", "params": { "raw_len": 1 }, "returns": { "enc_len": 2 } },
+    { "name": "two", "params": { "raw_len": 2 }, "returns": { "enc_len": 3 } },
+    { "name": "three", "params": { "raw_len": 3 }, "returns": { "enc_len": 4 } },
+    { "name": "sha256_32", "params": { "raw_len": 32 }, "returns": { "enc_len": 43 } }
+  ]
+}

@@ -1,0 +1,221 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "byte_00",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:1"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "00"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "3030"
+        }
+      ]
+    },
+    {
+      "name": "byte_09",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:1"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "09"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "3039"
+        }
+      ]
+    },
+    {
+      "name": "byte_0a",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:1"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "0a"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "3041"
+        }
+      ]
+    },
+    {
+      "name": "byte_ff",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:1"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "ff"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4646"
+        }
+      ]
+    },
+    {
+      "name": "deadbeef",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:4"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "deadbeef"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "4445414442454546"
+        }
+      ]
+    },
+    {
+      "name": "all_16_nibbles",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:8"
+          ],
+          "expected": "i32:16"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "0123456789abcdef"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "30313233343536373839414243444546"
+        }
+      ]
+    },
+    {
+      "name": "ascii_Hi_bang",
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:96",
+            "i32:3"
+          ],
+          "expected": "i32:6"
+        }
+      ],
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "a5a5a5a5a5a5"
+        },
+        {
+          "offset": 96,
+          "hex": "486921"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 64,
+          "hex": "343836393231"
+        }
+      ]
+    }
+  ]
+}

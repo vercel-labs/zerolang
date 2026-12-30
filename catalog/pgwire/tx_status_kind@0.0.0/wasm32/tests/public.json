@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "idle_I", "steps": [{ "args": ["i32:73"], "expected": "i32:1" }] },
+    { "name": "in_tx_T", "steps": [{ "args": ["i32:84"], "expected": "i32:2" }] },
+    { "name": "failed_tx_E", "steps": [{ "args": ["i32:69"], "expected": "i32:3" }] },
+    { "name": "other_X", "steps": [{ "args": ["i32:88"], "expected": "i32:0" }] }
+  ]
+}

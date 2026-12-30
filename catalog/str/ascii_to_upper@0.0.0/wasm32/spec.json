@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "uppered"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "ch"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 255
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 97
+              }
+            },
+            {
+              "op": "ule",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "ch"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 255
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 122
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "ch"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 255
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 32
+          }
+        },
+        "else": {
+          "op": "bitand",
+          "a": {
+            "op": "param",
+            "name": "ch"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 255
+          }
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "ch",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "uppered",
+      "sort": "u32"
+    }
+  ]
+}

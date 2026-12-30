@@ -1,0 +1,113 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_29",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:29"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "black_30",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:30"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "white_37",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:37"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "ext_38",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:38"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bg_40",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:40"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "below_89",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:89"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "bright_black_90",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:90"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "bright_white_97",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:97"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "above_98",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:98"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,181 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "below_10_slash_8",
+      "steps": [
+        {
+          "args": [
+            "i32:167772159"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "start_10_0_0_0",
+      "steps": [
+        {
+          "args": [
+            "i32:167772160"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "end_10_255_255_255",
+      "steps": [
+        {
+          "args": [
+            "i32:184549375"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_10_slash_8",
+      "steps": [
+        {
+          "args": [
+            "i32:184549376"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "below_172_16_slash_12",
+      "steps": [
+        {
+          "args": [
+            "i32:2886729727"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "start_172_16_0_0",
+      "steps": [
+        {
+          "args": [
+            "i32:2886729728"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mid_172_24_1_2",
+      "steps": [
+        {
+          "args": [
+            "i32:2887254274"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "end_172_31_255_255",
+      "steps": [
+        {
+          "args": [
+            "i32:2887778303"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_172_16_slash_12",
+      "steps": [
+        {
+          "args": [
+            "i32:2887778304"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "below_192_168_slash_16",
+      "steps": [
+        {
+          "args": [
+            "i32:3232235519"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "start_192_168_0_0",
+      "steps": [
+        {
+          "args": [
+            "i32:3232235520"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "end_192_168_255_255",
+      "steps": [
+        {
+          "args": [
+            "i32:3232301055"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "above_192_168_slash_16",
+      "steps": [
+        {
+          "args": [
+            "i32:3232301056"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "loopback_127_0_0_1",
+      "steps": [
+        {
+          "args": [
+            "i32:2130706433"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "public_8_8_8_8",
+      "steps": [
+        {
+          "args": [
+            "i32:134744072"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "broadcast_255_255_255_255",
+      "steps": [
+        {
+          "args": [
+            "i32:4294967295"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

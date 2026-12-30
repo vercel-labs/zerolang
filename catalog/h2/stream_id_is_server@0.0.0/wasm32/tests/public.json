@@ -1,0 +1,10 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "conn_stream_0", "steps": [{ "args": ["i32:0"], "expected": "i32:0" }] },
+    { "name": "client_stream_1", "steps": [{ "args": ["i32:1"], "expected": "i32:0" }] },
+    { "name": "server_stream_2", "steps": [{ "args": ["i32:2"], "expected": "i32:1" }] },
+    { "name": "r_bit_set_stream_4", "steps": [{ "args": ["i32:-2147483644"], "expected": "i32:1" }] },
+    { "name": "r_bit_only_stream_0", "steps": [{ "args": ["i32:-2147483648"], "expected": "i32:0" }] }
+  ]
+}

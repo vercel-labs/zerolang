@@ -1,0 +1,16 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> i32
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 07 13                                                 ; export section
+0016: 01                                                    ; 1 export
+0017: 0f 61 73 63 69 69 5f 69 73 5f 78 64 69 67 69 74 00 00 ; export "ascii_is_xdigit" func 0
+0029: 0a 19                                                 ; code section
+002b: 01                                                    ; 1 body
+002c: 17                                                    ; body size (23)
+002d: 00                                                    ; 0 locals
+002e: 20 00 41 30 6b 41 09 4d                               ; (ch - '0') <=u 9
+0036: 20 00 41 20 72 41 e1 00 6b 41 05 4d                   ; ((ch | 0x20) - 'a') <=u 5
+0042: 72 0b                                                 ; i32.or; end

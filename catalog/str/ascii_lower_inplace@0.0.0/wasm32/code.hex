@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                                                        ; magic \0asm
+0004: 01 00 00 00                                                                                        ; version 1
+0008: 01 07                                                                                              ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                               ; (i32, i32) -> i32
+0011: 03 02                                                                                              ; function section
+0013: 01 00                                                                                              ; 1 func: type 0
+0015: 05 04                                                                                              ; memory section
+0017: 01 01 01 01                                                                                        ; 1 mem: min=1 max=1
+001b: 07 20                                                                                              ; export section
+001d: 02                                                                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                         ; export "memory" mem 0
+0027: 13 61 73 63 69 69 5f 6c 6f 77 65 72 5f 69 6e 70 6c 61 63 65 00 00                                  ; export "ascii_lower_inplace" func 0
+003d: 0a 5a                                                                                              ; code section
+003f: 01                                                                                                 ; 1 body
+0040: 58                                                                                                 ; body size (88)
+0041: 01 02 7f                                                                                           ; 2 i32 locals: 2=i, 3=b
+0044: 20 00 41 80 e0 03 4b 04 40 41 00 0f 0b                                                             ; if buf >u 61440: return 0
+0051: 20 01 41 80 20 4b 04 40 41 00 0f 0b                                                                ; if len >u 4096: return 0
+005d: 20 01 45 04 40 41 00 0f 0b                                                                         ; if len == 0: return 0
+0066: 03 40                                                                                              ; loop (insn 21 = 0x15)
+0068: 20 00 20 02 6a 2d 00 00 22 03 41 c1 00 6b 41 19 4d 04 40 20 00 20 02 6a 20 03 41 20 6a 3a 00 00 0b ; b=buf[i]; if 'A'<=b<='Z': buf[i]=b+32
+0089: 20 02 41 01 6a 22 02 20 01 49 0d 00                                                                ; i++; br_if 0 (i <u len)
+0095: 0b                                                                                                 ; end loop
+0096: 20 01 0b                                                                                           ; return len; end

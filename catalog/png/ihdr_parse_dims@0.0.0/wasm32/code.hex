@@ -1,0 +1,32 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 07                                                                      ; type section
+000a: 01 60 02 7f 7f 01 7e                                                       ; (i32, i32) -> i64
+0011: 03 02                                                                      ; function section
+0013: 01 00                                                                      ; func 0 -> type 0
+0015: 05 04                                                                      ; memory section
+0017: 01 01 01 01                                                                ; 1 memory, min=1, max=1 page
+001b: 07 1c                                                                      ; export section
+001d: 02                                                                         ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                 ; "memory" -> mem 0
+0027: 0f 69 68 64 72 5f 70 61 72 73 65 5f 64 69 6d 73 00 00                      ; "ihdr_parse_dims" -> func 0
+0039: 0a 9f 02                                                                   ; code section
+003c: 01                                                                         ; 1 body
+003d: 9c 02                                                                      ; body size
+003f: 01 04 7f                                                                   ; 4 i32 locals (w, h, bd, ct)
+0042: 20 01 41 21 49 04 40 42 7f 0f 0b                                           ; if len <u 33 return -1
+004d: 20 00 41 df ff 03 4b 04 40 42 7f 0f 0b                                     ; if buf >u 65503 return -1
+005a: 20 00 28 00 00 41 89 a1 b9 ba 04 47 04 40 42 7f 0f 0b                      ; if u32[buf] != 0x474e5089 return -1
+006c: 20 00 28 00 04 41 8d 94 e8 d0 00 47 04 40 42 7f 0f 0b                      ; if u32[buf+4] != 0x0a1a0a0d return -1
+007e: 20 00 28 00 08 41 80 80 80 e8 00 47 04 40 42 7f 0f 0b                      ; if u32[buf+8] != 0x0d000000 return -1
+0090: 20 00 28 00 0c 41 c9 90 91 92 05 47 04 40 42 7f 0f 0b                      ; if u32[buf+12] != 0x52444849 return -1
+00a2: 20 00 2f 00 10 04 40 42 7f 0f 0b                                           ; if u16[buf+16] != 0 return -1
+00ad: 20 00 2d 00 12 41 08 74 20 00 2d 00 13 72 22 02 45 04 40 42 7f 0f 0b       ; w = be16(buf+18); if w == 0 return -1
+00c4: 20 00 2f 00 14 04 40 42 7f 0f 0b                                           ; if u16[buf+20] != 0 return -1
+00cf: 20 00 2d 00 16 41 08 74 20 00 2d 00 17 72 22 03 45 04 40 42 7f 0f 0b       ; h = be16(buf+22); if h == 0 return -1
+00e6: 20 00 2d 00 18 21 04 20 00 2d 00 19 21 05                                  ; bd = buf[24]; ct = buf[25]
+00f4: 20 00 2d 00 1a 20 00 2d 00 1b 72 04 40 42 7f 0f 0b                         ; if buf[26] || buf[27] return -1
+0105: 20 00 2d 00 1c 41 01 4b 04 40 42 7f 0f 0b                                  ; if buf[28] >u 1 return -1
+0113: 20 05 41 06 4b 20 05 41 01 46 72 20 05 41 05 46 72 04 40 42 7f 0f 0b       ; if ct >u 6 || ct == 1 || ct == 5 return -1
+012a: 20 04 41 08 46 20 04 41 10 46 20 05 41 03 47 71 72 45 04 40 42 7f 0f 0b    ; if !(bd == 8 || (bd == 16 && ct != 3)) return -1
+0142: 20 05 ad 42 28 86 20 04 ad 42 20 86 84 20 03 ad 42 10 86 84 20 02 ad 84 0b ; (ct<<40)|(bd<<32)|(h<<16)|w, end

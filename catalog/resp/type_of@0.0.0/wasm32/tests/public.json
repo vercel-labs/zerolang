@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "plus_1", "steps": [{ "args": ["i32:43"], "expected": "i32:1" }] },
+    { "name": "minus_2", "steps": [{ "args": ["i32:45"], "expected": "i32:2" }] },
+    { "name": "colon_3", "steps": [{ "args": ["i32:58"], "expected": "i32:3" }] },
+    { "name": "dollar_4", "steps": [{ "args": ["i32:36"], "expected": "i32:4" }] },
+    { "name": "star_5", "steps": [{ "args": ["i32:42"], "expected": "i32:5" }] },
+    { "name": "underscore_6", "steps": [{ "args": ["i32:95"], "expected": "i32:6" }] },
+    { "name": "hash_7", "steps": [{ "args": ["i32:35"], "expected": "i32:7" }] },
+    { "name": "comma_8", "steps": [{ "args": ["i32:44"], "expected": "i32:8" }] },
+    { "name": "percent_9", "steps": [{ "args": ["i32:37"], "expected": "i32:9" }] },
+    { "name": "tilde_10", "steps": [{ "args": ["i32:126"], "expected": "i32:10" }] },
+    { "name": "invalid_a", "steps": [{ "args": ["i32:97"], "expected": "i32:0" }] }
+  ]
+}

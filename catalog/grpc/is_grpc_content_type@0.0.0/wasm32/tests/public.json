@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "exact_16", "mem_writes": [{ "offset": 16, "hex": "6170706c69636174696f6e2f67727063" }], "steps": [{ "args": ["i32:16", "i32:16"], "expected": "i32:1" }] },
+    { "name": "proto_suffix", "mem_writes": [{ "offset": 16, "hex": "6170706c69636174696f6e2f677270632b70726f746f" }], "steps": [{ "args": ["i32:16", "i32:22"], "expected": "i32:1" }] },
+    { "name": "high_offset_65520", "mem_writes": [{ "offset": 65520, "hex": "6170706c69636174696f6e2f67727063" }], "steps": [{ "args": ["i32:65520", "i32:16"], "expected": "i32:1" }] },
+    { "name": "grpc_web_dash_rejected", "mem_writes": [{ "offset": 16, "hex": "6170706c69636174696f6e2f677270632d776562" }], "steps": [{ "args": ["i32:16", "i32:20"], "expected": "i32:0" }] }
+  ]
+}

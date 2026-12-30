@@ -1,0 +1,12 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "hours_H", "steps": [{ "args": ["i32:72"], "expected": "i32:1" }] },
+    { "name": "mins_M", "steps": [{ "args": ["i32:77"], "expected": "i32:2" }] },
+    { "name": "secs_S", "steps": [{ "args": ["i32:83"], "expected": "i32:3" }] },
+    { "name": "millis_m", "steps": [{ "args": ["i32:109"], "expected": "i32:4" }] },
+    { "name": "micros_u", "steps": [{ "args": ["i32:117"], "expected": "i32:5" }] },
+    { "name": "nanos_n", "steps": [{ "args": ["i32:110"], "expected": "i32:6" }] },
+    { "name": "invalid_s", "steps": [{ "args": ["i32:115"], "expected": "i32:0" }] }
+  ]
+}

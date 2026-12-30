@@ -1,0 +1,9 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    { "name": "short_8", "buffers": { "hdr": "0000000400000000" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 8 }, "len": 8 }, "returns": { "ftype": -1 } },
+    { "name": "data_0", "buffers": { "hdr": "000005000100000001" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "ftype": 0 } },
+    { "name": "settings_4", "buffers": { "hdr": "000000040100000000" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "ftype": 4 } },
+    { "name": "goaway_7", "buffers": { "hdr": "000008070000000000" }, "params": { "hdr": { "buffer": "hdr", "offset": 0, "len": 9 }, "len": 9 }, "returns": { "ftype": 7 } }
+  ]
+}

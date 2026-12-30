@@ -1,0 +1,20 @@
+; pb/varint_encode_size_u32 (linux-x86_64, zerolang-leaf-v1)
+; rdi = v (0..4294967295) -> rax = encoded varint byte size (1..5)
+0000: 48 83 ff 7f          ; cmp rdi, 0x7f
+0004: 77 06                ; ja c2
+0006: b8 01 00 00 00       ; mov eax, 1
+000b: c3                   ; ret
+000c: 48 81 ff ff 3f 00 00 ; c2: cmp rdi, 0x3fff
+0013: 77 06                ; ja c3
+0015: b8 02 00 00 00       ; mov eax, 2
+001a: c3                   ; ret
+001b: 48 81 ff ff ff 1f 00 ; c3: cmp rdi, 0x1fffff
+0022: 77 06                ; ja c4
+0024: b8 03 00 00 00       ; mov eax, 3
+0029: c3                   ; ret
+002a: 48 81 ff ff ff ff 0f ; c4: cmp rdi, 0x0fffffff
+0031: 77 06                ; ja c5
+0033: b8 04 00 00 00       ; mov eax, 4
+0038: c3                   ; ret
+0039: b8 05 00 00 00       ; c5: mov eax, 5
+003e: c3                   ; ret

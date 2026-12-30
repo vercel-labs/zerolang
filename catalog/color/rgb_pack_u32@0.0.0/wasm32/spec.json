@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    { "name": "r", "kind": "int", "sort": "u32" },
+    { "name": "g", "kind": "int", "sort": "u32" },
+    { "name": "b", "kind": "int", "sort": "u32" }
+  ],
+  "returns": [
+    { "name": "argb", "sort": "u32" }
+  ],
+  "lets": {},
+  "requires": [
+    { "op": "ule", "a": { "op": "param", "name": "r" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "g" }, "b": { "op": "lit", "sort": "u32", "v": 255 } },
+    { "op": "ule", "a": { "op": "param", "name": "b" }, "b": { "op": "lit", "sort": "u32", "v": 255 } }
+  ],
+  "ensures": [
+    { "op": "mem_unchanged_all" },
+    {
+      "op": "eq",
+      "a": { "op": "result", "name": "argb" },
+      "b": {
+        "op": "bitor",
+        "a": {
+          "op": "bitor",
+          "a": { "op": "lit", "sort": "u32", "v": "0xff000000" },
+          "b": { "op": "shl", "a": { "op": "param", "name": "r" }, "b": { "op": "lit", "sort": "u32", "v": 16 } }
+        },
+        "b": {
+          "op": "bitor",
+          "a": { "op": "shl", "a": { "op": "param", "name": "g" }, "b": { "op": "lit", "sort": "u32", "v": 8 } },
+          "b": { "op": "param", "name": "b" }
+        }
+      }
+    }
+  ]
+}

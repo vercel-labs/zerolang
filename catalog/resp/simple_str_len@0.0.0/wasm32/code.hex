@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; func 0 -> type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 1b                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 0e 73 69 6d 70 6c 65 5f 73 74 72 5f 6c 65 6e 00 00             ; export "simple_str_len" func 0
+0038: 0a a0 01                                                       ; code section
+003b: 01                                                             ; 1 body
+003c: 9d 01                                                          ; body size
+003e: 01 03 7f                                                       ; locals: p(2), stop(3), ch(4) : i32
+0041: 20 01 41 03 49 04 40 41 7f 0f 0b                               ; if len <u 3 return -1
+004c: 20 00 41 fd ff 03 4b 04 40 41 7f 0f 0b                         ; if buf >u 65533 return -1
+0059: 20 01 41 80 80 04 20 00 6b 4b 04 40 41 7f 0f 0b                ; if len >u (65536 - buf) return -1
+0069: 20 00 2d 00 00 41 2b 47 04 40 41 7f 0f 0b                      ; if buf[0] != '+' return -1
+0077: 20 00 41 01 6a 21 02                                           ; p = buf + 1
+007e: 20 00 20 01 6a 41 01 6b 22 03 41 ff ff 03 4b 04 40 41 7f 0f 0b ; stop = buf+len-1; guard <= 65535
+0093: 02 40 03 40                                                    ; block $done; loop $scan
+0097: 20 02 20 03 4f 0d 01                                           ; if p >=u stop br $done
+009e: 20 02 2d 00 00 22 04 41 0d 46 04 40                            ; ch = *p; if ch == '\r'
+00aa: 20 02 2d 00 01 41 0a 46 04 40 20 02 20 00 6b 41 01 6b 0f 0b    ; if *(p+1) == '\n' return p - buf - 1
+00be: 41 7f 0f 0b                                                    ; else return -1 (bare CR); end if
+00c2: 20 04 41 0a 46 04 40 41 7f 0f 0b                               ; if ch == '\n' return -1 (bare LF)
+00cd: 20 02 41 01 6a 21 02 0c 00 0b 0b                               ; p += 1; br $scan; end; end
+00d8: 41 7f 0b                                                       ; return -1; end

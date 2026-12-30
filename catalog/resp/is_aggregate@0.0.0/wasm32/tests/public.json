@@ -1,0 +1,14 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    { "name": "bulk_dollar", "steps": [{ "args": ["i32:36"], "expected": "i32:1" }] },
+    { "name": "array_star", "steps": [{ "args": ["i32:42"], "expected": "i32:1" }] },
+    { "name": "map_percent", "steps": [{ "args": ["i32:37"], "expected": "i32:1" }] },
+    { "name": "set_tilde", "steps": [{ "args": ["i32:126"], "expected": "i32:1" }] },
+    { "name": "blob_err_bang", "steps": [{ "args": ["i32:33"], "expected": "i32:1" }] },
+    { "name": "verbatim_eq", "steps": [{ "args": ["i32:61"], "expected": "i32:1" }] },
+    { "name": "push_gt", "steps": [{ "args": ["i32:62"], "expected": "i32:1" }] },
+    { "name": "simple_plus_false", "steps": [{ "args": ["i32:43"], "expected": "i32:0" }] },
+    { "name": "int_colon_false", "steps": [{ "args": ["i32:58"], "expected": "i32:0" }] }
+  ]
+}

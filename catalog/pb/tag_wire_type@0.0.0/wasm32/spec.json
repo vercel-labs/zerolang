@@ -1,0 +1,41 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "wire_type"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "param",
+          "name": "tag"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u32",
+          "v": 7
+        }
+      }
+    }
+  ],
+  "params": [
+    {
+      "name": "tag",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "wire_type",
+      "sort": "u32"
+    }
+  ]
+}

@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7e 01 7e                                     ; (val: i64) -> ch: i64
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func: type 0
+0014: 05 04                                                 ; memory section
+0016: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001a: 07 18                                                 ; export section
+001c: 02                                                    ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0026: 0b 65 6e 63 6f 64 65 5f 63 68 61 72 00 00             ; export "encode_char" func 0
+0034: 0a 51                                                 ; code section (81 bytes)
+0036: 01 4f                                                 ; 1 body (79 bytes)
+0038: 00                                                    ; 0 locals (1B)
+0039: 20 00 42 08 58 04 40 20 00 42 31 7c 0f 0b             ; <=8 -> val+49 (14B)
+0047: 20 00 42 10 58 04 40 20 00 42 38 7c 0f 0b             ; <=16 -> val+56 (14B)
+0055: 20 00 42 15 58 04 40 20 00 42 39 7c 0f 0b             ; <=21 -> val+57 (14B)
+0063: 20 00 42 20 58 04 40 20 00 42 3a 7c 0f 0b             ; <=32 -> val+58 (14B)
+0071: 20 00 42 2b 58 04 40 20 00 42 c0 00 7c 0f 0b          ; <=43 -> val+64 (15B)
+0080: 20 00 42 c1 00 7c 0b                                  ; else -> val+65 (7B)

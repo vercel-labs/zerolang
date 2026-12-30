@@ -1,0 +1,41 @@
+; bson/elem_fixed_len (linux-x86_64, zerolang-leaf-v1)
+; rdi = t (0..255) -> rax = fixed payload bytes (0, 1, 4, 8, 12, 16) for BSON v1.1 fixed-size type, else -1
+0000: 83 ff 06          ; cmp edi, 6
+0003: 74 40             ; je ret0
+0005: 83 ff 0a          ; cmp edi, 10
+0008: 74 3b             ; je ret0
+000a: 83 ff 7f          ; cmp edi, 0x7f
+000d: 74 36             ; je ret0
+000f: 81 ff ff 00 00 00 ; cmp edi, 0xff
+0015: 74 2e             ; je ret0
+0017: 83 ff 08          ; cmp edi, 8
+001a: 74 2c             ; je ret1
+001c: 83 ff 10          ; cmp edi, 16
+001f: 74 2d             ; je ret4
+0021: 83 ff 01          ; cmp edi, 1
+0024: 74 2e             ; je ret8
+0026: 83 ff 09          ; cmp edi, 9
+0029: 74 29             ; je ret8
+002b: 83 ff 11          ; cmp edi, 17
+002e: 74 24             ; je ret8
+0030: 83 ff 12          ; cmp edi, 18
+0033: 74 1f             ; je ret8
+0035: 83 ff 07          ; cmp edi, 7
+0038: 74 20             ; je ret12
+003a: 83 ff 13          ; cmp edi, 19
+003d: 74 21             ; je ret16
+003f: 31 c0             ; xor eax, eax
+0041: 48 ff c8          ; dec rax
+0044: c3                ; ret
+0045: 31 c0             ; ret0: xor eax, eax
+0047: c3                ; ret
+0048: b8 01 00 00 00    ; ret1: mov eax, 1
+004d: c3                ; ret
+004e: b8 04 00 00 00    ; ret4: mov eax, 4
+0053: c3                ; ret
+0054: b8 08 00 00 00    ; ret8: mov eax, 8
+0059: c3                ; ret
+005a: b8 0c 00 00 00    ; ret12: mov eax, 12
+005f: c3                ; ret
+0060: b8 10 00 00 00    ; ret16: mov eax, 16
+0065: c3                ; ret

@@ -1,0 +1,19 @@
+; mqtt/has_packet_id (linux-x86_64, zerolang-leaf-v1)
+; rdi = b0 (0..255) -> rax = 1 if MQTT v5.0 §2.2.1 packet requires 2-byte Packet ID (type 4..11 or PUBLISH QoS 1..2), else 0
+0000: 89 f8          ; mov eax, edi
+0002: c1 e8 04       ; shr eax, 4
+0005: 8d 50 fc       ; lea edx, [rax - 4]
+0008: 83 fa 07       ; cmp edx, 7
+000b: 76 18          ; jbe ret1
+000d: 83 f8 03       ; cmp eax, 3
+0010: 75 10          ; jne ret0
+0012: 89 f8          ; mov eax, edi
+0014: c1 e8 01       ; shr eax, 1
+0017: 83 e0 03       ; and eax, 3
+001a: 83 e8 01       ; sub eax, 1
+001d: 83 f8 01       ; cmp eax, 1
+0020: 76 03          ; jbe ret1
+0022: 31 c0          ; ret0: xor eax, eax
+0024: c3             ; ret
+0025: b8 01 00 00 00 ; ret1: mov eax, 1
+002a: c3             ; ret
