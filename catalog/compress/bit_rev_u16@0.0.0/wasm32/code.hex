@@ -1,0 +1,21 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 07                                           ; type section
+000a: 01 60 02 7f 7f 01 7f                            ; (i32, i32) -> i32
+0011: 03 02                                           ; function section
+0013: 01 00                                           ; 1 func: type 0
+0015: 07 0f                                           ; export section
+0017: 01                                              ; 1 export
+0018: 0b 62 69 74 5f 72 65 76 5f 75 31 36 00 00       ; export "bit_rev_u16" func 0
+0026: 0a 3d                                           ; code section
+0028: 01                                              ; 1 body
+0029: 3b                                              ; body size
+002a: 01 02 7f                                        ; 2 i32 locals (2=i, 3=out)
+002d: 20 01 45 20 01 41 0f 4b 72 04 40 41 7f 0f 0b    ; if nbits == 0 || nbits >u 15 return -1
+003c: 02 40 03 40                                     ; block $done; loop $L
+0040: 20 02 20 01 4f 0d 01                            ; br_if $done (i >=u nbits)
+0047: 20 03 41 01 74 20 00 20 02 76 41 01 71 72 21 03 ; out = (out << 1) | ((val >>u i) & 1)
+0057: 20 02 41 01 6a 21 02 0c 00                      ; i++; br $L
+0060: 0b 0b                                           ; end loop; end block
+0062: 20 03                                           ; result out
+0064: 0b                                              ; end

@@ -1,0 +1,15 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 06                                           ; type section
+000a: 01 60 01 7e 01 7f                               ; (i64) -> i32
+0010: 03 02                                           ; function section
+0012: 01 00                                           ; 1 func: type 0
+0014: 07 11                                           ; export section
+0016: 01                                              ; 1 export
+0017: 0d 62 69 74 5f 77 69 64 74 68 5f 75 36 34 00 00 ; export "bit_width_u64" func 0
+0027: 0a 0c                                           ; code section
+0029: 01                                              ; 1 body
+002a: 0a                                              ; body size
+002b: 00                                              ; 0 locals
+002c: 41 c0 00 20 00 79 a7 6b                         ; result 64 - i32(i64.clz(x))
+0034: 0b                                              ; end

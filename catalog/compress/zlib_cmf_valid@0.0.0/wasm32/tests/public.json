@@ -1,0 +1,115 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_invalid",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "cinfo_0_deflate",
+      "steps": [
+        {
+          "args": [
+            "i32:8"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cinfo_3_deflate",
+      "steps": [
+        {
+          "args": [
+            "i32:56"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cinfo_7_deflate_standard",
+      "steps": [
+        {
+          "args": [
+            "i32:120"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "cinfo_8_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:136"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "cinfo_15_reserved",
+      "steps": [
+        {
+          "args": [
+            "i32:248"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_method_7",
+      "steps": [
+        {
+          "args": [
+            "i32:119"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bad_method_9",
+      "steps": [
+        {
+          "args": [
+            "i32:121"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "gzip_magic",
+      "steps": [
+        {
+          "args": [
+            "i32:31"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "all_ones",
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
