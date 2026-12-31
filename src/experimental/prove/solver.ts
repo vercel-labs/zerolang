@@ -394,7 +394,13 @@ export function z3DeterministicArgv(seed: number = DEFAULT_SOLVER_SEED): string[
   ];
 }
 
-export const Z3_DETERMINISTIC_ARGV: readonly string[] = z3DeterministicArgv(DEFAULT_SOLVER_SEED);
+export const Z3_DETERMINISTIC_ARGV: readonly string[] = [
+  "smt.random_seed=0",
+  "sat.random_seed=0",
+  "fp.spacer.random_seed=0",
+  "sat.threads=1",
+  "parallel.enable=false",
+];
 
 function solverArgv(
   solver: ActiveSolver,
@@ -748,7 +754,7 @@ export function resolveSolverExecutable(
   const cwdReal = safeRealpath(cwdAbs);
 
   const exclRaw =
-    opts?.excludeDir !== undefined ? opts.excludeDir : (process.env[MCP_WORKSPACE_DIR_ENV] ?? null);
+    opts?.excludeDir !== undefined ? opts.excludeDir : (process.env["ZERO_MCP_WORKSPACE_DIR"] ?? null);
   const exclAbs = exclRaw !== null && exclRaw.length > 0 ? (isWin ? exclRaw : resolve(exclRaw)) : null;
   const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
 
