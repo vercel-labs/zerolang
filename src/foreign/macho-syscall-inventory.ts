@@ -745,39 +745,76 @@ function buildInventoryFromParsed(
     }
     const execVaRanges = macho.segments
       .filter((s) => ((s.initprot & 4) !== 0 || (s.maxprot & 4) !== 0) && s.filesize > 0)
-      .map((s) => ({ lo: s.vmaddr, hi: s.vmaddr + Math.max(s.vmsize, s.filesize) }));
+      .map((s) => ({ lo: s.vmaddr, hi: s.vmaddr + Math.max(s.vmsize, s.filesize) }))
+      .sort((a, b) => a.lo - b.lo);
+    // O(log N) binary search over disjoint sorted executable segment VA ranges.
     const vaInExecSegment = (va: number): boolean => {
-      for (let i = 0; i < execVaRanges.length; i++) {
-        const r = execVaRanges[i]!;
-        if (va >= r.lo && va < r.hi) return true;
+      let lo = 0;
+      let hi = execVaRanges.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (execVaRanges[mid]!.lo <= va) lo = mid + 1;
+        else hi = mid;
       }
-      return false;
+      const idx = lo - 1;
+      return idx >= 0 && va < execVaRanges[idx]!.hi;
     };
+    let unsecPreScanBytes = 0;
+    // Scans executable-mapped Mach-O header/load-command bytes [seg.fileoff, prefixEnd) for EVERY
+    // x86-64 / ARM64 control-transfer opcode (including E0..E3 LOOP/JRCXZ, 66-prefixed rel16,
+    // rel8/rel32 Jcc/JMP/CALL, FF /2../5 indirect/far CALL/JMP, RET family, and ARM64 branches),
+    // charging every byte against `unsecPreScanBytes` (failing closed via `truncated = true`).
     const scanHeaderPrefixBranches = (seg: MachOSegment64, prefixEnd: number): void => {
       const end = Math.min(bytes.length, prefixEnd);
+      const scanLen = end - seg.fileoff;
+      if (scanLen <= 0 || truncated) return;
+      if (unsecPreScanBytes + scanLen > MAX_CONTIG_SCAN_BYTES) {
+        truncated = true;
+        return;
+      }
+      unsecPreScanBytes += scanLen;
       if (macho.target === "darwin-x86_64") {
         for (let p = seg.fileoff; p < end; p++) {
           const b0 = bytes[p]!;
           const pcVa = seg.vmaddr + (p - seg.fileoff);
-          if ((b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f)) && p + 2 <= end) {
+          if ((b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f) || (b0 >= 0xe0 && b0 <= 0xe3)) && p + 2 <= end) {
+            // JMP rel8 (EB), Jcc rel8 (70..7F), LOOPNE/LOOPE/LOOP/JRCXZ rel8 (E0..E3)
             const rel8 = bytes[p + 1]! >= 128 ? bytes[p + 1]! - 256 : bytes[p + 1]!;
             const tVa = pcVa + 2 + rel8;
             if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
-          } else if ((b0 === 0xe9 || b0 === 0xe8) && p + 5 <= end) {
-            const u32 =
-              (bytes[p + 1]! | (bytes[p + 2]! << 8) | (bytes[p + 3]! << 16) | (bytes[p + 4]! << 24)) | 0;
-            const tVa = pcVa + 5 + u32;
-            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
-          } else if (b0 === 0x0f && p + 6 <= end && bytes[p + 1]! >= 0x80 && bytes[p + 1]! <= 0x8f) {
-            const u32 =
-              (bytes[p + 2]! | (bytes[p + 3]! << 8) | (bytes[p + 4]! << 16) | (bytes[p + 5]! << 24)) | 0;
-            const tVa = pcVa + 6 + u32;
-            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if (b0 === 0xe9 || b0 === 0xe8) {
+            if (p + 5 <= end) {
+              const u32 =
+                (bytes[p + 1]! | (bytes[p + 2]! << 8) | (bytes[p + 3]! << 16) | (bytes[p + 4]! << 24)) | 0;
+              const tVa = pcVa + 5 + u32;
+              if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+            }
+            if (p + 3 <= end) {
+              const raw16 = (bytes[p + 1]! | (bytes[p + 2]! << 8)) & 0xffff;
+              const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
+              const tVa16 = pcVa + 3 + rel16;
+              if (vaInExecSegment(tVa16)) wholeImageBranchTargetVas.add(tVa16);
+            }
+          } else if (b0 === 0x0f && p + 2 <= end && bytes[p + 1]! >= 0x80 && bytes[p + 1]! <= 0x8f) {
+            if (p + 6 <= end) {
+              const u32 =
+                (bytes[p + 2]! | (bytes[p + 3]! << 8) | (bytes[p + 4]! << 16) | (bytes[p + 5]! << 24)) | 0;
+              const tVa = pcVa + 6 + u32;
+              if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+            }
+            if (p + 4 <= end) {
+              const raw16 = (bytes[p + 2]! | (bytes[p + 3]! << 8)) & 0xffff;
+              const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
+              const tVa16 = pcVa + 4 + rel16;
+              if (vaInExecSegment(tVa16)) wholeImageBranchTargetVas.add(tVa16);
+            }
           } else if (b0 === 0xff && p + 2 <= end) {
             const reg = (bytes[p + 1]! >>> 3) & 7;
-            if (reg === 2 || reg === 4) {
+            if (reg === 2 || reg === 3 || reg === 4 || reg === 5) {
               wholeImageHasIndirectJump = true;
             }
+          } else if (b0 === 0xc2 || b0 === 0xc3 || b0 === 0xca || b0 === 0xcb || b0 === 0xcf) {
+            wholeImageHasRet = true;
           }
         }
       } else {
@@ -786,7 +823,6 @@ function buildInventoryFromParsed(
             (bytes[p]! | (bytes[p + 1]! << 8) | (bytes[p + 2]! << 16) | (bytes[p + 3]! << 24)) >>> 0;
           const pcVa = seg.vmaddr + (p - seg.fileoff);
           if (((w & 0x7c000000) >>> 0) === 0x14000000) {
-            // B / BL imm26
             const raw26 = w & 0x03ffffff;
             const imm26 = (raw26 & 0x02000000) !== 0 ? raw26 - 0x04000000 : raw26;
             const tVa = pcVa + imm26 * 4;
@@ -795,25 +831,21 @@ function buildInventoryFromParsed(
             ((w & 0xff000010) >>> 0) === 0x54000000 ||
             ((w & 0x7e000000) >>> 0) === 0x34000000
           ) {
-            // B.cond / CBZ / CBNZ imm19
             const raw19 = (w >>> 5) & 0x7ffff;
             const imm19 = (raw19 & 0x40000) !== 0 ? raw19 - 0x80000 : raw19;
             const tVa = pcVa + imm19 * 4;
             if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
           } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
-            // TBZ / TBNZ imm14
             const raw14 = (w >>> 5) & 0x3fff;
             const imm14 = (raw14 & 0x2000) !== 0 ? raw14 - 0x4000 : raw14;
             const tVa = pcVa + imm14 * 4;
             if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
           } else if (((w & 0xfe1f0000) >>> 0) === 0xd61f0000 || ((w & 0xfe1f0000) >>> 0) === 0xd71f0000) {
-            // BR / BLR / RET / PAC branch-register family
             wholeImageHasIndirectJump = true;
           }
         }
       }
     };
-    let unsecPreScanBytes = 0;
     const seenUnsecTrimCache = new Map<string, { readonly a: number; readonly b: number } | null>();
     const scanUnsectionedSubrange = (seg: MachOSegment64, uStart: number, uEnd: number): void => {
       if (truncated || uEnd <= uStart) return;

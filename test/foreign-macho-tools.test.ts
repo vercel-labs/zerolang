@@ -1385,4 +1385,67 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(invHdrArm64.ok, true);
   assert.equal(invHdrArm64.unknown_count, 1);
   assert.equal(verifyForeignMachOContainer(hdrBranchArm64, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 37. Security regression (Finding #1): x86-64 LOOP/LOOPE/LOOPNE/JRCXZ (E0..E3) rel8 branch placed
+  //     in executable Mach-O header bytes jumping straight onto `_helper`'s `syscall` MUST be caught!
+  const hdrJrcxz = new Uint8Array(0x1000);
+  const hjdv = new DataView(hdrJrcxz.buffer);
+  const hjSegSz = 72 + 80;
+  const hjSymSz = 24;
+  // Place __text right after load commands at offset 0x100 (VA 0x100000100), so `jrcxz` (E3 rel8)
+  // placed at offset 0xc0 inside header/load-command space reaches `_helper+5` (0x100000105, rel8 = 0x43)!
+  hjdv.setUint32(0, 0xfeedfacf, true);
+  hjdv.setUint32(4, CPU_TYPE_X86_64, true);
+  hjdv.setUint32(12, 2, true);
+  hjdv.setUint32(16, 2, true);
+  hjdv.setUint32(20, hjSegSz + hjSymSz + 40, true); // cmds_end = 32 + 152 + 24 + 40 = 248 (0xf8)
+  hjdv.setUint32(32, 0x19, true); hjdv.setUint32(36, hjSegSz, true);
+  writeFixedStr(hdrJrcxz, 40, "__TEXT", 16);
+  hjdv.setBigUint64(56, 0x100000000n, true); hjdv.setBigUint64(64, 0x1000n, true);
+  hjdv.setBigUint64(72, 0n, true); hjdv.setBigUint64(80, 0x1000n, true);
+  hjdv.setUint32(88, 5, true); hjdv.setUint32(92, 5, true); hjdv.setUint32(96, 1, true);
+  writeFixedStr(hdrJrcxz, 104, "__text", 16); writeFixedStr(hdrJrcxz, 120, "__TEXT", 16);
+  hjdv.setBigUint64(136, 0x100000100n, true); hjdv.setBigUint64(144, 8n, true);
+  hjdv.setUint32(152, 0x100, true); hjdv.setUint32(168, 0x80000400, true);
+  // LC_SYMTAB @ 184 (size 24 + 40 padding bytes = 64 -> still inside [0, cmds_end)!)
+  hjdv.setUint32(184, 0x02, true); hjdv.setUint32(188, hjSymSz + 40, true);
+  hjdv.setUint32(192, 0x400, true); hjdv.setUint32(196, 1, true);
+  hjdv.setUint32(200, 0x500, true); hjdv.setUint32(204, 16, true);
+  // Place `jrcxz +0x25` (`e3 25`) at offset 0xde (222, inside LC_SYMTAB padding < cmds_end=248):
+  //   VA 0x1000000de + 2 + 0x25 = 0x100000105 (`syscall` inside `_helper`!)
+  hdrJrcxz[0xde] = 0xe3;
+  hdrJrcxz[0xdf] = 0x25;
+  // `_helper` @ 0x100: mov eax, 0x2000004; syscall; ret
+  const hjCode = [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3];
+  for (let i = 0; i < hjCode.length; i++) hdrJrcxz[0x100 + i] = hjCode[i]!;
+  hjdv.setUint32(0x400, 1, true); hdrJrcxz[0x404] = 0x0f; hdrJrcxz[0x405] = 1;
+  hjdv.setBigUint64(0x408, 0x100000100n, true);
+  writeFixedStr(hdrJrcxz, 0x501, "_helper", 8);
+  const invHdrJrcxz = buildForeignMachOSyscallInventory(hdrJrcxz);
+  assert.equal(invHdrJrcxz.ok, true);
+  assert.equal(invHdrJrcxz.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(hdrJrcxz, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 38. Security regression (Finding #2 DoS): >256 LC_SEGMENT_64 commands MUST fail closed (`macho-too-many-segments`)!
+  const manySegCount = 300;
+  const manySegBuf = new Uint8Array(32 + manySegCount * 72 + 0x100);
+  const msdv = new DataView(manySegBuf.buffer);
+  msdv.setUint32(0, 0xfeedfacf, true);
+  msdv.setUint32(4, CPU_TYPE_X86_64, true);
+  msdv.setUint32(12, 2, true);
+  msdv.setUint32(16, manySegCount, true);
+  msdv.setUint32(20, manySegCount * 72, true);
+  for (let s = 0; s < manySegCount; s++) {
+    const so = 32 + s * 72;
+    msdv.setUint32(so, 0x19, true);
+    msdv.setUint32(so + 4, 72, true);
+    writeFixedStr(manySegBuf, so + 8, `__S${String(s)}`, 16);
+    msdv.setBigUint64(so + 24, BigInt(0x100000000 + s * 0x1000), true);
+    msdv.setBigUint64(so + 32, 0x1000n, true);
+    msdv.setUint32(so + 56, 5, true);
+    msdv.setUint32(so + 60, 5, true);
+  }
+  const parsedManySegs = parseForeignMachO(manySegBuf);
+  assert.equal(parsedManySegs.ok, false);
+  assert.equal(parsedManySegs.code, "macho-too-many-segments");
 });

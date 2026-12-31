@@ -14,6 +14,7 @@ import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_MACHO_BYTES = 16 * 1024 * 1024;
 const MAX_MACHO_LOAD_CMDS = 4096;
+const MAX_MACHO_SEGMENTS = 256;
 const MAX_MACHO_SECTIONS = 4096;
 const MAX_MACHO_SYMBOLS = 262_144;
 const MAX_MACHO_DYLIBS = 1024;
@@ -853,6 +854,13 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
 
     if (cmd === LC_SEGMENT_64) {
+      if (segments.length >= MAX_MACHO_SEGMENTS) {
+        return {
+          ok: false,
+          code: "macho-too-many-segments",
+          message: `Mach-O LC_SEGMENT_64 count exceeds fail-closed limit of ${String(MAX_MACHO_SEGMENTS)}`,
+        };
+      }
       if (cmdsize < 72) {
         return { ok: false, code: "macho-bad-segment", message: "truncated LC_SEGMENT_64" };
       }
