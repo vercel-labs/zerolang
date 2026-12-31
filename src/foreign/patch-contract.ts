@@ -539,7 +539,8 @@ function classifyReturnInsn(arch: ArchDescriptor, insn: DecodedInsn): string | n
   if (arch.id === "linux-aarch64") {
     const name = insn.opName.toLowerCase();
     if (name === "retaa" || name === "retab") return name;
-    return "ret";
+    const reg = insn.srcReg !== null ? insn.srcReg.toLowerCase() : "x30";
+    return "ret-" + reg;
   }
   if (insn.immediate !== null && insn.immediate !== 0) {
     return "ret-imm:" + String(insn.immediate);
@@ -1050,7 +1051,13 @@ function detectUndecodableReturnKind(arch: ArchDescriptor, origBytes: readonly n
     let rk: string | null = null;
     if (w === 0xd65f0bff) rk = "retaa";
     else if (w === 0xd65f0fff) rk = "retab";
-    else if (((w & 0xfffffc1f) >>> 0) === 0xd65f0000) rk = "ret";
+    else if (w === 0xd65f03c0) rk = "ret-x30";
+    else if (((w & 0xfffffc1f) >>> 0) === 0xd65f0000) {
+      // Non-x30 RET Xn (n !== 30): preserve exact return register so a plain RET X30 replacement
+      // fails closed with patch-return-abi-mismatch.
+      const rn = (w >>> 5) & 0x1f;
+      rk = rn === 31 ? "ret-xzr" : "ret-x" + String(rn);
+    }
     if (rk !== null) {
       if (found === null) found = rk;
       else if (found !== rk) return "mixed";

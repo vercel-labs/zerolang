@@ -189,7 +189,7 @@ function makeManualManifest(opts: {
     placement: "in-place",
     target_symbol: opts.symbol,
     target_vaddr: "0x1000",
-    profile: opts.profile ?? (opts.target === "linux-aarch64" ? "zerolang-arm64-leaf-v1" : "zerolang-leaf-v1"),
+    profile: opts.profile ?? (opts.target === "linux-aarch64" ? "zerolang-leaf-arm64-v1" : "zerolang-leaf-v1"),
     abi: opts.target === "linux-aarch64" ? "aapcs64" : "sysv",
     arg_contract: { kind: "opaque-ints" },
     assurance_tier: "safety-only",
@@ -945,6 +945,53 @@ test("Phase 2.1 review fixes: padded ret imm16, caller-saved push/pop, Go ABIInt
       "--clobber-justification", "STB_GLOBAL AAPCS64 entrypoint with undecodable prefix and plain RET",
     ]);
     assert.equal(rArmUndecOk.status, 0, rArmUndecOk.stdout + rArmUndecOk.stderr);
+
+    // 6b. Security finding on f9dee05: AArch64 `RET Xn` with n != 30 (e.g. `RET X16` = 0xd65f0200,
+    //     `RET X1` = 0xd65f0020) MUST NOT collapse to `ret-x30`; both decoded and undecodable
+    //     originals using non-x30 return registers must be refused in BOTH check & apply!
+    const armNoOut = join(dir, "arm-retxn-no-out.elf");
+    const armRetXnCases: readonly { label: string; orig: readonly number[] }[] = [
+      // Decoded original: `add x0, x0, x0; ret x16` (0xd65f0200 = 00 02 5f d6)
+      { label: "arm_decoded_ret_x16", orig: [0x00, 0x00, 0x00, 0x8b, 0x00, 0x02, 0x5f, 0xd6] },
+      // Undecodable original: `udf #0; ret x16` (0xd65f0200)
+      { label: "arm_undec_ret_x16", orig: [0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x5f, 0xd6] },
+      // Undecodable original: `udf #0; ret x1` (0xd65f0020 = 20 00 5f d6)
+      { label: "arm_undec_ret_x1", orig: [0x00, 0x00, 0x00, 0x00, 0x20, 0x00, 0x5f, 0xd6] },
+    ];
+    for (let i = 0; i < armRetXnCases.length; i++) {
+      const tc = armRetXnCases[i]!;
+      const tcElf = buildElfWithSymbol({ machine: 183, name: tc.label, binding: "global", bytes: tc.orig });
+      const tcPath = join(dir, `${tc.label}.elf`);
+      const tcManPath = join(dir, `${tc.label}.json`);
+      writeFileSync(tcPath, tcElf);
+
+      const rTcChk = runCli([
+        "native-patch-check", "--elf", tcPath, "--symbol", tc.label,
+        "--hex", bytesToHexLower(armPlainRepl),
+        "--clobber-basis", "stb-global-aapcs64-c-abi",
+        "--extra-clobbers", "x0",
+        "--clobber-justification", "testing AArch64 RET Xn (n != 30) return ABI mismatch refusal",
+      ]);
+      assert.equal(rTcChk.status, 1, `expected check reject for ${tc.label}`);
+      assert.equal((JSON.parse(rTcChk.stdout) as { code: string }).code, "patch-return-abi-mismatch");
+
+      writeFileSync(tcManPath, JSON.stringify(makeManualManifest({
+        elfBytes: tcElf,
+        target: "linux-aarch64",
+        symbol: tc.label,
+        origBytes: tc.orig,
+        newBytes: armPlainRepl,
+        clobber_assumption: {
+          basis: "stb-global-aapcs64-c-abi",
+          extra_clobbers: ["x0"],
+          justification: "testing apply reject for AArch64 RET Xn (n != 30)",
+        },
+      })));
+      const rTcApp = runCli(["native-patch-apply", "--elf", tcPath, "--manifest", tcManPath, "--out", armNoOut]);
+      assert.equal(rTcApp.status, 1, `expected apply reject for ${tc.label}`);
+      assert.equal((JSON.parse(rTcApp.stdout) as { code: string }).code, "patch-return-abi-mismatch");
+      assert.equal(existsSync(armNoOut), false);
+    }
 
     // 7. Security finding on 82f3f24: x86-64 `ret imm16` whose high immediate byte resembles
     //    NOP (0x90) or INT3 (0xcc) — including `ret 0x90c3` (c2 c3 90), `ret 0xccc3` (c2 c3 cc),
