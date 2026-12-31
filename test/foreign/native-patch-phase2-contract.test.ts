@@ -496,6 +496,115 @@ test("Phase 2.1: extra rflags clobber refused unless explicitly authorized", () 
       "--clobber-justification", "STB_GLOBAL AAPCS64 callers do not preserve NZCV",
     ]);
     assert.equal(rArmFull.status, 0, rArmFull.stdout + rArmFull.stderr);
+
+    // 5. Security Review on 857004ce (1): shifts/rotates whose immediate count masks to 0
+    //    (count & 31 == 0 for 32-bit, count & 63 == 0 for 64-bit) modify ZERO flags on hardware
+    //    and MUST NOT authorize implicit flag clobbers in check or apply!
+    const zeroShiftCases: readonly { label: string; orig: readonly number[] }[] = [
+      // shl eax, 32 (c1 e0 20); mov eax, edi (89 f8); nop*2; ret (32 & 31 == 0 -> NO flags!)
+      { label: "shl_eax_32", orig: [0xc1, 0xe0, 0x20, 0x89, 0xf8, 0x90, 0x90, 0xc3] },
+      // shl rax, 64 (48 c1 e0 40); mov rax, rdi (48 89 f8); nop; ret (64 & 63 == 0 -> NO flags!)
+      { label: "shl_rax_64", orig: [0x48, 0xc1, 0xe0, 0x40, 0x48, 0x89, 0xf8, 0x90, 0xc3] },
+      // ror eax, 0 (c1 c8 00); mov eax, edi (89 f8); nop*2; ret (0 & 31 == 0 -> NO flags!)
+      { label: "ror_eax_0", orig: [0xc1, 0xc8, 0x00, 0x89, 0xf8, 0x90, 0x90, 0xc3] },
+    ];
+    for (let i = 0; i < zeroShiftCases.length; i++) {
+      const tc = zeroShiftCases[i]!;
+      const zElf = buildElfWithSymbol({ machine: 62, name: tc.label, binding: "global", bytes: tc.orig });
+      const zPath = join(dir, `${tc.label}.elf`);
+      const zManPath = join(dir, `${tc.label}.json`);
+      writeFileSync(zPath, zElf);
+
+      const rZChk = runCli(["native-patch-check", "--elf", zPath, "--symbol", tc.label, "--hex", bytesToHexLower(X64_CLOBBER_FLAGS)]);
+      assert.equal(rZChk.status, 1, `expected check reject for ${tc.label}`);
+      assert.equal((JSON.parse(rZChk.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+
+      writeFileSync(zManPath, JSON.stringify(makeManualManifest({
+        elfBytes: zElf,
+        target: "linux-x86_64",
+        symbol: tc.label,
+        origBytes: tc.orig,
+        newBytes: X64_CLOBBER_FLAGS,
+      })));
+      const rZApp = runCli(["native-patch-apply", "--elf", zPath, "--manifest", zManPath, "--out", noOut]);
+      assert.equal(rZApp.status, 1, `expected apply reject for ${tc.label}`);
+      assert.equal((JSON.parse(rZApp.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+      assert.equal(existsSync(noOut), false);
+    }
+
+    // 5b. Nonzero masked shift (`shl rax, 32`, 32 & 63 == 32 != 0) DOES modify all 6 flags ->
+    //     replacement modifying flags passes without extra assumption!
+    const shlRax32Orig = [0x48, 0x89, 0xf8, 0x48, 0xc1, 0xe0, 0x20, 0xc3]; // mov rax, rdi; shl rax, 32; ret
+    const shlRax32Elf = buildElfWithSymbol({ machine: 62, name: "shl_rax_32", binding: "global", bytes: shlRax32Orig });
+    const shlRax32Path = join(dir, "shl_rax_32.elf");
+    writeFileSync(shlRax32Path, shlRax32Elf);
+    const rShlNonZero = runCli(["native-patch-check", "--elf", shlRax32Path, "--symbol", "shl_rax_32", "--hex", bytesToHexLower(X64_CLOBBER_FLAGS)]);
+    assert.equal(rShlNonZero.status, 0, rShlNonZero.stdout + rShlNonZero.stderr);
+
+    // 5c. Replacement using nonzero shift (`mov rax, rdi; shl rax, 1; ret`) on flag-preserving orig ->
+    //     REFUSED with patch-extra-flag-clobber!
+    const shl1New = [0x48, 0x89, 0xf8, 0x48, 0xd1, 0xe0, 0xc3];
+    const rShlNewRefuse = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "flag_clean", "--hex", bytesToHexLower(shl1New)]);
+    assert.equal(rShlNewRefuse.status, 1);
+    assert.equal((JSON.parse(rShlNewRefuse.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+
+    // 6. Security Review on 857004ce (2): original wrapping arithmetic in `pushfq ... popfq`
+    //    preserves all incoming flags for callers; a replacement that drops the wrapper and
+    //    modifies flags MUST be refused in BOTH check & apply unless explicitly authorized!
+    const pushfqOrig = [
+      0x9c,                   // pushfq
+      0x48, 0x89, 0xf8,       // mov rax, rdi
+      0x48, 0x01, 0xf8,       // add rax, rdi
+      0x48, 0x01, 0xf8,       // add rax, rdi
+      0x9d,                   // popfq
+      0xc3,                   // ret
+    ];
+    const addClobberNew = [
+      0x48, 0x89, 0xf8,       // mov rax, rdi
+      0x48, 0x01, 0xf8,       // add rax, rdi
+      0x48, 0x01, 0xf8,       // add rax, rdi
+      0xc3,                   // ret (clobbers all flags!)
+    ];
+    const leaCleanNew = [0x48, 0x8d, 0x04, 0x7f, 0xc3]; // lea rax, [rdi + rdi*2]; ret (preserves all flags!)
+    const pfqElf = buildElfWithSymbol({ machine: 62, name: "pushfq_fn", binding: "global", bytes: pushfqOrig });
+    const pfqPath = join(dir, "pushfq.elf");
+    writeFileSync(pfqPath, pfqElf);
+
+    // 6a. Dropping pushfq/popfq with flag-clobbering `add` -> REFUSED in check & apply!
+    const rPfqChk = runCli(["native-patch-check", "--elf", pfqPath, "--symbol", "pushfq_fn", "--hex", bytesToHexLower(addClobberNew)]);
+    assert.equal(rPfqChk.status, 1);
+    assert.equal((JSON.parse(rPfqChk.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+
+    const badPfqMan = join(dir, "pushfq-bad.json");
+    writeFileSync(badPfqMan, JSON.stringify(makeManualManifest({
+      elfBytes: pfqElf,
+      target: "linux-x86_64",
+      symbol: "pushfq_fn",
+      origBytes: pushfqOrig,
+      newBytes: addClobberNew,
+    })));
+    const rPfqApp = runCli(["native-patch-apply", "--elf", pfqPath, "--manifest", badPfqMan, "--out", noOut]);
+    assert.equal(rPfqApp.status, 1);
+    assert.equal((JSON.parse(rPfqApp.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+    assert.equal(existsSync(noOut), false);
+
+    // 6b. Flag-preserving `lea; ret` passes cleanly with zero flag clobber assumption!
+    const rPfqLea = runCli(["native-patch-check", "--elf", pfqPath, "--symbol", "pushfq_fn", "--hex", bytesToHexLower(leaCleanNew)]);
+    assert.equal(rPfqLea.status, 0, rPfqLea.stdout + rPfqLea.stderr);
+    assert.deepEqual(
+      (JSON.parse(rPfqLea.stdout) as { empirical_contract: { orig_flags_modified: string[] } }).empirical_contract.orig_flags_modified,
+      [],
+    );
+
+    // 6c. Flag-clobbering `add` WITH explicit `rflags` assumption passes!
+    const rPfqExplicit = runCli([
+      "native-patch-check", "--elf", pfqPath, "--symbol", "pushfq_fn",
+      "--hex", bytesToHexLower(addClobberNew),
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "rflags",
+      "--clobber-justification", "STB_GLOBAL SysV callers do not preserve rflags",
+    ]);
+    assert.equal(rPfqExplicit.status, 0, rPfqExplicit.stdout + rPfqExplicit.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

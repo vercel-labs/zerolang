@@ -1077,18 +1077,86 @@ function detectUndecodableReturnKind(arch: ArchDescriptor, origBytes: readonly n
  * assumptions). If `origBytes` cannot be decoded completely, falls back fail-closed to an empty
  * observed clobber set so the replacement cannot invent permissions without explicit assumptions.
  */
+function isX64Operand64Bit(insn: DecodedInsn): boolean {
+  if (insn.opName === "shld" || insn.opName === "shrd") {
+    return insn.opWidth === 64;
+  }
+  if (insn.dstReg !== null) {
+    const r = insn.dstReg.toLowerCase();
+    return (
+      r === "rax" || r === "rbx" || r === "rcx" || r === "rdx" ||
+      r === "rsi" || r === "rdi" || r === "rbp" || r === "rsp" ||
+      r === "r8" || r === "r9" || r === "r10" || r === "r11" ||
+      r === "r12" || r === "r13" || r === "r14" || r === "r15"
+    );
+  }
+  // Memory operand (e.g. `shl dword ptr [rdi], 32` -> width 4 vs `shl qword ptr [rdi], 32` -> width 8).
+  if (insn.memAccess.length > 0) {
+    return insn.memAccess[0]!.width === 8;
+  }
+  return false;
+}
+
 /**
  * Returns the exact architectural status flags modified by `insn`.
  * Asymmetric for soundness:
  *   - For `orig` (`isOriginal = true`), omits flags that are architecturally preserved or only
- *     conditionally modified (e.g. `inc`/`dec` preserve `cf`; register-count shifts leave flags
- *     unchanged when `cl == 0`) so `new` is never granted permission to clobber a preserved flag.
+ *     conditionally modified (e.g. `inc`/`dec` preserve `cf`; shifts/rotates with count masked
+ *     to 0 or register count `cl` leave flags unchanged) so `new` is never granted permission
+ *     to clobber a preserved flag.
  *   - For `new` (`isOriginal = false`), includes every flag modified or left undefined by `insn`
  *     (failing closed to all status flags for any unrecognized flag-modifying mnemonic).
  */
 function extractInsnModifiedFlags(arch: ArchDescriptor, insn: DecodedInsn, isOriginal: boolean): readonly string[] {
-  if (insn.flagEffect === "none") return [];
   const op = insn.opName.toLowerCase();
+
+  if (arch.id === "linux-x86_64") {
+    // Handle x86-64 shifts/rotates BEFORE `flagEffect === "none"` because `decodeGroup2`
+    // (`shl`/`shr`/`sar`/`rol`/`ror`) leaves `flagEffect` at its default `"none"` and `opWidth` at 64.
+    if (op === "rol" || op === "ror" || op === "rcl" || op === "rcr") {
+      const is64 = isX64Operand64Bit(insn);
+      const mask = is64 ? 63 : 31;
+      if (insn.shiftCountKind === "imm") {
+        if (insn.immediate === null) return isOriginal ? [] : ["cf", "of"];
+        const eff = insn.immediate & mask;
+        if (eff === 0) return [];
+        if ((op === "rcl" || op === "rcr") && insn.opWidth === 8 && eff % 9 === 0) return [];
+        if ((op === "rcl" || op === "rcr") && insn.opWidth === 16 && eff % 17 === 0) return [];
+        if (isOriginal) {
+          // For count !== 1, OF is architecturally undefined (only count === 1 deterministically sets OF).
+          return eff === 1 ? ["cf", "of"] : ["cf"];
+        }
+        return ["cf", "of"];
+      }
+      if (insn.shiftCountKind === "reg") {
+        return isOriginal ? [] : ["cf", "of"];
+      }
+      return ["cf", "of"];
+    }
+    if (op === "shl" || op === "sal" || op === "shr" || op === "sar" || op === "shld" || op === "shrd") {
+      const is64 = isX64Operand64Bit(insn);
+      const mask = is64 ? 63 : 31;
+      if (insn.shiftCountKind === "imm") {
+        if (insn.immediate === null) return isOriginal ? [] : ALL_X64_FLAGS;
+        const eff = insn.immediate & mask;
+        if (eff === 0) return [];
+        return ALL_X64_FLAGS;
+      }
+      if (insn.shiftCountKind === "reg") {
+        return isOriginal ? [] : ALL_X64_FLAGS;
+      }
+      return ALL_X64_FLAGS;
+    }
+    if (op === "pushfq" || op === "pushf") {
+      return [];
+    }
+    if (op === "popfq" || op === "popf") {
+      // In `orig`, `popfq` restores saved flags (handled in CFG clearing below); in `new`, it overwrites all flags.
+      return isOriginal ? [] : ALL_X64_FLAGS;
+    }
+  }
+
+  if (insn.flagEffect === "none") return [];
 
   if (arch.id === "linux-aarch64") {
     if (op === "setf8" || op === "setf16") {
@@ -1120,14 +1188,6 @@ function extractInsnModifiedFlags(arch: ArchDescriptor, insn: DecodedInsn, isOri
   if (op === "bt" || op === "bts" || op === "btr" || op === "btc") {
     // BT* sets CF, leaves OF/SF/AF/PF undefined, and preserves ZF.
     return isOriginal ? ["cf"] : ["af", "cf", "of", "pf", "sf"];
-  }
-  if (op === "rol" || op === "ror" || op === "rcl" || op === "rcr") {
-    if (isOriginal && insn.shiftCountKind === "reg") return [];
-    return ["cf", "of"];
-  }
-  if (op === "shl" || op === "sal" || op === "shr" || op === "sar" || op === "shld" || op === "shrd") {
-    if (isOriginal && insn.shiftCountKind === "reg") return [];
-    return ALL_X64_FLAGS;
   }
   if (op === "cmpxchg8b" || op === "cmpxchg16b") {
     return ["zf"];
@@ -1190,12 +1250,28 @@ function extractModifiedFlags(arch: ArchDescriptor, insns: readonly DecodedInsn[
   };
   const offToIdx = new Map<number, number>();
   const insnMask: number[] = new Array<number>(insns.length);
+  const insnClearMask: number[] = new Array<number>(insns.length);
+  const sahfMask = flagBit("sf") | flagBit("zf") | flagBit("af") | flagBit("pf") | flagBit("cf");
   for (let i = 0; i < insns.length; i++) {
-    offToIdx.set(insns[i]!.offset, i);
-    const fl = extractInsnModifiedFlags(arch, insns[i]!, true);
+    const ins = insns[i]!;
+    offToIdx.set(ins.offset, i);
+    const fl = extractInsnModifiedFlags(arch, ins, true);
     let m = 0;
     for (let k = 0; k < fl.length; k++) m |= flagBit(fl[k] as string);
     insnMask[i] = m;
+    const op = ins.opName.toLowerCase();
+    // Flag restoration (`popfq`/`popf` on x86-64, `sahf` for SF/ZF/AF/PF/CF, `msr` of NZCV on AArch64)
+    // clears previously accumulated clobbered flags so `pushfq; <arith>; popfq; ret` grants ZERO
+    // implicit flag clobbers for the arithmetic inside the save/restore wrapper.
+    if (arch.id === "linux-x86_64" && (op === "popfq" || op === "popf")) {
+      insnClearMask[i] = allMask;
+    } else if (arch.id === "linux-x86_64" && op === "sahf") {
+      insnClearMask[i] = sahfMask;
+    } else if (arch.id === "linux-aarch64" && op === "msr") {
+      insnClearMask[i] = allMask;
+    } else {
+      insnClearMask[i] = 0;
+    }
   }
 
   const inMask = new Int32Array(insns.length);
@@ -1212,7 +1288,7 @@ function extractModifiedFlags(arch: ArchDescriptor, insns: readonly DecodedInsn[
     const idx = queue[qHead] as number;
     qHead += 1;
     const insn = insns[idx]!;
-    const outM = (inMask[idx] as number) | (insnMask[idx] as number);
+    const outM = ((inMask[idx] as number) & ~(insnClearMask[idx] as number)) | (insnMask[idx] as number);
 
     if (isRetInsn(insn)) {
       retIntersect &= outM;
