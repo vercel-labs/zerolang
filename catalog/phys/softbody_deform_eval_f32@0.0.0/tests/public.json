@@ -1,0 +1,98 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rest_pose_identity",
+      "buffers": {
+        "p_in": "0000803f0000003f000080be0000803f",
+        "piece": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "p_in": {
+          "buffer": "p_in",
+          "offset": 0,
+          "len": 16
+        },
+        "piece_state": {
+          "buffer": "piece",
+          "offset": 0,
+          "len": 64
+        },
+        "out_deformed": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000803f0000003f000080be0000803f"
+      }
+    },
+    {
+      "name": "top_shear_and_squash",
+      "buffers": {
+        "p_in": "0000803f0000803f0000003f0000803f",
+        "piece": "0000803eec51b8be000000000000003f000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "p_in": {
+          "buffer": "p_in",
+          "offset": 0,
+          "len": 16
+        },
+        "piece_state": {
+          "buffer": "piece",
+          "offset": 0,
+          "len": 64
+        },
+        "out_deformed": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000003f0000c83fabaaaa3e0ad7233f"
+      }
+    },
+    {
+      "name": "planted_base_zero_shear",
+      "buffers": {
+        "p_in": "0000803f000080bf0000003f0000803f",
+        "piece": "0000003f00000000000000bf00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
+        "p_in": {
+          "buffer": "p_in",
+          "offset": 0,
+          "len": 16
+        },
+        "piece_state": {
+          "buffer": "piece",
+          "offset": 0,
+          "len": 64
+        },
+        "out_deformed": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000803f000080bf0000003f0000803f"
+      }
+    }
+  ]
+}

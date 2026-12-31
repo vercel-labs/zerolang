@@ -1,0 +1,377 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "geom",
+  "name": "sdf_blade_wedge_f32",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "geom/sdf_blade_wedge_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/sdf_blade_wedge_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:f63cbd0378be7ae3156a94e850874c3a69bf65328a7570796097ee515f12b651",
+        "code_bytes": 259,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "p_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              }
+            },
+            {
+              "reg": "rsi",
+              "name": "blade_desc",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              }
+            },
+            {
+              "reg": "rdx",
+              "name": "dst_dist",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 4
+              }
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "rbp",
+            "rsp",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdx",
+              "rdi"
+            ],
+            [
+              "rdx",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:f10810a25b1c630e8c776f8eb4551e4dff10e6bdc1a73d469f2cbfccaff74c63",
+        "tests/public.json": "sha256:53b1237e2ef79201b0bb4238b8c02667b3b0572d65d4d015647eb1d2b8d0a8a1",
+        "x86_64/code.hex": "sha256:7ca777682aaac0e31d990542e3641339067992e6d67c74f84ab4db7c92d57934"
+      },
+      "bundle_digest": "sha256:7fd8710bbb6058feda458dca29ffca246c77defd40ccfdb0b86533b44a82fc83",
+      "tests_digest": "sha256:1c84c4d2445900e766e7a30f420ddc73eedc24927e745e248fe3fff8d9743430"
+    },
+    "arm64": {
+      "id": "geom-arm64/sdf_blade_wedge_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/sdf_blade_wedge_f32",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:58f6f528035c4d3e5bc02215532fbca4e95e78148f219430f0d14246a8577b3b",
+        "code_bytes": 200,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "p_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 16
+              }
+            },
+            {
+              "reg": "x1",
+              "name": "blade_desc",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 32
+              }
+            },
+            {
+              "reg": "x2",
+              "name": "dst_dist",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "nullable": false,
+              "align": 4,
+              "span_bytes": {
+                "op": "const",
+                "value": 4
+              }
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x2",
+              "x0"
+            ],
+            [
+              "x2",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:802233a01c600cbea1d6c32499313809103bb655c04b02ba2dbec32674c3c4a2",
+        "intent.md": "sha256:f10810a25b1c630e8c776f8eb4551e4dff10e6bdc1a73d469f2cbfccaff74c63",
+        "tests/public.json": "sha256:53b1237e2ef79201b0bb4238b8c02667b3b0572d65d4d015647eb1d2b8d0a8a1"
+      },
+      "bundle_digest": "sha256:124fdc01423f35c12d740ee28450275e8b033c22cf361be1dd868eabc14a1484",
+      "tests_digest": "sha256:1c84c4d2445900e766e7a30f420ddc73eedc24927e745e248fe3fff8d9743430"
+    },
+    "wasm32": {
+      "id": "geom-wasm/sdf_blade_wedge_f32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/sdf_blade_wedge_f32",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:15dc5b2562cf74f45aa7d1f1e744f8864e30f090648ea548fd598f4fbc25bb4f",
+        "code_bytes": 315,
+        "export": "sdf_blade_wedge_f32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "p_in",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "blade_desc",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "dst_dist",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "files": {
+        "intent.md": "sha256:f10810a25b1c630e8c776f8eb4551e4dff10e6bdc1a73d469f2cbfccaff74c63",
+        "wasm32/code.hex": "sha256:1d43d6d8ec0eca439f0b99cb6f1feba0b8f30832d8ac82009155b13877776596",
+        "wasm32/tests/public.json": "sha256:5fe40611b827c1db4b27989086807a4874e45c5cf676aaf934176f2880ced35e"
+      },
+      "bundle_digest": "sha256:a40b08f8836ff780f9c6541733f9bd8c3e71cbf9092ab5cde05206c9033eac00",
+      "tests_digest": "sha256:ad22cbd605ffee6154529b33020385fc543ffbca142fe32ad7091a1cad2973a4"
+    }
+  }
+}
