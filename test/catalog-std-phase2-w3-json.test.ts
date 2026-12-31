@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -82,17 +82,22 @@ test("Phase 2 W3: all 5 catalog/json bundles execute their v2 public cases nativ
 
 test("Phase 2 W3: all 5 catalog/json bundles prove functionally under Z3", { skip: !HAS_Z3 }, () => {
   for (const b of P2_W3_JSON_BUNDLES) {
+    const specPath = existsSync(join(b.dir, "spec.json"))
+      ? join(b.dir, "spec.json")
+      : join(b.dir, "..", "spec.json");
+    const hintsPath = existsSync(join(b.dir, "proof.json"))
+      ? join(b.dir, "proof.json")
+      : join(b.dir, "proof/x86_64/proof.json");
     const pr = runCli([
-      "--experimental=prove",
       "prove",
       "--hex",
       join(b.dir, "code.hex"),
       "--contract",
       b.dir,
       "--spec",
-      join(b.dir, "spec.json"),
+      specPath,
       "--hints",
-      join(b.dir, "proof/x86_64/proof.json"),
+      hintsPath,
       "--solver",
       "z3",
       "--json",

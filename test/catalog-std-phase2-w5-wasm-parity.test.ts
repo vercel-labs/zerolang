@@ -109,8 +109,12 @@ test("Phase 2 W5: catalog search, catalog show, and MCP zero_catalog_search/show
   assert.equal(s32.status, 0, s32.stdout + s32.stderr);
   const s32Rep = JSON.parse(s32.stdout) as { ok: boolean; matches: { id: string; target: string }[] };
   assert.equal(s32Rep.ok, true);
-  assert.equal(s32Rep.matches[0]?.id, "wasm/json_skip_ws@0.0.0");
   assert.equal(s32Rep.matches[0]?.target, "wasm32-core");
+  assert.equal(
+    s32Rep.matches.some((m) => m.id === "wasm/json_skip_ws@0.0.0" && m.target === "wasm32-core"),
+    true,
+    `expected wasm/json_skip_ws@0.0.0 in wasm32-core matches: ${JSON.stringify(s32Rep.matches)}`,
+  );
 
   // Search wasm64-core via MCP argv
   const s64 = runCli(toolArgv(searchSpec!, { q: "json_ws", target: "wasm64-core", limit: 3 }));

@@ -48,19 +48,6 @@
             }
           },
           {
-            "op": "ule",
-            "a": {
-              "op": "reg",
-              "name": "x3",
-              "sort": "u64"
-            },
-            "b": {
-              "op": "reg",
-              "name": "x2",
-              "sort": "u64"
-            }
-          },
-          {
             "op": "ult",
             "a": {
               "op": "reg",
@@ -70,6 +57,23 @@
             "b": {
               "op": "param",
               "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "nlf",
+              "index": {
+                "op": "reg",
+                "name": "x2",
+                "sort": "u64"
+              }
             }
           }
         ]
