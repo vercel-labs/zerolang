@@ -105,9 +105,9 @@
         "tests/public.json": "sha256:aa1cffcd1a19395aefe0ab4d760cb51ad4798e029c6b6c6157a68ef55a56c2fc",
         "x86_64/code.hex": "sha256:32f6e956bdc6390645825de81cbfa98316569811e24d5452f664303f4e66a88c",
         "x86_64/proof.json": "sha256:82d7e2f6b03fef4657cef3cf934f1f8fe6926de8883becf08ed3c006e217bdaf",
-        "x86_64/spec.json": "sha256:653e3c4b8bb86b9e38457127ca5c684c52ca4020c3cb4b622d729e87b009a74b"
+        "x86_64/spec.json": "sha256:c7e87b22d6e5e57d65574d1bb05c4a7943f0c8fea2e1907cd0809c9e60c7b55f"
       },
-      "bundle_digest": "sha256:faf24080e5458efcb5d93dc5652c442879876a1ca99ebca197a5805bc144a03b",
+      "bundle_digest": "sha256:a4c839ab3c60fa1d52506e77533aa4763a76a6a13225d14f0ed44dc4b0e280b8",
       "tests_digest": "sha256:0a8c4b97a6eb95a32bb10a4aa1f3a47400e798d0c91f2dee2dd54e71ca3cc01c"
     },
     "arm64": {
