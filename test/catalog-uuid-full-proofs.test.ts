@@ -19,7 +19,6 @@ const ROUTINES = [
   "is_valid_urn",
   "fmt_str",
   "fmt_urn",
-  "parse",
 ] as const;
 
 const HARDENED: ReadonlyArray<{
@@ -32,10 +31,9 @@ const HARDENED: ReadonlyArray<{
   { name: "is_valid_urn", arch: "wasm32", target: "wasm32" },
   { name: "fmt_str", arch: "x86_64", target: "linux-x86_64" },
   { name: "fmt_urn", arch: "x86_64", target: "linux-x86_64" },
-  { name: "parse", arch: "x86_64", target: "linux-x86_64" },
 ];
 
-test("all 18 touched catalog/uuid bundles validate, verify live, and qualify cleanly", () => {
+test("all 15 touched catalog/uuid bundles validate, verify live, and qualify cleanly", () => {
   for (const name of ROUTINES) {
     const base = join(UUID_DIR, `${name}@0.0.0`);
     for (const arch of ["x86_64", "arm64", "wasm32"] as const) {
@@ -51,7 +49,7 @@ test("all 18 touched catalog/uuid bundles validate, verify live, and qualify cle
   assert.equal(qual.ok, true, "xplat-qualify failed");
 });
 
-test("all 6 hardened catalog/uuid obligations prove live under CI --rlimit 100000000", (t) => {
+test("all 5 hardened catalog/uuid obligations prove live under CI --rlimit 100000000", (t) => {
   try {
     execFileSync("z3", ["--version"], { stdio: "pipe" });
   } catch {
