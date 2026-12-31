@@ -12,7 +12,7 @@ import { ROOT, readCatalogContract } from "./harness.ts";
 
 const PR12B_BUNDLES: readonly (readonly [string, number])[] = [
   ["catalog/phys/softbody_jiggle_step_f32@0.0.0", 3],
-  ["catalog/phys/softbody_deform_eval_f32@0.0.0", 3],
+  ["catalog/phys/softbody_deform_eval_f32@0.0.0", 4],
   ["catalog/geom/sdf_blade_wedge_f32@0.0.0", 4],
   ["catalog/geom/sdf_csg_eval_f32@0.0.0", 6],
 ];
