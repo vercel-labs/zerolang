@@ -550,9 +550,16 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
         hasUnparseableCallableTable = true;
       } else {
         const rawNumFunctions = readU32LE(bytes, expOff + 20);
-        const numFunctions = Math.min(MAX_PE_EXPORTS, rawNumFunctions);
-        if (rawNumFunctions > MAX_PE_EXPORTS) hasUnparseableCallableTable = true;
-        const numNames = Math.min(MAX_PE_EXPORTS, readU32LE(bytes, expOff + 24));
+        const rawNumNames = readU32LE(bytes, expOff + 24);
+        if (rawNumFunctions > MAX_PE_EXPORTS || rawNumNames > MAX_PE_EXPORTS) {
+          return {
+            ok: false,
+            code: "pe-too-many-exports",
+            message: `PE32+ export table counts (${String(rawNumFunctions)}/${String(rawNumNames)}) exceed fail-closed limit of ${String(MAX_PE_EXPORTS)}`,
+          };
+        }
+        const numFunctions = rawNumFunctions;
+        const numNames = rawNumNames;
         const addrTableRva = readU32LE(bytes, expOff + 28);
         const namePtrRva = readU32LE(bytes, expOff + 32);
         const ordTableRva = readU32LE(bytes, expOff + 36);
@@ -631,6 +638,22 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     }
   }
 
+  if (ptrToSymTab > 0 && numSyms > 0) {
+    if (numSyms > MAX_PE_SYMBOLS) {
+      return {
+        ok: false,
+        code: "pe-too-many-symbols",
+        message: `COFF symbol count (${String(numSyms)}) exceeds fail-closed limit of ${String(MAX_PE_SYMBOLS)}`,
+      };
+    }
+    if (ptrToSymTab + numSyms * 18 > bytes.length) {
+      return {
+        ok: false,
+        code: "pe-bad-symtab",
+        message: "COFF symbol table extends past EOF",
+      };
+    }
+  }
   const coffSyms = parseCoffSymbols(bytes, ptrToSymTab, numSyms, sections, imageBase, isCoffObj);
 
   const merged = new Map<
@@ -1158,7 +1181,19 @@ export function checkAndApplyPeSymbolPatch(
         message: `symbol "${sym.name}" RVA span contains independently callable entry at RVA 0x${entryRva.toString(16)}`,
       };
     }
-    // Map `entryRva` to EVERY section file offset covering it and reject if ANY lands inside [sym.file_offset, symEndOff)!
+    if (pe.kind === "COFF_OBJ") {
+      // Raw COFF objects have virtual_address == 0 and store raw file offsets directly as `rva`;
+      // compare directly against [sym.file_offset, symEndOff) without double-adding `sec.raw_ptr`!
+      if (entryRva >= sym.file_offset && entryRva < symEndOff) {
+        return {
+          ok: false,
+          code: "pe-patch-overlapping-symbol",
+          message: `COFF callable entry at file offset 0x${entryRva.toString(16)} falls inside "${sym.name}" patch span`,
+        };
+      }
+      continue;
+    }
+    // PE32+: map `entryRva` to EVERY section file offset covering it and reject if ANY lands inside [sym.file_offset, symEndOff)!
     for (let s = 0; s < pe.sections.length; s++) {
       const sec = pe.sections[s]!;
       if (sec.raw_size <= 0) continue;

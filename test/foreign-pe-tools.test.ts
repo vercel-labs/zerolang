@@ -1143,4 +1143,39 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const tlsPatchRes = checkAndApplyPeSymbolPatch(tlsPatchPe, parsedTls.pe, "outer_fn", [0x31, 0xc0, 0xc3]);
   assert.equal(tlsPatchRes.ok, false);
   assert.equal(tlsPatchRes.code, "pe-patch-overlapping-symbol");
+
+  // 29. Regression (r5110122281): raw COFF .obj with TWO non-overlapping functions in `.text` MUST
+  //     allow patching the second function cleanly without double-adding `sec.raw_ptr`!
+  const twoCoff = new Uint8Array(0x100);
+  const tcdv = new DataView(twoCoff.buffer);
+  tcdv.setUint16(0, IMAGE_FILE_MACHINE_AMD64, true);
+  tcdv.setUint16(2, 1, true); // 1 section (.text @ raw_ptr 0x3c, size 0x40)
+  tcdv.setUint32(8, 0x80, true); // PointerToSymbolTable
+  tcdv.setUint32(12, 2, true); // 2 symbols
+  writeAscii(twoCoff, 20, ".text");
+  tcdv.setUint32(20 + 16, 0x40, true);
+  tcdv.setUint32(20 + 20, 0x3c, true);
+  tcdv.setUint32(20 + 36, 0x60000020, true);
+  // fn1 @ sec+0 (file 0x3c): xor eax, eax; ret (3 bytes + 5 nops)
+  twoCoff[0x3c] = 0x31; twoCoff[0x3d] = 0xc0; twoCoff[0x3e] = 0xc3;
+  // fn2 @ sec+0x3c (file 0x78): xor eax, eax; ret (note: fn1 file_offset 0x3c + sec.raw_ptr 0x3c == 0x78!)
+  twoCoff[0x78] = 0x31; twoCoff[0x79] = 0xc0; twoCoff[0x7a] = 0xc3;
+  // sym0 `fn1` @ value 0
+  writeAscii(twoCoff, 0x80, "fn1");
+  tcdv.setUint32(0x80 + 8, 0, true); tcdv.setInt16(0x80 + 12, 1, true); tcdv.setUint16(0x80 + 14, 0x20, true); twoCoff[0x80 + 16] = 2;
+  // sym1 `fn2` @ value 0x3c
+  writeAscii(twoCoff, 0x92, "fn2");
+  tcdv.setUint32(0x92 + 8, 0x3c, true); tcdv.setInt16(0x92 + 12, 1, true); tcdv.setUint16(0x92 + 14, 0x20, true); twoCoff[0x92 + 16] = 2;
+  tcdv.setUint32(0xa4, 4, true); // string table size = 4
+  const parsedTwoCoff = parseForeignPe(twoCoff);
+  assert.equal(parsedTwoCoff.ok, true);
+  const patchFn2 = checkAndApplyPeSymbolPatch(twoCoff, parsedTwoCoff.pe, "fn2", [0x31, 0xc0, 0xc3]);
+  assert.equal(patchFn2.ok, true);
+
+  // 30. Audit regression: oversized COFF symbol table (`numSyms > MAX_PE_SYMBOLS`) fails closed (`pe-too-many-symbols`)!
+  const hugeSymCoff = new Uint8Array(twoCoff);
+  new DataView(hugeSymCoff.buffer).setUint32(12, 300_000, true);
+  const parsedHugeSym = parseForeignPe(hugeSymCoff);
+  assert.equal(parsedHugeSym.ok, false);
+  assert.equal(parsedHugeSym.code, "pe-too-many-symbols");
 });

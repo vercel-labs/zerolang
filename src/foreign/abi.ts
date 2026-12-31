@@ -424,7 +424,6 @@ export function resolveForeignAbiContext(input: ResolveForeignAbiInput): Resolve
     preservedRegs: spec.preservedRegs,
     entryStackResidue: spec.entryStackResidue,
     requireXmm15ZeroAtRet: spec.requireXmm15ZeroAtRet,
-    ...(spec.id === "win64" ? { preservedSimdRegs: WIN64_X64_PRESERVED_SIMD, redZoneBytes: 0 } : {}),
     callerStack,
     entryRegs,
     entryRegions,
@@ -432,6 +431,10 @@ export function resolveForeignAbiContext(input: ResolveForeignAbiInput): Resolve
     lenHi: maxLen,
     lenReg,
   };
+  if (spec.id === "win64") {
+    verifyCtx.preservedSimdRegs = WIN64_X64_PRESERVED_SIMD;
+    verifyCtx.redZoneBytes = 0;
+  }
 
   return {
     ok: true,

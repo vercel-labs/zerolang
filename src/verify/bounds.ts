@@ -1099,7 +1099,7 @@ export function structureStates(
     profile = {
       ...profile,
       calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch),
-      ...(abiCtx.redZoneBytes !== undefined ? { redZoneBytes: abiCtx.redZoneBytes } : {}),
+      redZoneBytes: abiCtx.redZoneBytes !== undefined ? abiCtx.redZoneBytes : profile.redZoneBytes,
     };
   }
 
@@ -1771,7 +1771,7 @@ function verifyStructureCore(
     profile = {
       ...profile,
       calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch),
-      ...(abiCtx.redZoneBytes !== undefined ? { redZoneBytes: abiCtx.redZoneBytes } : {}),
+      redZoneBytes: abiCtx.redZoneBytes !== undefined ? abiCtx.redZoneBytes : profile.redZoneBytes,
     };
   }
   let maxStackBytes = 0;
