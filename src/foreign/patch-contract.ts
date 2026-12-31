@@ -64,6 +64,7 @@ export type EmpiricalOrigContract = {
   max_stack_bytes: number;
   writes_non_stack_memory: boolean;
   modifies_flags: boolean;
+  modified_flags: string[];
   leaves_upper_vector_dirty: boolean;
 };
 
@@ -81,6 +82,8 @@ export type EmpiricalContractSummary = {
   new_writes_non_stack_memory: boolean;
   orig_modifies_flags: boolean;
   new_modifies_flags: boolean;
+  orig_flags_modified: string[];
+  new_flags_modified: string[];
   vzeroupper_required: boolean;
   vzeroupper_satisfied: boolean;
 };
@@ -127,11 +130,14 @@ const ARM64_AAPCS64_ARG_REGS: ReadonlySet<string> = new Set([
 const VALID_X64_CLOBBER_REGS: ReadonlySet<string> = buildValidX64Regs();
 const VALID_ARM64_CLOBBER_REGS: ReadonlySet<string> = buildValidArm64Regs();
 
+const ALL_X64_FLAGS: readonly string[] = ["af", "cf", "of", "pf", "sf", "zf"];
+const ALL_ARM64_FLAGS: readonly string[] = ["c", "n", "v", "z"];
+
 function buildValidX64Regs(): ReadonlySet<string> {
   const s = new Set<string>([
     "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp",
     "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
-    "rflags",
+    "rflags", "af", "cf", "of", "pf", "sf", "zf",
   ]);
   for (let i = 0; i < 32; i++) {
     s.add("xmm" + String(i));
@@ -143,7 +149,7 @@ function buildValidX64Regs(): ReadonlySet<string> {
 }
 
 function buildValidArm64Regs(): ReadonlySet<string> {
-  const s = new Set<string>(["sp", "nzcv"]);
+  const s = new Set<string>(["sp", "nzcv", "c", "n", "v", "z"]);
   for (let i = 0; i <= 30; i++) s.add("x" + String(i));
   for (let i = 0; i <= 31; i++) s.add("v" + String(i));
   return s;
@@ -1071,6 +1077,197 @@ function detectUndecodableReturnKind(arch: ArchDescriptor, origBytes: readonly n
  * assumptions). If `origBytes` cannot be decoded completely, falls back fail-closed to an empty
  * observed clobber set so the replacement cannot invent permissions without explicit assumptions.
  */
+/**
+ * Returns the exact architectural status flags modified by `insn`.
+ * Asymmetric for soundness:
+ *   - For `orig` (`isOriginal = true`), omits flags that are architecturally preserved or only
+ *     conditionally modified (e.g. `inc`/`dec` preserve `cf`; register-count shifts leave flags
+ *     unchanged when `cl == 0`) so `new` is never granted permission to clobber a preserved flag.
+ *   - For `new` (`isOriginal = false`), includes every flag modified or left undefined by `insn`
+ *     (failing closed to all status flags for any unrecognized flag-modifying mnemonic).
+ */
+function extractInsnModifiedFlags(arch: ArchDescriptor, insn: DecodedInsn, isOriginal: boolean): readonly string[] {
+  if (insn.flagEffect === "none") return [];
+  const op = insn.opName.toLowerCase();
+
+  if (arch.id === "linux-aarch64") {
+    if (op === "setf8" || op === "setf16") {
+      return ["n", "v", "z"]; // preserves C
+    }
+    if (
+      op === "adds" || op === "subs" || op === "adcs" || op === "sbcs" ||
+      op === "cmp" || op === "cmn" || op === "ccmp" || op === "ccmn" ||
+      op === "ands" || op === "bics" || op === "tst" ||
+      op === "fcmp" || op === "fcmpe" || op === "fccmp" || op === "fccmpe" ||
+      op === "ngcs" || op === "negs" || op === "rmif"
+    ) {
+      return ALL_ARM64_FLAGS;
+    }
+    return isOriginal ? [] : ALL_ARM64_FLAGS;
+  }
+
+  // linux-x86_64
+  if (op === "inc" || op === "dec" || op === "lock inc" || op === "lock dec") {
+    // INC / DEC modify OF, SF, ZF, AF, PF and strictly PRESERVE CF!
+    return ["af", "of", "pf", "sf", "zf"];
+  }
+  if (op === "clc" || op === "stc" || op === "cmc" || op === "adcx") {
+    return ["cf"];
+  }
+  if (op === "adox") {
+    return ["of"];
+  }
+  if (op === "bt" || op === "bts" || op === "btr" || op === "btc") {
+    // BT* sets CF, leaves OF/SF/AF/PF undefined, and preserves ZF.
+    return isOriginal ? ["cf"] : ["af", "cf", "of", "pf", "sf"];
+  }
+  if (op === "rol" || op === "ror" || op === "rcl" || op === "rcr") {
+    if (isOriginal && insn.shiftCountKind === "reg") return [];
+    return ["cf", "of"];
+  }
+  if (op === "shl" || op === "sal" || op === "shr" || op === "sar" || op === "shld" || op === "shrd") {
+    if (isOriginal && insn.shiftCountKind === "reg") return [];
+    return ALL_X64_FLAGS;
+  }
+  if (op === "cmpxchg8b" || op === "cmpxchg16b") {
+    return ["zf"];
+  }
+  if (op === "bsf" || op === "bsr") {
+    return isOriginal ? ["zf"] : ALL_X64_FLAGS;
+  }
+  if (op === "tzcnt" || op === "lzcnt") {
+    return isOriginal ? ["cf", "zf"] : ALL_X64_FLAGS;
+  }
+  if (op === "mul" || op === "imul") {
+    return isOriginal ? ["cf", "of"] : ALL_X64_FLAGS;
+  }
+  if (op === "div" || op === "idiv") {
+    return isOriginal ? [] : ALL_X64_FLAGS;
+  }
+  if (
+    op === "add" || op === "adc" || op === "sub" || op === "sbb" ||
+    op === "cmp" || op === "neg" || op === "xadd" || op === "cmpxchg" ||
+    op === "and" || op === "or" || op === "xor" || op === "test" ||
+    op === "andn" || op === "blsi" || op === "blsmsk" || op === "blsr" ||
+    op === "bzhi" || op === "bextr" || op === "popcnt" ||
+    op === "ptest" || op === "vptest" ||
+    op === "ucomiss" || op === "ucomisd" || op === "comiss" || op === "comisd" ||
+    op === "vucomiss" || op === "vucomisd" || op === "vcomiss" || op === "vcomisd" ||
+    op.startsWith("cmps") || op.startsWith("scas")
+  ) {
+    return ALL_X64_FLAGS;
+  }
+  return isOriginal ? [] : ALL_X64_FLAGS;
+}
+
+/**
+ * Computes the per-flag modified set for a decoded instruction sequence:
+ *   - For `orig` (`isOriginal = true`): forward must-modify intersection across all reachable
+ *     return paths (a flag is granted to `new` only if `orig` modifies it on every path to `ret`).
+ *   - For `new` (`isOriginal = false`): union across all instructions (every flag `new` may touch).
+ */
+function extractModifiedFlags(arch: ArchDescriptor, insns: readonly DecodedInsn[], isOriginal: boolean): string[] {
+  const allFlags = arch.id === "linux-aarch64" ? ALL_ARM64_FLAGS : ALL_X64_FLAGS;
+  if (insns.length === 0) return [];
+
+  if (!isOriginal) {
+    const out = new Set<string>();
+    for (let i = 0; i < insns.length; i++) {
+      const fl = extractInsnModifiedFlags(arch, insns[i]!, false);
+      for (let k = 0; k < fl.length; k++) out.add(fl[k] as string);
+    }
+    const arr: string[] = [];
+    for (const f of out) arr.push(f);
+    arr.sort();
+    return arr;
+  }
+
+  // Forward dataflow intersection over bitmask of `allFlags` for `orig`.
+  const allMask = (1 << allFlags.length) - 1;
+  const flagBit = (f: string): number => {
+    const idx = allFlags.indexOf(f);
+    return idx >= 0 ? 1 << idx : 0;
+  };
+  const offToIdx = new Map<number, number>();
+  const insnMask: number[] = new Array<number>(insns.length);
+  for (let i = 0; i < insns.length; i++) {
+    offToIdx.set(insns[i]!.offset, i);
+    const fl = extractInsnModifiedFlags(arch, insns[i]!, true);
+    let m = 0;
+    for (let k = 0; k < fl.length; k++) m |= flagBit(fl[k] as string);
+    insnMask[i] = m;
+  }
+
+  const inMask = new Int32Array(insns.length);
+  const visited = new Uint8Array(insns.length);
+  for (let i = 0; i < insns.length; i++) inMask[i] = allMask;
+  inMask[0] = 0;
+  visited[0] = 1;
+  const queue: number[] = [0];
+  let qHead = 0;
+  let retIntersect = allMask;
+  let sawRet = false;
+
+  while (qHead < queue.length) {
+    const idx = queue[qHead] as number;
+    qHead += 1;
+    const insn = insns[idx]!;
+    const outM = (inMask[idx] as number) | (insnMask[idx] as number);
+
+    if (isRetInsn(insn)) {
+      retIntersect &= outM;
+      sawRet = true;
+      continue;
+    }
+
+    const pushEdge = (nextIdx: number): void => {
+      if (nextIdx < 0 || nextIdx >= insns.length) return;
+      if (visited[nextIdx] === 0) {
+        visited[nextIdx] = 1;
+        inMask[nextIdx] = outM;
+        queue.push(nextIdx);
+      } else {
+        const merged = (inMask[nextIdx] as number) & outM;
+        if (merged !== inMask[nextIdx]) {
+          inMask[nextIdx] = merged;
+          queue.push(nextIdx);
+        }
+      }
+    };
+
+    if (insn.branchKind === "jmp") {
+      if (insn.branchTarget !== null) {
+        const tgt = offToIdx.get(insn.branchTarget);
+        if (tgt !== undefined) pushEdge(tgt);
+      }
+      continue;
+    }
+    if (insn.branchKind === "jcc") {
+      if (insn.branchTarget !== null) {
+        const tgt = offToIdx.get(insn.branchTarget);
+        if (tgt !== undefined) pushEdge(tgt);
+      }
+      pushEdge(idx + 1);
+      continue;
+    }
+    pushEdge(idx + 1);
+  }
+
+  if (!sawRet) return [];
+  const res: string[] = [];
+  for (let i = 0; i < allFlags.length; i++) {
+    if ((retIntersect & (1 << i)) !== 0) res.push(allFlags[i] as string);
+  }
+  res.sort();
+  return res;
+}
+
+function isFlagCoveredByAllowed(arch: ArchDescriptor, flag: string, allowed: ReadonlySet<string>): boolean {
+  if (allowed.has(flag)) return true;
+  const aggToken = arch.id === "linux-aarch64" ? "nzcv" : "rflags";
+  return allowed.has(aggToken);
+}
+
 export function extractEmpiricalOrigContract(
   arch: ArchDescriptor,
   origBytes: readonly number[],
@@ -1087,6 +1284,7 @@ export function extractEmpiricalOrigContract(
       max_stack_bytes: 0,
       writes_non_stack_memory: false,
       modifies_flags: false,
+      modified_flags: [],
       leaves_upper_vector_dirty: false,
     };
   }
@@ -1106,6 +1304,7 @@ export function extractEmpiricalOrigContract(
       max_stack_bytes: 0,
       writes_non_stack_memory: false,
       modifies_flags: false,
+      modified_flags: [],
       leaves_upper_vector_dirty: false,
     };
   }
@@ -1121,6 +1320,7 @@ export function extractEmpiricalOrigContract(
       max_stack_bytes: 0,
       writes_non_stack_memory: false,
       modifies_flags: false,
+      modified_flags: [],
       leaves_upper_vector_dirty: false,
     };
   }
@@ -1136,6 +1336,7 @@ export function extractEmpiricalOrigContract(
   );
   const retInfo = extractUniformReturnKind(arch, decoded.insns);
   const vzero = analyzeVzeroupperHygiene(arch, decoded.insns);
+  const origFlags = extractModifiedFlags(arch, decoded.insns, true);
 
   return {
     orig_decoded: true,
@@ -1146,7 +1347,8 @@ export function extractEmpiricalOrigContract(
     return_kind: retInfo.mixed ? "mixed" : retInfo.kind,
     max_stack_bytes: report.stack_bytes !== null ? report.stack_bytes : 0,
     writes_non_stack_memory: hasNonStackMemoryWrite(arch, decoded.insns),
-    modifies_flags: report.flags_modified,
+    modifies_flags: origFlags.length > 0,
+    modified_flags: origFlags,
     leaves_upper_vector_dirty: vzero.dirtyAtRetOffset !== null,
   };
 }
@@ -1263,17 +1465,33 @@ export function verifyEmpiricalPatchContract(
     };
   }
 
-  // 5. Flags preservation: if `orig` never modifies flags, `new` cannot clobber flags unless authorized.
-  const flagToken = arch.id === "linux-aarch64" ? "nzcv" : "rflags";
-  if (newReport.flags_modified && !orig.modifies_flags) {
-    if (!allowedSet.has(flagToken)) {
-      return {
-        ok: false,
-        code: "patch-extra-flag-clobber",
-        message: `replacement modifies ${flagToken} whereas original does not; declare "${flagToken}" in clobber_assumption or preserve flags`,
-      };
+  // 5. Per-flag preservation (`cf/zf/sf/of/pf/af` on x86-64; `n/z/c/v` on AArch64):
+  //    every flag modified by `new` MUST be modified on every path of `orig` OR explicitly
+  //    authorized (individually, e.g. `"cf"`, or via `"rflags"` / `"nzcv"`) in `clobber_assumption`.
+  const newFlags = extractModifiedFlags(arch, replacementInsns, false);
+  const origFlagSet = new Set<string>(orig.modified_flags);
+  const allowedFlagSet = new Set<string>(orig.modified_flags);
+  if (input.clobberAssumption !== null) {
+    for (let i = 0; i < input.clobberAssumption.extra_clobbers.length; i++) {
+      allowedFlagSet.add(input.clobberAssumption.extra_clobbers[i] as string);
     }
-    extraClobbersUsed.push(flagToken);
+  }
+  const disallowedFlags: string[] = [];
+  for (let i = 0; i < newFlags.length; i++) {
+    const f = newFlags[i] as string;
+    if (!isFlagCoveredByAllowed(arch, f, allowedFlagSet)) {
+      disallowedFlags.push(f);
+    } else if (!origFlagSet.has(f)) {
+      extraClobbersUsed.push(f);
+    }
+  }
+  if (disallowedFlags.length > 0) {
+    const aggToken = arch.id === "linux-aarch64" ? "nzcv" : "rflags";
+    return {
+      ok: false,
+      code: "patch-extra-flag-clobber",
+      message: `replacement modifies status flag(s) [${disallowedFlags.join(", ")}] not unconditionally modified by original ([${orig.modified_flags.join(",")}]); declare [${disallowedFlags.join(", ")}] (or "${aggToken}") in clobber_assumption or preserve them`,
+    };
   }
 
   // 6. Memory-write subset: `Writes(new) ⊆ Writes(orig)` (no new non-stack memory stores).
@@ -1327,7 +1545,9 @@ export function verifyEmpiricalPatchContract(
       orig_writes_non_stack_memory: orig.writes_non_stack_memory,
       new_writes_non_stack_memory: newWritesMem,
       orig_modifies_flags: orig.modifies_flags,
-      new_modifies_flags: newReport.flags_modified,
+      new_modifies_flags: newFlags.length > 0,
+      orig_flags_modified: orig.modified_flags,
+      new_flags_modified: newFlags,
       vzeroupper_required: vzero.required,
       vzeroupper_satisfied: vzero.dirtyAtRetOffset === null,
     },

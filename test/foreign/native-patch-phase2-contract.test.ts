@@ -389,6 +389,113 @@ test("Phase 2.1: extra rflags clobber refused unless explicitly authorized", () 
       "--clobber-justification", "STB_GLOBAL SysV callers do not expect flags preserved",
     ]);
     assert.equal(rOk.status, 0, rOk.stdout + rOk.stderr);
+
+    // Per-flag check (Security Review on 1307f6b): memory `inc qword ptr [rdi]; ret` (preserves CF!)
+    // vs `add qword ptr [rdi], 1; ret` (clobbers CF!). Must FAIL without CF clobber assumption in
+    // BOTH check and apply, and PASS when `cf` is explicitly authorized!
+    const incMemOrig = [0x48, 0xff, 0x07, 0x90, 0x90, 0x90, 0x90, 0xc3]; // inc qword ptr [rdi]; nop*4; ret
+    const addMemNew = [0x48, 0x83, 0x07, 0x01, 0xc3]; // add qword ptr [rdi], 1; ret
+    const incMemNew = [0x48, 0xff, 0x07, 0xc3]; // inc qword ptr [rdi]; ret (preserves CF)
+    const incElf = buildElfWithSymbol({ machine: 62, name: "inc_counter", binding: "global", bytes: incMemOrig });
+    const incPath = join(dir, "inc-mem.elf");
+    const sbPath = join(dir, "inc-sb.json");
+    const noOut = join(dir, "inc-no-out.elf");
+    writeFileSync(incPath, incElf);
+    writeFileSync(sbPath, JSON.stringify({
+      params: [{ reg: "rdi", size: 8, access: "read_write", align: 8 }],
+      justification: "rdi points to 8-byte mutable counter",
+    }));
+
+    // 1. INC -> INC passes without any flag clobber assumption (both preserve CF)
+    const rIncSame = runCli([
+      "native-patch-check", "--elf", incPath, "--symbol", "inc_counter",
+      "--hex", bytesToHexLower(incMemNew),
+      "--struct-bounds", sbPath,
+    ]);
+    assert.equal(rIncSame.status, 0, rIncSame.stdout + rIncSame.stderr);
+
+    // 2. INC -> ADD 1 WITHOUT CF clobber assumption -> REFUSED in check & apply!
+    const rIncToAddRefuse = runCli([
+      "native-patch-check", "--elf", incPath, "--symbol", "inc_counter",
+      "--hex", bytesToHexLower(addMemNew),
+      "--struct-bounds", sbPath,
+    ]);
+    assert.equal(rIncToAddRefuse.status, 1);
+    const incRefObj = JSON.parse(rIncToAddRefuse.stdout) as { code: string; message: string };
+    assert.equal(incRefObj.code, "patch-extra-flag-clobber");
+    assert.ok(incRefObj.message.includes("cf"), incRefObj.message);
+
+    const badIncManPath = join(dir, "inc-to-add-bad.json");
+    writeFileSync(badIncManPath, JSON.stringify(makeManualManifest({
+      elfBytes: incElf,
+      target: "linux-x86_64",
+      symbol: "inc_counter",
+      origBytes: incMemOrig,
+      newBytes: addMemNew,
+      struct_bounds: {
+        params: [{ reg: "rdi", size: 8, access: "read_write", align: 8 }],
+        justification: "rdi points to 8-byte mutable counter",
+      },
+    })));
+    const rIncToAddAppRefuse = runCli(["native-patch-apply", "--elf", incPath, "--manifest", badIncManPath, "--out", noOut]);
+    assert.equal(rIncToAddAppRefuse.status, 1);
+    assert.equal((JSON.parse(rIncToAddAppRefuse.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+    assert.equal(existsSync(noOut), false);
+
+    // 3. INC -> ADD 1 WITH explicit `cf` clobber assumption -> PASSES check & apply!
+    const rIncToAddOk = runCli([
+      "native-patch-check", "--elf", incPath, "--symbol", "inc_counter",
+      "--hex", bytesToHexLower(addMemNew),
+      "--struct-bounds", sbPath,
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "cf",
+      "--clobber-justification", "STB_GLOBAL SysV callers do not preserve carry flag CF",
+    ]);
+    assert.equal(rIncToAddOk.status, 0, rIncToAddOk.stdout + rIncToAddOk.stderr);
+    const incOkObj = JSON.parse(rIncToAddOk.stdout) as {
+      empirical_contract: {
+        orig_flags_modified: string[];
+        new_flags_modified: string[];
+        extra_clobbers_used: string[];
+      };
+      proposed_manifest: NativePatchManifest;
+    };
+    assert.equal(incOkObj.empirical_contract.orig_flags_modified.includes("cf"), false);
+    assert.equal(incOkObj.empirical_contract.new_flags_modified.includes("cf"), true);
+    assert.deepEqual(incOkObj.empirical_contract.extra_clobbers_used, ["cf"]);
+
+    const okIncManPath = join(dir, "inc-to-add-ok.json");
+    const okIncOut = join(dir, "inc-to-add-ok.elf");
+    writeFileSync(okIncManPath, JSON.stringify(incOkObj.proposed_manifest, null, 2));
+    const rIncToAddAppOk = runCli(["native-patch-apply", "--elf", incPath, "--manifest", okIncManPath, "--out", okIncOut]);
+    assert.equal(rIncToAddAppOk.status, 0, rIncToAddAppOk.stdout + rIncToAddAppOk.stderr);
+
+    // 4. AArch64 per-flag NZCV check: `add x0, x0, x0; ret` (no flags) -> `adds x0, x0, x0; ret` (modifies n,z,c,v)
+    //    Partial assumption `n,z` still refused (missing c,v); full `c,n,v,z` passes!
+    const armNoFlagsOrig = [0x00, 0x00, 0x00, 0x8b, 0x1f, 0x20, 0x03, 0xd5, 0xc0, 0x03, 0x5f, 0xd6];
+    const armAddsNew = [0x00, 0x00, 0x00, 0xab, 0xc0, 0x03, 0x5f, 0xd6]; // adds x0, x0, x0; ret
+    const armFlagElf = buildElfWithSymbol({ machine: 183, name: "arm_flag_fn", binding: "global", bytes: armNoFlagsOrig });
+    const armFlagPath = join(dir, "arm-flags.elf");
+    writeFileSync(armFlagPath, armFlagElf);
+
+    const rArmPartial = runCli([
+      "native-patch-check", "--elf", armFlagPath, "--symbol", "arm_flag_fn",
+      "--hex", bytesToHexLower(armAddsNew),
+      "--clobber-basis", "stb-global-aapcs64-c-abi",
+      "--extra-clobbers", "n,z",
+      "--clobber-justification", "partial flags n,z must still refuse c,v",
+    ]);
+    assert.equal(rArmPartial.status, 1);
+    assert.equal((JSON.parse(rArmPartial.stdout) as { code: string }).code, "patch-extra-flag-clobber");
+
+    const rArmFull = runCli([
+      "native-patch-check", "--elf", armFlagPath, "--symbol", "arm_flag_fn",
+      "--hex", bytesToHexLower(armAddsNew),
+      "--clobber-basis", "stb-global-aapcs64-c-abi",
+      "--extra-clobbers", "c,n,v,z",
+      "--clobber-justification", "STB_GLOBAL AAPCS64 callers do not preserve NZCV",
+    ]);
+    assert.equal(rArmFull.status, 0, rArmFull.stdout + rArmFull.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
