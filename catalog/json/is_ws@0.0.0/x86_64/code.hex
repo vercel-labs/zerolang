@@ -1,13 +1,15 @@
 ; json/is_ws (linux-x86_64, zerolang-leaf-v1)
 ; rdi = byte (0..255) -> rax = 1 if RFC 8259 whitespace (0x20, 0x09, 0x0A, 0x0D), else 0
-0000: b8 01 00 00 00 ; mov eax, 1
-0005: 83 ff 20       ; cmp edi, 0x20
-0008: 74 11          ; je done
-000a: 83 ff 09       ; cmp edi, 0x09
-000d: 74 0c          ; je done
-000f: 83 ff 0a       ; cmp edi, 0x0a
-0012: 74 07          ; je done
-0014: 83 ff 0d       ; cmp edi, 0x0d
-0017: 74 02          ; je done
-0019: 31 c0          ; xor eax, eax
-001b: c3             ; done: ret
+0000: 40 0f b6 c7    ; movzx eax, dil
+0004: 83 f8 20       ; cmp eax, 0x20
+0007: 74 12          ; je ret_one
+0009: 83 f8 09       ; cmp eax, 0x09
+000c: 74 0d          ; je ret_one
+000e: 83 f8 0a       ; cmp eax, 0x0a
+0011: 74 08          ; je ret_one
+0013: 83 f8 0d       ; cmp eax, 0x0d
+0016: 74 03          ; je ret_one
+0018: 31 c0          ; xor eax, eax
+001a: c3             ; ret
+001b: b8 01 00 00 00 ; ret_one: mov eax, 1
+0020: c3             ; ret
