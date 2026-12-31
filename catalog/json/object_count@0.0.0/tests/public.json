@@ -1,0 +1,311 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_obj",
+      "buffers": {
+        "buf": "7b7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "empty_ws",
+      "buffers": {
+        "buf": "20207b20090a207d20"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "single_key",
+      "buffers": {
+        "buf": "7b2261223a317d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "three_mixed",
+      "buffers": {
+        "buf": "7b2261223a312c202262223a2274776f222c202263223a747275657d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 28
+        },
+        "len": 28
+      },
+      "returns": {
+        "count": 3
+      }
+    },
+    {
+      "name": "nested_objects",
+      "buffers": {
+        "buf": "7b2261223a7b2278223a312c2279223a327d2c202262223a7b7d7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "nested_arrays",
+      "buffers": {
+        "buf": "7b226b31223a5b312c7b227a223a337d5d2c20226b32223a5b747275652c66616c73652c6e756c6c5d7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 42
+        },
+        "len": 42
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "subslice_stops_at_rbrace",
+      "buffers": {
+        "buf": "7b2261223a312c202262223a327d2c20226e657874223a2034"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 25
+        },
+        "len": 25
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "escaped_keys_vals",
+      "buffers": {
+        "buf": "7b22615c2262223a227d222c2022635c7530303361223a22642c65227d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 29
+        },
+        "len": 29
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "all_literals",
+      "buffers": {
+        "buf": "7b2274223a747275652c2266223a66616c73652c226e223a6e756c6c2c226e756d223a2d302e35652b327d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 43
+        },
+        "len": 43
+      },
+      "returns": {
+        "count": 4
+      }
+    },
+    {
+      "name": "depth_64_ok",
+      "buffers": {
+        "buf": "7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a307d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 385
+        },
+        "len": 385
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "depth_65_fail",
+      "buffers": {
+        "buf": "7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a7b2261223a307d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 391
+        },
+        "len": 391
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "empty_input_fail",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "not_obj_arr_fail",
+      "buffers": {
+        "buf": "5b312c325d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "not_obj_num_fail",
+      "buffers": {
+        "buf": "313233"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "unclosed_fail",
+      "buffers": {
+        "buf": "7b2261223a31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "trailing_comma_fail",
+      "buffers": {
+        "buf": "7b2261223a312c7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "missing_colon_fail",
+      "buffers": {
+        "buf": "7b22612220317d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "count": -1
+      }
+    },
+    {
+      "name": "mismatched_fail",
+      "buffers": {
+        "buf": "7b2261223a315d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "count": -1
+      }
+    }
+  ]
+}
