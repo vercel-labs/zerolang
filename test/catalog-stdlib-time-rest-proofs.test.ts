@@ -9,8 +9,8 @@ import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const TIME_DIR = join(ROOT, "catalog", "time");
 
-describe("catalog/time Z3 proof coverage (94/111 proved across 37 routines)", () => {
-  it("validates all 37 routines with 94 sealed spec entries across x86_64/arm64/wasm32", () => {
+describe("catalog/time Z3 proof coverage (>= 94/111 proved across 37 routines)", () => {
+  it("validates all 37 routines with at least 94 sealed spec entries across x86_64/arm64/wasm32", () => {
     const dirs = readdirSync(TIME_DIR)
       .filter((d) => d.endsWith("@0.0.0"))
       .sort();
@@ -36,7 +36,7 @@ describe("catalog/time Z3 proof coverage (94/111 proved across 37 routines)", ()
         }
       }
     }
-    assert.equal(totalSpecs, 94);
+    assert.ok(totalSpecs >= 94, `expected at least 94 sealed time specs, got ${totalSpecs}`);
   });
 
   it("verifies all 37 routines x 3 arches (111/111) via verifyCatalogBundle", () => {

@@ -672,4 +672,64 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   assert.equal(invDiffRva.raw_syscall_count, 1);
   assert.equal(invDiffRva.raw_syscalls[0]!.rva, "0x9000");
   assert.equal(invDiffRva.raw_syscalls[0]!.vaddr, "0x140009000");
+
+  // 12. Security regression: x64 nested file ranges mapped at different RVAs with `syscall` (`0f | 05`)
+  //     placed across the artificial trimmed cut MUST be caught fail-closed!
+  const nestedCutPe = new Uint8Array(0x2000);
+  const ndv = new DataView(nestedCutPe.buffer);
+  nestedCutPe[0] = 0x4d; nestedCutPe[1] = 0x5a;
+  ndv.setUint32(0x3c, 0x40, true);
+  nestedCutPe[0x40] = 0x50; nestedCutPe[0x41] = 0x45;
+  ndv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  ndv.setUint16(0x46, 2, true);
+  ndv.setUint16(0x44 + 16, 240, true);
+  ndv.setUint16(0x58, 0x20b, true);
+  ndv.setBigUint64(0x58 + 24, 0x140000000n, true);
+  ndv.setUint32(0x58 + 108, 16, true);
+  const nstbl = 0x58 + 240;
+  // .tx0: file 0x400..0x410 -> RVA 0x1000
+  writeAscii(nestedCutPe, nstbl, ".tx0");
+  ndv.setUint32(nstbl + 8, 0x10, true);
+  ndv.setUint32(nstbl + 12, 0x1000, true);
+  ndv.setUint32(nstbl + 16, 0x10, true);
+  ndv.setUint32(nstbl + 20, 0x400, true);
+  ndv.setUint32(nstbl + 36, 0x60000020, true);
+  // .tx1: file 0x400..0x420 -> RVA 0x5000 (trimmed at artificial cut 0x410!)
+  writeAscii(nestedCutPe, nstbl + 40, ".tx1");
+  ndv.setUint32(nstbl + 40 + 8, 0x20, true);
+  ndv.setUint32(nstbl + 40 + 12, 0x5000, true);
+  ndv.setUint32(nstbl + 40 + 16, 0x20, true);
+  ndv.setUint32(nstbl + 40 + 20, 0x400, true);
+  ndv.setUint32(nstbl + 40 + 36, 0x60000020, true);
+  // Place `0f` at 0x40f and `05` at 0x410 right across the artificial cut!
+  for (let i = 0x400; i < 0x420; i++) nestedCutPe[i] = 0x90;
+  nestedCutPe[0x40f] = 0x0f;
+  nestedCutPe[0x410] = 0x05;
+  const verNestedCut = verifyForeignPeContainer(nestedCutPe);
+  assert.equal(verNestedCut.ok, false);
+  assert.equal(verNestedCut.code, "pe-policy-refused");
+
+  // 13. Security regression: ARM64 `svc #0` split across two adjacent differently-phased COFF subsections
+  //     (`.tx0` @ 0x100..0x106 ending in `01 00`; `.tx1` @ 0x106..0x10a starting with `00 d4`) MUST be caught!
+  const straddleArmCoff = new Uint8Array(0x200);
+  const sadv = new DataView(straddleArmCoff.buffer);
+  sadv.setUint16(0, IMAGE_FILE_MACHINE_ARM64, true);
+  sadv.setUint16(2, 2, true);
+  sadv.setUint16(16, 0, true);
+  writeAscii(straddleArmCoff, 20, ".tx0");
+  sadv.setUint32(20 + 16, 6, true);
+  sadv.setUint32(20 + 20, 0x100, true);
+  sadv.setUint32(20 + 36, 0x60000020, true);
+  writeAscii(straddleArmCoff, 60, ".tx1");
+  sadv.setUint32(60 + 16, 6, true);
+  sadv.setUint32(60 + 20, 0x106, true);
+  sadv.setUint32(60 + 36, 0x60000020, true);
+  // 0x100..0x103: `nop` (1f 20 03 d5), 0x104..0x107: `svc #0` (`01 00 | 00 d4`) straddling 0x106!
+  straddleArmCoff[0x100] = 0x1f; straddleArmCoff[0x101] = 0x20; straddleArmCoff[0x102] = 0x03; straddleArmCoff[0x103] = 0xd5;
+  straddleArmCoff[0x104] = 0x01; straddleArmCoff[0x105] = 0x00;
+  straddleArmCoff[0x106] = 0x00; straddleArmCoff[0x107] = 0xd4;
+  straddleArmCoff[0x108] = 0xc0; straddleArmCoff[0x109] = 0x03; straddleArmCoff[0x10a] = 0x5f; straddleArmCoff[0x10b] = 0xd6;
+  const verStraddleArm = verifyForeignPeContainer(straddleArmCoff);
+  assert.equal(verStraddleArm.ok, false);
+  assert.equal(verStraddleArm.code, "pe-policy-refused");
 });

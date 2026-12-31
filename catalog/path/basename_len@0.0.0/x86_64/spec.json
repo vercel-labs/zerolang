@@ -1,19 +1,118 @@
 {
   "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "bl",
+      "elem": "u8",
+      "ptr": "path",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "elem"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 47
+          }
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "acc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4294967295
+          }
+        },
+        "else": {
+          "op": "bitor",
+          "a": {
+            "op": "shl",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "lshr",
+                "a": {
+                  "op": "acc"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 32
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 32
+            }
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "lshr",
+              "a": {
+                "op": "acc"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 32
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      }
+    }
+  ],
   "requires": [],
   "ensures": [
     {
       "op": "mem_unchanged_all"
     },
     {
-      "op": "ule",
+      "op": "eq",
       "a": {
         "op": "result",
         "name": "base_len"
       },
       "b": {
-        "op": "param",
-        "name": "len"
+        "op": "bitand",
+        "a": {
+          "op": "fold_at",
+          "name": "bl",
+          "index": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 4294967295
+        }
       }
     }
   ]

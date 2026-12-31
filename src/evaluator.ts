@@ -144,6 +144,10 @@ import {
   inspectForeignElf,
 } from "./foreign/inspect-elf.ts";
 import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
+import {
+  MAX_WASM_INVENTORY_BYTES,
+  buildForeignWasmSyscallInventory,
+} from "./foreign/wasm-syscall-inventory.ts";
 import { checkNativePatch } from "./foreign/native-patch-check.ts";
 import {
   applyNativePatch,
@@ -1325,6 +1329,7 @@ function symbolsCommand(args: readonly string[]): number {
 function syscallsInventoryCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
+  const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
@@ -1332,8 +1337,9 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
-  if (elfArg !== null && peArg !== null) {
-    return usageError("syscalls-inventory: pass either --elf or --pe, not both");
+  const inputCount = (elfArg !== null ? 1 : 0) + (peArg !== null ? 1 : 0) + (wasmArg !== null ? 1 : 0);
+  if (inputCount > 1) {
+    return usageError("syscalls-inventory: pass only one of --elf, --pe, or --wasm");
   }
   if (peArg !== null) {
     if (peArg.length === 0) {
@@ -1356,9 +1362,41 @@ function syscallsInventoryCommand(args: readonly string[]): number {
     process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
+  if (wasmArg !== null) {
+    if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
+      return usageError("syscalls-inventory needs --wasm <path>");
+    }
+    if (matchArg !== null && (matchArg.length > 4096 || matchArg.indexOf("\0") >= 0)) {
+      return usageError("invalid --match value");
+    }
+    const parsedFeatures = parseWasmFeaturesFromArgv(args);
+    if (parsedFeatures.ok === false) {
+      return usageError(parsedFeatures.message);
+    }
+    // Single-open O_NOFOLLOW | O_NONBLOCK bounded read (eliminates lstat->open symlink TOCTOU).
+    const read = readForeignElfFileBounded(wasmArg, MAX_WASM_INVENTORY_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "module-too-large",
+          message: `${wasmArg} is ${String(read.size)} bytes, past the ${String(MAX_WASM_INVENTORY_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const report = buildForeignWasmSyscallInventory(read.bytes, {
+      matchFilter: matchArg,
+      features: parsedFeatures.features,
+    });
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
 
   if (elfArg === null || elfArg.length === 0) {
-    return usageError("syscalls-inventory needs --elf <path> or --pe <path>");
+    return usageError("syscalls-inventory needs --elf <path>, --pe <path>, or --wasm <path>");
   }
 
   const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);

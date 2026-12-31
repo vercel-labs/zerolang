@@ -477,6 +477,145 @@ function buildPeInventoryFromParsed(
         }
       }
     }
+
+    // Boundary-straddle & full merged-file union raw trap sweep (ignoring RVA-mapping splits and
+    // ARM64 phase partitions) so traps straddling any trimmed/nested/adjacent section boundary
+    // in either file space OR VA space can NEVER slip past verification.
+    const fileUnionInput = rawExecSpans.slice().sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    const mergedFileExec: { start: number; end: number; rvaBase: number }[] = [];
+    for (let i = 0; i < fileUnionInput.length; i++) {
+      const sp = fileUnionInput[i]!;
+      if (mergedFileExec.length === 0) {
+        mergedFileExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+      } else {
+        const prev = mergedFileExec[mergedFileExec.length - 1]!;
+        if (sp.start <= prev.end) {
+          if (sp.end > prev.end) prev.end = sp.end;
+        } else {
+          mergedFileExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+        }
+      }
+    }
+
+    const recordStraddleSite = (pos: number, rva: number, enc: PeRawSyscallEncoding, rawBytes: number[]): void => {
+      if (reportedOffsets.has(pos)) return;
+      if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
+        truncated = true;
+        return;
+      }
+      reportedOffsets.add(pos);
+      rawSyscalls.push({
+        vaddr: "0x" + (pe.image_base + rva).toString(16),
+        rva: "0x" + rva.toString(16),
+        file_offset: pos,
+        encoding: enc,
+        bytes_hex: toHex(rawBytes),
+        symbol: null,
+        in_decoded_insn: false,
+        permanently_forbidden: true,
+        reason: `raw ${enc} straddles executable section boundary`,
+      });
+    };
+
+    const splitBoundaries = new Set<number>();
+    for (let i = 0; i < rawExecSpans.length; i++) {
+      splitBoundaries.add(rawExecSpans[i]!.start);
+      splitBoundaries.add(rawExecSpans[i]!.end);
+    }
+
+    for (let i = 0; i < mergedFileExec.length; i++) {
+      if (truncated) break;
+      const m = mergedFileExec[i]!;
+      const mLen = m.end - m.start;
+      if (contigBytesScanned + mLen > MAX_CONTIG_SCAN_BYTES * 2) {
+        truncated = true;
+        break;
+      }
+      contigBytesScanned += mLen;
+      if (pe.target === "win32-x86_64") {
+        for (let pos = m.start; pos + 1 < m.end; pos++) {
+          const b0 = bytes[pos]!;
+          const b1 = bytes[pos + 1]!;
+          let enc: PeRawSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x2e) enc = "int2e";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          if (reportedOffsets.has(pos) || embeddedFalsePositiveOffsets.has(pos)) continue;
+          recordStraddleSite(pos, m.rvaBase + (pos - m.start), enc, [b0, b1]);
+          if (truncated) break;
+        }
+      } else {
+        // Check merged interval at base phase + all 3 straddling 4-byte windows across every section cut!
+        for (let pos = m.start; pos + 3 < m.end; pos += 4) {
+          const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: PeRawSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          recordStraddleSite(pos, m.rvaBase + (pos - m.start), enc, [bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]);
+          if (truncated) break;
+        }
+        for (const b of splitBoundaries) {
+          if (truncated) break;
+          if (b <= m.start || b >= m.end) continue;
+          for (let pos = Math.max(m.start, b - 3); pos < b && pos + 3 < m.end; pos++) {
+            const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
+            if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+            const ll = word & 3;
+            const enc: PeRawSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+            if (enc === null) continue;
+            recordStraddleSite(pos, m.rvaBase + (pos - m.start), enc, [bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]);
+            if (truncated) break;
+          }
+        }
+      }
+    }
+
+    // Also check VA-contiguous executable sections whose file bytes are non-adjacent.
+    const execByVa = pe.sections
+      .filter((s) => s.is_executable && s.raw_size > 0 && s.raw_ptr + s.raw_size <= bytes.length)
+      .sort((a, b) => a.virtual_address - b.virtual_address);
+    for (let i = 1; i < execByVa.length && !truncated; i++) {
+      const a = execByVa[i - 1]!;
+      const b = execByVa[i]!;
+      const aEndVaRaw = a.virtual_address + a.raw_size;
+      const aEndVaVirt = a.virtual_address + (a.virtual_size > 0 ? Math.min(a.raw_size, a.virtual_size) : a.raw_size);
+      if (aEndVaRaw !== b.virtual_address && aEndVaVirt !== b.virtual_address) continue;
+      const aLen = aEndVaVirt === b.virtual_address ? (a.virtual_size > 0 ? Math.min(a.raw_size, a.virtual_size) : a.raw_size) : a.raw_size;
+      const tailLen = Math.min(3, aLen);
+      const headLen = Math.min(3, b.raw_size);
+      const win: number[] = [];
+      for (let t = aLen - tailLen; t < aLen; t++) win.push(bytes[a.raw_ptr + t]!);
+      for (let h = 0; h < headLen; h++) win.push(bytes[b.raw_ptr + h]!);
+      if (pe.target === "win32-x86_64") {
+        for (let w = 0; w + 1 < win.length; w++) {
+          if (w + 1 < tailLen || w >= tailLen) continue; // strictly straddling boundary
+          const b0 = win[w]!;
+          const b1 = win[w + 1]!;
+          let enc: PeRawSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x2e) enc = "int2e";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          const pos = a.raw_ptr + aLen - tailLen + w;
+          recordStraddleSite(pos, b.virtual_address - (tailLen - w), enc, [b0, b1]);
+        }
+      } else {
+        for (let w = 0; w + 3 < win.length; w++) {
+          if (w + 3 < tailLen || w >= tailLen) continue;
+          const word = (win[w]! | (win[w + 1]! << 8) | (win[w + 2]! << 16) | (win[w + 3]! << 24)) >>> 0;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: PeRawSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          const pos = a.raw_ptr + aLen - tailLen + w;
+          recordStraddleSite(pos, b.virtual_address - (tailLen - w), enc, [win[w]!, win[w + 1]!, win[w + 2]!, win[w + 3]!]);
+        }
+      }
+    }
   }
 
   const importsOut: PeImportedApiSummary[] = [];

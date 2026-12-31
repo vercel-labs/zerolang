@@ -78,6 +78,23 @@
               "name": "x3",
               "sort": "u64"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "cp_cnt",
+              "index": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              }
+            }
           }
         ]
       }
