@@ -306,7 +306,7 @@ function readChainedImportEntry(
  *      solely on `LC_SYMTAB`/`LC_DYSYMTAB`.
  *   2. Collects ONLY slot VAs (`out: Map<slotVa, symbolName>`) whose actual chained pointer entry has
  *      `bind === 1`, a real external dylib ordinal (`1 <= lib_ordinal <= dylibCount`), and a non-empty name.
- * Every loop step is charged against a strict work cap.
+ * Every loop step is charged against a strict work cap; hitting ANY limit fails closed (never silently truncates).
  */
 function collectVerifiedChainedBindSlots(
   bytes: Uint8Array,
@@ -316,24 +316,37 @@ function collectVerifiedChainedBindSlots(
   dylibCount: number,
   out: Map<number, string>,
   dyldImportNames: Set<string>,
-): void {
-  if (datasize < 28 || dataoff + datasize > bytes.length) return;
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (datasize < 28 || dataoff + datasize > bytes.length) {
+    return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS header truncated or past EOF" };
+  }
   const startsOff = readU32LE(bytes, dataoff + 4);
   const importsOff = readU32LE(bytes, dataoff + 8);
   const symbolsOff = readU32LE(bytes, dataoff + 12);
   const importsCount = readU32LE(bytes, dataoff + 16);
   const importsFmt = readU32LE(bytes, dataoff + 20);
-  if (importsCount === 0 || importsOff >= datasize) return;
+  if (importsCount === 0) return { ok: true };
+  if (importsOff >= datasize || symbolsOff >= datasize) {
+    return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS imports/symbols offset out of bounds" };
+  }
+  if (importsFmt !== 1 && importsFmt !== 2 && importsFmt !== 3) {
+    return { ok: false, code: "macho-bind-truncated", message: `unsupported LC_DYLD_CHAINED_FIXUPS imports_format ${String(importsFmt)}` };
+  }
 
   const MAX_CHAINED_WORK = 65536;
   const maxSlots = Math.min(65536, Math.floor(bytes.length / 8));
   let work = 0;
 
-  // Always harvest every chained-import symbol name into `dyldImportNames` (bounded by work cap) so
-  // forbidden imports like `_fork` / `_execve` are caught even when `LC_SYMTAB` is stripped or spoofed!
-  const cappedImports = Math.min(importsCount, MAX_CHAINED_WORK);
-  for (let idx = 0; idx < cappedImports && work < MAX_CHAINED_WORK; idx++) {
+  if (importsCount > MAX_CHAINED_WORK) {
+    return { ok: false, code: "macho-bind-truncated", message: `LC_DYLD_CHAINED_FIXUPS imports_count (${String(importsCount)}) exceeds fail-closed limit` };
+  }
+
+  // Always harvest EVERY chained-import symbol name into `dyldImportNames` (never silently truncated!).
+  for (let idx = 0; idx < importsCount; idx++) {
     work++;
+    if (work > MAX_CHAINED_WORK) {
+      return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS import harvest exceeded work cap" };
+    }
     const entry = readChainedImportEntry(
       bytes,
       dataoff,
@@ -344,14 +357,20 @@ function collectVerifiedChainedBindSlots(
       importsCount,
       idx,
     );
-    if (entry !== null && entry.name.length > 0) {
+    if (entry === null) {
+      return { ok: false, code: "macho-bind-truncated", message: `LC_DYLD_CHAINED_FIXUPS import #${String(idx)} truncated` };
+    }
+    if (entry.name.length > 0) {
       dyldImportNames.add(entry.name);
     }
   }
 
-  if (dylibCount <= 0 || startsOff + 4 > datasize) return;
+  if (dylibCount <= 0 || startsOff + 4 > datasize) return { ok: true };
   const segCount = readU32LE(bytes, dataoff + startsOff);
-  if (segCount === 0 || startsOff + 4 + segCount * 4 > datasize) return;
+  if (segCount === 0) return { ok: true };
+  if (startsOff + 4 + segCount * 4 > datasize) {
+    return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS starts table out of bounds" };
+  }
 
   // Pre-index segments by fileoff in O(segments) so inner loops never rescan segments.
   const segByFileOff = new Map<number, MachOSegment64>();
@@ -362,36 +381,44 @@ function collectVerifiedChainedBindSlots(
     }
   }
 
-  for (let s = 0; s < segCount && work < MAX_CHAINED_WORK; s++) {
+  for (let s = 0; s < segCount; s++) {
     work++;
+    if (work > MAX_CHAINED_WORK) {
+      return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS segment scan exceeded fail-closed work cap" };
+    }
     const segInfoRel = readU32LE(bytes, dataoff + startsOff + 4 + s * 4);
     if (segInfoRel === 0) continue;
     const base = dataoff + startsOff + segInfoRel;
-    if (base + 22 > dataoff + datasize) continue;
+    if (base + 22 > dataoff + datasize) {
+      return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS segment info truncated" };
+    }
     const pageSize = readU16LE(bytes, base + 4);
     const ptrFmt = readU16LE(bytes, base + 6);
     const segOffset = readU64LESafe(bytes, base + 8);
     const pageCount = readU16LE(bytes, base + 20);
     if (segOffset === null || pageSize === 0 || (pageSize & (pageSize - 1)) !== 0) continue;
-    if (base + 22 + pageCount * 2 > dataoff + datasize) continue;
+    if (base + 22 + pageCount * 2 > dataoff + datasize) {
+      return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS page_start table out of bounds" };
+    }
     const isPtr64 = ptrFmt === 2 || ptrFmt === 6;
     const isArm64e = ptrFmt === 1 || ptrFmt === 7 || ptrFmt === 12;
     if (!isPtr64 && !isArm64e) continue;
     const stride = isPtr64 ? 4 : 8;
     const seg = segByFileOff.get(segOffset) ?? (s < segments.length ? segments[s]! : null);
     if (seg === null) continue;
-    for (let pg = 0; pg < pageCount && work < MAX_CHAINED_WORK && out.size < maxSlots; pg++) {
+    for (let pg = 0; pg < pageCount; pg++) {
       work++;
+      if (work > MAX_CHAINED_WORK) {
+        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS page walk exceeded fail-closed work cap" };
+      }
       const pageStart = readU16LE(bytes, base + 22 + pg * 2);
       if (pageStart === 0xffff || (pageStart & 0x8000) !== 0) continue;
       let curOff = segOffset + pg * pageSize + pageStart;
-      while (
-        curOff + 8 <= seg.fileoff + seg.filesize &&
-        curOff + 8 <= bytes.length &&
-        work < MAX_CHAINED_WORK &&
-        out.size < maxSlots
-      ) {
+      while (curOff + 8 <= seg.fileoff + seg.filesize && curOff + 8 <= bytes.length) {
         work++;
+        if (work > MAX_CHAINED_WORK || out.size >= maxSlots) {
+          return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS chain walk exceeded fail-closed cap" };
+        }
         const lo = readU32LE(bytes, curOff);
         const hi = readU32LE(bytes, curOff + 4);
         const isBind = (hi & 0x80000000) !== 0;
@@ -417,6 +444,7 @@ function collectVerifiedChainedBindSlots(
       }
     }
   }
+  return { ok: true };
 }
 
 /**
@@ -424,7 +452,8 @@ function collectVerifiedChainedBindSlots(
  *   1. Records every bound symbol name in `dyldImportNames` for denylist/policy enforcement.
  *   2. Collects ONLY slot VAs (`out: Map<slotVa, symbolName>`) explicitly bound to an external dylib
  *      (`1 <= dylibOrdinal <= dylibCount`) with a non-empty symbol name.
- * Charges every opcode AND every emitted bound slot against strict work and file-size caps.
+ * Charges every opcode AND every emitted bound slot against strict work and file-size caps;
+ * hitting ANY limit or malformed opcode fails closed (never silently truncates).
  */
 function collectVerifiedDyldInfoBindSlots(
   bytes: Uint8Array,
@@ -434,8 +463,11 @@ function collectVerifiedDyldInfoBindSlots(
   dylibCount: number,
   out: Map<number, string>,
   dyldImportNames: Set<string>,
-): void {
-  if (size === 0 || off + size > bytes.length) return;
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (size === 0) return { ok: true };
+  if (off + size > bytes.length) {
+    return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind stream past EOF" };
+  }
   const end = off + size;
   const MAX_DYLD_WORK = 65536;
   const maxSlots = Math.min(65536, Math.floor(bytes.length / 8));
@@ -445,12 +477,12 @@ function collectVerifiedDyldInfoBindSlots(
   let segOffset = 0;
   let currentSymName = "";
   let work = 0;
-  const recordSlot = (): void => {
+  const recordSlot = (): boolean => {
     work++;
+    if (work > MAX_DYLD_WORK || out.size >= maxSlots) return false;
     if (currentSymName.length > 0) {
       dyldImportNames.add(currentSymName);
     }
-    if (out.size >= maxSlots) return;
     if (
       currentSymName.length > 0 &&
       dylibOrdinal >= 1 &&
@@ -463,9 +495,13 @@ function collectVerifiedDyldInfoBindSlots(
         out.set(seg.vmaddr + segOffset, currentSymName);
       }
     }
+    return true;
   };
-  while (pos < end && work < MAX_DYLD_WORK && out.size < maxSlots) {
+  while (pos < end) {
     work++;
+    if (work > MAX_DYLD_WORK) {
+      return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind stream exceeded fail-closed work cap" };
+    }
     const b = bytes[pos++]!;
     const opcode = b & 0xf0;
     const imm = b & 0x0f;
@@ -475,16 +511,19 @@ function collectVerifiedDyldInfoBindSlots(
       dylibOrdinal = imm;
     } else if (opcode === 0x20) {
       const u = readUleb128(bytes, pos, end);
-      if (u === null) break;
+      if (u === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       dylibOrdinal = u.value;
       pos = u.nextPos;
     } else if (opcode === 0x30) {
       dylibOrdinal = imm === 0 ? 0 : imm - 16;
     } else if (opcode === 0x40) {
       const nameStart = pos;
-      while (pos < end && bytes[pos] !== 0 && work < MAX_DYLD_WORK) {
+      while (pos < end && bytes[pos] !== 0) {
         pos++;
         work++;
+        if (work > MAX_DYLD_WORK) {
+          return { ok: false, code: "macho-bind-truncated", message: "dyld bind symbol name scan exceeded work cap" };
+        }
       }
       const nameLen = Math.min(pos - nameStart, 512);
       let sym = "";
@@ -501,46 +540,55 @@ function collectVerifiedDyldInfoBindSlots(
       continue;
     } else if (opcode === 0x60) {
       const s = readSleb128(bytes, pos, end);
-      if (s === null) break;
+      if (s === null) return { ok: false, code: "macho-bind-truncated", message: "truncated SLEB128 in dyld bind stream" };
       pos = s.nextPos;
     } else if (opcode === 0x70) {
       segIndex = imm;
       const u = readUleb128(bytes, pos, end);
-      if (u === null) break;
+      if (u === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       segOffset = u.value;
       pos = u.nextPos;
     } else if (opcode === 0x80) {
       const u = readUleb128(bytes, pos, end);
-      if (u === null) break;
+      if (u === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       segOffset += u.value;
       pos = u.nextPos;
     } else if (opcode === 0x90) {
-      recordSlot();
+      if (!recordSlot()) {
+        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
+      }
       segOffset += 8;
     } else if (opcode === 0xa0) {
-      recordSlot();
+      if (!recordSlot()) {
+        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
+      }
       const u = readUleb128(bytes, pos, end);
-      if (u === null) break;
+      if (u === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       segOffset += 8 + u.value;
       pos = u.nextPos;
     } else if (opcode === 0xb0) {
-      recordSlot();
+      if (!recordSlot()) {
+        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
+      }
       segOffset += 8 + imm * 8;
     } else if (opcode === 0xc0) {
       const cnt = readUleb128(bytes, pos, end);
-      if (cnt === null) break;
+      if (cnt === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       pos = cnt.nextPos;
       const skip = readUleb128(bytes, pos, end);
-      if (skip === null) break;
+      if (skip === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       pos = skip.nextPos;
-      for (let i = 0; i < cnt.value && work < MAX_DYLD_WORK && out.size < maxSlots; i++) {
-        recordSlot();
+      for (let i = 0; i < cnt.value; i++) {
+        if (!recordSlot()) {
+          return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind repeat exceeded fail-closed cap" };
+        }
         segOffset += 8 + skip.value;
       }
     } else {
-      break;
+      return { ok: false, code: "macho-bind-truncated", message: `unrecognized dyld bind opcode 0x${b.toString(16)}` };
     }
   }
+  return { ok: true };
 }
 
 function upperBound(sorted: readonly number[], target: number): number {
@@ -623,13 +671,21 @@ function parseCodeSignatureSummary(bytes: Uint8Array, dataoff: number, datasize:
   return { present: true, dataoff, datasize, superblob_valid: true, cs_flags: csFlags };
 }
 
-function decodeFunctionStarts(bytes: Uint8Array, dataoff: number, datasize: number, textBase: number): number[] {
+function decodeFunctionStarts(
+  bytes: Uint8Array,
+  dataoff: number,
+  datasize: number,
+  textBase: number,
+): { readonly ok: true; readonly addrs: number[] } | { readonly ok: false; readonly code: string; readonly message: string } {
   const out: number[] = [];
-  if (dataoff <= 0 || datasize <= 0 || dataoff + datasize > bytes.length) return out;
+  if (dataoff <= 0 || datasize <= 0) return { ok: true, addrs: out };
+  if (dataoff + datasize > bytes.length) {
+    return { ok: false, code: "macho-bad-func-starts", message: "LC_FUNCTION_STARTS table past EOF" };
+  }
   let pos = dataoff;
   const end = dataoff + datasize;
   let addr = textBase;
-  while (pos < end && out.length < MAX_MACHO_FUNCTION_STARTS) {
+  while (pos < end) {
     let val = 0;
     let shift = 0;
     let done = false;
@@ -642,12 +698,24 @@ function decodeFunctionStarts(bytes: Uint8Array, dataoff: number, datasize: numb
       }
       shift += 7;
     }
-    if (!done || val === 0) break;
+    if (!done) {
+      return { ok: false, code: "macho-bad-func-starts", message: "truncated ULEB128 in LC_FUNCTION_STARTS" };
+    }
+    if (val === 0) break;
+    if (out.length >= MAX_MACHO_FUNCTION_STARTS) {
+      return {
+        ok: false,
+        code: "macho-bad-func-starts",
+        message: `LC_FUNCTION_STARTS entries exceed fail-closed cap of ${String(MAX_MACHO_FUNCTION_STARTS)}`,
+      };
+    }
     addr += val;
-    if (!Number.isSafeInteger(addr)) break;
+    if (!Number.isSafeInteger(addr)) {
+      return { ok: false, code: "macho-bad-func-starts", message: "LC_FUNCTION_STARTS address overflow" };
+    }
     out.push(addr);
   }
-  return out;
+  return { ok: true, addrs: out };
 }
 
 /**
@@ -957,37 +1025,44 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       const datasize = readU32LE(bytes, cmdOff + 12);
       codeSignature = parseCodeSignatureSummary(bytes, dataoff, datasize);
     } else if (cmd === LC_FUNCTION_STARTS) {
-      if (cmdsize >= 16) {
-        funcStartsOff = readU32LE(bytes, cmdOff + 8);
-        funcStartsSize = readU32LE(bytes, cmdOff + 12);
-        if (funcStartsOff + funcStartsSize <= bytes.length) {
-          hasFuncStarts = true;
-        }
+      if (cmdsize < 16) {
+        return { ok: false, code: "macho-bad-func-starts", message: "truncated LC_FUNCTION_STARTS" };
       }
+      funcStartsOff = readU32LE(bytes, cmdOff + 8);
+      funcStartsSize = readU32LE(bytes, cmdOff + 12);
+      if (funcStartsSize > 0 && funcStartsOff + funcStartsSize > bytes.length) {
+        return { ok: false, code: "macho-bad-func-starts", message: "LC_FUNCTION_STARTS table past EOF" };
+      }
+      if (funcStartsSize > 0) hasFuncStarts = true;
     } else if (cmd === LC_MAIN) {
       if (cmdsize >= 24) {
         entryoff = readU64LESafe(bytes, cmdOff + 8);
       }
     } else if (cmd === LC_DYLD_CHAINED_FIXUPS) {
-      if (cmdsize >= 16) {
-        const off = readU32LE(bytes, cmdOff + 8);
-        const sz = readU32LE(bytes, cmdOff + 12);
-        if (off + sz <= bytes.length) {
-          chainedFixupsOff = off;
-          chainedFixupsSize = sz;
-          hasChainedFixups = true;
-        }
+      if (cmdsize < 16) {
+        return { ok: false, code: "macho-bind-truncated", message: "truncated LC_DYLD_CHAINED_FIXUPS" };
+      }
+      const off = readU32LE(bytes, cmdOff + 8);
+      const sz = readU32LE(bytes, cmdOff + 12);
+      if (sz > 0 && off + sz > bytes.length) {
+        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS data past EOF" };
+      }
+      if (sz > 0) {
+        chainedFixupsOff = off;
+        chainedFixupsSize = sz;
+        hasChainedFixups = true;
       }
     } else if (cmd === LC_DYLD_INFO || cmd === LC_DYLD_INFO_ONLY) {
-      if (cmdsize >= 48) {
-        dyldBindOff = readU32LE(bytes, cmdOff + 16);
-        dyldBindSize = readU32LE(bytes, cmdOff + 20);
-        dyldWeakBindOff = readU32LE(bytes, cmdOff + 24);
-        dyldWeakBindSize = readU32LE(bytes, cmdOff + 28);
-        dyldLazyBindOff = readU32LE(bytes, cmdOff + 32);
-        dyldLazyBindSize = readU32LE(bytes, cmdOff + 36);
-        hasDyldInfo = true;
+      if (cmdsize < 48) {
+        return { ok: false, code: "macho-bind-truncated", message: "truncated LC_DYLD_INFO" };
       }
+      dyldBindOff = readU32LE(bytes, cmdOff + 16);
+      dyldBindSize = readU32LE(bytes, cmdOff + 20);
+      dyldWeakBindOff = readU32LE(bytes, cmdOff + 24);
+      dyldWeakBindSize = readU32LE(bytes, cmdOff + 28);
+      dyldLazyBindOff = readU32LE(bytes, cmdOff + 32);
+      dyldLazyBindSize = readU32LE(bytes, cmdOff + 36);
+      hasDyldInfo = true;
     }
 
     cmdOff += cmdsize;
@@ -1070,10 +1145,12 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   // Collect function start boundaries per section so every symbol gets an exact non-overlapping size.
   // Filter defined symbols to strictly in-section addresses BEFORE adding them to `boundsBySection`
   // so out-of-section nlist_64 values can never enlarge a preceding symbol past its section end.
-  const funcStartAddrs =
-    hasFuncStarts && textSegmentVmaddr !== null
-      ? decodeFunctionStarts(bytes, funcStartsOff, funcStartsSize, textSegmentVmaddr)
-      : [];
+  let funcStartAddrs: number[] = [];
+  if (hasFuncStarts && textSegmentVmaddr !== null) {
+    const fsDec = decodeFunctionStarts(bytes, funcStartsOff, funcStartsSize, textSegmentVmaddr);
+    if (fsDec.ok === false) return fsDec;
+    funcStartAddrs = fsDec.addrs;
+  }
 
   const boundsBySection = new Map<number, number[]>();
   const validDefined: {
@@ -1174,7 +1251,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   const verifiedDyldBindSlots = new Map<number, string>();
   const dyldImportNames = new Set<string>();
   if (hasChainedFixups) {
-    collectVerifiedChainedBindSlots(
+    const cfRes = collectVerifiedChainedBindSlots(
       bytes,
       chainedFixupsOff,
       chainedFixupsSize,
@@ -1183,9 +1260,10 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       verifiedDyldBindSlots,
       dyldImportNames,
     );
+    if (cfRes.ok === false) return cfRes;
   }
   if (hasDyldInfo) {
-    collectVerifiedDyldInfoBindSlots(
+    const b1 = collectVerifiedDyldInfoBindSlots(
       bytes,
       dyldBindOff,
       dyldBindSize,
@@ -1194,7 +1272,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       verifiedDyldBindSlots,
       dyldImportNames,
     );
-    collectVerifiedDyldInfoBindSlots(
+    if (b1.ok === false) return b1;
+    const b2 = collectVerifiedDyldInfoBindSlots(
       bytes,
       dyldWeakBindOff,
       dyldWeakBindSize,
@@ -1203,7 +1282,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       verifiedDyldBindSlots,
       dyldImportNames,
     );
-    collectVerifiedDyldInfoBindSlots(
+    if (b2.ok === false) return b2;
+    const b3 = collectVerifiedDyldInfoBindSlots(
       bytes,
       dyldLazyBindOff,
       dyldLazyBindSize,
@@ -1212,6 +1292,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       verifiedDyldBindSlots,
       dyldImportNames,
     );
+    if (b3.ok === false) return b3;
   }
 
   // Merge every dyld-bound import symbol name into `undefinedSymbols` so denylist/policy checks
@@ -1222,13 +1303,13 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
 
   // Resolve verified external GOT / lazy-pointer slots (`S_NON_LAZY_SYMBOL_POINTERS` / `S_LAZY_SYMBOL_POINTERS`)
   // bound strictly to external undefined symbols AND explicitly bound by dyld fixups/bind opcodes.
-  // Enforces a global slot budget, checks `nindirectsyms` BEFORE looping, and fails closed on any
-  // name mismatch between `LC_DYSYMTAB` and actual dyld bind metadata!
+  // Enforces a global slot budget (failing closed if exceeded), checks `nindirectsyms` BEFORE looping,
+  // and fails closed on any name mismatch between `LC_DYSYMTAB` and actual dyld bind metadata!
   const externalPointerSlots: number[] = [];
   const MAX_POINTER_SLOTS_TOTAL = 65536;
   let totalPointerSlotsChecked = 0;
   if (hasDysymtab && nindirectsyms > 0 && isExternalUndefByIndex.length > 0 && verifiedDyldBindSlots.size > 0) {
-    for (let s = 0; s < sections.length && totalPointerSlotsChecked < MAX_POINTER_SLOTS_TOTAL; s++) {
+    for (let s = 0; s < sections.length; s++) {
       const sec = sections[s]!;
       const secType = sec.flags & SECTION_TYPE_MASK;
       if (secType !== S_NON_LAZY_SYMBOL_POINTERS && secType !== S_LAZY_SYMBOL_POINTERS) continue;
@@ -1236,8 +1317,15 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       const remainingIndirect = Math.max(0, nindirectsyms - sec.reserved1);
       const maxFileSlots = Math.floor(Math.max(0, bytes.length - sec.offset) / 8);
       const count = Math.min(Math.floor(sec.size / 8), remainingIndirect, maxFileSlots);
-      for (let i = 0; i < count && totalPointerSlotsChecked < MAX_POINTER_SLOTS_TOTAL; i++) {
+      for (let i = 0; i < count; i++) {
         totalPointerSlotsChecked++;
+        if (totalPointerSlotsChecked > MAX_POINTER_SLOTS_TOTAL) {
+          return {
+            ok: false,
+            code: "macho-pointer-slots-truncated",
+            message: `Mach-O pointer section slots exceed fail-closed cap of ${String(MAX_POINTER_SLOTS_TOTAL)}`,
+          };
+        }
         const indIdx = sec.reserved1 + i;
         if (indIdx >= nindirectsyms) break;
         const slotVa = sec.addr + i * 8;

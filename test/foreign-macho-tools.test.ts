@@ -1031,11 +1031,12 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   for (let p = 0; p < 1000; p++) epdv.setUint16(pgBase + 22 + p * 2, 0xffff, true);
   const tPg = Date.now();
   const resPg = parseForeignMachO(emptyPgBuf);
-  assert.equal(resPg.ok, true);
+  assert.equal(resPg.ok, false);
+  assert.equal(resPg.code, "macho-bind-truncated");
   assert.equal(Date.now() - tPg < 500, true);
 
-  // Finding #5 DoS test: LC_DYLD_INFO_ONLY with DO_BIND_ULEB_TIMES_SKIPPING_ULEB (0xc0, count=1_000_000)
-  // MUST charge per bound slot and cap strictly by file size (< 200ms)!
+  // Finding #5 DoS test: LC_DYLD_INFO_ONLY with DO_BIND_ULEB_TIMES_SKIPPING_ULEB (0xc0, count=0x40000)
+  // MUST fail closed (`macho-bind-truncated`) rather than silently truncating (< 500ms)!
   const dyldDosBuf = new Uint8Array(0x4000);
   dyldDosBuf.set(selfImportMacho);
   const dddv = new DataView(dyldDosBuf.buffer);
@@ -1067,7 +1068,8 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   }
   const tDi = Date.now();
   const resDi = parseForeignMachO(dyldInfoCmd);
-  assert.equal(resDi.ok, true);
+  assert.equal(resDi.ok, false);
+  assert.equal(resDi.code, "macho-bind-truncated");
   assert.equal(Date.now() - tDi < 500, true);
 
   // 24. Security regression (Finding #1): direct branch landing MID-INSTRUCTION inside an intervening
@@ -1264,4 +1266,33 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const hugePtrMs = Date.now() - tHugePtr;
   assert.equal(hugePtrMs < 500, true, `huge pointer section took too long: ${String(hugePtrMs)}ms`);
   assert.equal(typeof parsedHugePtr.ok, "boolean");
+
+  // 32. Security regression (Finding #1): forged return (`push rax; ret`) alongside embedded `0f 05`
+  //     inside `mov eax, 0x050f9090; ret` MUST disable ALL embedded-opcode exemptions whole-image -> refused!
+  const forgedRetEmb = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_forged_ret", bytes: [0x50, 0xc3] }, // push rax; ret
+      { name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const verForgedRetEmb = verifyForeignMachOContainer(forgedRetEmb, { allowedSyscalls: [] });
+  assert.equal(verForgedRetEmb.ok, false);
+  assert.equal(verForgedRetEmb.code, "macho-syscall-refused");
+
+  // 33. Security regression (Finding #2): splitting `push rax` and `ret` across two adjacent symbols
+  //     (`_push_only` falls through into `_ret_only`) MUST trigger whole-image unverified-return guard
+  //     and force `_helper`'s syscall to `unknown` -> verify-macho refuses fail-closed!
+  const splitRetMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_push_only", bytes: [0x50] }, // push rax (falls through!)
+      { name: "_ret_only", bytes: [0xc3] },  // ret (in separate symbol!)
+      { name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const invSplitRet = buildForeignMachOSyscallInventory(splitRetMacho);
+  assert.equal(invSplitRet.ok, true);
+  assert.equal(invSplitRet.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(splitRetMacho, { allowedSyscalls: ["write"] }).ok, false);
 });

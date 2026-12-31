@@ -461,7 +461,8 @@ function buildInventoryFromParsed(
     }
   }
   let wholeImageHasIndirectJump = false;
-  let wholeImageHasUnverifiedRet = false;
+  let wholeImageHasRet = false;
+  let wholeImageMutatesReturnControl = false;
   let wholeImageHasUndecodableRange = false;
   let wholeImageHasUndecodableCodeRange = false;
 
@@ -604,8 +605,6 @@ function buildInventoryFromParsed(
     // canonical dyld stub shape (`jmp [rip+disp]` on x64; `adrp x16; ldr x16; br x16` on arm64).
     const canonicalStub =
       isStubSection && isCanonicalMachOStubRange(macho.target, startVa, dec.insns, externalPointerSlots);
-    let rangeHasRet = false;
-    let rangeMutatesReturnControl = false;
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
       if (
@@ -619,22 +618,18 @@ function buildInventoryFromParsed(
         wholeImageBranchTargetVas.add(startVa + ins.branchTarget);
       }
       if (ins.opClass === "ret" || ins.opName === "ret" || ins.opName === "retq") {
-        rangeHasRet = true;
+        wholeImageHasRet = true;
       }
-      // Track stack / return-address manipulation (`push`, `pop`, `sp`/`rsp` writes, memory stores, or
-      // ARM64 `x30`/`lr` writes): any range containing `ret` that mutates stack/LR lacks proved stack
-      // return discipline and could craft a return address jumping past a syscall helper's constant setup!
+      // Track stack / return-address manipulation across the ENTIRE executable image (not per symbol
+      // range!) so splitting `push` and `ret` across adjacent symbols STILL fails closed!
       if (
         ins.opName === "push" ||
         ins.opName === "pop" ||
         ins.writesRegs.some((r) => r === "rsp" || r === "esp" || r === "sp" || r === "x30" || r === "lr") ||
         ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite")
       ) {
-        rangeMutatesReturnControl = true;
+        wholeImageMutatesReturnControl = true;
       }
-    }
-    if (rangeHasRet && rangeMutatesReturnControl) {
-      wholeImageHasUnverifiedRet = true;
     }
     decodedRanges.push({
       symName,
@@ -813,6 +808,17 @@ function buildInventoryFromParsed(
       }
     }
 
+    // Whole-image fail-closed uncertainty flag: ANY indirect control flow, unverified return
+    // (stack/LR mutation + ret ANYWHERE across the image), undecodable executable range, or
+    // mid-instruction target disables BOTH constant syscall recovery AND ALL embedded-opcode exemptions!
+    const wholeImageHasUnverifiedRet = wholeImageHasRet && wholeImageMutatesReturnControl;
+    const wholeImageCfgUncertain =
+      wholeImageHasIndirectJump ||
+      wholeImageHasUnverifiedRet ||
+      wholeImageHasUndecodableRange ||
+      wholeImageHasUndecodableCodeRange ||
+      wholeImageHasMidInsnTarget;
+
     // Pass 2: Analyze every decoded range using the complete whole-image branch-target set!
     for (let r = 0; r < decodedRanges.length; r++) {
       const dr = decodedRanges[r]!;
@@ -846,10 +852,7 @@ function buildInventoryFromParsed(
             const insEnd = ins.offset + ins.length;
             const insEndVa = startVa + insEnd;
             const midReachable =
-              wholeImageHasIndirectJump ||
-              wholeImageHasUndecodableRange ||
-              wholeImageHasUndecodableCodeRange ||
-              hasInteriorTargetVa(insStartVa, insEndVa);
+              wholeImageCfgUncertain || hasInteriorTargetVa(insStartVa, insEndVa);
             for (let p = ins.offset; p + 2 <= insEnd; p++) {
               const b0 = slice[p]!;
               const b1 = slice[p + 1]!;
@@ -936,11 +939,7 @@ function buildInventoryFromParsed(
           continue;
         }
 
-        const cfgIncomplete =
-          wholeImageHasIndirectJump ||
-          wholeImageHasUnverifiedRet ||
-          wholeImageHasUndecodableRange ||
-          wholeImageHasMidInsnTarget;
+        const cfgIncomplete = wholeImageCfgUncertain;
         const rawNr =
           macho.target === "darwin-x86_64"
             ? recoverX64ConstantRax(insns, i, startVa, sortedTargets, cfgIncomplete)
@@ -1248,7 +1247,9 @@ function buildInventoryFromParsed(
         const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
         const filteredTargets = Array.from(wholeImageBranchTargetVas).sort((a, b) => a - b);
         const cfgIncomplete =
-          wholeImageHasIndirectJump || wholeImageHasUnverifiedRet || wholeImageHasUndecodableRange;
+          wholeImageHasIndirectJump ||
+          (wholeImageHasRet && wholeImageMutatesReturnControl) ||
+          wholeImageHasUndecodableRange;
         const rawNr =
           macho.target === "darwin-x86_64"
             ? recoverX64ConstantRax(insns, i, startVa, filteredTargets, cfgIncomplete)
