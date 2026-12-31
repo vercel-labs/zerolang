@@ -635,4 +635,41 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verPhased = verifyForeignPeContainer(phasedCoff);
   assert.equal(verPhased.ok, false);
   assert.equal(verPhased.code, "pe-policy-refused");
+
+  // 11. Two file-adjacent PE32+ executable sections with DIFFERENT RVA mappings MUST report each trap
+  //     at its exact true section RVA / VA (never shifted onto the first section's RVA mapping!).
+  const diffRvaPe = new Uint8Array(0x2000);
+  const ddv = new DataView(diffRvaPe.buffer);
+  diffRvaPe[0] = 0x4d; diffRvaPe[1] = 0x5a;
+  ddv.setUint32(0x3c, 0x40, true);
+  diffRvaPe[0x40] = 0x50; diffRvaPe[0x41] = 0x45;
+  ddv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  ddv.setUint16(0x46, 2, true); // 2 executable sections
+  ddv.setUint16(0x44 + 16, 240, true);
+  ddv.setUint16(0x58, 0x20b, true);
+  ddv.setBigUint64(0x58 + 24, 0x140000000n, true);
+  ddv.setUint32(0x58 + 108, 16, true);
+  const dstbl = 0x58 + 240;
+  // Section 1: .tx0 file 0x400..0x800 -> RVA 0x1000
+  writeAscii(diffRvaPe, dstbl, ".tx0");
+  ddv.setUint32(dstbl + 8, 0x400, true);
+  ddv.setUint32(dstbl + 12, 0x1000, true);
+  ddv.setUint32(dstbl + 16, 0x400, true);
+  ddv.setUint32(dstbl + 20, 0x400, true);
+  ddv.setUint32(dstbl + 36, 0x60000020, true);
+  // Section 2: .tx1 file 0x800..0xc00 -> RVA 0x9000 (file-adjacent, different RVA delta!)
+  writeAscii(diffRvaPe, dstbl + 40, ".tx1");
+  ddv.setUint32(dstbl + 40 + 8, 0x400, true);
+  ddv.setUint32(dstbl + 40 + 12, 0x9000, true);
+  ddv.setUint32(dstbl + 40 + 16, 0x400, true);
+  ddv.setUint32(dstbl + 40 + 20, 0x800, true);
+  ddv.setUint32(dstbl + 40 + 36, 0x60000020, true);
+  // Place `syscall` at offset 0x800 (RVA 0x9000, VA 0x140009000)
+  diffRvaPe[0x800] = 0x0f;
+  diffRvaPe[0x801] = 0x05;
+  const invDiffRva = buildForeignPeSyscallInventory(diffRvaPe);
+  assert.equal(invDiffRva.ok, true);
+  assert.equal(invDiffRva.raw_syscall_count, 1);
+  assert.equal(invDiffRva.raw_syscalls[0]!.rva, "0x9000");
+  assert.equal(invDiffRva.raw_syscalls[0]!.vaddr, "0x140009000");
 });

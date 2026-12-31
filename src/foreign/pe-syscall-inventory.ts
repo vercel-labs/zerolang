@@ -330,45 +330,61 @@ function buildPeInventoryFromParsed(
       rawExecSpans.push({ start: secStart, end: secEnd, rvaBase: sec.virtual_address });
     }
 
-    // Merge executable file ranges into disjoint intervals so overlapping sections are scanned ONCE.
-    // On ARM64, partition by file-offset phase mod 4 (`start & 3`) before merging so two adjacent
-    // differently-phased executable COFF sections never shift the later section off its 4-byte
-    // instruction grid while keeping total merged work strictly O(4 * image) under one shared budget.
+    // Merge executable file ranges into disjoint intervals so overlapping sections are scanned ONCE
+    // while preserving each section's exact `fileOff -> RVA` mapping (never merging adjacent sections
+    // that have different `rvaBase - start` deltas!). On ARM64, partition by file-offset phase mod 4.
     const disjointExec: { start: number; end: number; rvaBase: number }[] = [];
+    const appendDisjointBucket = (
+      bucket: readonly { readonly start: number; readonly end: number; readonly rvaBase: number }[],
+      phase: number | null,
+    ): void => {
+      let lastIdx = -1;
+      for (let i = 0; i < bucket.length; i++) {
+        const sp = bucket[i]!;
+        if (lastIdx < 0) {
+          disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+          lastIdx = disjointExec.length - 1;
+          continue;
+        }
+        const prev = disjointExec[lastIdx]!;
+        const sameMapping = sp.rvaBase - sp.start === prev.rvaBase - prev.start;
+        if (sp.start <= prev.end && sameMapping) {
+          if (sp.end > prev.end) prev.end = sp.end;
+          continue;
+        }
+        if (sp.start >= prev.end) {
+          disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+          lastIdx = disjointExec.length - 1;
+          continue;
+        }
+        // Overlapping file range with a different RVA mapping: trim the already-covered prefix so
+        // every file byte is scanned at most once per phase while keeping the tail's true RVA!
+        let nextStart = prev.end;
+        if (phase !== null) {
+          const rem = (phase - (nextStart & 3)) & 3;
+          nextStart += rem;
+        }
+        if (nextStart < sp.end) {
+          disjointExec.push({
+            start: nextStart,
+            end: sp.end,
+            rvaBase: sp.rvaBase + (nextStart - sp.start),
+          });
+          lastIdx = disjointExec.length - 1;
+        }
+      }
+    };
+
     if (pe.target === "win32-aarch64") {
       for (let phase = 0; phase < 4; phase++) {
         const bucket = rawExecSpans
           .filter((sp) => (sp.start & 3) === phase)
           .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
-        for (let i = 0; i < bucket.length; i++) {
-          const sp = bucket[i]!;
-          if (disjointExec.length === 0 || (disjointExec[disjointExec.length - 1]!.start & 3) !== phase) {
-            disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
-          } else {
-            const prev = disjointExec[disjointExec.length - 1]!;
-            if (sp.start <= prev.end) {
-              if (sp.end > prev.end) prev.end = sp.end;
-            } else {
-              disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
-            }
-          }
-        }
+        appendDisjointBucket(bucket, phase);
       }
     } else {
       rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
-      for (let i = 0; i < rawExecSpans.length; i++) {
-        const sp = rawExecSpans[i]!;
-        if (disjointExec.length === 0) {
-          disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
-        } else {
-          const prev = disjointExec[disjointExec.length - 1]!;
-          if (sp.start <= prev.end) {
-            if (sp.end > prev.end) prev.end = sp.end;
-          } else {
-            disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
-          }
-        }
-      }
+      appendDisjointBucket(rawExecSpans, null);
     }
 
     allCoveredSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
