@@ -834,3 +834,51 @@ test("verifyElf wires verifyNativeCloneCallSites automatically on images linking
   assert.equal(armMovWHigh.ok, false, "AArch64 32-bit mov w0 above 4 GiB truncates pointer and fails closed");
   if (!armMovWHigh.ok) assert.equal(armMovWHigh.code, "clone-unverified-worker-entry");
 });
+
+test("verifyNativeCloneCallSites AArch64 invalidates worker pointers clobbered by xzr/wzr loads and writebacks", () => {
+  // Base sequence:
+  //   0x00: adr x0, +32            (0x10000100 -> target = CODE_BASE + 0x20)
+  //   0x04: movz x2, #16384        (0xd2880002 -> stack_bytes = 16384)
+  //   0x08: <clobbering insn>
+  //   0x0c: bl +64                 (0x94000010 -> target = CODE_BASE + 0x0c + 0x40 = CODE_BASE + 0x4c)
+  //   0x10: ret                    (0xd65f03c0)
+  const makeSeq = (mid: readonly number[]): number[] => [
+    0x00, 0x01, 0x00, 0x10,
+    0x02, 0x00, 0x88, 0xd2,
+    ...mid,
+    0x10, 0x00, 0x00, 0x94,
+    0xc0, 0x03, 0x5f, 0xd6,
+  ];
+  const checkSeq = (mid: readonly number[]) =>
+    verifyNativeCloneCallSites({
+      arch: "linux-aarch64",
+      bytes: makeSeq(mid),
+      codeBaseVa: CODE_BASE,
+      spawnWorkerEntryVas: [CODE_BASE + 0x4c],
+      verifiedWorkerEntryVas: [CODE_BASE + 0x20],
+    });
+
+  // 1. `ldp xzr, x0, [sp]` (0xa94003ff): loads attacker value into x0 while first dst is xzr!
+  const rLdpXzr = checkSeq([0xff, 0x03, 0x40, 0xa9]);
+  assert.equal(rLdpXzr.ok, false, "ldp xzr, x0, [sp] must invalidate tracked x0 worker pointer");
+  if (!rLdpXzr.ok) assert.equal(rLdpXzr.code, "clone-unproved-worker-entry");
+
+  // 2. `ldp wzr, w0, [sp]` (0x294003ff): 32-bit pair load into w0 while first dst is wzr!
+  const rLdpWzr = checkSeq([0xff, 0x03, 0x40, 0x29]);
+  assert.equal(rLdpWzr.ok, false, "ldp wzr, w0, [sp] must invalidate tracked x0 worker pointer");
+  if (!rLdpWzr.ok) assert.equal(rLdpWzr.code, "clone-unproved-worker-entry");
+
+  // 3. `ldr xzr, [x0], #8` (0xf840841f): post-index writeback increments x0 while dst is xzr!
+  const rLdrXzrWb = checkSeq([0x1f, 0x84, 0x40, 0xf8]);
+  assert.equal(rLdrXzrWb.ok, false, "ldr xzr, [x0], #8 must invalidate tracked x0 worker pointer");
+  if (!rLdrXzrWb.ok) assert.equal(rLdrXzrWb.code, "clone-unproved-worker-entry");
+
+  // 4. `ldr wzr, [x0], #8` (0xb840841f): 32-bit post-index writeback increments x0 while dst is wzr!
+  const rLdrWzrWb = checkSeq([0x1f, 0x84, 0x40, 0xb8]);
+  assert.equal(rLdrWzrWb.ok, false, "ldr wzr, [x0], #8 must invalidate tracked x0 worker pointer");
+  if (!rLdrWzrWb.ok) assert.equal(rLdrWzrWb.code, "clone-unproved-worker-entry");
+
+  // 5. Positive control: `cmp x0, x1` (`subs xzr, x0, x1` = 0xeb01001f) writes only flags, not x0.
+  const rCmp = checkSeq([0x1f, 0x00, 0x01, 0xeb]);
+  assert.equal(rCmp.ok, true, rCmp.ok ? "" : `cmp x0, x1 should preserve x0: ${rCmp.message}`);
+});

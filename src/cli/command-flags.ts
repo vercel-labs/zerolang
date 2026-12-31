@@ -12,7 +12,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["symbols", ["elf", "pe", "wasm", "match", "extract", "symbol-va", "out", "raw", "wasm-features", "compact", "no-compact"]],
   ["syscalls-inventory", ["elf", "pe", "wasm", "match", "wasm-features", "compact", "no-compact"]],
   ["inspect-elf", ["elf", "target", "match", "symbol", "symbol-va", "abi", "profile", "caller-stack-bytes", "max-leaf-bytes", "max-symbols", "no-leaf-audit", "require-hardening", "compact", "no-compact"]],
-  ["native-patch-check", ["elf", "symbol", "symbol-va", "replacement", "hex", "target", "profile", "abi", "signature", "contract-justification", "compact", "no-compact"]],
+  ["native-patch-check", ["elf", "symbol", "symbol-va", "replacement", "hex", "target", "profile", "abi", "signature", "contract-justification", "clobber-basis", "extra-clobbers", "clobber-justification", "struct-bounds", "compact", "no-compact"]],
   ["native-patch-apply", ["elf", "manifest", "out", "receipt", "compact", "no-compact"]],
   ["native-patch-revert", ["elf", "manifest", "out", "compact", "no-compact"]],
   ["verify-pe", ["pe", "allow-apis", "require-hardening", "compact", "no-compact"]],
