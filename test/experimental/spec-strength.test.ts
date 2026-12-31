@@ -708,6 +708,33 @@ test("S3 classifies a return-code-only Wasm writer with integer address params a
       assert.equal(badParsed.ok, false);
       assert.equal(badParsed.code, "contract-invalid");
     }
+
+    // Threaded Wasm target check: --target wasm32-threads accepts matching wasm32-browser-threads contract and rejects non-threaded wasm32-browser.
+    const threadedContractFile = join(cliDir, "threaded-wasm-contract.json");
+    writeFileSync(
+      threadedContractFile,
+      JSON.stringify({
+        ...wasmWriteContract,
+        target: "wasm32-browser-threads",
+        isa_profile: "zerolang-wasm32-browser-threads-v1",
+        worker_only: true,
+        memory: { shared: true, min_pages: 1, max_pages: 1, side_effect_class: "mem_write" },
+      }),
+      "utf8",
+    );
+    const threadedOk = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-check", "--target", "wasm32-threads", "--spec", specFile, "--contract", threadedContractFile, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(threadedOk.status, 0, `spec-check --target wasm32-threads should accept matching threaded contract: ${threadedOk.stdout}`);
+    const threadedMismatch = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-check", "--target", "wasm32-threads", "--spec", specFile, "--contract", contractFile, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.notEqual(threadedMismatch.status, 0, "spec-check --target wasm32-threads must reject non-threaded wasm32-browser contract");
+    assert.equal((JSON.parse(threadedMismatch.stdout) as { code: string }).code, "spec-target-mismatch");
   } finally {
     rmSync(cliDir, { recursive: true, force: true });
   }

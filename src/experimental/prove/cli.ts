@@ -1719,9 +1719,12 @@ function loadSpecFromFlags(
   }
   if (contractText !== null && targetRes.target !== null) {
     if (wasmContractTarget !== null) {
+      const isContractThreads = wasmContractTarget.endsWith("-threads");
       const targetOk =
-        (targetRes.target === "wasm32" && wasmContractTarget.startsWith("wasm32")) ||
-        (targetRes.target === "wasm64" && wasmContractTarget.startsWith("wasm64"));
+        (targetRes.target === "wasm32" && wasmContractTarget.startsWith("wasm32-") && !isContractThreads) ||
+        (targetRes.target === "wasm32-threads" && wasmContractTarget.startsWith("wasm32-") && isContractThreads) ||
+        (targetRes.target === "wasm64" && wasmContractTarget.startsWith("wasm64-") && !isContractThreads) ||
+        (targetRes.target === "wasm64-threads" && wasmContractTarget.startsWith("wasm64-") && isContractThreads);
       if (!targetOk) {
         return {
           ok: false,
