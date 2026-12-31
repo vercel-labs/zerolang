@@ -260,6 +260,7 @@ test("x86-64 second checker rejects invalid encodings (illegal prefixes/opcodes/
     { label: "66 + REX.W on scalar ALU", bytes: [0x66, 0x48, 0x31, 0xc0, 0xc3] },
     { label: "66 + REX.W on lea", bytes: [0x66, 0x48, 0x8d, 0x00, 0xc3] },
     { label: "66 + REX.W on ret", bytes: [0x66, 0x48, 0xc3] },
+    { label: "66 + REX.W on multi-byte nop", bytes: [0x66, 0x48, 0x0f, 0x1f, 0x00, 0xc3] },
     { label: "no-op REX on ret (40 c3)", bytes: [0x40, 0xc3] },
     { label: "unused REX.B on ret (41 c3)", bytes: [0x41, 0xc3] },
     { label: "unused REX.W on jmp (48 eb 00)", bytes: [0x48, 0xeb, 0x00, 0xc3] },
@@ -275,15 +276,22 @@ test("x86-64 second checker rejects invalid encodings (illegal prefixes/opcodes/
   }
 
   // Positive controls: valid canonical encodings still accepted
-  const validEncodings: ReadonlyArray<{ readonly label: string; readonly bytes: readonly number[] }> = [
+  const validEncodings: ReadonlyArray<{ readonly label: string; readonly bytes: readonly number[]; readonly checkVerifyLeaf?: boolean }> = [
     { label: "canonical 66 90 nop + ret", bytes: [0x66, 0x90, 0xc3] },
     { label: "canonical 48 90 nop + ret", bytes: [0x48, 0x90, 0xc3] },
+    { label: "REX.W multi-byte nop reg (48 0f 1f c0) + xor eax,eax + ret", bytes: [0x48, 0x0f, 0x1f, 0xc0, 0x31, 0xc0, 0xc3], checkVerifyLeaf: true },
+    { label: "REX.W multi-byte nop mem (48 0f 1f 00) + xor eax,eax + ret", bytes: [0x48, 0x0f, 0x1f, 0x00, 0x31, 0xc0, 0xc3], checkVerifyLeaf: true },
+    { label: "66 multi-byte nop (66 0f 1f 00) + xor eax,eax + ret", bytes: [0x66, 0x0f, 0x1f, 0x00, 0x31, 0xc0, 0xc3], checkVerifyLeaf: true },
     { label: "REX renaming spl (40 88 e0)", bytes: [0x40, 0x88, 0xe0, 0xc3] },
-    { label: "REX.W movsxd rax, edi", bytes: [0x48, 0x63, 0xc7, 0xc3] },
-    { label: "64-bit lea rax, [rdi + rsi*2]", bytes: [0x48, 0x8d, 0x04, 0x77, 0xc3] },
+    { label: "REX.W movsxd rax, edi", bytes: [0x48, 0x63, 0xc7, 0xc3], checkVerifyLeaf: true },
+    { label: "64-bit lea rax, [rdi + rsi*2]", bytes: [0x48, 0x8d, 0x04, 0x77, 0xc3], checkVerifyLeaf: true },
   ];
   for (const tc of validEncodings) {
     assert.equal(decodeLeaf(tc.bytes).ok, true, `primary decoder expected to accept ${tc.label}`);
+    if (tc.checkVerifyLeaf === true) {
+      const vl = verifyLeaf(tc.bytes, LEAF_PROFILE);
+      assert.equal(vl.ok, true, `verifyLeaf expected to accept ${tc.label}: ${vl.code}: ${vl.message}`);
+    }
     const r2 = runSpecSecondChecker({ arch: "linux-x86_64", bytes: tc.bytes, statement_id: STMT_ID });
     assert.equal(r2.verdict.accepted, true, `second checker should accept valid ${tc.label}: ${r2.reason ?? ""}`);
   }

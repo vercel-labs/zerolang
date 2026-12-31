@@ -1991,7 +1991,7 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     if (op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) {
       const f3Shape = twoByteScalarPrefixShape(op2, true);
       if (f3Shape !== null) {
-        const pfxErr = validateScalar66AndRex(cur.bytes, offset, at, at + 1, rex, f3Shape, false, false);
+        const pfxErr = validateScalar66AndRex(cur.bytes, offset, at, at + 1, rex, f3Shape, false);
         if (pfxErr !== null) return fail(cur, offset, pfxErr);
       }
       const bSize = widthBytes(rex);
@@ -2028,7 +2028,7 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     }
     const shape2 = twoByteScalarPrefixShape(op2, false);
     if (shape2 !== null) {
-      const pfxErr = validateScalar66AndRex(cur.bytes, offset, at, at + 1, rex, shape2, false, op2 === 0x1f);
+      const pfxErr = validateScalar66AndRex(cur.bytes, offset, at, at + 1, rex, shape2, false);
       if (pfxErr !== null) return fail(cur, offset, pfxErr);
     }
   } else if (rex.lock) {
@@ -2269,7 +2269,7 @@ function twoByteScalarPrefixShape(op2: number, f3: boolean): OraclePrefixShape |
     return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
   }
   if (op2 === 0x1f) {
-    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
   }
   if (op2 >= 0xc8 && op2 <= 0xcf) {
     return { modrm: false, regIsReg: false, opcodeReg: true, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
@@ -2306,7 +2306,6 @@ function validateScalar66AndRex(
   rex: Rex,
   shape: OraclePrefixShape,
   is1ByteNop: boolean,
-  isMultiByteNop: boolean,
 ): string | null {
   if (rex.op16) {
     const isCanonical66Nop =
@@ -2315,7 +2314,7 @@ function validateScalar66AndRex(
       if (!shape.allow66Override) {
         return "a 66 prefix is not allowed on this instruction";
       }
-      if (rex.w && !isMultiByteNop) {
+      if (rex.w) {
         return "a 66 prefix combined with REX.W is redundant";
       }
     }
@@ -2590,7 +2589,7 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   }
   const shape1 = oneBytePrefixShape(op, rex.b, peekModrm1);
   if (shape1 !== null) {
-    const pfxErr = validateScalar66AndRex(bytes, offset, opcodeAt, opcodeAt + 1, rex, shape1, op === 0x90 && !rex.b, false);
+    const pfxErr = validateScalar66AndRex(bytes, offset, opcodeAt, opcodeAt + 1, rex, shape1, op === 0x90 && !rex.b);
     if (pfxErr !== null) return fail(cur, offset, pfxErr);
   }
 
