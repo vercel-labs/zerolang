@@ -293,6 +293,8 @@ function buildInventoryFromParsed(
   let scanRangeCount = 0;
   let truncated = false;
   const seenGapRanges = new Set<string>();
+  const reportedOffsets = new Set<number>();
+  const embeddedFalsePositiveOffsets = new Set<number>();
 
   const textSymbols: MachOSymbolEntry[] = [];
   for (let i = 0; i < macho.symbols.length; i++) {
@@ -368,6 +370,7 @@ function buildInventoryFromParsed(
           else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
           else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
           if (enc === null) continue;
+          reportedOffsets.add(fileOff + i);
           sites.push({
             vaddr: "0x" + (startVa + i).toString(16),
             file_offset: fileOff + i,
@@ -392,6 +395,7 @@ function buildInventoryFromParsed(
           const ll = word & 3;
           const enc: MachOSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
           if (enc === null) continue;
+          reportedOffsets.add(fileOff + i);
           sites.push({
             vaddr: "0x" + (startVa + i).toString(16),
             file_offset: fileOff + i,
@@ -439,12 +443,25 @@ function buildInventoryFromParsed(
 
       // 2. Decoded syscall/trap instruction
       const enc = classifyEncoding(macho.target, ins);
-      if (enc === null) continue;
+      if (enc === null) {
+        if (macho.target === "darwin-x86_64" && ins.length >= 2) {
+          const insEnd = ins.offset + ins.length;
+          for (let p = ins.offset; p + 2 <= insEnd; p++) {
+            const b0 = slice[p]!;
+            const b1 = slice[p + 1]!;
+            if ((b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) || (b0 === 0xcd && b1 === 0x80)) {
+              embeddedFalsePositiveOffsets.add(fileOff + p);
+            }
+          }
+        }
+        continue;
+      }
       decodedSyscallInsns += 1;
       if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
         truncated = true;
         continue;
       }
+      reportedOffsets.add(fileOff + ins.offset);
       const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
       if (enc === "sysenter" || enc === "int80" || enc === "hvc" || enc === "smc") {
         sites.push({
@@ -552,10 +569,13 @@ function buildInventoryFromParsed(
     }
     list.push({ start: sym.file_offset, end: sym.file_offset + sym.size });
   }
-  // When scanning the whole image (no --match filter), also scan every uncovered executable byte
-  // interval across ALL executable sections (including `__TEXT,__stubs` and stub helpers) so
-  // raw syscalls hidden outside named symbols or inside trojanized stubs can never bypass `verify-macho`.
+  // When scanning the whole image (no --match filter):
+  //   1. Scan every uncovered executable byte interval across ALL executable sections (including
+  //      `__TEXT,__stubs` and stub helpers).
+  //   2. Run a contiguous byte-literal trap sweep across each executable section ignoring all symbol
+  //      boundaries so a trap split across two symbols (e.g. `0f | 05` or `01 10 | 00 d4`) is always caught!
   if (matchFilter === null || matchFilter.length === 0) {
+    const seenContigRanges = new Set<string>();
     for (let i = 0; i < macho.sections.length; i++) {
       const sec = macho.sections[i]!;
       if (!sec.isExecutable || sec.size <= 0) continue;
@@ -576,6 +596,76 @@ function buildInventoryFromParsed(
       if (cursor < secEnd) {
         const rel = cursor - secStart;
         scanRange(null, sec.addr + rel, cursor, secEnd - cursor);
+      }
+
+      // Contiguous raw trap sweep ignoring symbol splits (O(section bytes), deduplicated).
+      const contigKey = `${String(secStart)}:${String(secEnd)}`;
+      if (seenContigRanges.has(contigKey)) continue;
+      seenContigRanges.add(contigKey);
+      if (macho.target === "darwin-x86_64") {
+        for (let pos = secStart; pos + 1 < secEnd; pos++) {
+          const b0 = bytes[pos]!;
+          const b1 = bytes[pos + 1]!;
+          let enc: MachOSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          if (reportedOffsets.has(pos) || embeddedFalsePositiveOffsets.has(pos)) continue;
+          if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+            truncated = true;
+            break;
+          }
+          reportedOffsets.add(pos);
+          const rel = pos - secStart;
+          sites.push({
+            vaddr: "0x" + (sec.addr + rel).toString(16),
+            file_offset: pos,
+            encoding: enc,
+            bytes_hex: toHex([b0, b1]),
+            symbol: null,
+            in_decoded_insn: false,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: "forbidden",
+            permanently_forbidden: true,
+            reason: `raw ${enc} spans symbol boundary or unattributed executable bytes`,
+          });
+        }
+      } else {
+        for (let pos = secStart; pos + 3 < secEnd; pos += 4) {
+          const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: MachOSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          if (reportedOffsets.has(pos)) continue;
+          if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+            truncated = true;
+            break;
+          }
+          reportedOffsets.add(pos);
+          const rel = pos - secStart;
+          sites.push({
+            vaddr: "0x" + (sec.addr + rel).toString(16),
+            file_offset: pos,
+            encoding: enc,
+            bytes_hex: toHex([bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]),
+            symbol: null,
+            in_decoded_insn: false,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: "forbidden",
+            permanently_forbidden: true,
+            reason: `raw ${enc} spans symbol boundary or unattributed executable bytes`,
+          });
+        }
       }
     }
   }

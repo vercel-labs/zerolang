@@ -541,4 +541,27 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const verStub = verifyForeignMachOContainer(trojanStub, { allowedSyscalls: ["write"] });
   assert.equal(verStub.ok, false);
   assert.equal(verStub.code, "macho-syscall-refused");
+
+  // 4. Split-symbol traps (`0f | 05` on x86-64 and `01 10 | 00 d4` on ARM64) MUST be caught fail-closed!
+  const splitX64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_part1", bytes: [0x90, 0x0f] },
+      { name: "_part2", bytes: [0x05, 0xc3] },
+    ],
+  });
+  const verSplitX64 = verifyForeignMachOContainer(splitX64);
+  assert.equal(verSplitX64.ok, false);
+  assert.equal(verSplitX64.code, "macho-syscall-refused");
+
+  const splitArm64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [
+      { name: "_arm_p1", bytes: [0x01, 0x10] },
+      { name: "_arm_p2", bytes: [0x00, 0xd4] },
+    ],
+  });
+  const verSplitArm64 = verifyForeignMachOContainer(splitArm64);
+  assert.equal(verSplitArm64.ok, false);
+  assert.equal(verSplitArm64.code, "macho-syscall-refused");
 });
