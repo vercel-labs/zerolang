@@ -161,28 +161,51 @@ function recoverX64ConstantRax(
   let setupVa: number | null = null;
   for (let i = blockStart; i < siteIdx; i++) {
     const ins = insns[i]!;
-    const writesRax = ins.writesRegs.some((r) => r === "rax" || r === "eax" || r === "ax" || r === "al");
+    const writesRax = ins.writesRegs.some((r) => r === "rax" || r === "eax" || r === "ax" || r === "al" || r === "ah");
     if (!writesRax) continue;
+    // Fail closed on narrow 8-bit / 16-bit writes to al/ah/ax because partial-register writes merge
+    // with upper bits and wrap at 8/16-bit boundaries rather than zero-extending 32-bit RAX.
+    const isNarrowWrite =
+      ins.opWidth === 8 ||
+      ins.opWidth === 16 ||
+      ins.dstReg === "al" ||
+      ins.dstReg === "ah" ||
+      ins.dstReg === "ax";
+    if (isNarrowWrite) {
+      val = null;
+      setupVa = null;
+      continue;
+    }
     const op = ins.opName;
-    if ((op === "mov" || op === "movabs") && ins.immediate !== null && ins.memAccess.length === 0) {
-      val = ins.immediate >= 0 && Number.isSafeInteger(ins.immediate) ? ins.immediate : (ins.immediate >>> 0);
+    if (
+      (op === "mov" || op === "movabs") &&
+      (ins.opWidth === 32 || ins.opWidth === 64) &&
+      ins.immediate !== null &&
+      ins.memAccess.length === 0
+    ) {
+      val = ins.opWidth === 32 ? (ins.immediate >>> 0) : (ins.immediate >= 0 && Number.isSafeInteger(ins.immediate) ? ins.immediate : (ins.immediate >>> 0));
       setupVa = startVa + ins.offset;
       continue;
     }
-    if (op === "xor" && ins.readsRegs.length >= 2 && ins.readsRegs[0] === ins.readsRegs[1]) {
+    if (
+      op === "xor" &&
+      (ins.opWidth === 32 || ins.opWidth === 64) &&
+      ins.readsRegs.length >= 2 &&
+      ins.readsRegs[0] === ins.readsRegs[1]
+    ) {
       val = 0;
       setupVa = startVa + ins.offset;
       continue;
     }
-    if (op === "or" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
+    if (op === "or" && ins.opWidth === 32 && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
       val = (val | (ins.immediate >>> 0)) >>> 0;
       continue;
     }
-    if (op === "add" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
+    if (op === "add" && ins.opWidth === 32 && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
       val = (val + ins.immediate) >>> 0;
       continue;
     }
-    if (op === "sub" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
+    if (op === "sub" && ins.opWidth === 32 && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
       val = (val - ins.immediate) >>> 0;
       continue;
     }
@@ -438,6 +461,7 @@ function buildInventoryFromParsed(
     }
   }
   let wholeImageHasIndirectJump = false;
+  let wholeImageHasUnverifiedRet = false;
   let wholeImageHasUndecodableRange = false;
   let wholeImageHasUndecodableCodeRange = false;
 
@@ -452,7 +476,7 @@ function buildInventoryFromParsed(
   ): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
     if (symName === null) {
-      const gapKey = `${String(fileOff)}:${String(size)}`;
+      const gapKey = `${String(startVa)}:${String(fileOff)}:${String(size)}`;
       if (seenGapRanges.has(gapKey)) return;
       seenGapRanges.add(gapKey);
     }
@@ -580,6 +604,8 @@ function buildInventoryFromParsed(
     // canonical dyld stub shape (`jmp [rip+disp]` on x64; `adrp x16; ldr x16; br x16` on arm64).
     const canonicalStub =
       isStubSection && isCanonicalMachOStubRange(macho.target, startVa, dec.insns, externalPointerSlots);
+    let rangeHasRet = false;
+    let rangeMutatesReturnControl = false;
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
       if (
@@ -592,6 +618,23 @@ function buildInventoryFromParsed(
       if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc" || ins.opClass === "call")) {
         wholeImageBranchTargetVas.add(startVa + ins.branchTarget);
       }
+      if (ins.opClass === "ret" || ins.opName === "ret" || ins.opName === "retq") {
+        rangeHasRet = true;
+      }
+      // Track stack / return-address manipulation (`push`, `pop`, `sp`/`rsp` writes, memory stores, or
+      // ARM64 `x30`/`lr` writes): any range containing `ret` that mutates stack/LR lacks proved stack
+      // return discipline and could craft a return address jumping past a syscall helper's constant setup!
+      if (
+        ins.opName === "push" ||
+        ins.opName === "pop" ||
+        ins.writesRegs.some((r) => r === "rsp" || r === "esp" || r === "sp" || r === "x30" || r === "lr") ||
+        ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite")
+      ) {
+        rangeMutatesReturnControl = true;
+      }
+    }
+    if (rangeHasRet && rangeMutatesReturnControl) {
+      wholeImageHasUnverifiedRet = true;
     }
     decodedRanges.push({
       symName,
@@ -894,7 +937,10 @@ function buildInventoryFromParsed(
         }
 
         const cfgIncomplete =
-          wholeImageHasIndirectJump || wholeImageHasUndecodableRange || wholeImageHasMidInsnTarget;
+          wholeImageHasIndirectJump ||
+          wholeImageHasUnverifiedRet ||
+          wholeImageHasUndecodableRange ||
+          wholeImageHasMidInsnTarget;
         const rawNr =
           macho.target === "darwin-x86_64"
             ? recoverX64ConstantRax(insns, i, startVa, sortedTargets, cfgIncomplete)
@@ -1201,7 +1247,8 @@ function buildInventoryFromParsed(
         }
         const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
         const filteredTargets = Array.from(wholeImageBranchTargetVas).sort((a, b) => a - b);
-        const cfgIncomplete = wholeImageHasIndirectJump || wholeImageHasUndecodableRange;
+        const cfgIncomplete =
+          wholeImageHasIndirectJump || wholeImageHasUnverifiedRet || wholeImageHasUndecodableRange;
         const rawNr =
           macho.target === "darwin-x86_64"
             ? recoverX64ConstantRax(insns, i, startVa, filteredTargets, cfgIncomplete)

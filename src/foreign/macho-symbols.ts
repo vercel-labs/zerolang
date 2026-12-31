@@ -251,49 +251,62 @@ function readSleb128(
 }
 
 /**
- * Reads the signed `lib_ordinal` of chained import `#ordinal` from `LC_DYLD_CHAINED_FIXUPS`.
+ * Reads the signed `lib_ordinal` and symbol name of chained import `#ordinal` from `LC_DYLD_CHAINED_FIXUPS`.
  * Returns `null` if out of bounds or unsupported format.
  * Only positive ordinals (`1..dylibCount`) refer to a real external loaded dylib (0 = SELF, <0 = special).
  */
-function readChainedImportLibOrdinal(
+function readChainedImportEntry(
   bytes: Uint8Array,
   dataoff: number,
   datasize: number,
   importsOff: number,
+  symbolsOff: number,
   importsFmt: number,
   importsCount: number,
   ordinal: number,
-): number | null {
+): { readonly libOrdinal: number; readonly name: string } | null {
   if (ordinal < 0 || ordinal >= importsCount) return null;
+  let libOrdinal: number;
+  let nameOff: number;
   if (importsFmt === 1) {
-    // DYLD_CHAINED_IMPORT (4 bytes): bits [7:0] = signed int8 lib_ordinal
+    // DYLD_CHAINED_IMPORT (4 bytes): bits [7:0] = signed int8 lib_ordinal, [31:9] = name_offset
     const off = dataoff + importsOff + ordinal * 4;
     if (off + 4 > dataoff + datasize || off + 4 > bytes.length) return null;
-    const raw = bytes[off]!;
-    return raw >= 128 ? raw - 256 : raw;
-  }
-  if (importsFmt === 2) {
-    // DYLD_CHAINED_IMPORT_ADDEND (8 bytes): bits [7:0] = signed int8 lib_ordinal
+    const w = readU32LE(bytes, off);
+    const raw = w & 0xff;
+    libOrdinal = raw >= 128 ? raw - 256 : raw;
+    nameOff = (w >>> 9) & 0x7fffff;
+  } else if (importsFmt === 2) {
+    // DYLD_CHAINED_IMPORT_ADDEND (8 bytes): word 0 identical layout to DYLD_CHAINED_IMPORT
     const off = dataoff + importsOff + ordinal * 8;
     if (off + 8 > dataoff + datasize || off + 8 > bytes.length) return null;
-    const raw = bytes[off]!;
-    return raw >= 128 ? raw - 256 : raw;
-  }
-  if (importsFmt === 3) {
-    // DYLD_CHAINED_IMPORT_ADDEND64 (16 bytes): bits [15:0] = signed int16 lib_ordinal
+    const w = readU32LE(bytes, off);
+    const raw = w & 0xff;
+    libOrdinal = raw >= 128 ? raw - 256 : raw;
+    nameOff = (w >>> 9) & 0x7fffff;
+  } else if (importsFmt === 3) {
+    // DYLD_CHAINED_IMPORT_ADDEND64 (16 bytes): [15:0]=signed int16 lib_ordinal, [63:32]=name_offset
     const off = dataoff + importsOff + ordinal * 16;
     if (off + 16 > dataoff + datasize || off + 16 > bytes.length) return null;
     const raw = readU16LE(bytes, off);
-    return raw >= 32768 ? raw - 65536 : raw;
+    libOrdinal = raw >= 32768 ? raw - 65536 : raw;
+    nameOff = readU32LE(bytes, off + 4);
+  } else {
+    return null;
   }
-  return null;
+  const strStart = dataoff + symbolsOff + nameOff;
+  const strEnd = Math.min(bytes.length, dataoff + datasize);
+  const name = strStart < strEnd ? (readCStringBounded(bytes, strStart, strEnd, 512) ?? "") : "";
+  return { libOrdinal, name };
 }
 
 /**
- * Walks `LC_DYLD_CHAINED_FIXUPS` fixup chains and collects ONLY slot VAs whose actual chained
- * pointer entry has `bind === 1` AND whose import entry has a real external dylib ordinal
- * (`1 <= lib_ordinal <= dylibCount`). Self-imports (0), special ordinals (<0), and rebases
- * (`bind === 0`) are NEVER added. Every loop step is charged against a strict work cap.
+ * Walks `LC_DYLD_CHAINED_FIXUPS` imports table AND fixup chains:
+ *   1. Extracts every imported symbol name into `dyldImportNames` so denylist/policy checks NEVER rely
+ *      solely on `LC_SYMTAB`/`LC_DYSYMTAB`.
+ *   2. Collects ONLY slot VAs (`out: Map<slotVa, symbolName>`) whose actual chained pointer entry has
+ *      `bind === 1`, a real external dylib ordinal (`1 <= lib_ordinal <= dylibCount`), and a non-empty name.
+ * Every loop step is charged against a strict work cap.
  */
 function collectVerifiedChainedBindSlots(
   bytes: Uint8Array,
@@ -301,20 +314,44 @@ function collectVerifiedChainedBindSlots(
   datasize: number,
   segments: readonly MachOSegment64[],
   dylibCount: number,
-  out: Set<number>,
+  out: Map<number, string>,
+  dyldImportNames: Set<string>,
 ): void {
-  if (datasize < 28 || dataoff + datasize > bytes.length || dylibCount <= 0) return;
+  if (datasize < 28 || dataoff + datasize > bytes.length) return;
   const startsOff = readU32LE(bytes, dataoff + 4);
   const importsOff = readU32LE(bytes, dataoff + 8);
+  const symbolsOff = readU32LE(bytes, dataoff + 12);
   const importsCount = readU32LE(bytes, dataoff + 16);
   const importsFmt = readU32LE(bytes, dataoff + 20);
-  if (importsCount === 0 || startsOff + 4 > datasize || importsOff >= datasize) return;
-  const segCount = readU32LE(bytes, dataoff + startsOff);
-  if (segCount === 0 || startsOff + 4 + segCount * 4 > datasize) return;
+  if (importsCount === 0 || importsOff >= datasize) return;
 
   const MAX_CHAINED_WORK = 65536;
   const maxSlots = Math.min(65536, Math.floor(bytes.length / 8));
   let work = 0;
+
+  // Always harvest every chained-import symbol name into `dyldImportNames` (bounded by work cap) so
+  // forbidden imports like `_fork` / `_execve` are caught even when `LC_SYMTAB` is stripped or spoofed!
+  const cappedImports = Math.min(importsCount, MAX_CHAINED_WORK);
+  for (let idx = 0; idx < cappedImports && work < MAX_CHAINED_WORK; idx++) {
+    work++;
+    const entry = readChainedImportEntry(
+      bytes,
+      dataoff,
+      datasize,
+      importsOff,
+      symbolsOff,
+      importsFmt,
+      importsCount,
+      idx,
+    );
+    if (entry !== null && entry.name.length > 0) {
+      dyldImportNames.add(entry.name);
+    }
+  }
+
+  if (dylibCount <= 0 || startsOff + 4 > datasize) return;
+  const segCount = readU32LE(bytes, dataoff + startsOff);
+  if (segCount === 0 || startsOff + 4 + segCount * 4 > datasize) return;
 
   // Pre-index segments by fileoff in O(segments) so inner loops never rescan segments.
   const segByFileOff = new Map<number, MachOSegment64>();
@@ -361,17 +398,18 @@ function collectVerifiedChainedBindSlots(
         const next = isPtr64 ? (hi >>> 19) & 0xfff : (hi >>> 19) & 0x7ff;
         const ordinal = isPtr64 || ptrFmt === 12 ? lo & 0x00ffffff : lo & 0x0000ffff;
         if (isBind && ordinal < importsCount) {
-          const libOrd = readChainedImportLibOrdinal(
+          const entry = readChainedImportEntry(
             bytes,
             dataoff,
             datasize,
             importsOff,
+            symbolsOff,
             importsFmt,
             importsCount,
             ordinal,
           );
-          if (libOrd !== null && libOrd >= 1 && libOrd <= dylibCount) {
-            out.add(seg.vmaddr + (curOff - seg.fileoff));
+          if (entry !== null && entry.name.length > 0 && entry.libOrdinal >= 1 && entry.libOrdinal <= dylibCount) {
+            out.set(seg.vmaddr + (curOff - seg.fileoff), entry.name);
           }
         }
         if (next === 0) break;
@@ -382,8 +420,10 @@ function collectVerifiedChainedBindSlots(
 }
 
 /**
- * Walks classic `LC_DYLD_INFO` / `LC_DYLD_INFO_ONLY` bind or lazy-bind opcode stream and collects
- * ONLY slot VAs explicitly bound to an external dylib (`1 <= dylibOrdinal <= dylibCount`).
+ * Walks classic `LC_DYLD_INFO` / `LC_DYLD_INFO_ONLY` bind, weak-bind, or lazy-bind opcode stream:
+ *   1. Records every bound symbol name in `dyldImportNames` for denylist/policy enforcement.
+ *   2. Collects ONLY slot VAs (`out: Map<slotVa, symbolName>`) explicitly bound to an external dylib
+ *      (`1 <= dylibOrdinal <= dylibCount`) with a non-empty symbol name.
  * Charges every opcode AND every emitted bound slot against strict work and file-size caps.
  */
 function collectVerifiedDyldInfoBindSlots(
@@ -392,9 +432,10 @@ function collectVerifiedDyldInfoBindSlots(
   size: number,
   segments: readonly MachOSegment64[],
   dylibCount: number,
-  out: Set<number>,
+  out: Map<number, string>,
+  dyldImportNames: Set<string>,
 ): void {
-  if (size === 0 || off + size > bytes.length || dylibCount <= 0) return;
+  if (size === 0 || off + size > bytes.length) return;
   const end = off + size;
   const MAX_DYLD_WORK = 65536;
   const maxSlots = Math.min(65536, Math.floor(bytes.length / 8));
@@ -402,14 +443,24 @@ function collectVerifiedDyldInfoBindSlots(
   let dylibOrdinal = 0;
   let segIndex = -1;
   let segOffset = 0;
+  let currentSymName = "";
   let work = 0;
   const recordSlot = (): void => {
     work++;
+    if (currentSymName.length > 0) {
+      dyldImportNames.add(currentSymName);
+    }
     if (out.size >= maxSlots) return;
-    if (dylibOrdinal >= 1 && dylibOrdinal <= dylibCount && segIndex >= 0 && segIndex < segments.length) {
+    if (
+      currentSymName.length > 0 &&
+      dylibOrdinal >= 1 &&
+      dylibOrdinal <= dylibCount &&
+      segIndex >= 0 &&
+      segIndex < segments.length
+    ) {
       const seg = segments[segIndex]!;
       if (segOffset >= 0 && segOffset + 8 <= seg.vmsize) {
-        out.add(seg.vmaddr + segOffset);
+        out.set(seg.vmaddr + segOffset, currentSymName);
       }
     }
   };
@@ -430,11 +481,22 @@ function collectVerifiedDyldInfoBindSlots(
     } else if (opcode === 0x30) {
       dylibOrdinal = imm === 0 ? 0 : imm - 16;
     } else if (opcode === 0x40) {
+      const nameStart = pos;
       while (pos < end && bytes[pos] !== 0 && work < MAX_DYLD_WORK) {
         pos++;
         work++;
       }
-      if (pos < end) pos++;
+      const nameLen = Math.min(pos - nameStart, 512);
+      let sym = "";
+      for (let i = 0; i < nameLen; i++) {
+        const ch = bytes[nameStart + i]!;
+        sym += ch >= 0x20 && ch <= 0x7e ? String.fromCharCode(ch) : "?";
+      }
+      currentSymName = sym;
+      if (currentSymName.length > 0) {
+        dyldImportNames.add(currentSymName);
+      }
+      if (pos < end && bytes[pos] === 0) pos++;
     } else if (opcode === 0x50) {
       continue;
     } else if (opcode === 0x60) {
@@ -693,6 +755,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
 
   let dyldBindOff = 0;
   let dyldBindSize = 0;
+  let dyldWeakBindOff = 0;
+  let dyldWeakBindSize = 0;
   let dyldLazyBindOff = 0;
   let dyldLazyBindSize = 0;
   let hasDyldInfo = false;
@@ -918,6 +982,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       if (cmdsize >= 48) {
         dyldBindOff = readU32LE(bytes, cmdOff + 16);
         dyldBindSize = readU32LE(bytes, cmdOff + 20);
+        dyldWeakBindOff = readU32LE(bytes, cmdOff + 24);
+        dyldWeakBindSize = readU32LE(bytes, cmdOff + 28);
         dyldLazyBindOff = readU32LE(bytes, cmdOff + 32);
         dyldLazyBindSize = readU32LE(bytes, cmdOff + 36);
         hasDyldInfo = true;
@@ -1105,7 +1171,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   // Collect verified external binding slot VAs directly from `LC_DYLD_CHAINED_FIXUPS` (bind=1) or
   // `LC_DYLD_INFO`/`LC_DYLD_INFO_ONLY` bind/lazy-bind opcode streams. Slots without an actual dyld
   // external binding entry (e.g., rebases or unverified GOT metadata) are NEVER trusted.
-  const verifiedDyldBindSlots = new Set<number>();
+  const verifiedDyldBindSlots = new Map<number, string>();
+  const dyldImportNames = new Set<string>();
   if (hasChainedFixups) {
     collectVerifiedChainedBindSlots(
       bytes,
@@ -1114,6 +1181,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       segments,
       dylibs.length,
       verifiedDyldBindSlots,
+      dyldImportNames,
     );
   }
   if (hasDyldInfo) {
@@ -1124,6 +1192,16 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       segments,
       dylibs.length,
       verifiedDyldBindSlots,
+      dyldImportNames,
+    );
+    collectVerifiedDyldInfoBindSlots(
+      bytes,
+      dyldWeakBindOff,
+      dyldWeakBindSize,
+      segments,
+      dylibs.length,
+      verifiedDyldBindSlots,
+      dyldImportNames,
     );
     collectVerifiedDyldInfoBindSlots(
       bytes,
@@ -1132,27 +1210,50 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       segments,
       dylibs.length,
       verifiedDyldBindSlots,
+      dyldImportNames,
     );
+  }
+
+  // Merge every dyld-bound import symbol name into `undefinedSymbols` so denylist/policy checks
+  // catch forbidden imports even when `LC_SYMTAB` is stripped or omits them.
+  for (const name of dyldImportNames) {
+    undefinedSymbols.push(name);
   }
 
   // Resolve verified external GOT / lazy-pointer slots (`S_NON_LAZY_SYMBOL_POINTERS` / `S_LAZY_SYMBOL_POINTERS`)
   // bound strictly to external undefined symbols AND explicitly bound by dyld fixups/bind opcodes.
+  // Enforces a global slot budget, checks `nindirectsyms` BEFORE looping, and fails closed on any
+  // name mismatch between `LC_DYSYMTAB` and actual dyld bind metadata!
   const externalPointerSlots: number[] = [];
+  const MAX_POINTER_SLOTS_TOTAL = 65536;
+  let totalPointerSlotsChecked = 0;
   if (hasDysymtab && nindirectsyms > 0 && isExternalUndefByIndex.length > 0 && verifiedDyldBindSlots.size > 0) {
-    for (let s = 0; s < sections.length; s++) {
+    for (let s = 0; s < sections.length && totalPointerSlotsChecked < MAX_POINTER_SLOTS_TOTAL; s++) {
       const sec = sections[s]!;
       const secType = sec.flags & SECTION_TYPE_MASK;
       if (secType !== S_NON_LAZY_SYMBOL_POINTERS && secType !== S_LAZY_SYMBOL_POINTERS) continue;
       if (sec.isZeroFill || sec.size < 8) continue;
-      const count = Math.floor(sec.size / 8);
-      for (let i = 0; i < count; i++) {
-        const slotVa = sec.addr + i * 8;
-        if (!verifiedDyldBindSlots.has(slotVa)) continue;
+      const remainingIndirect = Math.max(0, nindirectsyms - sec.reserved1);
+      const maxFileSlots = Math.floor(Math.max(0, bytes.length - sec.offset) / 8);
+      const count = Math.min(Math.floor(sec.size / 8), remainingIndirect, maxFileSlots);
+      for (let i = 0; i < count && totalPointerSlotsChecked < MAX_POINTER_SLOTS_TOTAL; i++) {
+        totalPointerSlotsChecked++;
         const indIdx = sec.reserved1 + i;
         if (indIdx >= nindirectsyms) break;
+        const slotVa = sec.addr + i * 8;
+        const boundName = verifiedDyldBindSlots.get(slotVa);
+        if (boundName === undefined) continue;
         const symIdx = readU32LE(bytes, indirectsymoff + indIdx * 4);
         if ((symIdx & (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) !== 0) continue;
         if (symIdx >= isExternalUndefByIndex.length || !isExternalUndefByIndex[symIdx]) continue;
+        const symtabName = rawNamesByIndex[symIdx] ?? "";
+        if (symtabName !== boundName) {
+          return {
+            ok: false,
+            code: "macho-bind-name-mismatch",
+            message: `GOT/pointer slot 0x${slotVa.toString(16)} symtab name "${symtabName}" disagrees with dyld bind name "${boundName}"`,
+          };
+        }
         const slotFileOff = sec.offset + i * 8;
         if (slotFileOff + 8 > bytes.length) break;
         const lo = readU32LE(bytes, slotFileOff);

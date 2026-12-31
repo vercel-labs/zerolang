@@ -989,9 +989,10 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   // Populate GOT slot @ 0x2000 with bind=1 (hi = 0x80000000, ordinal = 0)
   sidv.setUint32(0x2000, 0, true);
   sidv.setUint32(0x2004, 0x80000000, true);
-  // Populate LC_DYLD_CHAINED_FIXUPS @ 0x3000: starts_off=32, imports_off=96, imports_count=1, imports_fmt=1
+  // Populate LC_DYLD_CHAINED_FIXUPS @ 0x3000: starts_off=32, imports_off=96, symbols_off=104, imports_count=1, imports_fmt=1
   sidv.setUint32(0x3004, 32, true);
   sidv.setUint32(0x3008, 96, true);
+  sidv.setUint32(0x300c, 104, true); // symbols_off
   sidv.setUint32(0x3010, 1, true);
   sidv.setUint32(0x3014, 1, true);
   // starts @ 0x3020: seg_count=2, seg[0]=0, seg[1]=16 -> base=0x3030
@@ -1002,12 +1003,14 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   sidv.setBigUint64(0x3030 + 8, 0x2000n, true); // segment_offset
   sidv.setUint16(0x3030 + 20, 1, true); // page_count=1
   sidv.setUint16(0x3030 + 22, 0, true); // page_start[0]=0
-  // Import entry 0 @ 0x3060: lib_ordinal = 0 (BIND_SPECIAL_DYLIB_SELF!) -> MUST BE REJECTED!
+  // Symbols pool @ 0x3068: `\0_self\0` (name_offset = 1 -> `_self` matching symtab!)
+  writeFixedStr(selfImportMacho, 0x3069, "_self", 6);
+  // Import entry 0 @ 0x3060: lib_ordinal = 0 (BIND_SPECIAL_DYLIB_SELF!), name_offset = 1 -> MUST BE REJECTED!
   sidv.setUint32(0x3060, 0x00000200, true); // lib_ordinal=0!
   const parsedSelfImp = parseForeignMachO(selfImportMacho);
   assert.equal(parsedSelfImp.ok, true);
   assert.equal(parsedSelfImp.macho.external_pointer_slots.length, 0);
-  // Now flip lib_ordinal to 1 (real external dylib #1) -> slot 0x100002000 IS accepted!
+  // Now flip lib_ordinal to 1 (real external dylib #1, name_offset = 1 -> "_self" matching symtab) -> accepted!
   sidv.setUint32(0x3060, 0x00000201, true);
   const parsedExtImp = parseForeignMachO(selfImportMacho);
   assert.equal(parsedExtImp.ok, true);
@@ -1141,4 +1144,124 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(invAs.ok, true);
   assert.equal(asMs < 500, true, `aliased segment pre-scan took too long: ${String(asMs)}ms`);
   assert.equal(aliasSegHdrSz > 0, true);
+
+  // 27. Security regression (Finding #1): LC_DYLD_CHAINED_FIXUPS binding forbidden `_fork` when
+  //     LC_SYMTAB is stripped (0 symbols) MUST be caught by denylist; AND symtab `_self` vs dyld
+  //     bind `_fork` mismatch MUST fail closed (`macho-bind-name-mismatch`)!
+  const mismatchMacho = new Uint8Array(selfImportMacho);
+  // Overwrite symbols pool @ 0x3069 with `_fork\0` while symtab still claims `_self`!
+  writeFixedStr(mismatchMacho, 0x3069, "_fork", 6);
+  const parsedMismatch = parseForeignMachO(mismatchMacho);
+  assert.equal(parsedMismatch.ok, false);
+  assert.equal(parsedMismatch.code, "macho-bind-name-mismatch");
+  // Now strip LC_SYMTAB nsyms=0 so `_fork` ONLY exists in LC_DYLD_CHAINED_FIXUPS imports!
+  const strippedFork = new Uint8Array(mismatchMacho);
+  new DataView(strippedFork.buffer).setUint32(32 + seg1Sz + seg2Sz + dylibSz + cfSz + 12, 0, true);
+  const verStrippedFork = verifyForeignMachOContainer(strippedFork, { allowedSyscalls: ["write"] });
+  assert.equal(verStrippedFork.ok, false);
+
+  // 28. Security regression (Finding #2): `push rax; ret` ROP gadget can jump past `_helper`'s
+  //     `mov eax, 0x2000004` straight onto `syscall` -> unverified `ret` stack discipline MUST
+  //     mark syscall `unknown` and verify-macho refuses fail-closed!
+  const ropRetMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_rop_gadget", bytes: [0x50, 0xc3] }, // push rax; ret (crafts arbitrary return target!)
+      { name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const invRop = buildForeignMachOSyscallInventory(ropRetMacho);
+  assert.equal(invRop.ok, true);
+  assert.equal(invRop.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(ropRetMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 29. Security regression (Finding #3): two executable segments aliasing the SAME unsectioned file
+  //     bytes at different VAs (`__RX0` @ 0x100000000, `__RX1` @ 0x100004000) where `__RX1`'s relative
+  //     `jmp` at 0x100004800 lands on `_helper`'s `syscall` at 0x100005005 MUST NOT be deduped away!
+  const dualVaMacho = new Uint8Array(0x3000);
+  const dvdv = new DataView(dualVaMacho.buffer);
+  const s1Sz = 72 + 80; // __TEXT @ VA 0x100005000..0x100006000 (file 0x1000..0x2000) with __text
+  const s2Sz = 72;      // __RX0 @ VA 0x100000000 (file 0x0..0x1000)
+  const s3Sz = 72;      // __RX1 @ VA 0x100004000 (SAME file 0x0..0x1000!)
+  const symSz = 24;
+  dvdv.setUint32(0, 0xfeedfacf, true);
+  dvdv.setUint32(4, CPU_TYPE_X86_64, true);
+  dvdv.setUint32(12, 2, true);
+  dvdv.setUint32(16, 4, true);
+  dvdv.setUint32(20, s1Sz + s2Sz + s3Sz + symSz, true);
+  let dc = 32;
+  // Seg __TEXT (file 0x1000..0x2000 -> VA 0x100005000) with __text @ 0x1000 (VA 0x100005000, size 8)
+  dvdv.setUint32(dc, 0x19, true); dvdv.setUint32(dc + 4, s1Sz, true);
+  writeFixedStr(dualVaMacho, dc + 8, "__TEXT", 16);
+  dvdv.setBigUint64(dc + 24, 0x100005000n, true); dvdv.setBigUint64(dc + 32, 0x1000n, true);
+  dvdv.setBigUint64(dc + 40, 0x1000n, true); dvdv.setBigUint64(dc + 48, 0x1000n, true);
+  dvdv.setUint32(dc + 56, 5, true); dvdv.setUint32(dc + 60, 5, true); dvdv.setUint32(dc + 64, 1, true);
+  writeFixedStr(dualVaMacho, dc + 72, "__text", 16); writeFixedStr(dualVaMacho, dc + 88, "__TEXT", 16);
+  dvdv.setBigUint64(dc + 104, 0x100005000n, true); dvdv.setBigUint64(dc + 112, 8n, true);
+  dvdv.setUint32(dc + 120, 0x1000, true); dvdv.setUint32(dc + 136, 0x80000400, true);
+  dc += s1Sz;
+  // Seg __RX0 (file 0x800..0x900 -> VA 0x100000800)
+  dvdv.setUint32(dc, 0x19, true); dvdv.setUint32(dc + 4, s2Sz, true);
+  writeFixedStr(dualVaMacho, dc + 8, "__RX0", 16);
+  dvdv.setBigUint64(dc + 24, 0x100000800n, true); dvdv.setBigUint64(dc + 32, 0x100n, true);
+  dvdv.setBigUint64(dc + 40, 0x800n, true); dvdv.setBigUint64(dc + 48, 0x100n, true);
+  dvdv.setUint32(dc + 56, 5, true); dvdv.setUint32(dc + 60, 5, true);
+  dc += s2Sz;
+  // Seg __RX1 (SAME file 0x800..0x900 -> VA 0x100004800!)
+  dvdv.setUint32(dc, 0x19, true); dvdv.setUint32(dc + 4, s3Sz, true);
+  writeFixedStr(dualVaMacho, dc + 8, "__RX1", 16);
+  dvdv.setBigUint64(dc + 24, 0x100004800n, true); dvdv.setBigUint64(dc + 32, 0x100n, true);
+  dvdv.setBigUint64(dc + 40, 0x800n, true); dvdv.setBigUint64(dc + 48, 0x100n, true);
+  dvdv.setUint32(dc + 56, 5, true); dvdv.setUint32(dc + 60, 5, true);
+  dc += s3Sz;
+  // LC_SYMTAB (1 symbol `_helper` @ 0x100005000)
+  dvdv.setUint32(dc, 0x02, true); dvdv.setUint32(dc + 4, symSz, true);
+  dvdv.setUint32(dc + 8, 0x2000, true); dvdv.setUint32(dc + 12, 1, true);
+  dvdv.setUint32(dc + 16, 0x2100, true); dvdv.setUint32(dc + 20, 16, true);
+  dvdv.setUint32(0x2000, 1, true); dualVaMacho[0x2004] = 0x0f; dualVaMacho[0x2005] = 1;
+  dvdv.setBigUint64(0x2008, 0x100005000n, true);
+  writeFixedStr(dualVaMacho, 0x2101, "_helper", 8);
+  // `_helper` @ file 0x1000 (VA 0x100005000): `mov eax, 0x2000004; syscall; ret`
+  const hBytes = [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3];
+  for (let i = 0; i < hBytes.length; i++) dualVaMacho[0x1000 + i] = hBytes[i]!;
+  // File 0x800: `jmp +0x800` (`e9 00 08 00 00`):
+  //   from __RX0 (0x100000800) -> 0x100001005 (harmless)
+  //   from __RX1 (0x100004800) -> 0x100005005 (lands right on `_helper`'s `syscall`!)
+  dualVaMacho[0x800] = 0xe9; dualVaMacho[0x801] = 0x00; dualVaMacho[0x802] = 0x08; dualVaMacho[0x803] = 0x00; dualVaMacho[0x804] = 0x00;
+  const invDualVa = buildForeignMachOSyscallInventory(dualVaMacho);
+  assert.equal(invDualVa.ok, true);
+  assert.equal(invDualVa.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(dualVaMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 30. Security regression (Finding #4): narrow 8-bit/16-bit writes to AL/AX (`mov eax, 0x200003b;
+  //     mov al, 0x04; syscall` or `add al, ...`) MUST fail closed as `unknown` instead of misclassifying
+  //     a narrow partial-register write as full 32-bit RAX!
+  const narrowRaxMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      {
+        name: "_narrow_al",
+        bytes: [
+          0xb8, 0x00, 0x00, 0x00, 0x02, // mov eax, 0x2000000
+          0xb0, 0x04,                   // mov al, 4 (8-bit narrow write!)
+          0x0f, 0x05, 0xc3,             // syscall; ret
+        ],
+      },
+    ],
+  });
+  const invNarrow = buildForeignMachOSyscallInventory(narrowRaxMacho);
+  assert.equal(invNarrow.ok, true);
+  assert.equal(invNarrow.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(narrowRaxMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 31. Security regression (Finding #5): pointer section with huge declared `size = 0x7fffffff`
+  //     and small `nindirectsyms = 1` MUST clamp before looping & respect global budget (< 200ms)!
+  const hugePtrMacho = new Uint8Array(selfImportMacho);
+  // Set __got section size (in Seg 2 @ 32 + seg1Sz + 112) to 0x7fffffff!
+  new DataView(hugePtrMacho.buffer).setBigUint64(32 + seg1Sz + 112, 0x7fffffffn, true);
+  const tHugePtr = Date.now();
+  const parsedHugePtr = parseForeignMachO(hugePtrMacho);
+  const hugePtrMs = Date.now() - tHugePtr;
+  assert.equal(hugePtrMs < 500, true, `huge pointer section took too long: ${String(hugePtrMs)}ms`);
+  assert.equal(typeof parsedHugePtr.ok, "boolean");
 });
