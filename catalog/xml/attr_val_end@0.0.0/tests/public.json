@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_dq",
+      "buffers": {
+        "buf": "22222072657374"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 2
+      }
+    },
+    {
+      "name": "empty_sq",
+      "buffers": {
+        "buf": "2727"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_off": 2
+      }
+    },
+    {
+      "name": "plain_dq",
+      "buffers": {
+        "buf": "2268656c6c6f222078"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "end_off": 7
+      }
+    },
+    {
+      "name": "nested_quote",
+      "buffers": {
+        "buf": "27612262273e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_off": 5
+      }
+    },
+    {
+      "name": "named_entity",
+      "buffers": {
+        "buf": "226126616d703b6222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "end_off": 9
+      }
+    },
+    {
+      "name": "dec_char_ref",
+      "buffers": {
+        "buf": "22262336353b262336363b22"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "end_off": 12
+      }
+    },
+    {
+      "name": "hex_char_ref",
+      "buffers": {
+        "buf": "2226237833433b22"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "end_off": 8
+      }
+    },
+    {
+      "name": "raw_lt_fail",
+      "buffers": {
+        "buf": "22613c6222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "bare_amp_fail",
+      "buffers": {
+        "buf": "2261266222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "empty_ref_fail",
+      "buffers": {
+        "buf": "22263b22"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "bad_hex_fail",
+      "buffers": {
+        "buf": "2226237831673b22"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "unclosed_ref_fail",
+      "buffers": {
+        "buf": "2226616d7022"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "unterminated_fail",
+      "buffers": {
+        "buf": "22616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "not_quoted_fail",
+      "buffers": {
+        "buf": "61626322"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

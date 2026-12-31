@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "dst": "x0",
+    "src": "x1",
+    "n": "x2",
+    "weights": "x3"
+  },
+  "ret_bindings": {
+    "rc": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x1c",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "n"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x8",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "param",
+              "name": "n"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "dst"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "n"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "n"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "pts": "rdi",
+    "deltas": "rsi",
+    "count": "rdx",
+    "scalar_q14": "ecx"
+  },
+  "ret_bindings": {
+    "applied": "rax"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x21",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "count"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r8",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "pts",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "name": "count"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 4
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "pts"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "deltas"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "count"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "count"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1024
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "count"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

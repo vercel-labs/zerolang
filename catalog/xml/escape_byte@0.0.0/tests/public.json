@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lt",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 60
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "266c743b0000"
+      }
+    },
+    {
+      "name": "gt",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 62
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "2667743b0000"
+      }
+    },
+    {
+      "name": "amp",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 38
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "26616d703b00"
+      }
+    },
+    {
+      "name": "quot",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 34
+      },
+      "returns": {
+        "written": 6
+      },
+      "post": {
+        "dst": "2671756f743b"
+      }
+    },
+    {
+      "name": "apos",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 39
+      },
+      "returns": {
+        "written": 6
+      },
+      "post": {
+        "dst": "2661706f733b"
+      }
+    },
+    {
+      "name": "plain_a",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 97
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "610000000000"
+      }
+    },
+    {
+      "name": "plain_sp",
+      "buffers": {
+        "dst": "000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "ch": 32
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "200000000000"
+      }
+    }
+  ]
+}

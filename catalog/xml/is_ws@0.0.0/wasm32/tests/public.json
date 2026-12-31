@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "ch_20",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:32"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ch_9",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:9"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ch_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:10"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ch_d",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:13"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ch_b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:11"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ch_c",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:12"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ch_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ch_3c",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:60"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ch_41",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ch_ff",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:255"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

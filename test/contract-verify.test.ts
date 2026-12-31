@@ -1051,6 +1051,16 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
   { id: "yaml/classify_line", code: "capacity-overflow" },
+  // Stdlib Area 18 (`xml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "xml/escape_byte", code: "capacity-overflow" },
+  { id: "xml/ns_split_qname", code: "capacity-overflow" },
+  { id: "xml/classify_node", code: "capacity-overflow" },
+  { id: "xml/pi_end_off", code: "capacity-overflow" },
+  { id: "xml/attr_val_end", code: "capacity-overflow" },
+  { id: "xml/decode_entity", code: "capacity-overflow" },
+  { id: "xml/tag_end_off", code: "capacity-overflow" },
+  { id: "xml/attr_count", code: "capacity-overflow" },
+  { id: "xml/unescape_text", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

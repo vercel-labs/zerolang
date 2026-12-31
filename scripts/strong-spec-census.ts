@@ -21,11 +21,11 @@ function main(): void {
     process.stdout.write(JSON.stringify(report, null, 2) + "\n");
     return;
   }
-  process.stdout.write("| Arch | Bundles | Strong Spec | Spec+Proof | Total Bytes | Spec Bytes (%) | Spec+Proof Bytes (%) |\n");
-  process.stdout.write("|---|---:|---:|---:|---:|---:|---:|\n");
+  process.stdout.write("| Arch | Bundles | Non-Trivial Spec | Memory-Coupled | Safety-Only | Spec+Proof | Total Bytes | Spec Bytes (%) | Spec+Proof Bytes (%) |\n");
+  process.stdout.write("|---|---:|---:|---:|---:|---:|---:|---:|---:|\n");
   for (const r of report.per_arch) {
     process.stdout.write(
-      `| ${r.arch} | ${String(r.total_bundles)} | ${String(r.strong_spec_bundles)} | ${String(r.strong_spec_with_proof_bundles)} | ${String(r.total_exec_bytes)} | ${String(r.strong_spec_bytes)} (${String(r.strong_spec_byte_pct)}%) | ${String(r.strong_spec_with_proof_bytes)} (${String(r.strong_spec_with_proof_byte_pct)}%) |\n`,
+      `| ${r.arch} | ${String(r.total_bundles)} | ${String(r.strong_spec_bundles)} | ${String(r.memory_coupled_bundles)} | ${String(r.safety_only_bundles)} | ${String(r.strong_spec_with_proof_bundles)} | ${String(r.total_exec_bytes)} | ${String(r.strong_spec_bytes)} (${String(r.strong_spec_byte_pct)}%) | ${String(r.strong_spec_with_proof_bytes)} (${String(r.strong_spec_with_proof_byte_pct)}%) |\n`,
     );
   }
 }

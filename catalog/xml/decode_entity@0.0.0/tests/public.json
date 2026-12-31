@@ -1,0 +1,379 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "lt",
+      "buffers": {
+        "buf": "266c743b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "codepoint": 60
+      }
+    },
+    {
+      "name": "gt",
+      "buffers": {
+        "buf": "2667743b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "codepoint": 62
+      }
+    },
+    {
+      "name": "amp",
+      "buffers": {
+        "buf": "26616d703b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "codepoint": 38
+      }
+    },
+    {
+      "name": "quot",
+      "buffers": {
+        "buf": "2671756f743b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "codepoint": 34
+      }
+    },
+    {
+      "name": "apos",
+      "buffers": {
+        "buf": "2661706f733b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "codepoint": 39
+      }
+    },
+    {
+      "name": "dec_A",
+      "buffers": {
+        "buf": "262336353b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "codepoint": 65
+      }
+    },
+    {
+      "name": "dec_tab",
+      "buffers": {
+        "buf": "2623393b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "codepoint": 9
+      }
+    },
+    {
+      "name": "dec_lf",
+      "buffers": {
+        "buf": "262331303b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "codepoint": 10
+      }
+    },
+    {
+      "name": "dec_cr",
+      "buffers": {
+        "buf": "262331333b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "codepoint": 13
+      }
+    },
+    {
+      "name": "hex_lower",
+      "buffers": {
+        "buf": "26237833633b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "codepoint": 60
+      }
+    },
+    {
+      "name": "hex_upper",
+      "buffers": {
+        "buf": "26235831463630303b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "codepoint": 128512
+      }
+    },
+    {
+      "name": "hex_max",
+      "buffers": {
+        "buf": "2623783130666666663b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "codepoint": 1114111
+      }
+    },
+    {
+      "name": "nul_fail",
+      "buffers": {
+        "buf": "2623303b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "ctrl_fail",
+      "buffers": {
+        "buf": "2623373b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "surrogate_lo_fail",
+      "buffers": {
+        "buf": "262378443830303b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "surrogate_hi_fail",
+      "buffers": {
+        "buf": "262378444646463b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "fffe_fail",
+      "buffers": {
+        "buf": "262378464646453b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "ffff_fail",
+      "buffers": {
+        "buf": "262378464646463b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "oob_fail",
+      "buffers": {
+        "buf": "2623783131303030303b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "unknown_named_fail",
+      "buffers": {
+        "buf": "266e6273703b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "empty_hex_fail",
+      "buffers": {
+        "buf": "2623783b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    },
+    {
+      "name": "bad_delim_fail",
+      "buffers": {
+        "buf": "266c74"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "codepoint": -1
+      }
+    }
+  ]
+}
