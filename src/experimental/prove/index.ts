@@ -98,6 +98,15 @@ export {
   type VerifyReceiptResult,
 } from "./verify-receipt.ts";
 export {
+  NATIVE_PATCH_PROOF_SCHEMA,
+  NATIVE_PATCH_PROVER_VERSION,
+  proveEquivOrig,
+  type EquivOrigCounterexample,
+  type NativePatchProofEvidenceDoc,
+  type ProveEquivOrigInput,
+  type ProveEquivOrigReport,
+} from "./equiv-orig.ts";
+export {
   PROVE_FEATURE,
   checkProveCacheReadOnly,
   runPromotedProveCommand,

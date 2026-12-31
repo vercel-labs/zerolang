@@ -195,9 +195,28 @@ import {
   type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "../../foreign/elf-symbols.ts";
+import { archById, type ArchDescriptor } from "../../arch/descriptor.ts";
+import { defaultProfileForArch } from "../../arch/dispatch.ts";
 import { defaultForeignProveBindings, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
+import { writeBytesAtomic } from "../../foreign/native-patch-apply.ts";
+import { verifyFramelessLeafReplacement } from "../../foreign/native-patch-check.ts";
+import {
+  MAX_NATIVE_PATCH_MANIFEST_BYTES,
+  bytesToHexLower,
+  computeArgContractSha256,
+  computeExpectedOutputDigest,
+  formatHexVa,
+  hashBinaryBytes,
+  hexToBytesStrict,
+  parseHexVa,
+  parseNativePatchManifestJson,
+  readManifestFileBounded,
+  validateArgContract,
+  type NativePatchSplice,
+} from "../../foreign/native-patch-manifest.ts";
 import type { ForeignAbiVerifyContext } from "../../verify/domain.ts";
 import type { ElfSymbolProvenance } from "../../foreign/subject.ts";
+import { proveEquivOrig } from "./equiv-orig.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
 const EXIT_OK = 0;
@@ -4667,7 +4686,242 @@ function attachSmtOnlyDeprecation(args: readonly string[], res: ExperimentalResu
   };
 }
 
+function stripEquivTrapPadding(arch: ArchDescriptor, bytes: readonly number[]): number[] {
+  let end = bytes.length;
+  if (arch.id === "linux-aarch64") {
+    while (
+      end >= 4 &&
+      bytes[end - 4] === 0x00 &&
+      bytes[end - 3] === 0x00 &&
+      bytes[end - 2] === 0x20 &&
+      bytes[end - 1] === 0xd4
+    ) {
+      end -= 4;
+    }
+  } else {
+    while (end > 0 && bytes[end - 1] === 0xcc) {
+      end -= 1;
+    }
+  }
+  const out: number[] = [];
+  for (let i = 0; i < end; i++) out.push(bytes[i] as number);
+  return out;
+}
+
+function equivErr(code: string, message: string): ExperimentalResult {
+  return jsonOut(1, JSON.stringify({ ok: false, code, message }, null, 2));
+}
+
+function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const elfArg = flagValue(flags, "elf");
+  const manifestArg = flagValue(flags, "manifest");
+  const outArg = flagValue(flags, "out");
+  const solverArg = flagValue(flags, "solver");
+  const timeoutArg = flagValue(flags, "timeout-ms");
+  const rlimitArg = flagValue(flags, "rlimit");
+  const maxLenArg = flagValue(flags, "max-len");
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("--equiv-orig requires --elf <path>");
+  }
+  if (manifestArg === null || manifestArg.length === 0) {
+    return usageError("--equiv-orig requires --manifest <path>");
+  }
+
+  let solverChoice: SolverChoice = "auto";
+  if (solverArg !== null) {
+    if (solverArg !== "auto" && solverArg !== "z3" && solverArg !== "bitwuzla") {
+      return usageError(`--solver must be auto, z3, or bitwuzla (got "${solverArg}")`);
+    }
+    solverChoice = solverArg;
+  }
+
+  let timeoutMs = 15_000;
+  if (timeoutArg !== null) {
+    const parsed = Number(timeoutArg);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return usageError(`invalid --timeout-ms value: ${timeoutArg}`);
+    }
+    timeoutMs = parsed;
+  }
+
+  let rlimit: number | null = null;
+  if (rlimitArg !== null) {
+    const parsed = Number(rlimitArg);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return usageError(`invalid --rlimit value: ${rlimitArg}`);
+    }
+    rlimit = parsed;
+  }
+
+  let maxInputBytes = 65_536;
+  if (maxLenArg !== null) {
+    const parsed = Number(maxLenArg);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return usageError(`invalid --max-len value: ${maxLenArg}`);
+    }
+    maxInputBytes = parsed;
+  }
+
+  const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      return equivErr("elf-too-large", `${elfArg} exceeds ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`);
+    }
+    return usageError(elfRead.detail);
+  }
+
+  const manRead = readManifestFileBounded(manifestArg, MAX_NATIVE_PATCH_MANIFEST_BYTES);
+  if (manRead.ok === false) {
+    if (manRead.kind === "too-large") {
+      return equivErr("manifest-too-large", manRead.detail);
+    }
+    return usageError(manRead.detail);
+  }
+
+  const parsedMan = parseNativePatchManifestJson(manRead.text);
+  if (parsedMan.ok === false) {
+    return equivErr(parsedMan.code, parsedMan.message);
+  }
+  const manifest = parsedMan.manifest;
+
+  const actualInputSha = hashBinaryBytes(elfRead.bytes);
+  if (actualInputSha !== manifest.input_binary_sha256) {
+    return equivErr(
+      "input-digest-mismatch",
+      `input binary digest ${actualInputSha} does not match manifest ${manifest.input_binary_sha256}`,
+    );
+  }
+
+  const parsedElfRes = parseForeignElf(elfRead.bytes);
+  if (parsedElfRes.ok === false) {
+    return equivErr(parsedElfRes.code, parsedElfRes.message);
+  }
+  const parsedElf = parsedElfRes.elf;
+  if (parsedElf.target !== manifest.target) {
+    return equivErr("target-mismatch", `ELF target "${parsedElf.target}" does not match manifest target "${manifest.target}"`);
+  }
+  const arch = archById(parsedElf.target);
+  if (arch === null) {
+    return equivErr("unsupported-target", `unsupported target "${parsedElf.target}"`);
+  }
+  const targetVa = parseHexVa(manifest.target_vaddr);
+  if (targetVa === null) {
+    return equivErr("manifest-invalid", "invalid manifest target_vaddr");
+  }
+  const resolvedRes = resolveElfSymbol(elfRead.bytes, parsedElf, manifest.target_symbol, targetVa);
+  if (resolvedRes.ok === false) {
+    return equivErr(resolvedRes.code, resolvedRes.message);
+  }
+  const resolved = resolvedRes.resolved;
+
+  const acValidated = validateArgContract(
+    manifest.arg_contract.kind,
+    manifest.arg_contract.kind === "opaque-ints" ? null : manifest.arg_contract.justification,
+  );
+  if (acValidated.ok === false) {
+    return equivErr(acValidated.code, acValidated.message);
+  }
+  const argContract = acValidated.contract;
+
+  const profileRaw: LeafProfile | null =
+    arch.id === "linux-aarch64" ? arm64ProfileById(manifest.profile) : profileById(manifest.profile);
+  const profile: LeafProfile = profileRaw !== null ? profileRaw : defaultProfileForArch(arch);
+  if (profile.id !== manifest.profile) {
+    return equivErr("unknown-profile", `unknown profile "${manifest.profile}" for ${arch.id}`);
+  }
+
+  let codeSplice: NativePatchSplice | null = null;
+  for (let i = 0; i < manifest.splices.length; i++) {
+    const sp = manifest.splices[i] as NativePatchSplice;
+    if (sp.kind === "code") {
+      codeSplice = sp;
+      break;
+    }
+  }
+  if (codeSplice === null) {
+    return equivErr("manifest-invalid", 'manifest does not contain a "code" splice');
+  }
+  if (
+    codeSplice.file_offset !== resolved.fileOffset ||
+    codeSplice.length !== resolved.size ||
+    codeSplice.vaddr !== formatHexVa(resolved.vaddr)
+  ) {
+    return equivErr("code-splice-target-mismatch", `code splice does not match resolved symbol "${resolved.symbol}"`);
+  }
+  if (codeSplice.expected_hex !== bytesToHexLower(resolved.codeBytes)) {
+    return equivErr("expected-bytes-mismatch", `code splice expected_hex does not match input binary bytes for "${resolved.symbol}"`);
+  }
+  const outDigestCheck = computeExpectedOutputDigest(elfRead.bytes, manifest.splices);
+  if (outDigestCheck.ok === false || outDigestCheck.sha256 !== manifest.expected_output_sha256) {
+    return equivErr("rederivation-mismatch", "manifest expected_output_sha256 does not match simulated splice output");
+  }
+
+  const newPadded = hexToBytesStrict(codeSplice.new_hex);
+  if (newPadded === null) {
+    return equivErr("manifest-invalid", "bad hex in manifest code splice");
+  }
+  const newBytes = stripEquivTrapPadding(arch, newPadded);
+  const leafCheck = verifyFramelessLeafReplacement(arch, newBytes, resolved.size, profile, manifest.abi, argContract);
+  if (leafCheck.ok === false) {
+    return equivErr(leafCheck.code, leafCheck.message);
+  }
+
+  const codeSpliceSha =
+    "sha256:" +
+    createHash("sha256")
+      .update(
+        "zerolang-native-patch-code-splice-v1\n" +
+          String(codeSplice.file_offset) + "\n" +
+          codeSplice.vaddr + "\n" +
+          codeSplice.expected_hex + "\n" +
+          codeSplice.new_hex,
+        "utf8",
+      )
+      .digest("hex");
+
+  const provenance = buildSymbolSubjectAndProvenance(resolved, {
+    profileId: profile.id,
+    abiId: manifest.abi,
+    signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
+    callerStackBytes: 0,
+    contractSha256: computeArgContractSha256(argContract),
+    verifiedCallees: [],
+  });
+
+  const report = proveEquivOrig({
+    target: parsedElf.target,
+    targetSymbol: resolved.symbol,
+    targetVaddr: formatHexVa(resolved.vaddr),
+    inputBinarySha256: manifest.input_binary_sha256,
+    expectedOutputSha256: manifest.expected_output_sha256,
+    codeSpliceSha256: codeSpliceSha,
+    verificationSubjectDigest: provenance.subject.verification_subject_digest,
+    origBytes: resolved.codeBytes,
+    newBytes,
+    argContractKind: argContract.kind,
+    maxInputBytes,
+    solverChoice,
+    timeoutMs,
+    rlimit,
+  });
+
+  if (outArg !== null && outArg.length > 0 && report.ok && report.verdict === "proved") {
+    const evBytes = Buffer.from(JSON.stringify(report.evidence, null, 2) + "\n", "utf8");
+    const wr = writeBytesAtomic(outArg, evBytes, 0o644);
+    if (wr.ok === false) {
+      return usageError(wr.detail);
+    }
+  }
+
+  return jsonOut(report.ok ? 0 : 1, JSON.stringify(report, null, 2));
+}
+
 function runProve(args: readonly string[]): ExperimentalResult {
+  if (args.indexOf("--equiv-orig") >= 0) {
+    return runProveEquivOrig(args);
+  }
   const prep = prepareProve(args);
   if (prep.kind === "done") return attachSmtOnlyDeprecation(args, prep.result);
   const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
@@ -4720,6 +4974,9 @@ function runProve(args: readonly string[]): ExperimentalResult {
 }
 
 async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
+  if (args.indexOf("--equiv-orig") >= 0) {
+    return runProveEquivOrig(args);
+  }
   const prep = prepareProve(args);
   if (prep.kind === "done") return attachSmtOnlyDeprecation(args, prep.result);
   const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
