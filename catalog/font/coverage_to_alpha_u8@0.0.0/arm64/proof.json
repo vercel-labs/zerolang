@@ -1,0 +1,108 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "out": "x0",
+    "cov": "x1",
+    "width": "x2"
+  },
+  "ret_bindings": {
+    "written": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x14",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "width"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x3",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "out",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "param",
+              "name": "width"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "cov"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "width"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "width"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1024
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "width"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

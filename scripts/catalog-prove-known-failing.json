@@ -1,0 +1,61 @@
+{
+  "schema": "zerolang-catalog-prove-known-failing-v1",
+  "entries": [
+    {
+      "id": "arena/gen_slot_acquire@0.0.0:linux-x86_64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:04374d1e8ec3258088ad531193b2c4307d09a4893d8ee24631ffa39a7eb102be",
+      "specSha256": "sha256:9494849eb3d76a05a486dc9938a3d3608159486efe179a6d27592ac586ca4b73",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
+    },
+    {
+      "id": "arena/pool64_free@0.0.0:linux-x86_64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:d680072d9329c348e1263b32db19e17c41e26d288bcf9d375da53fc9637ea2cf",
+      "specSha256": "sha256:9c6beeb46267f8a5ed383ae14fc48a86d2012bb5dcc3fcd009cafc46901dd8b5",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 6)"
+    },
+    {
+      "id": "arena/slab_alloc@0.0.0:linux-x86_64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:5fdf4c7db923f676d8f4efbb0bcb73e5023c69a31cc0ba229d45ca395897df8b",
+      "specSha256": "sha256:6de586b1ed74f32b1a280a7f62e0748d19adbd91106546c3431941c968bc0ac0",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
+    },
+    {
+      "id": "arena/slab_free@0.0.0:linux-x86_64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:428ca26460bec1589f613b53b46ff9834b53a8a2794499597aa0cb5ff7d0d23e",
+      "specSha256": "sha256:e658cf231dacdd2978feec236f08c6f9164f3ff448865e9c1f4402adfbc91bd0",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 6)"
+    },
+    {
+      "id": "audio-arm64/multiband_comp_2band_f32@0.0.0:linux-aarch64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:16d9d6874c140781f5ace4820814f413aebc104b5459c80869086088f6050984",
+      "specSha256": "sha256:08929149b5eab9be3bab24e3a7570b21af3afbee1d82a6b6c27d1384428e27d2",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
+    },
+    {
+      "id": "cbor/encode_head_u64@0.0.0:linux-x86_64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:29007bde852a8e5485400871c4173307b1f8938c9bf4c044ad84544c7b569f37",
+      "specSha256": "sha256:5a3d45686a8a86125f14cb229f85cdf948368595cde586df4d8b9d2f2419f436",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
+    },
+    {
+      "id": "core-wasm/memcpy@0.0.0:wasm32-browser",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:899227071d94eb8511a86aa47a9a0763bb9a55c336fced4220a63e166da58c55",
+      "specSha256": "sha256:9dafdee94cd66fbb3a1f438f2472f7d516a541fb74210d9d16470b4692ff4b19",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 7)"
+    },
+    {
+      "id": "geom/frustum_cull_aabb@0.0.0:linux-x86_64",
+      "allowedVerdict": "UNKNOWN",
+      "codeSha256": "sha256:dddf8a841db3bcf409cc9a27581fd4772352a8369804eeed2b7c4ee1c92079e0",
+      "specSha256": "sha256:15a32d6dcbabc6bc5cdf67fc114e4b087926fa56310046ffe738b96b78d21de7",
+      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
+    }
+  ]
+}

@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "dst",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "ramp",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "n",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "t0_q16",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "dt_q16",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "spread",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "rc",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "rc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "rc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -106,6 +106,7 @@ import {
 } from "./relaxed-divergence.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import { buildProofScaffold } from "./scaffold.ts";
+import { evaluateSpecStrength } from "./spec-strength.ts";
 import {
   verifySideChannelArm64,
   verifySideChannelWasm32,
@@ -151,8 +152,12 @@ import {
   clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
+  DEFAULT_SOLVER_SEED,
   MAX_SOLVER_RLIMIT,
+  MAX_SOLVER_SEED,
+  MAX_SOLVER_TIMEOUT_MS,
   MIN_SOLVER_RLIMIT,
+  normalizeSolverSeed,
   resolveSolverPlan,
   SOLVER_INSTALL_HINT,
   solveVcBatchWithEvidence,
@@ -2198,6 +2203,7 @@ type PreparedProve =
       crosscheckSolver: boolean;
       timeoutMs: number;
       rlimit: number | null;
+      seed: number;
       cacheEnabled: boolean;
       cacheDir: string;
       cacheMaxBytes: number;
@@ -2706,8 +2712,8 @@ function prepareProve(
   let timeoutMs = 15_000;
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
-    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > MAX_SOLVER_TIMEOUT_MS) {
+      return { kind: "done", result: usageError(`--timeout-ms must be in [100, ${String(MAX_SOLVER_TIMEOUT_MS)}]`) };
     }
     timeoutMs = clampSolverTimeout(parsedT);
   }
@@ -2723,6 +2729,19 @@ function prepareProve(
       return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
     }
     rlimit = clampSolverRlimit(parsedR);
+  }
+
+  const seedRaw = flagValue(flags, "seed");
+  let seed = DEFAULT_SOLVER_SEED;
+  if (seedRaw !== null) {
+    if (!/^[0-9]+$/.test(seedRaw)) {
+      return { kind: "done", result: usageError(`--seed must be an integer in [0, ${String(MAX_SOLVER_SEED)}]`) };
+    }
+    const parsedSeed = Number(seedRaw);
+    if (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0 || parsedSeed > MAX_SOLVER_SEED) {
+      return { kind: "done", result: usageError(`--seed must be an integer in [0, ${String(MAX_SOLVER_SEED)}]`) };
+    }
+    seed = normalizeSolverSeed(parsedSeed);
   }
 
   const jobsRaw = flagValue(flags, "jobs");
@@ -4209,6 +4228,7 @@ function prepareProve(
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
+    seed,
     fpModel: isWasmTarget ? fpModel : null,
     wasmFeatures: isWasmTarget && hasAnyWasmFeature(wasmFeatures) ? wasmFeatureList(wasmFeatures) : null,
     relaxedDivergenceSha256: emitted.relaxedDivergencePlan?.planSha256 ?? null,
@@ -4344,6 +4364,7 @@ function prepareProve(
     crosscheckSolver,
     timeoutMs,
     rlimit,
+    seed,
     cacheEnabled,
     cacheDir,
     cacheMaxBytes,
@@ -4625,6 +4646,7 @@ export function runProveReadOnly(
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4675,6 +4697,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4732,6 +4755,7 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4845,8 +4869,8 @@ function prepareProveAll(
   const timeoutRaw = flagValue(flags, "timeout-ms");
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
-    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > MAX_SOLVER_TIMEOUT_MS) {
+      return { kind: "done", result: usageError(`--timeout-ms must be in [100, ${String(MAX_SOLVER_TIMEOUT_MS)}]`) };
     }
   }
   const rlimitRaw = flagValue(flags, "rlimit");
@@ -5259,9 +5283,109 @@ function finishPromotedResult(result: ExperimentalResult): { status: number; std
   return { status: result.status, stdout, stderr };
 }
 
+function runSpecStrength(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const loaded = loadSpecFromFlags(flags);
+  if (!loaded.ok) return loaded.result;
+
+  const hintsPath = flagValue(flags, "hints");
+  let hints: ProofHints | null = null;
+  if (hintsPath !== null && hintsPath.length > 0) {
+    const hFile = readBoundedUtf8(hintsPath, "hints");
+    if (!hFile.ok) return hFile.result;
+    const parsedHints = parseProofHints(hFile.text, loaded.spec.spec);
+    if (!parsedHints.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedHints.code, message: parsedHints.message }));
+    }
+    hints = parsedHints.hints;
+  }
+
+  const solverRaw = flagValue(flags, "solver") ?? "none";
+  if (solverRaw !== "none" && solverRaw !== "z3" && solverRaw !== "bitwuzla" && solverRaw !== "auto") {
+    return usageError(`spec-strength --solver must be none, z3, bitwuzla, or auto; got '${solverRaw}'`);
+  }
+  const timeoutRaw = flagValue(flags, "timeout-ms");
+  let timeoutMs = 15_000;
+  if (timeoutRaw !== null && timeoutRaw.length > 0) {
+    const parsed = Number(timeoutRaw);
+    if (!Number.isInteger(parsed) || parsed < 100 || parsed > 60_000) {
+      return usageError("spec-strength --timeout-ms must be an integer in [100, 60000]");
+    }
+    timeoutMs = parsed;
+  }
+  const rlimitRaw = flagValue(flags, "rlimit");
+  let rlimit: number | null = 100_000_000;
+  if (rlimitRaw !== null && rlimitRaw.length > 0) {
+    const parsed = Number(rlimitRaw);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_SOLVER_RLIMIT) {
+      return usageError(`spec-strength --rlimit must be an integer in [1, ${String(MAX_SOLVER_RLIMIT)}]`);
+    }
+    rlimit = parsed;
+  }
+  const allowRelational = flags.some((f) => f.name === "allow-relational");
+  const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
+  let effectiveSolver: "none" | "z3" | "bitwuzla" | "auto" = solverRaw;
+  if (requireTrustedSolver && solverRaw !== "none") {
+    if (solverRaw === "z3" || solverRaw === "bitwuzla") {
+      const preAttest = attestSolverBinary(solverRaw, null, null);
+      if (preAttest.error !== null) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({ ok: false, code: "prove-solver-attestation-failed", message: preAttest.error }),
+        );
+      }
+      if (!preAttest.trusted) {
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run spec-strength with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        );
+      }
+    } else {
+      const z3Pre = attestSolverBinary("z3", null, null);
+      const bwPre = attestSolverBinary("bitwuzla", null, null);
+      if (z3Pre.error === null && z3Pre.trusted) {
+        effectiveSolver = "z3";
+      } else if (bwPre.error === null && bwPre.trusted) {
+        effectiveSolver = "bitwuzla";
+      } else {
+        const preErr = z3Pre.error ?? bwPre.error;
+        if (preErr !== null) {
+          return jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({ ok: false, code: "prove-solver-attestation-failed", message: preErr }),
+          );
+        }
+        return jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run spec-strength with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        );
+      }
+    }
+  }
+  const report = evaluateSpecStrength({
+    spec: loaded.spec.spec,
+    hints,
+    solver: effectiveSolver,
+    timeoutMs,
+    rlimit,
+    allowRelational,
+  });
+  return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
+}
+
 /**
  * Main-CLI dispatcher for the graduated proof commands (`prove`, `prove-all`, `spec-check`,
- * `spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`). Emits plain JSON
+ * `spec-strength`, `spec-fmt`, `spec-parse`, `spec-eval`, `scaffold`, `verify-receipt`). Emits plain JSON
  * reports without stamping `"experimental": "prove"`.
  */
 export async function runPromotedProveCommand(
@@ -5275,15 +5399,17 @@ export async function runPromotedProveCommand(
         ? await runProveAllAsync(rest)
         : command === "spec-check"
           ? runSpecCheck(rest)
-          : command === "spec-fmt"
-            ? runSpecFmt(rest)
-            : command === "spec-parse"
-              ? runSpecParse(rest)
-              : command === "spec-eval"
-                ? runSpecEval(rest)
-                : command === "scaffold"
-                  ? runScaffold(rest)
-                  : runVerifyReceipt(rest);
+          : command === "spec-strength"
+            ? runSpecStrength(rest)
+            : command === "spec-fmt"
+              ? runSpecFmt(rest)
+              : command === "spec-parse"
+                ? runSpecParse(rest)
+                : command === "spec-eval"
+                  ? runSpecEval(rest)
+                  : command === "scaffold"
+                    ? runScaffold(rest)
+                    : runVerifyReceipt(rest);
   return finishPromotedResult(res);
 }
 
@@ -5295,6 +5421,11 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       name: "spec-check",
       summary: "parse and typecheck a zerolang-spec-v1 spec.json",
       run: runSpecCheck,
+    },
+    {
+      name: "spec-strength",
+      summary: "check a zerolang-spec-v1 spec (+ optional hints) for tautologies, determinacy, and per-pointer memory coupling",
+      run: runSpecStrength,
     },
     {
       name: "spec-fmt",

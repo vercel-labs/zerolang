@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty_comment",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d2d2d3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "simple",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d206869202d2d3e72657374"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:11"
+        }
+      ]
+    },
+    {
+      "name": "single_dash",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d2061202d2062202d2d3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:14"
+        }
+      ]
+    },
+    {
+      "name": "illegal_double_dash",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d2061202d2d2062202d2d3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:15"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "illegal_triple_dash",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d2061202d2d2d3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unterminated",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d206869202d2d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:10"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "short_fail",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c212d2d3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "not_comment",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3c6469762f3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,108 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "dst": "rdi",
+    "src": "rsi",
+    "npixels": "rdx"
+  },
+  "ret_bindings": {
+    "rc": "rax"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x3",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "npixels"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r8",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "dst",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "mul",
+              "a": {
+                "op": "param",
+                "name": "npixels"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 4
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "npixels"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "npixels"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "param",
+                "name": "dst"
+              },
+              "b": {
+                "op": "mul",
+                "a": {
+                  "op": "reg",
+                  "name": "r8",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 4
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

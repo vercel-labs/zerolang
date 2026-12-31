@@ -286,20 +286,26 @@ test("linux-aarch64 CLI wiring: spec-check, spec-fmt, spec-eval, anatomy discove
       }
     }
 
-    // 8. Scan examples/*/src/aarch64 and catalog/**/aarch64: every non-syscall item with spec.json must exist and prove
+    // 8. Scan examples/*/src/aarch64: every file with a spec must be proved here. A file without one is verified by
+    //    its own example suite
     const examplesDir = join(ROOT, "examples");
-    let aarch64ExampleHexCount = 0;
+    let aarch64ExampleSpecCount = 0;
     if (existsSync(examplesDir)) {
       for (const name of readdirSync(examplesDir)) {
         const aarch64Dir = join(examplesDir, name, "src", "aarch64");
         if (existsSync(aarch64Dir)) {
           for (const f of readdirSync(aarch64Dir)) {
-            if (f.endsWith(".hex")) aarch64ExampleHexCount += 1;
+            if (!f.endsWith(".hex")) continue;
+            const routine = f.slice(0, -4);
+            const specs = join(examplesDir, name, "specs");
+            if (existsSync(join(specs, "aarch64", `${routine}.spec.json`)) || existsSync(join(specs, `${routine}.spec.json`))) {
+              aarch64ExampleSpecCount += 1;
+            }
           }
         }
       }
     }
-    assert.equal(aarch64ExampleHexCount, 0, "update prove-arm64.test.ts when examples/*/src/aarch64 routines are added");
+    assert.equal(aarch64ExampleSpecCount, 0, "update prove-arm64.test.ts when examples/*/src/aarch64 routines with specs are added");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

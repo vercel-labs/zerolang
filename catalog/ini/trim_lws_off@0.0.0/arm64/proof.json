@@ -3,20 +3,8 @@
   "target": "linux-aarch64",
   "invariants": [
     {
-      "label": "loop",
       "offset": "0x04",
-      "ranking": {
-        "op": "sub",
-        "a": {
-          "op": "param",
-          "name": "len"
-        },
-        "b": {
-          "op": "reg",
-          "name": "x2",
-          "sort": "u64"
-        }
-      },
+      "label": "loop",
       "expr": {
         "op": "and",
         "args": [
@@ -58,8 +46,73 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "forall_u64",
+            "var": "k",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "or",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "buf",
+                    "off": {
+                      "op": "var",
+                      "name": "k"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 32
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "buf",
+                    "off": {
+                      "op": "var",
+                      "name": "k"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 9
+                  }
+                }
+              ]
+            }
           }
         ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x2",
+          "sort": "u64"
+        }
       }
     }
   ]

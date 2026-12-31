@@ -1,0 +1,124 @@
+; xml-arm64/classify_node (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = buf, x1 = len -> x0 = node kind (-1..7)
+0000: 61 00 00 b5 ; cbnz x1, non_empty
+0004: 00 00 80 d2 ; movz x0, #0
+0008: c0 03 5f d6 ; ret
+000c: 02 00 40 39 ; non_empty: ldrb w2, [x0, #0]
+0010: 5f f0 00 71 ; cmp w2, #0x3c
+0014: 60 00 00 54 ; b.eq is_lt
+0018: e0 00 80 d2 ; movz x0, #7
+001c: c0 03 5f d6 ; ret
+0020: 3f 08 00 f1 ; is_lt: cmp x1, #2
+0024: e3 0d 00 54 ; b.lo fail
+0028: 02 04 40 39 ; ldrb w2, [x0, #1]
+002c: 5f bc 00 71 ; cmp w2, #0x2f
+0030: e0 01 00 54 ; b.eq chk_end
+0034: 5f fc 00 71 ; cmp w2, #0x3f
+0038: 40 03 00 54 ; b.eq chk_pi
+003c: 5f 84 00 71 ; cmp w2, #0x21
+0040: a0 04 00 54 ; b.eq chk_bang
+0044: 43 00 1b 32 ; orr w3, w2, #0x20
+0048: 63 84 01 51 ; sub w3, w3, #0x61
+004c: 7f 64 00 71 ; cmp w3, #25
+0050: a9 00 00 54 ; b.ls ret_open
+0054: 5f e8 00 71 ; cmp w2, #0x3a
+0058: 60 00 00 54 ; b.eq ret_open
+005c: 5f 7c 01 71 ; cmp w2, #0x5f
+0060: 01 0c 00 54 ; b.ne fail
+0064: 20 00 80 d2 ; ret_open: movz x0, #1
+0068: c0 03 5f d6 ; ret
+006c: 3f 0c 00 f1 ; chk_end: cmp x1, #3
+0070: 83 0b 00 54 ; b.lo fail
+0074: 02 08 40 39 ; ldrb w2, [x0, #2]
+0078: 43 00 1b 32 ; orr w3, w2, #0x20
+007c: 63 84 01 51 ; sub w3, w3, #0x61
+0080: 7f 64 00 71 ; cmp w3, #25
+0084: a9 00 00 54 ; b.ls ret_close
+0088: 5f e8 00 71 ; cmp w2, #0x3a
+008c: 60 00 00 54 ; b.eq ret_close
+0090: 5f 7c 01 71 ; cmp w2, #0x5f
+0094: 61 0a 00 54 ; b.ne fail
+0098: 40 00 80 d2 ; ret_close: movz x0, #2
+009c: c0 03 5f d6 ; ret
+00a0: 3f 0c 00 f1 ; chk_pi: cmp x1, #3
+00a4: e3 09 00 54 ; b.lo fail
+00a8: 02 08 40 39 ; ldrb w2, [x0, #2]
+00ac: 43 00 1b 32 ; orr w3, w2, #0x20
+00b0: 63 84 01 51 ; sub w3, w3, #0x61
+00b4: 7f 64 00 71 ; cmp w3, #25
+00b8: a9 00 00 54 ; b.ls ret_pi
+00bc: 5f e8 00 71 ; cmp w2, #0x3a
+00c0: 60 00 00 54 ; b.eq ret_pi
+00c4: 5f 7c 01 71 ; cmp w2, #0x5f
+00c8: c1 08 00 54 ; b.ne fail
+00cc: a0 00 80 d2 ; ret_pi: movz x0, #5
+00d0: c0 03 5f d6 ; ret
+00d4: 3f 10 00 f1 ; chk_bang: cmp x1, #4
+00d8: 43 08 00 54 ; b.lo fail
+00dc: 02 08 40 39 ; ldrb w2, [x0, #2]
+00e0: 5f b4 00 71 ; cmp w2, #0x2d
+00e4: c1 00 00 54 ; b.ne chk_cdata
+00e8: 03 0c 40 39 ; ldrb w3, [x0, #3]
+00ec: 7f b4 00 71 ; cmp w3, #0x2d
+00f0: 81 07 00 54 ; b.ne fail
+00f4: 60 00 80 d2 ; movz x0, #3
+00f8: c0 03 5f d6 ; ret
+00fc: 5f 6c 01 71 ; chk_cdata: cmp w2, #0x5b
+0100: e1 02 00 54 ; b.ne chk_doc
+0104: 3f 24 00 f1 ; cmp x1, #9
+0108: c3 06 00 54 ; b.lo fail
+010c: 03 0c 40 39 ; ldrb w3, [x0, #3]
+0110: 7f 0c 01 71 ; cmp w3, #0x43
+0114: 61 06 00 54 ; b.ne fail
+0118: 03 10 40 39 ; ldrb w3, [x0, #4]
+011c: 7f 10 01 71 ; cmp w3, #0x44
+0120: 01 06 00 54 ; b.ne fail
+0124: 03 14 40 39 ; ldrb w3, [x0, #5]
+0128: 7f 04 01 71 ; cmp w3, #0x41
+012c: a1 05 00 54 ; b.ne fail
+0130: 03 18 40 39 ; ldrb w3, [x0, #6]
+0134: 7f 50 01 71 ; cmp w3, #0x54
+0138: 41 05 00 54 ; b.ne fail
+013c: 03 1c 40 39 ; ldrb w3, [x0, #7]
+0140: 7f 04 01 71 ; cmp w3, #0x41
+0144: e1 04 00 54 ; b.ne fail
+0148: 03 20 40 39 ; ldrb w3, [x0, #8]
+014c: 7f 6c 01 71 ; cmp w3, #0x5b
+0150: 81 04 00 54 ; b.ne fail
+0154: 80 00 80 d2 ; movz x0, #4
+0158: c0 03 5f d6 ; ret
+015c: 5f 10 01 71 ; chk_doc: cmp w2, #0x44
+0160: 01 04 00 54 ; b.ne fail
+0164: 3f 28 00 f1 ; cmp x1, #10
+0168: c3 03 00 54 ; b.lo fail
+016c: 03 0c 40 39 ; ldrb w3, [x0, #3]
+0170: 7f 3c 01 71 ; cmp w3, #0x4f
+0174: 61 03 00 54 ; b.ne fail
+0178: 03 10 40 39 ; ldrb w3, [x0, #4]
+017c: 7f 0c 01 71 ; cmp w3, #0x43
+0180: 01 03 00 54 ; b.ne fail
+0184: 03 14 40 39 ; ldrb w3, [x0, #5]
+0188: 7f 50 01 71 ; cmp w3, #0x54
+018c: a1 02 00 54 ; b.ne fail
+0190: 03 18 40 39 ; ldrb w3, [x0, #6]
+0194: 7f 64 01 71 ; cmp w3, #0x59
+0198: 41 02 00 54 ; b.ne fail
+019c: 03 1c 40 39 ; ldrb w3, [x0, #7]
+01a0: 7f 40 01 71 ; cmp w3, #0x50
+01a4: e1 01 00 54 ; b.ne fail
+01a8: 03 20 40 39 ; ldrb w3, [x0, #8]
+01ac: 7f 14 01 71 ; cmp w3, #0x45
+01b0: 81 01 00 54 ; b.ne fail
+01b4: 03 24 40 39 ; ldrb w3, [x0, #9]
+01b8: 7f 80 00 71 ; cmp w3, #0x20
+01bc: e0 00 00 54 ; b.eq ret_doc
+01c0: 7f 24 00 71 ; cmp w3, #0x09
+01c4: a0 00 00 54 ; b.eq ret_doc
+01c8: 7f 28 00 71 ; cmp w3, #0x0a
+01cc: 60 00 00 54 ; b.eq ret_doc
+01d0: 7f 34 00 71 ; cmp w3, #0x0d
+01d4: 61 00 00 54 ; b.ne fail
+01d8: c0 00 80 d2 ; ret_doc: movz x0, #6
+01dc: c0 03 5f d6 ; ret
+01e0: 00 00 80 92 ; fail: movn x0, #0
+01e4: c0 03 5f d6 ; ret

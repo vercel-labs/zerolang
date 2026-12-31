@@ -1,0 +1,141 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_comment",
+      "buffers": {
+        "buf": "3c212d2d2d2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_off": 7
+      }
+    },
+    {
+      "name": "simple",
+      "buffers": {
+        "buf": "3c212d2d206869202d2d3e72657374"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "end_off": 11
+      }
+    },
+    {
+      "name": "single_dash",
+      "buffers": {
+        "buf": "3c212d2d2061202d2062202d2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "end_off": 14
+      }
+    },
+    {
+      "name": "illegal_double_dash",
+      "buffers": {
+        "buf": "3c212d2d2061202d2d2062202d2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "illegal_triple_dash",
+      "buffers": {
+        "buf": "3c212d2d2061202d2d2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "unterminated",
+      "buffers": {
+        "buf": "3c212d2d206869202d2d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 10
+        },
+        "len": 10
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "short_fail",
+      "buffers": {
+        "buf": "3c212d2d3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_off": -1
+      }
+    },
+    {
+      "name": "not_comment",
+      "buffers": {
+        "buf": "3c6469762f3e"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_off": -1
+      }
+    }
+  ]
+}

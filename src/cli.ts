@@ -71,6 +71,7 @@ const PROVE_COMMANDS: readonly string[] = [
   "prove",
   "prove-all",
   "spec-check",
+  "spec-strength",
   "spec-fmt",
   "spec-parse",
   "spec-eval",

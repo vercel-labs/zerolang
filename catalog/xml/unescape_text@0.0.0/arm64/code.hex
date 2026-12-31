@@ -1,0 +1,175 @@
+; xml-arm64/unescape_text (linux-aarch64, zerolang-func-arm64-v2)
+; x0 = dst (write len), x1 = src (read len), x2 = len -> x0 = written (0..len) or -1
+; x3=i, x4=j, w5=c, w6=st, w7=acc, w8=tmp
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 06 00 80 52 ; movz w6, #0
+000c: 07 00 80 52 ; movz w7, #0
+0010: 7f 00 02 eb ; loop: cmp x3, x2
+0014: 42 14 00 54 ; b.hs eof
+0018: 25 68 63 38 ; ldrb w5, [x1, x3]
+001c: 46 01 00 35 ; cbnz w6, st_ref
+0020: bf f0 00 71 ; cmp w5, #0x3c
+0024: 20 14 00 54 ; b.eq fail
+0028: bf 98 00 71 ; cmp w5, #0x26
+002c: 81 00 00 54 ; b.ne emit_raw
+0030: 26 00 80 52 ; movz w6, #1
+0034: 07 00 80 52 ; movz w7, #0
+0038: 97 00 00 14 ; b next
+003c: e7 03 05 2a ; emit_raw: mov w7, w5
+0040: 1d 00 00 14 ; b emit_acc
+0044: df 04 00 71 ; st_ref: cmp w6, #1
+0048: a1 02 00 54 ; b.ne st_named
+004c: bf b0 01 71 ; cmp w5, #0x6c
+0050: 61 00 00 54 ; b.ne s1_g
+0054: 46 01 80 52 ; movz w6, #10
+0058: 8f 00 00 14 ; b next
+005c: bf 9c 01 71 ; s1_g: cmp w5, #0x67
+0060: 61 00 00 54 ; b.ne s1_a
+0064: 66 01 80 52 ; movz w6, #11
+0068: 8b 00 00 14 ; b next
+006c: bf 84 01 71 ; s1_a: cmp w5, #0x61
+0070: 61 00 00 54 ; b.ne s1_q
+0074: 86 01 80 52 ; movz w6, #12
+0078: 87 00 00 14 ; b next
+007c: bf c4 01 71 ; s1_q: cmp w5, #0x71
+0080: 61 00 00 54 ; b.ne s1_hash
+0084: e6 01 80 52 ; movz w6, #15
+0088: 83 00 00 14 ; b next
+008c: bf 8c 00 71 ; s1_hash: cmp w5, #0x23
+0090: c1 10 00 54 ; b.ne fail
+0094: 86 02 80 52 ; movz w6, #20
+0098: 7f 00 00 14 ; b next
+009c: df 50 00 71 ; st_named: cmp w6, #20
+00a0: 02 09 00 54 ; b.hs st_num
+00a4: df 48 00 71 ; cmp w6, #18
+00a8: 21 01 00 54 ; b.ne st_10
+00ac: bf ec 00 71 ; cmp w5, #0x3b
+00b0: c1 0f 00 54 ; b.ne fail
+00b4: 9f 00 02 eb ; emit_acc: cmp x4, x2
+00b8: 82 0f 00 54 ; b.hs fail
+00bc: 07 68 24 38 ; strb w7, [x0, x4]
+00c0: 84 04 00 91 ; add x4, x4, #1
+00c4: 06 00 80 52 ; movz w6, #0
+00c8: 73 00 00 14 ; b next
+00cc: df 28 00 71 ; st_10: cmp w6, #10
+00d0: c1 00 00 54 ; b.ne st_11
+00d4: bf d0 01 71 ; cmp w5, #0x74
+00d8: 81 0e 00 54 ; b.ne fail
+00dc: 87 07 80 52 ; movz w7, #0x3c
+00e0: 46 02 80 52 ; movz w6, #18
+00e4: 6c 00 00 14 ; b next
+00e8: df 2c 00 71 ; st_11: cmp w6, #11
+00ec: c1 00 00 54 ; b.ne st_12
+00f0: bf d0 01 71 ; cmp w5, #0x74
+00f4: a1 0d 00 54 ; b.ne fail
+00f8: c7 07 80 52 ; movz w7, #0x3e
+00fc: 46 02 80 52 ; movz w6, #18
+0100: 65 00 00 14 ; b next
+0104: df 30 00 71 ; st_12: cmp w6, #12
+0108: 21 01 00 54 ; b.ne st_13
+010c: bf b4 01 71 ; cmp w5, #0x6d
+0110: 61 00 00 54 ; b.ne s12_p
+0114: a6 01 80 52 ; movz w6, #13
+0118: 5f 00 00 14 ; b next
+011c: bf c0 01 71 ; s12_p: cmp w5, #0x70
+0120: 41 0c 00 54 ; b.ne fail
+0124: c6 01 80 52 ; movz w6, #14
+0128: 5b 00 00 14 ; b next
+012c: df 34 00 71 ; st_13: cmp w6, #13
+0130: c1 00 00 54 ; b.ne st_14
+0134: bf c0 01 71 ; cmp w5, #0x70
+0138: 81 0b 00 54 ; b.ne fail
+013c: c7 04 80 52 ; movz w7, #0x26
+0140: 46 02 80 52 ; movz w6, #18
+0144: 54 00 00 14 ; b next
+0148: df 38 00 71 ; st_14: cmp w6, #14
+014c: a1 00 00 54 ; b.ne st_15
+0150: bf bc 01 71 ; cmp w5, #0x6f
+0154: a1 0a 00 54 ; b.ne fail
+0158: 66 02 80 52 ; movz w6, #19
+015c: 4e 00 00 14 ; b next
+0160: df 3c 00 71 ; st_15: cmp w6, #15
+0164: a1 00 00 54 ; b.ne st_16
+0168: bf d4 01 71 ; cmp w5, #0x75
+016c: e1 09 00 54 ; b.ne fail
+0170: 06 02 80 52 ; movz w6, #16
+0174: 48 00 00 14 ; b next
+0178: df 40 00 71 ; st_16: cmp w6, #16
+017c: a1 00 00 54 ; b.ne st_17
+0180: bf bc 01 71 ; cmp w5, #0x6f
+0184: 21 09 00 54 ; b.ne fail
+0188: 26 02 80 52 ; movz w6, #17
+018c: 42 00 00 14 ; b next
+0190: df 44 00 71 ; st_17: cmp w6, #17
+0194: c1 00 00 54 ; b.ne st_19
+0198: bf d0 01 71 ; cmp w5, #0x74
+019c: 61 08 00 54 ; b.ne fail
+01a0: 47 04 80 52 ; movz w7, #0x22
+01a4: 46 02 80 52 ; movz w6, #18
+01a8: 3b 00 00 14 ; b next
+01ac: bf cc 01 71 ; st_19: cmp w5, #0x73
+01b0: c1 07 00 54 ; b.ne fail
+01b4: e7 04 80 52 ; movz w7, #0x27
+01b8: 46 02 80 52 ; movz w6, #18
+01bc: 36 00 00 14 ; b next
+01c0: df 50 00 71 ; st_num: cmp w6, #20
+01c4: 81 01 00 54 ; b.ne st_21
+01c8: a8 00 1b 32 ; orr w8, w5, #0x20
+01cc: 1f e1 01 71 ; cmp w8, #0x78
+01d0: 61 00 00 54 ; b.ne s20_dig
+01d4: c6 02 80 52 ; movz w6, #22
+01d8: 2f 00 00 14 ; b next
+01dc: a8 c0 00 51 ; s20_dig: sub w8, w5, #0x30
+01e0: 1f 25 00 71 ; cmp w8, #9
+01e4: 28 06 00 54 ; b.hi fail
+01e8: e7 03 08 2a ; mov w7, w8
+01ec: a6 02 80 52 ; movz w6, #21
+01f0: 29 00 00 14 ; b next
+01f4: df 54 00 71 ; st_21: cmp w6, #21
+01f8: 81 01 00 54 ; b.ne st_2223
+01fc: bf ec 00 71 ; cmp w5, #0x3b
+0200: 80 03 00 54 ; b.eq chk_ascii
+0204: a8 c0 00 51 ; sub w8, w5, #0x30
+0208: 1f 25 00 71 ; cmp w8, #9
+020c: e8 04 00 54 ; b.hi fail
+0210: e7 08 07 0b ; add w7, w7, w7, lsl #2
+0214: e7 00 07 0b ; add w7, w7, w7
+0218: e7 00 08 0b ; add w7, w7, w8
+021c: ff fc 01 71 ; cmp w7, #0x7f
+0220: 48 04 00 54 ; b.hi fail
+0224: 1c 00 00 14 ; b next
+0228: df 5c 00 71 ; st_2223: cmp w6, #23
+022c: 61 00 00 54 ; b.ne s22_hex
+0230: bf ec 00 71 ; cmp w5, #0x3b
+0234: e0 01 00 54 ; b.eq chk_ascii
+0238: a8 c0 00 51 ; s22_hex: sub w8, w5, #0x30
+023c: 1f 25 00 71 ; cmp w8, #9
+0240: c9 00 00 54 ; b.ls s22_acc
+0244: a8 00 1b 32 ; orr w8, w5, #0x20
+0248: 08 85 01 51 ; sub w8, w8, #0x61
+024c: 1f 15 00 71 ; cmp w8, #5
+0250: c8 02 00 54 ; b.hi fail
+0254: 08 29 00 11 ; add w8, w8, #10
+0258: e7 6c 1c 53 ; s22_acc: lsl w7, w7, #4
+025c: e7 00 08 0b ; add w7, w7, w8
+0260: ff fc 01 71 ; cmp w7, #0x7f
+0264: 28 02 00 54 ; b.hi fail
+0268: e6 02 80 52 ; movz w6, #23
+026c: 0a 00 00 14 ; b next
+0270: ff 80 00 71 ; chk_ascii: cmp w7, #0x20
+0274: 02 f2 ff 54 ; b.hs emit_acc
+0278: ff 24 00 71 ; cmp w7, #0x09
+027c: c0 f1 ff 54 ; b.eq emit_acc
+0280: ff 28 00 71 ; cmp w7, #0x0a
+0284: 80 f1 ff 54 ; b.eq emit_acc
+0288: ff 34 00 71 ; cmp w7, #0x0d
+028c: 40 f1 ff 54 ; b.eq emit_acc
+0290: 06 00 00 14 ; b fail
+0294: 63 04 00 91 ; next: add x3, x3, #1
+0298: 5e ff ff 17 ; b loop
+029c: 66 00 00 35 ; eof: cbnz w6, fail
+02a0: e0 03 04 aa ; mov x0, x4
+02a4: c0 03 5f d6 ; ret
+02a8: 00 00 80 92 ; fail: movn x0, #0
+02ac: c0 03 5f d6 ; ret

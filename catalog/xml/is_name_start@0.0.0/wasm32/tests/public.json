@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "upper_A",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:65"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "upper_Z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:90"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:97"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "lower_z",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:122"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "colon",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:58"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "underscore",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:95"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "digit_no",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:48"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hyphen_no",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:45"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "dot_no",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:46"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "lt_no",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:60"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

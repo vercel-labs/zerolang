@@ -65,13 +65,17 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["spec-parse", ["expr", "input", "spec", "contract", "target"]],
   ["spec-eval", ["spec", "contract", "target", "cases", "max-iters"]],
   [
+    "spec-strength",
+    ["spec", "contract", "target", "hints", "solver", "rlimit", "timeout-ms", "allow-relational", "require-trusted-solver", "json"],
+  ],
+  [
     "prove",
     [
       "abi", "arch", "blocking-context", "cache-dir", "cache-max-mb", "callee", "callee-tail",
       "caller-stack-bytes", "clear-cache", "concurrency-model", "contract", "crosscheck-solver",
       "ct-model", "dir", "elf", "emit-smt2", "fp-model", "fragment-exit", "func", "hex", "hints",
       "jobs", "length", "mode", "no-cache", "no-persistent-z3", "offset", "ownership", "profile",
-      "rely-guarantee", "require-trusted-solver", "rlimit", "routine", "signature", "smt-only",
+      "rely-guarantee", "require-trusted-solver", "rlimit", "routine", "seed", "signature", "smt-only",
       "solver", "spec", "symbol", "symbol-va", "target", "timeout-ms", "wasm", "wasm-features",
     ],
   ],

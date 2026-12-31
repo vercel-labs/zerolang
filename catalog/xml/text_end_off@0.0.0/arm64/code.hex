@@ -1,0 +1,24 @@
+; xml-arm64/text_end_off (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = buf, x1 = len -> x0 = offset of first '<' (0..len), or -1 if "]]>" found
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 04 00 80 d2 ; movz x4, #0
+0008: 5f 00 01 eb ; loop: cmp x2, x1
+000c: e2 01 00 54 ; b.hs done
+0010: 03 68 62 38 ; ldrb w3, [x0, x2]
+0014: 7f f0 00 71 ; cmp w3, #0x3c
+0018: 80 01 00 54 ; b.eq done
+001c: 7f 74 01 71 ; cmp w3, #0x5d
+0020: 61 00 00 54 ; b.ne not_rb
+0024: 84 04 00 91 ; add x4, x4, #1
+0028: 06 00 00 14 ; b next
+002c: 7f f8 00 71 ; not_rb: cmp w3, #0x3e
+0030: 61 00 00 54 ; b.ne clr_rb
+0034: 9f 08 00 f1 ; cmp x4, #2
+0038: c2 00 00 54 ; b.hs fail
+003c: 04 00 80 d2 ; clr_rb: movz x4, #0
+0040: 42 04 00 91 ; next: add x2, x2, #1
+0044: f1 ff ff 17 ; b loop
+0048: e0 03 02 aa ; done: mov x0, x2
+004c: c0 03 5f d6 ; ret
+0050: 00 00 80 92 ; fail: movn x0, #0
+0054: c0 03 5f d6 ; ret
