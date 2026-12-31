@@ -1,0 +1,920 @@
+/**
+ * Fail-closed PE32+ and COFF (`win32-x86_64` `0x8664` and `win32-aarch64` `0xAA64`) parser,
+ * symbol/export/`.pdata`/IAT extractor, W^X & DllCharacteristics auditor, and symbol-span
+ * patch checker.
+ *
+ * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/` so
+ * Node 24 and `scriptc --strict` agree.
+ */
+import { createHash } from "node:crypto";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import { sha256BytesHex } from "./subject.ts";
+
+export const MAX_FOREIGN_PE_BYTES = 16 * 1024 * 1024;
+const MAX_PE_SECTIONS = 256;
+const MAX_PE_SYMBOLS = 262_144;
+const MAX_PE_EXPORTS = 65_536;
+const MAX_PE_IMPORTS = 65_536;
+const MAX_PE_IMPORT_DLLS = 512;
+const MAX_PE_PDATA_ENTRIES = 131_072;
+
+export const IMAGE_FILE_MACHINE_AMD64 = 0x8664;
+export const IMAGE_FILE_MACHINE_ARM64 = 0xaa64;
+const IMAGE_NT_OPTIONAL_HDR64_MAGIC = 0x20b;
+
+const IMAGE_SCN_CNT_CODE = 0x00000020;
+const IMAGE_SCN_MEM_EXECUTE = 0x20000000;
+const IMAGE_SCN_MEM_WRITE = 0x80000000;
+
+export const IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA = 0x0020;
+export const IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE = 0x0040;
+export const IMAGE_DLLCHARACTERISTICS_NX_COMPAT = 0x0100;
+export const IMAGE_DLLCHARACTERISTICS_NO_SEH = 0x0400;
+export const IMAGE_DLLCHARACTERISTICS_GUARD_CF = 0x4000;
+
+export type ForeignPeTargetId = "win32-x86_64" | "win32-aarch64";
+export type ForeignPeKind = "PE32+_EXE" | "PE32+_DLL" | "COFF_OBJ";
+
+export type PeSectionInfo = {
+  readonly index: number;
+  readonly name: string;
+  readonly virtual_size: number;
+  readonly virtual_address: number;
+  readonly raw_size: number;
+  readonly raw_ptr: number;
+  readonly characteristics: number;
+  readonly is_executable: boolean;
+  readonly is_writable: boolean;
+};
+
+export type PeSymbolEntry = {
+  readonly name: string;
+  readonly source: "export" | "coff" | "export+coff";
+  readonly section_index: number;
+  readonly section_name: string;
+  readonly rva: number;
+  readonly vaddr: number;
+  readonly file_offset: number;
+  readonly size: number;
+  readonly is_text: boolean;
+};
+
+export type PeImportEntry = {
+  readonly dll: string;
+  readonly name: string;
+  readonly ordinal: number | null;
+  readonly iat_rva: number;
+  readonly iat_vaddr: number;
+};
+
+export type PeHardeningInfo = {
+  readonly dll_characteristics: number;
+  readonly dynamic_base: boolean;
+  readonly high_entropy_va: boolean;
+  readonly nx_compat: boolean;
+  readonly guard_cf: boolean;
+};
+
+export type ParsedForeignPe = {
+  readonly pe_sha256: string;
+  readonly target: ForeignPeTargetId;
+  readonly arch_id: ArchId;
+  readonly kind: ForeignPeKind;
+  readonly machine: number;
+  readonly image_base: number;
+  readonly entry_rva: number | null;
+  readonly hardening: PeHardeningInfo;
+  readonly sections: readonly PeSectionInfo[];
+  readonly symbols: readonly PeSymbolEntry[];
+  readonly imports: readonly PeImportEntry[];
+  readonly imported_dlls: readonly string[];
+  readonly pdata_count: number;
+  readonly wx_violations: readonly string[];
+};
+
+export type PeParseResult =
+  | { readonly ok: true; readonly pe: ParsedForeignPe }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+export type ReadPeResult =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly kind: "too-large"; readonly size: number }
+  | { readonly ok: false; readonly kind: "unreadable"; readonly detail: string };
+
+function readU16LE(b: Uint8Array, off: number): number {
+  return (b[off]! | (b[off + 1]! << 8)) >>> 0;
+}
+
+function readU32LE(b: Uint8Array, off: number): number {
+  return (
+    (b[off]! | (b[off + 1]! << 8) | (b[off + 2]! << 16) | (b[off + 3]! << 24)) >>> 0
+  );
+}
+
+function readU64LESafe(b: Uint8Array, off: number): number | null {
+  const lo = readU32LE(b, off);
+  const hi = readU32LE(b, off + 4);
+  if (hi > 0x1fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function readFixedAscii(b: Uint8Array, start: number, maxLen: number): string {
+  let end = start;
+  const limit = Math.min(start + maxLen, b.length);
+  while (end < limit && b[end] !== 0) end++;
+  let out = "";
+  for (let i = start; i < end; i++) {
+    const ch = b[i]!;
+    out += ch < 0x20 || ch > 0x7e ? "?" : String.fromCharCode(ch);
+  }
+  return out;
+}
+
+function readCStringBounded(b: Uint8Array, start: number, limit: number, maxChars: number): string | null {
+  if (start < 0 || start >= limit || limit > b.length) return null;
+  const hardEnd = Math.min(limit, start + maxChars);
+  let end = start;
+  while (end < hardEnd && b[end] !== 0) end++;
+  if (end >= limit) return null;
+  let out = "";
+  for (let i = start; i < end; i++) {
+    const ch = b[i]!;
+    out += ch < 0x20 || ch > 0x7e ? "?" : String.fromCharCode(ch);
+  }
+  return out;
+}
+
+/** Reads a regular PE/COFF file without following symlinks and enforcing `maxBytes`. */
+export function readForeignPeFileBounded(path: string, maxBytes: number = MAX_FOREIGN_PE_BYTES): ReadPeResult {
+  if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
+    return { ok: false, kind: "unreadable", detail: `invalid PE path: ${path}` };
+  }
+  try {
+    const lst = lstatSync(path);
+    if (lst.isSymbolicLink()) {
+      return { ok: false, kind: "unreadable", detail: `${path} must not be a symbolic link` };
+    }
+    if (!lst.isFile()) {
+      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
+    }
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot open ${path}` };
+  }
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd = -1;
+  try {
+    fd = openSync(path, openFlags);
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: st.size };
+    }
+    const buf = Buffer.allocUnsafe(st.size);
+    let total = 0;
+    while (total < st.size) {
+      const n = readSync(fd, buf, total, st.size - total, total);
+      if (n <= 0) break;
+      total += n;
+    }
+    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, total) };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+  }
+}
+
+function rvaToFileOffset(sections: readonly PeSectionInfo[], rva: number): number | null {
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i]!;
+    const span = Math.max(sec.virtual_size, sec.raw_size);
+    if (rva >= sec.virtual_address && rva < sec.virtual_address + span) {
+      const delta = rva - sec.virtual_address;
+      if (delta < sec.raw_size && sec.raw_ptr > 0) {
+        return sec.raw_ptr + delta;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+function findSectionForRva(sections: readonly PeSectionInfo[], rva: number): PeSectionInfo | null {
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i]!;
+    const span = Math.max(sec.virtual_size, sec.raw_size);
+    if (rva >= sec.virtual_address && rva < sec.virtual_address + span) {
+      return sec;
+    }
+  }
+  return null;
+}
+
+function parseCoffSymbols(
+  bytes: Uint8Array,
+  ptrToSymTab: number,
+  numSyms: number,
+  sections: readonly PeSectionInfo[],
+  imageBase: number,
+  isCoffObj: boolean,
+): {
+  readonly name: string;
+  readonly sectionIndex: number;
+  readonly rva: number;
+  readonly vaddr: number;
+  readonly fileOffset: number;
+}[] {
+  const out: {
+    readonly name: string;
+    readonly sectionIndex: number;
+    readonly rva: number;
+    readonly vaddr: number;
+    readonly fileOffset: number;
+  }[] = [];
+  if (ptrToSymTab === 0 || numSyms === 0 || numSyms > MAX_PE_SYMBOLS) return out;
+  const symTableEnd = ptrToSymTab + numSyms * 18;
+  if (symTableEnd > bytes.length) return out;
+  const strTabOff = symTableEnd;
+  const strTabSize = strTabOff + 4 <= bytes.length ? readU32LE(bytes, strTabOff) : 0;
+  const strTabEnd = Math.min(bytes.length, strTabOff + strTabSize);
+
+  let i = 0;
+  while (i < numSyms) {
+    const off = ptrToSymTab + i * 18;
+    const auxCount = bytes[off + 17]!;
+    const secNumRaw = readU16LE(bytes, off + 12);
+    const storageClass = bytes[off + 16]!;
+    const value = readU32LE(bytes, off + 8);
+    if ((storageClass === 2 || storageClass === 3) && secNumRaw >= 1 && secNumRaw <= sections.length) {
+      const sec = sections[secNumRaw - 1]!;
+      let name = "";
+      if (readU32LE(bytes, off) === 0) {
+        const strOff = readU32LE(bytes, off + 4);
+        if (strOff >= 4 && strTabOff + strOff < strTabEnd) {
+          name = readCStringBounded(bytes, strTabOff + strOff, strTabEnd, 512) ?? "";
+        }
+      } else {
+        name = readFixedAscii(bytes, off, 8);
+      }
+      if (name.length > 0 && !name.startsWith(".")) {
+        const rva = isCoffObj ? sec.raw_ptr + value : sec.virtual_address + value;
+        const fileOffset = sec.raw_ptr + value;
+        if (value < sec.raw_size && fileOffset < bytes.length) {
+          out.push({
+            name,
+            sectionIndex: secNumRaw,
+            rva,
+            vaddr: imageBase + rva,
+            fileOffset,
+          });
+        }
+      }
+    }
+    i += 1 + auxCount;
+  }
+  return out;
+}
+
+/**
+ * Parses a PE32+ executable/DLL OR a COFF `.obj` file for `win32-x86_64` (`0x8664`) or
+ * `win32-aarch64` (`0xAA64`). Fails closed on malformed headers, OOB sections, or unsupported arch.
+ */
+export function parseForeignPe(bytes: Uint8Array): PeParseResult {
+  if (bytes.length > MAX_FOREIGN_PE_BYTES) {
+    return {
+      ok: false,
+      code: "pe-too-large",
+      message: `PE/COFF image (${String(bytes.length)} bytes) exceeds ${String(MAX_FOREIGN_PE_BYTES)}-byte cap`,
+    };
+  }
+  if (bytes.length < 20) {
+    return { ok: false, code: "pe-truncated", message: "image is shorter than a 20-byte COFF header" };
+  }
+
+  const isMz = bytes[0] === 0x4d && bytes[1] === 0x5a;
+  let coffOff = 0;
+  let isCoffObj = false;
+
+  if (isMz) {
+    if (bytes.length < 0x40) {
+      return { ok: false, code: "pe-truncated", message: "DOS header shorter than 64 bytes" };
+    }
+    const peOff = readU32LE(bytes, 0x3c);
+    if (
+      peOff < 0x40 ||
+      peOff + 24 > bytes.length ||
+      bytes[peOff] !== 0x50 ||
+      bytes[peOff + 1] !== 0x45 ||
+      bytes[peOff + 2] !== 0 ||
+      bytes[peOff + 3] !== 0
+    ) {
+      return { ok: false, code: "pe-bad-signature", message: "missing valid PE\\0\\0 signature" };
+    }
+    coffOff = peOff + 4;
+  } else {
+    const maybeMachine = readU16LE(bytes, 0);
+    if (maybeMachine !== IMAGE_FILE_MACHINE_AMD64 && maybeMachine !== IMAGE_FILE_MACHINE_ARM64) {
+      return {
+        ok: false,
+        code: "pe-bad-magic",
+        message: `expected PE MZ header or AMD64/ARM64 COFF object, got 0x${maybeMachine.toString(16)}`,
+      };
+    }
+    isCoffObj = true;
+    coffOff = 0;
+  }
+
+  const machine = readU16LE(bytes, coffOff);
+  let target: ForeignPeTargetId;
+  let archId: ArchId;
+  if (machine === IMAGE_FILE_MACHINE_AMD64) {
+    target = "win32-x86_64";
+    archId = "linux-x86_64";
+  } else if (machine === IMAGE_FILE_MACHINE_ARM64) {
+    target = "win32-aarch64";
+    archId = "linux-aarch64";
+  } else {
+    return {
+      ok: false,
+      code: "pe-unsupported-arch",
+      message: `unsupported PE/COFF Machine 0x${machine.toString(16)} (expected AMD64 0x8664 or ARM64 0xaa64)`,
+    };
+  }
+
+  const numSections = readU16LE(bytes, coffOff + 2);
+  const ptrToSymTab = readU32LE(bytes, coffOff + 8);
+  const numSyms = readU32LE(bytes, coffOff + 12);
+  const optSize = readU16LE(bytes, coffOff + 16);
+  const characteristics = readU16LE(bytes, coffOff + 18);
+
+  if (numSections === 0 || numSections > MAX_PE_SECTIONS) {
+    return {
+      ok: false,
+      code: "pe-bad-sections",
+      message: `invalid PE/COFF section count ${String(numSections)}`,
+    };
+  }
+
+  const optOff = coffOff + 20;
+  let imageBase = 0;
+  let entryRva: number | null = null;
+  let dllChars = 0;
+  let numDataDirs = 0;
+  let dataDirOff = 0;
+  const kind: ForeignPeKind = isCoffObj
+    ? "COFF_OBJ"
+    : (characteristics & 0x2000) !== 0
+      ? "PE32+_DLL"
+      : "PE32+_EXE";
+
+  if (!isCoffObj) {
+    if (optSize < 112 || optOff + optSize > bytes.length) {
+      return { ok: false, code: "pe-bad-opt-header", message: "PE32+ optional header truncated" };
+    }
+    const optMagic = readU16LE(bytes, optOff);
+    if (optMagic !== IMAGE_NT_OPTIONAL_HDR64_MAGIC) {
+      return {
+        ok: false,
+        code: "pe-not-pe32plus",
+        message: `expected PE32+ optional header magic 0x20b, got 0x${optMagic.toString(16)}`,
+      };
+    }
+    entryRva = readU32LE(bytes, optOff + 16);
+    const ib = readU64LESafe(bytes, optOff + 24);
+    if (ib === null) {
+      return { ok: false, code: "pe-bad-image-base", message: "PE32+ ImageBase exceeds safe integer range" };
+    }
+    imageBase = ib;
+    dllChars = readU16LE(bytes, optOff + 70);
+    numDataDirs = Math.min(16, readU32LE(bytes, optOff + 108));
+    dataDirOff = optOff + 112;
+    if (dataDirOff + numDataDirs * 8 > optOff + optSize) {
+      numDataDirs = Math.floor((optSize - 112) / 8);
+    }
+  } else if (optOff + optSize > bytes.length) {
+    return { ok: false, code: "pe-bad-opt-header", message: "COFF optional header exceeds EOF" };
+  }
+
+  const secTableOff = optOff + optSize;
+  if (secTableOff + numSections * 40 > bytes.length) {
+    return { ok: false, code: "pe-bad-sections", message: "PE/COFF section table extends past EOF" };
+  }
+
+  const sections: PeSectionInfo[] = [];
+  const wxViolations: string[] = [];
+  for (let i = 0; i < numSections; i++) {
+    const off = secTableOff + i * 40;
+    const name = readFixedAscii(bytes, off, 8);
+    const virtualSize = readU32LE(bytes, off + 8);
+    const virtualAddress = readU32LE(bytes, off + 12);
+    const rawSize = readU32LE(bytes, off + 16);
+    const rawPtr = readU32LE(bytes, off + 20);
+    const secChars = readU32LE(bytes, off + 36);
+    if (rawSize > 0 && rawPtr + rawSize > bytes.length) {
+      return {
+        ok: false,
+        code: "pe-section-oob",
+        message: `section ${name} raw range (${String(rawPtr)}..${String(rawPtr + rawSize)}) extends past EOF`,
+      };
+    }
+    const isExec = (secChars & IMAGE_SCN_MEM_EXECUTE) !== 0 || (secChars & IMAGE_SCN_CNT_CODE) !== 0;
+    const isWrite = (secChars & IMAGE_SCN_MEM_WRITE) !== 0;
+    if (isExec && isWrite) {
+      wxViolations.push(`section ${name} is simultaneously writable and executable (0x${secChars.toString(16)})`);
+    }
+    sections.push({
+      index: i + 1,
+      name,
+      virtual_size: virtualSize,
+      virtual_address: virtualAddress,
+      raw_size: rawSize,
+      raw_ptr: rawPtr,
+      characteristics: secChars,
+      is_executable: isExec,
+      is_writable: isWrite,
+    });
+  }
+
+  // Parse .pdata (DataDirectory[3]: Exception Directory) for exact function sizes on x64 and ARM64!
+  const pdataSizeByBeginRva = new Map<number, number>();
+  let pdataCount = 0;
+  if (!isCoffObj && numDataDirs > 3) {
+    const excRva = readU32LE(bytes, dataDirOff + 3 * 8);
+    const excSize = readU32LE(bytes, dataDirOff + 3 * 8 + 4);
+    if (excRva > 0 && excSize > 0) {
+      const excOff = rvaToFileOffset(sections, excRva);
+      if (excOff !== null && excOff + excSize <= bytes.length) {
+        if (target === "win32-x86_64") {
+          const count = Math.min(MAX_PE_PDATA_ENTRIES, Math.floor(excSize / 12));
+          pdataCount = count;
+          for (let i = 0; i < count; i++) {
+            const o = excOff + i * 12;
+            const begin = readU32LE(bytes, o);
+            const end = readU32LE(bytes, o + 4);
+            if (begin > 0 && end > begin) {
+              pdataSizeByBeginRva.set(begin, end - begin);
+            }
+          }
+        } else {
+          const count = Math.min(MAX_PE_PDATA_ENTRIES, Math.floor(excSize / 8));
+          pdataCount = count;
+          for (let i = 0; i < count; i++) {
+            const o = excOff + i * 8;
+            const begin = readU32LE(bytes, o);
+            const unwindData = readU32LE(bytes, o + 4);
+            if (begin === 0) continue;
+            const flag = unwindData & 3;
+            let fnLen = 0;
+            if (flag === 1 || flag === 2) {
+              fnLen = ((unwindData >>> 2) & 0x7ff) * 4;
+            } else if (flag === 0 && unwindData > 0) {
+              const xdataOff = rvaToFileOffset(sections, unwindData);
+              if (xdataOff !== null && xdataOff + 4 <= bytes.length) {
+                const hdr = readU32LE(bytes, xdataOff);
+                fnLen = (hdr & 0x3ffff) * 4;
+              }
+            }
+            if (fnLen > 0) {
+              pdataSizeByBeginRva.set(begin, fnLen);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Parse Export Directory (DataDirectory[0])
+  const exportSyms: { readonly name: string; readonly rva: number }[] = [];
+  if (!isCoffObj && numDataDirs > 0) {
+    const expRva = readU32LE(bytes, dataDirOff);
+    const expSize = readU32LE(bytes, dataDirOff + 4);
+    if (expRva > 0 && expSize >= 40) {
+      const expOff = rvaToFileOffset(sections, expRva);
+      if (expOff !== null && expOff + 40 <= bytes.length) {
+        const numNames = Math.min(MAX_PE_EXPORTS, readU32LE(bytes, expOff + 24));
+        const addrTableRva = readU32LE(bytes, expOff + 28);
+        const namePtrRva = readU32LE(bytes, expOff + 32);
+        const ordTableRva = readU32LE(bytes, expOff + 36);
+        const addrOff = rvaToFileOffset(sections, addrTableRva);
+        const nameOff = rvaToFileOffset(sections, namePtrRva);
+        const ordOff = rvaToFileOffset(sections, ordTableRva);
+        if (addrOff !== null && nameOff !== null && ordOff !== null) {
+          for (let i = 0; i < numNames; i++) {
+            if (nameOff + (i + 1) * 4 > bytes.length || ordOff + (i + 1) * 2 > bytes.length) break;
+            const strRva = readU32LE(bytes, nameOff + i * 4);
+            const ord = readU16LE(bytes, ordOff + i * 2);
+            if (addrOff + (ord + 1) * 4 > bytes.length) continue;
+            const fnRva = readU32LE(bytes, addrOff + ord * 4);
+            if (fnRva >= expRva && fnRva < expRva + expSize) continue;
+            const strFileOff = rvaToFileOffset(sections, strRva);
+            if (strFileOff === null) continue;
+            const name = readCStringBounded(bytes, strFileOff, bytes.length, 512);
+            if (name !== null && name.length > 0) {
+              exportSyms.push({ name, rva: fnRva });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  const coffSyms = parseCoffSymbols(bytes, ptrToSymTab, numSyms, sections, imageBase, isCoffObj);
+
+  const merged = new Map<
+    string,
+    {
+      name: string;
+      hasExport: boolean;
+      hasCoff: boolean;
+      sectionIndex: number;
+      sectionName: string;
+      rva: number;
+      vaddr: number;
+      fileOffset: number;
+      isText: boolean;
+    }
+  >();
+
+  for (let i = 0; i < exportSyms.length; i++) {
+    const e = exportSyms[i]!;
+    const sec = findSectionForRva(sections, e.rva);
+    const foff = rvaToFileOffset(sections, e.rva);
+    if (sec === null || foff === null) continue;
+    const key = `${e.name}@${String(e.rva)}`;
+    merged.set(key, {
+      name: e.name,
+      hasExport: true,
+      hasCoff: false,
+      sectionIndex: sec.index,
+      sectionName: sec.name,
+      rva: e.rva,
+      vaddr: imageBase + e.rva,
+      fileOffset: foff,
+      isText: sec.is_executable,
+    });
+  }
+  for (let i = 0; i < coffSyms.length; i++) {
+    const c = coffSyms[i]!;
+    const sec = sections[c.sectionIndex - 1]!;
+    const key = `${c.name}@${String(c.rva)}`;
+    const prev = merged.get(key);
+    if (prev !== undefined) {
+      prev.hasCoff = true;
+    } else {
+      merged.set(key, {
+        name: c.name,
+        hasExport: false,
+        hasCoff: true,
+        sectionIndex: sec.index,
+        sectionName: sec.name,
+        rva: c.rva,
+        vaddr: c.vaddr,
+        fileOffset: c.fileOffset,
+        isText: sec.is_executable,
+      });
+    }
+  }
+
+  const startsBySection = new Map<number, number[]>();
+  for (const [, m] of merged) {
+    let list = startsBySection.get(m.sectionIndex);
+    if (list === undefined) {
+      list = [];
+      startsBySection.set(m.sectionIndex, list);
+    }
+    list.push(m.rva);
+  }
+  for (const [beginRva] of pdataSizeByBeginRva) {
+    const sec = findSectionForRva(sections, beginRva);
+    if (sec !== null) {
+      let list = startsBySection.get(sec.index);
+      if (list === undefined) {
+        list = [];
+        startsBySection.set(sec.index, list);
+      }
+      list.push(beginRva);
+    }
+  }
+  for (const [, list] of startsBySection) {
+    list.sort((a, b) => a - b);
+  }
+
+  const symbols: PeSymbolEntry[] = [];
+  for (const [, m] of merged) {
+    const sec = sections[m.sectionIndex - 1]!;
+    const secEndRva = isCoffObj ? sec.raw_ptr + sec.raw_size : sec.virtual_address + Math.min(sec.raw_size, sec.virtual_size || sec.raw_size);
+    let size = pdataSizeByBeginRva.get(m.rva) ?? 0;
+    if (size <= 0) {
+      const sorted = startsBySection.get(m.sectionIndex) ?? [];
+      let nextRva = secEndRva;
+      for (let k = 0; k < sorted.length; k++) {
+        const cand = sorted[k]!;
+        if (cand > m.rva) {
+          nextRva = cand;
+          break;
+        }
+      }
+      size = Math.max(0, nextRva - m.rva);
+    }
+    if (m.fileOffset + size > bytes.length) {
+      size = Math.max(0, bytes.length - m.fileOffset);
+    }
+    const source: "export" | "coff" | "export+coff" =
+      m.hasExport && m.hasCoff ? "export+coff" : m.hasExport ? "export" : "coff";
+    symbols.push({
+      name: m.name,
+      source,
+      section_index: m.sectionIndex,
+      section_name: m.sectionName,
+      rva: m.rva,
+      vaddr: m.vaddr,
+      file_offset: m.fileOffset,
+      size,
+      is_text: m.isText,
+    });
+  }
+  symbols.sort((a, b) => (a.rva !== b.rva ? a.rva - b.rva : a.name.localeCompare(b.name)));
+
+  // Parse Import Directory (DataDirectory[1])
+  const imports: PeImportEntry[] = [];
+  const importedDllSet = new Set<string>();
+  if (!isCoffObj && numDataDirs > 1) {
+    const impRva = readU32LE(bytes, dataDirOff + 8);
+    const impSize = readU32LE(bytes, dataDirOff + 12);
+    if (impRva > 0 && impSize >= 20) {
+      const impOff = rvaToFileOffset(sections, impRva);
+      if (impOff !== null) {
+        let descIdx = 0;
+        while (descIdx < MAX_PE_IMPORT_DLLS && impOff + (descIdx + 1) * 20 <= bytes.length) {
+          const dOff = impOff + descIdx * 20;
+          const iltRva = readU32LE(bytes, dOff);
+          const nameRva = readU32LE(bytes, dOff + 12);
+          const iatRva = readU32LE(bytes, dOff + 16);
+          if (iltRva === 0 && nameRva === 0 && iatRva === 0) break;
+          descIdx++;
+          const dllNameOff = rvaToFileOffset(sections, nameRva);
+          const dllName =
+            dllNameOff !== null ? (readCStringBounded(bytes, dllNameOff, bytes.length, 256) ?? "") : "";
+          if (dllName.length === 0) continue;
+          importedDllSet.add(dllName);
+
+          const lookupRva = iltRva !== 0 ? iltRva : iatRva;
+          const lookupOff = rvaToFileOffset(sections, lookupRva);
+          if (lookupOff === null) continue;
+          let thunkIdx = 0;
+          while (imports.length < MAX_PE_IMPORTS && lookupOff + (thunkIdx + 1) * 8 <= bytes.length) {
+            const lo = readU32LE(bytes, lookupOff + thunkIdx * 8);
+            const hi = readU32LE(bytes, lookupOff + thunkIdx * 8 + 4);
+            if (lo === 0 && hi === 0) break;
+            const entryIatRva = iatRva + thunkIdx * 8;
+            thunkIdx++;
+            if ((hi & 0x80000000) !== 0) {
+              const ord = lo & 0xffff;
+              imports.push({
+                dll: dllName,
+                name: `#${String(ord)}`,
+                ordinal: ord,
+                iat_rva: entryIatRva,
+                iat_vaddr: imageBase + entryIatRva,
+              });
+            } else {
+              const hintNameOff = rvaToFileOffset(sections, lo);
+              if (hintNameOff === null || hintNameOff + 3 > bytes.length) continue;
+              const fnName = readCStringBounded(bytes, hintNameOff + 2, bytes.length, 512);
+              if (fnName !== null && fnName.length > 0) {
+                imports.push({
+                  dll: dllName,
+                  name: fnName,
+                  ordinal: null,
+                  iat_rva: entryIatRva,
+                  iat_vaddr: imageBase + entryIatRva,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    pe: {
+      pe_sha256: sha256BytesHex(bytes),
+      target,
+      arch_id: archId,
+      kind,
+      machine,
+      image_base: imageBase,
+      entry_rva: entryRva,
+      hardening: {
+        dll_characteristics: dllChars,
+        dynamic_base: (dllChars & IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE) !== 0,
+        high_entropy_va: (dllChars & IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA) !== 0,
+        nx_compat: (dllChars & IMAGE_DLLCHARACTERISTICS_NX_COMPAT) !== 0,
+        guard_cf: (dllChars & IMAGE_DLLCHARACTERISTICS_GUARD_CF) !== 0,
+      },
+      sections,
+      symbols,
+      imports,
+      imported_dlls: Array.from(importedDllSet).sort(),
+      pdata_count: pdataCount,
+      wx_violations: wxViolations,
+    },
+  };
+}
+
+export type ResolvedPeSymbol = {
+  readonly ok: true;
+  readonly symbol: PeSymbolEntry;
+  readonly bytes: readonly number[];
+  readonly code_sha256: string;
+  readonly target: ForeignPeTargetId;
+  readonly arch_id: ArchId;
+};
+
+export type ResolvePeSymbolResult =
+  | ResolvedPeSymbol
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/** Resolves one text function symbol from a parsed PE32+/COFF image. */
+export function resolvePeSymbol(
+  image: Uint8Array,
+  pe: ParsedForeignPe,
+  name: string,
+  symbolVa: number | null = null,
+): ResolvePeSymbolResult {
+  const matches: PeSymbolEntry[] = [];
+  for (let i = 0; i < pe.symbols.length; i++) {
+    const s = pe.symbols[i]!;
+    if (!s.is_text) continue;
+    if (s.name === name) {
+      if (symbolVa === null || s.vaddr === symbolVa || s.rva === symbolVa) {
+        matches.push(s);
+      }
+    }
+  }
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      code: "pe-symbol-not-found",
+      message: `text symbol "${name}" not found in PE/COFF ${pe.target} image`,
+    };
+  }
+  if (matches.length > 1) {
+    const vas = matches.map((m) => `0x${m.vaddr.toString(16)}`).join(", ");
+    return {
+      ok: false,
+      code: "pe-symbol-ambiguous",
+      message: `symbol "${name}" matches multiple VAs (${vas}); pass --symbol-va`,
+    };
+  }
+  const sym = matches[0]!;
+  if (sym.size <= 0 || sym.file_offset + sym.size > image.length) {
+    return {
+      ok: false,
+      code: "pe-symbol-empty",
+      message: `symbol "${sym.name}" has invalid byte range`,
+    };
+  }
+  const out: number[] = [];
+  for (let i = 0; i < sym.size; i++) {
+    out.push(image[sym.file_offset + i]!);
+  }
+  let trimmed = out;
+  const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, out);
+  if (dec.ok && dec.insns.length > 0) {
+    let lastReal = dec.insns.length - 1;
+    while (lastReal > 0) {
+      const ins = dec.insns[lastReal]!;
+      const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
+      if (!isPad) break;
+      lastReal--;
+    }
+    if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
+      trimmed = out.slice(0, dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length);
+    }
+  }
+  return {
+    ok: true,
+    symbol: sym,
+    bytes: trimmed,
+    code_sha256: sha256BytesHex(trimmed),
+    target: pe.target,
+    arch_id: pe.arch_id,
+  };
+}
+
+export type PePatchCheckResult =
+  | {
+      readonly ok: true;
+      readonly code: "pe-patch-ok";
+      readonly target: ForeignPeTargetId;
+      readonly symbol: string;
+      readonly vaddr: string;
+      readonly rva: string;
+      readonly file_offset: number;
+      readonly original_size: number;
+      readonly replacement_size: number;
+      readonly slack_bytes: number;
+      readonly original_sha256: string;
+      readonly patched_sha256: string;
+      readonly patched_bytes: Uint8Array;
+      readonly outside_span_mutations: 0;
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+    };
+
+/**
+ * Fail-closed symbol-span patch checker for PE32+/COFF (`win32-x86_64` & `win32-aarch64`).
+ * Never synthesizes or relocates instructions; pads trailing slack with ISA trap bytes.
+ */
+export function checkAndApplyPeSymbolPatch(
+  image: Uint8Array,
+  pe: ParsedForeignPe,
+  symbolName: string,
+  replacementBytes: readonly number[],
+  symbolVa: number | null = null,
+): PePatchCheckResult {
+  if (pe.wx_violations.length > 0) {
+    return { ok: false, code: "pe-wx-violation", message: pe.wx_violations[0]! };
+  }
+  const resolved = resolvePeSymbol(image, pe, symbolName, symbolVa);
+  if (resolved.ok === false) return resolved;
+  const sym = resolved.symbol;
+  if (replacementBytes.length === 0) {
+    return { ok: false, code: "pe-patch-empty", message: "replacement byte sequence must not be empty" };
+  }
+  if (replacementBytes.length > sym.size) {
+    return {
+      ok: false,
+      code: "pe-patch-overflow",
+      message: `replacement (${String(replacementBytes.length)} bytes) exceeds symbol "${sym.name}" capacity (${String(sym.size)} bytes)`,
+    };
+  }
+  const slack = sym.size - replacementBytes.length;
+  if (pe.target === "win32-aarch64" && ((replacementBytes.length & 3) !== 0 || (slack & 3) !== 0)) {
+    return {
+      ok: false,
+      code: "pe-patch-unaligned",
+      message: "ARM64 PE/COFF replacement and slack must be 4-byte aligned",
+    };
+  }
+  const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, replacementBytes);
+  if (dec.ok === false) {
+    return {
+      ok: false,
+      code: "pe-patch-decode-failed",
+      message: `replacement failed ${pe.target} decode: ${dec.message}`,
+    };
+  }
+
+  const patched = new Uint8Array(image.length);
+  patched.set(image, 0);
+  for (let i = 0; i < replacementBytes.length; i++) {
+    patched[sym.file_offset + i] = replacementBytes[i]! & 0xff;
+  }
+  if (pe.target === "win32-x86_64") {
+    for (let i = replacementBytes.length; i < sym.size; i++) {
+      patched[sym.file_offset + i] = 0xcc;
+    }
+  } else {
+    for (let i = replacementBytes.length; i < sym.size; i += 4) {
+      patched[sym.file_offset + i] = 0x00;
+      patched[sym.file_offset + i + 1] = 0x00;
+      patched[sym.file_offset + i + 2] = 0x3e;
+      patched[sym.file_offset + i + 3] = 0xd4;
+    }
+  }
+
+  const patchedSha = "sha256:" + createHash("sha256").update(patched).digest("hex");
+  return {
+    ok: true,
+    code: "pe-patch-ok",
+    target: pe.target,
+    symbol: sym.name,
+    vaddr: "0x" + sym.vaddr.toString(16),
+    rva: "0x" + sym.rva.toString(16),
+    file_offset: sym.file_offset,
+    original_size: sym.size,
+    replacement_size: replacementBytes.length,
+    slack_bytes: slack,
+    original_sha256: pe.pe_sha256,
+    patched_sha256: patchedSha,
+    patched_bytes: patched,
+    outside_span_mutations: 0,
+  };
+}

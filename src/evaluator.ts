@@ -158,6 +158,19 @@ import {
   validateArgContract,
   type NativePatchArgContract,
 } from "./foreign/native-patch-manifest.ts";
+import {
+  MAX_FOREIGN_PE_BYTES,
+  checkAndApplyPeSymbolPatch,
+  parseForeignPe,
+  readForeignPeFileBounded,
+  resolvePeSymbol,
+  type ParsedForeignPe,
+  type ResolvedPeSymbol,
+} from "./foreign/pe-symbols.ts";
+import {
+  buildForeignPeSyscallInventory,
+  verifyForeignPeContainer,
+} from "./foreign/pe-syscall-inventory.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { arm64ProfileById } from "./verify/isa-arm64.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
@@ -745,8 +758,104 @@ export function writeExtractedHexAtomically(
   }
 }
 
+function writePeBinaryAtomically(
+  dest: string,
+  bytes: Uint8Array,
+  platform: string = process.platform,
+): { ok: true } | { ok: false; code: "symlink-refused" | "unsupported-platform" | "write-failed"; message: string } {
+  if (platform !== "linux") {
+    return {
+      ok: false,
+      code: "unsupported-platform",
+      message: "--out requires Linux /proc/self/fd directory-descriptor confinement",
+    };
+  }
+  if (dest.length === 0 || dest.indexOf("\0") >= 0) {
+    return { ok: false, code: "write-failed", message: "invalid --out path" };
+  }
+  if (dest.endsWith("/")) {
+    return { ok: false, code: "symlink-refused", message: `--out refuses directory target: ${dest}` };
+  }
+  if (hasParentTraversalSegment(dest)) {
+    return {
+      ok: false,
+      code: "symlink-refused",
+      message: `--out refuses parent-traversal ('..') path segment: ${dest}`,
+    };
+  }
+  const absDest = resolve(dest);
+  const leafName = basename(absDest);
+  if (leafName.length === 0 || leafName === "." || leafName === "..") {
+    return { ok: false, code: "symlink-refused", message: `--out refuses invalid file target: ${dest}` };
+  }
+  const absParent = dirname(absDest);
+  const tmpName = ".zero-pe-patch-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp";
+  const walkedFd = openVerifiedParentDirLinux(absParent);
+  if (walkedFd === -2) {
+    return { ok: false, code: "symlink-refused", message: `--out refuses symlink or non-directory ancestor: ${dest}` };
+  }
+  if (walkedFd < 0) {
+    return { ok: false, code: "write-failed", message: `cannot open parent directory for ${dest}` };
+  }
+  const parentFd = walkedFd;
+  const fdDir = "/proc/self/fd/" + String(parentFd);
+  const destPath = fdDir + "/" + leafName;
+  const tmpPath = fdDir + "/" + tmpName;
+  let fd = -1;
+  let created = false;
+  try {
+    const existing = inspectExtractTarget(destPath, dest);
+    if (existing.ok === false) return existing;
+    fd = openSync(tmpPath, EXTRACT_TEMP_WRITE_FLAGS, 0o600);
+    created = true;
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, code: "symlink-refused", message: `--out refuses non-file target: ${dest}` };
+    }
+    const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let offset = 0;
+    while (offset < buf.length) {
+      const n = writeSync(fd, buf, offset, buf.length - offset);
+      if (n <= 0) {
+        return { ok: false, code: "write-failed", message: `short write to ${tmpPath}` };
+      }
+      offset += n;
+    }
+    if (existing.mode !== null) {
+      fchmodSync(fd, existing.mode);
+    }
+    closeSync(fd);
+    fd = -1;
+    const recheck = inspectExtractTarget(destPath, dest);
+    if (recheck.ok === false) return recheck;
+    renameSync(tmpPath, destPath);
+    created = false;
+    return { ok: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, code: "write-failed", message: `cannot write ${dest}: ${detail}` };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore
+      }
+    }
+    if (created) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // ignore
+      }
+    }
+    safeCloseFd(parentFd);
+  }
+}
+
 function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
+  const peArg = flagValue(args, "--pe");
   const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const extractArg = flagValue(args, "--extract");
@@ -759,8 +868,110 @@ function symbolsCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
-  if (elfArg !== null && wasmArg !== null) {
-    return usageError("symbols: pass either --elf or --wasm, not both");
+  const srcCount = (elfArg !== null ? 1 : 0) + (peArg !== null ? 1 : 0) + (wasmArg !== null ? 1 : 0);
+  if (srcCount > 1) {
+    return usageError("symbols: pass only one of --elf, --pe, or --wasm");
+  }
+  if (peArg !== null) {
+    if (peArg.length === 0) {
+      return usageError("symbols needs --pe <path>");
+    }
+    const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "pe-too-large",
+          message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsed = parseForeignPe(read.bytes);
+    if (parsed.ok === false) {
+      process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const pe = parsed.pe;
+    if (extractArg !== null) {
+      let symbolVa: number | null = null;
+      if (symbolVaArg !== null) {
+        const n = parseNonNegativeInt(symbolVaArg);
+        if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+        symbolVa = n;
+      }
+      const res = resolvePeSymbol(read.bytes, pe, extractArg, symbolVa);
+      if (res.ok === false) {
+        process.stdout.write((compact ? JSON.stringify(res) : JSON.stringify(res, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      const hexPairs: string[] = [];
+      for (let i = 0; i < res.bytes.length; i++) {
+        hexPairs.push(res.bytes[i]!.toString(16).padStart(2, "0"));
+      }
+      const hexText = hexPairs.join(" ") + "\n";
+      if (outArg !== null) {
+        const w = writeExtractedHexAtomically(outArg, hexText);
+        if (w.ok === false) {
+          process.stdout.write((compact ? JSON.stringify(w) : JSON.stringify(w, null, 2)) + "\n");
+          return EXIT_REJECTED;
+        }
+      }
+      if (raw) {
+        process.stdout.write(hexText);
+        return EXIT_OK;
+      }
+      const obj = {
+        ok: true,
+        code: "extracted",
+        target: pe.target,
+        kind: pe.kind,
+        pe_sha256: pe.pe_sha256,
+        symbol: res.symbol.name,
+        rva: "0x" + res.symbol.rva.toString(16),
+        vaddr: "0x" + res.symbol.vaddr.toString(16),
+        file_offset: res.symbol.file_offset,
+        size: res.symbol.size,
+        code_sha256: res.code_sha256,
+        hex: hexPairs.join(" "),
+        ...(outArg !== null ? { out: outArg } : {}),
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_OK;
+    }
+    const filtered = pe.symbols.filter((s) => {
+      if (matchArg === null || matchArg.length === 0) return true;
+      return s.name.indexOf(matchArg) >= 0;
+    });
+    const obj = {
+      ok: true,
+      code: "symbols",
+      target: pe.target,
+      kind: pe.kind,
+      machine: "0x" + pe.machine.toString(16),
+      pe_sha256: pe.pe_sha256,
+      hardening: pe.hardening,
+      wx_violations: pe.wx_violations,
+      imported_dlls: pe.imported_dlls,
+      section_count: pe.sections.length,
+      pdata_count: pe.pdata_count,
+      import_count: pe.imports.length,
+      symbol_count: filtered.length,
+      symbols: filtered.map((s) => ({
+        name: s.name,
+        source: s.source,
+        section: s.section_name,
+        rva: "0x" + s.rva.toString(16),
+        vaddr: "0x" + s.vaddr.toString(16),
+        file_offset: s.file_offset,
+        size: s.size,
+        is_text: s.is_text,
+      })),
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_OK;
   }
   if (wasmArg !== null) {
     if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
@@ -1113,6 +1324,7 @@ function symbolsCommand(args: readonly string[]): number {
 
 function syscallsInventoryCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
+  const peArg = flagValue(args, "--pe");
   const matchArg = flagValue(args, "--match");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
@@ -1120,8 +1332,33 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
+  if (elfArg !== null && peArg !== null) {
+    return usageError("syscalls-inventory: pass either --elf or --pe, not both");
+  }
+  if (peArg !== null) {
+    if (peArg.length === 0) {
+      return usageError("syscalls-inventory needs --pe <path>");
+    }
+    const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "pe-too-large",
+          message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const report = buildForeignPeSyscallInventory(read.bytes, matchArg);
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
   if (elfArg === null || elfArg.length === 0) {
-    return usageError("syscalls-inventory needs --elf <path>");
+    return usageError("syscalls-inventory needs --elf <path> or --pe <path>");
   }
 
   const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
@@ -1287,10 +1524,144 @@ function inspectElfCommand(args: readonly string[]): number {
   return EXIT_OK;
 }
 
+function verifyPeCommand(args: readonly string[]): number {
+  const peArg = flagValue(args, "--pe");
+  const allowApisArg = flagValue(args, "--allow-apis");
+  const requireHardening = args.indexOf("--require-hardening") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) return usageError(mode.detail);
+  const compact = mode.compact;
+
+  if (peArg === null || peArg.length === 0) {
+    return usageError("verify-pe needs --pe <path>");
+  }
+  const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "pe-too-large",
+        message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  let allowedApis: readonly string[] | undefined = undefined;
+  if (allowApisArg !== null) {
+    allowedApis = allowApisArg
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+  }
+  const res = verifyForeignPeContainer(read.bytes, {
+    ...(allowedApis !== undefined ? { allowedApis } : {}),
+    requireHardening,
+  });
+  process.stdout.write((compact ? JSON.stringify(res) : JSON.stringify(res, null, 2)) + "\n");
+  return res.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function pePatchCheckCommand(args: readonly string[]): number {
+  const peArg = flagValue(args, "--pe");
+  const symbolArg = flagValue(args, "--symbol");
+  const symbolVaArg = flagValue(args, "--symbol-va");
+  const replHexArg = flagValue(args, "--replacement-hex");
+  const outArg = flagValue(args, "--out");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) return usageError(mode.detail);
+  const compact = mode.compact;
+
+  if (peArg === null || peArg.length === 0) {
+    return usageError("pe-patch-check needs --pe <path>");
+  }
+  if (symbolArg === null || symbolArg.length === 0) {
+    return usageError("pe-patch-check needs --symbol <name>");
+  }
+  if (replHexArg === null || replHexArg.length === 0) {
+    return usageError("pe-patch-check needs --replacement-hex <hex>");
+  }
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    const n = parseNonNegativeInt(symbolVaArg);
+    if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+    symbolVa = n;
+  }
+  const parsedHex = parseHexInput(replHexArg);
+  if (parsedHex.ok === false) {
+    const obj = { ok: false, code: parsedHex.error.code, message: parsedHex.error.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "pe-too-large",
+        message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  const parsed = parseForeignPe(read.bytes);
+  if (parsed.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const arch = archById(parsed.pe.arch_id) ?? DEFAULT_ARCH;
+  const leafCheck = verifyLeaf(parsedHex.bytes, defaultProfileForArch(arch));
+  if (leafCheck.ok === false) {
+    const obj = {
+      ok: false,
+      code: leafCheck.code,
+      message: `replacement failed static leaf verification: ${leafCheck.message}`,
+      offset: leafCheck.offset,
+      bytesHex: leafCheck.bytesHex,
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const patchRes = checkAndApplyPeSymbolPatch(read.bytes, parsed.pe, symbolArg, parsedHex.bytes, symbolVa);
+  if (patchRes.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(patchRes) : JSON.stringify(patchRes, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  if (outArg !== null) {
+    const w = writePeBinaryAtomically(outArg, patchRes.patched_bytes);
+    if (w.ok === false) {
+      process.stdout.write((compact ? JSON.stringify(w) : JSON.stringify(w, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+  }
+  const outObj = {
+    ok: true,
+    code: patchRes.code,
+    target: patchRes.target,
+    symbol: patchRes.symbol,
+    rva: patchRes.rva,
+    vaddr: patchRes.vaddr,
+    file_offset: patchRes.file_offset,
+    original_size: patchRes.original_size,
+    replacement_size: patchRes.replacement_size,
+    slack_bytes: patchRes.slack_bytes,
+    original_sha256: patchRes.original_sha256,
+    patched_sha256: patchRes.patched_sha256,
+    outside_span_mutations: patchRes.outside_span_mutations,
+    ...(outArg !== null ? { out: outArg } : {}),
+  };
+  process.stdout.write((compact ? JSON.stringify(outObj) : JSON.stringify(outObj, null, 2)) + "\n");
+  return EXIT_OK;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
   const elfArg = flagValue(args, "--elf");
+  const peArg = flagValue(args, "--pe");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const abiArg = flagValue(args, "--abi");
@@ -1307,15 +1678,19 @@ function verifyCommand(args: readonly string[]): number {
   const rodataVaArg = flagValue(args, "--rodata-va");
   const codeVaArg = flagValue(args, "--code-va");
 
-  const inputCount = (hexArg !== null ? 1 : 0) + (fileArg !== null ? 1 : 0) + (elfArg !== null ? 1 : 0);
+  const inputCount =
+    (hexArg !== null ? 1 : 0) +
+    (fileArg !== null ? 1 : 0) +
+    (elfArg !== null ? 1 : 0) +
+    (peArg !== null ? 1 : 0);
   if (inputCount > 1) {
-    return usageError("pass only one of --hex, --file, or --elf");
+    return usageError("pass only one of --hex, --file, --elf, or --pe");
   }
   if (inputCount === 0) {
-    return usageError("verify-leaf needs --hex \"<bytes>\", --file <path>, or --elf <path> --symbol <name>");
+    return usageError("verify-leaf needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, or --pe <path> --symbol <name>");
   }
-  if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
-    return usageError("--symbol and --symbol-va require --elf <path>");
+  if (elfArg === null && peArg === null && (symbolArg !== null || symbolVaArg !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path> or --pe <path>");
   }
   if (elfCallsArg !== null) {
     if (elfArg === null) {
@@ -1329,15 +1704,66 @@ function verifyCommand(args: readonly string[]): number {
   let resolvedSymbol: ResolvedElfSymbol | null = null;
   let resolvedElfBytes: Uint8Array | null = null;
   let resolvedParsedElf: ParsedForeignElf | null = null;
+  let resolvedPeSymbol: ResolvedPeSymbol | null = null;
+  let resolvedParsedPe: ParsedForeignPe | null = null;
   if (elfArg !== null) {
     const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
     if (res.ok === false) return res.status;
     resolvedSymbol = res.resolved;
     resolvedElfBytes = res.elfBytes;
     resolvedParsedElf = res.parsedElf;
+  } else if (peArg !== null) {
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("verify-leaf --pe requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaArg !== null) {
+      const n = parseNonNegativeInt(symbolVaArg);
+      if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+      symbolVa = n;
+    }
+    const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: "pe-too-large",
+            message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+          }) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedP = parseForeignPe(read.bytes);
+    if (parsedP.ok === false) {
+      process.stdout.write(JSON.stringify(parsedP, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedP.pe.target && targetArg !== parsedP.pe.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with PE target "${parsedP.pe.target}"`);
+    }
+    const symP = resolvePeSymbol(read.bytes, parsedP.pe, symbolArg, symbolVa);
+    if (symP.ok === false) {
+      process.stdout.write(JSON.stringify(symP, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    resolvedPeSymbol = symP;
+    resolvedParsedPe = parsedP.pe;
   }
 
-  const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
+  const effectiveTargetArg =
+    resolvedPeSymbol !== null && targetArg === resolvedPeSymbol.target
+      ? resolvedPeSymbol.arch_id
+      : targetArg;
+  const target =
+    effectiveTargetArg ??
+    (resolvedSymbol !== null
+      ? resolvedSymbol.target
+      : resolvedPeSymbol !== null
+        ? resolvedPeSymbol.arch_id
+        : TARGET);
   if (isKnownTarget(target) === false) {
     return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
   }
@@ -1447,6 +1873,8 @@ function verifyCommand(args: readonly string[]): number {
 
   if (resolvedSymbol !== null) {
     bytesToVerify = resolvedSymbol.codeBytes;
+  } else if (resolvedPeSymbol !== null) {
+    bytesToVerify = resolvedPeSymbol.bytes;
   } else {
     if (fileArg !== null) {
       try {
@@ -1477,7 +1905,12 @@ function verifyCommand(args: readonly string[]): number {
     wordOrder = parsed.wordOrder;
   }
 
-  let callerVa: number | null = resolvedSymbol !== null ? resolvedSymbol.vaddr : null;
+  let callerVa: number | null =
+    resolvedSymbol !== null
+      ? resolvedSymbol.vaddr
+      : resolvedPeSymbol !== null
+        ? resolvedPeSymbol.symbol.vaddr
+        : null;
   if (callerVaArg !== null) {
     callerVa = parseNonNegativeInt(callerVaArg);
     if (callerVa === null) {
@@ -1679,6 +2112,50 @@ function verifyCommand(args: readonly string[]): number {
     return usageError(mode.detail);
   }
   const compact = mode.compact;
+  if (resolvedPeSymbol !== null && resolvedParsedPe !== null) {
+    const peProv = {
+      pe_sha256: resolvedParsedPe.pe_sha256,
+      target: resolvedPeSymbol.target,
+      kind: resolvedParsedPe.kind,
+      symbol: resolvedPeSymbol.symbol.name,
+      rva: "0x" + resolvedPeSymbol.symbol.rva.toString(16),
+      vaddr: "0x" + resolvedPeSymbol.symbol.vaddr.toString(16),
+      file_offset: resolvedPeSymbol.symbol.file_offset,
+      size: resolvedPeSymbol.symbol.size,
+      code_sha256: resolvedPeSymbol.code_sha256,
+    };
+    if (compact) {
+      if (result.ok) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            code: result.code,
+            bytes: result.leaf.bytes,
+            profile: result.leaf.profile,
+            instructions: result.instructions.length,
+            pe_symbol: peProv,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: result.code,
+            message: result.message,
+            offset: result.offset,
+            bytesHex: result.bytesHex,
+            violatedInvariant: result.violatedInvariant,
+            pe_symbol: peProv,
+          }) + "\n",
+        );
+      }
+      return result.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    process.stdout.write(
+      JSON.stringify({ ...result, pe_symbol: peProv }, null, 2) + "\n",
+    );
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
@@ -4425,6 +4902,12 @@ export function runEvaluator(argv: readonly string[]): number {
   }
   if (command === "native-patch-revert") {
     return nativePatchRevertCommand(args.slice(1));
+  }
+  if (command === "verify-pe") {
+    return verifyPeCommand(args.slice(1));
+  }
+  if (command === "pe-patch-check") {
+    return pePatchCheckCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {

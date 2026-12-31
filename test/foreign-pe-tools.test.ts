@@ -1,0 +1,402 @@
+/**
+ * Toolchain-free unit + CLI tests for PE32+/COFF (`win32-aarch64` `0xAA64` and `win32-x86_64`
+ * `0x8664`) verify, inspect (`symbols`, `syscalls-inventory`), disassemble, and patch tools.
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import {
+  IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE,
+  IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA,
+  IMAGE_DLLCHARACTERISTICS_NX_COMPAT,
+  IMAGE_FILE_MACHINE_AMD64,
+  IMAGE_FILE_MACHINE_ARM64,
+  checkAndApplyPeSymbolPatch,
+  parseForeignPe,
+} from "../src/foreign/pe-symbols.ts";
+import {
+  buildForeignPeSyscallInventory,
+  verifyForeignPeContainer,
+} from "../src/foreign/pe-syscall-inventory.ts";
+import { patchPinnedPeAppImage } from "../src/xplat/app-image.ts";
+import { packAppPayloadV1 } from "../src/xplat/app-payload.ts";
+import { runCli } from "./harness.ts";
+
+type FixtureFn = { readonly name: string; readonly bytes: readonly number[] };
+
+function writeAscii(buf: Uint8Array, off: number, s: string): void {
+  for (let i = 0; i < s.length; i++) buf[off + i] = s.charCodeAt(i);
+}
+
+/**
+ * Builds a minimal deterministic PE32+ executable/DLL with `.text`, `.rdata` (Export + Import
+ * directories), `.pdata` (x64 12-byte or ARM64 8-byte packed unwind entries), and optional W^X.
+ */
+function buildSyntheticPeImage(opts: {
+  readonly machine: number;
+  readonly functions: readonly FixtureFn[];
+  readonly imports?: readonly { readonly dll: string; readonly names: readonly string[] }[];
+  readonly wxText?: boolean;
+  readonly dllCharacteristics?: number;
+  readonly isDll?: boolean;
+}): Uint8Array {
+  // Layout:
+  //   0x0000: DOS header + PE\0\0 + COFF + PE32+ Opt (240 B) + 3 section headers
+  //   0x0400: .text (RVA 0x1000)
+  //   0x1400: .rdata (RVA 0x2000) -> Exports @ +0x000, Imports @ +0x400
+  //   0x2400: .pdata (RVA 0x3000)
+  const textOff = 0x0400;
+  const textRva = 0x1000;
+  const rdataOff = 0x1400;
+  const rdataRva = 0x2000;
+  const pdataOff = 0x2400;
+  const pdataRva = 0x3000;
+  const totalSize = 0x3000;
+
+  const out = new Uint8Array(totalSize);
+  const dv = new DataView(out.buffer);
+
+  // DOS + PE header
+  out[0] = 0x4d;
+  out[1] = 0x5a;
+  dv.setUint32(0x3c, 0x40, true);
+  out[0x40] = 0x50;
+  out[0x41] = 0x45;
+
+  // COFF header (20 B @ 0x44)
+  const coff = 0x44;
+  dv.setUint16(coff + 0, opts.machine, true);
+  dv.setUint16(coff + 2, 3, true); // 3 sections: .text, .rdata, .pdata
+  dv.setUint16(coff + 16, 240, true); // SizeOfOptionalHeader
+  dv.setUint16(coff + 18, opts.isDll ? 0x2022 : 0x0022, true);
+
+  // Optional header (240 B @ 0x58)
+  const opt = coff + 20;
+  dv.setUint16(opt + 0, 0x20b, true); // PE32+
+  dv.setUint32(opt + 16, textRva, true); // AddressOfEntryPoint
+  dv.setBigUint64(opt + 24, 0x140000000n, true); // ImageBase
+  dv.setUint16(
+    opt + 70,
+    opts.dllCharacteristics ??
+      (IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE |
+        IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA |
+        IMAGE_DLLCHARACTERISTICS_NX_COMPAT),
+    true,
+  );
+  dv.setUint32(opt + 108, 16, true); // NumberOfRvaAndSizes
+
+  // Write .text functions + .pdata
+  let textPos = 0;
+  const fnRvas: number[] = [];
+  for (let i = 0; i < opts.functions.length; i++) {
+    const fn = opts.functions[i]!;
+    fnRvas.push(textRva + textPos);
+    for (let k = 0; k < fn.bytes.length; k++) {
+      out[textOff + textPos + k] = fn.bytes[k]!;
+    }
+    if (opts.machine === IMAGE_FILE_MACHINE_AMD64) {
+      const p = pdataOff + i * 12;
+      dv.setUint32(p, textRva + textPos, true);
+      dv.setUint32(p + 4, textRva + textPos + fn.bytes.length, true);
+      dv.setUint32(p + 8, 0, true);
+    } else {
+      // ARM64 8-byte packed unwind entry: flag = 1, FunctionLength = bytes/4 in bits [12:2]
+      const p = pdataOff + i * 8;
+      dv.setUint32(p, textRva + textPos, true);
+      const wordLen = Math.floor(fn.bytes.length / 4) & 0x7ff;
+      dv.setUint32(p + 4, 1 | (wordLen << 2), true);
+    }
+    textPos += fn.bytes.length;
+  }
+  const pdataSize = opts.functions.length * (opts.machine === IMAGE_FILE_MACHINE_AMD64 ? 12 : 8);
+
+  // Export directory @ rdataOff + 0x000
+  const expDirOff = rdataOff;
+  const expDirRva = rdataRva;
+  const nExp = opts.functions.length;
+  const addrTblOff = expDirOff + 40;
+  const namePtrOff = addrTblOff + nExp * 4;
+  const ordTblOff = namePtrOff + nExp * 4;
+  let strCursor = ordTblOff + nExp * 2;
+  dv.setUint32(expDirOff + 20, nExp, true);
+  dv.setUint32(expDirOff + 24, nExp, true);
+  dv.setUint32(expDirOff + 28, rdataRva + (addrTblOff - rdataOff), true);
+  dv.setUint32(expDirOff + 32, rdataRva + (namePtrOff - rdataOff), true);
+  dv.setUint32(expDirOff + 36, rdataRva + (ordTblOff - rdataOff), true);
+  for (let i = 0; i < nExp; i++) {
+    dv.setUint32(addrTblOff + i * 4, fnRvas[i]!, true);
+    dv.setUint32(namePtrOff + i * 4, rdataRva + (strCursor - rdataOff), true);
+    dv.setUint16(ordTblOff + i * 2, i, true);
+    writeAscii(out, strCursor, opts.functions[i]!.name);
+    strCursor += opts.functions[i]!.name.length + 1;
+  }
+
+  // Import directory @ rdataOff + 0x400
+  const impSpecs = opts.imports ?? [];
+  const impDirOff = rdataOff + 0x400;
+  const impDirRva = rdataRva + 0x400;
+  let impDataCursor = impDirOff + (impSpecs.length + 1) * 20;
+  if (impSpecs.length > 0) {
+    for (let d = 0; d < impSpecs.length; d++) {
+      const spec = impSpecs[d]!;
+      const desc = impDirOff + d * 20;
+      const dllNameOff = impDataCursor;
+      writeAscii(out, dllNameOff, spec.dll);
+      impDataCursor = (impDataCursor + spec.dll.length + 1 + 7) & ~7;
+
+      const iatOff = impDataCursor;
+      const iatRva = rdataRva + (iatOff - rdataOff);
+      impDataCursor += (spec.names.length + 1) * 8;
+
+      for (let k = 0; k < spec.names.length; k++) {
+        const hnOff = impDataCursor;
+        const hnRva = rdataRva + (hnOff - rdataOff);
+        dv.setUint16(hnOff, 0, true);
+        writeAscii(out, hnOff + 2, spec.names[k]!);
+        impDataCursor = (impDataCursor + 2 + spec.names[k]!.length + 1 + 1) & ~1;
+        dv.setUint32(iatOff + k * 8, hnRva, true);
+      }
+
+      dv.setUint32(desc + 0, iatRva, true); // ILT
+      dv.setUint32(desc + 12, rdataRva + (dllNameOff - rdataOff), true); // Name
+      dv.setUint32(desc + 16, iatRva, true); // IAT
+    }
+  }
+
+  // Data directories
+  const dd = opt + 112;
+  dv.setUint32(dd + 0, expDirRva, true);
+  dv.setUint32(dd + 4, 0x380, true);
+  if (impSpecs.length > 0) {
+    dv.setUint32(dd + 8, impDirRva, true);
+    dv.setUint32(dd + 12, (impSpecs.length + 1) * 20, true);
+  }
+  dv.setUint32(dd + 24, pdataRva, true);
+  dv.setUint32(dd + 28, pdataSize, true);
+
+  // Section table (3 * 40 B @ opt + 240)
+  const secTbl = opt + 240;
+  const writeSec = (idx: number, name: string, vsz: number, rva: number, rsz: number, rptr: number, ch: number): void => {
+    const o = secTbl + idx * 40;
+    writeAscii(out, o, name);
+    dv.setUint32(o + 8, vsz, true);
+    dv.setUint32(o + 12, rva, true);
+    dv.setUint32(o + 16, rsz, true);
+    dv.setUint32(o + 20, rptr, true);
+    dv.setUint32(o + 36, ch, true);
+  };
+  writeSec(0, ".text", Math.max(textPos, 16), textRva, 0x1000, textOff, opts.wxText ? 0xe0000020 : 0x60000020);
+  writeSec(1, ".rdata", 0x1000, rdataRva, 0x1000, rdataOff, 0x40000040);
+  writeSec(2, ".pdata", Math.max(pdataSize, 16), pdataRva, 0x0c00, pdataOff, 0x40000040);
+
+  return out;
+}
+
+/** Builds a minimal raw COFF `.obj` (no MZ header) for ARM64 or AMD64. */
+function buildSyntheticCoffObj(machine: number, fnName: string, code: readonly number[]): Uint8Array {
+  const secOff = 0x80;
+  const symOff = 0x100;
+  const out = new Uint8Array(0x200);
+  const dv = new DataView(out.buffer);
+  dv.setUint16(0, machine, true);
+  dv.setUint16(2, 1, true); // 1 section
+  dv.setUint32(8, symOff, true);
+  dv.setUint32(12, 1, true); // 1 symbol
+  dv.setUint16(16, 0, true); // SizeOfOptionalHeader = 0
+  // Section .text @ 20
+  writeAscii(out, 20, ".text");
+  dv.setUint32(20 + 16, code.length, true);
+  dv.setUint32(20 + 20, secOff, true);
+  dv.setUint32(20 + 36, 0x60000020, true);
+  for (let i = 0; i < code.length; i++) out[secOff + i] = code[i]!;
+  // COFF symbol (short name <= 8 bytes)
+  writeAscii(out, symOff, fnName);
+  dv.setUint32(symOff + 8, 0, true); // value = 0
+  dv.setUint16(symOff + 12, 1, true); // section 1
+  out[symOff + 16] = 2; // EXTERNAL
+  out[symOff + 17] = 0; // 0 aux
+  return out;
+}
+
+test("PE32+ ARM64 (0xAA64): symbols, disassemble, verify-leaf, syscalls-inventory, verify-pe, and pe-patch-check", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-pe-arm64-"));
+  try {
+    // ARM64 leaf: `add w0, w0, w1; ret` (8 bytes) + extra `nop; nop` slot capacity (16 bytes total)
+    const addArm64 = [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6, 0x1f, 0x20, 0x03, 0xd5, 0x1f, 0x20, 0x03, 0xd5];
+    const peArm64 = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_ARM64,
+      functions: [{ name: "add_arm64", bytes: addArm64 }],
+      imports: [{ dll: "KERNEL32.dll", names: ["ExitProcess", "WriteFile"] }],
+    });
+    const pePath = join(dir, "sample_arm64.exe");
+    writeFileSync(pePath, peArm64);
+
+    // 1. symbols --pe
+    const symRes = runCli(["symbols", "--pe", pePath]);
+    assert.equal(symRes.status, 0, symRes.stderr + symRes.stdout);
+    const symJson = JSON.parse(symRes.stdout) as {
+      ok: boolean;
+      target: string;
+      machine: string;
+      pdata_count: number;
+      imported_dlls: string[];
+      symbols: { name: string; size: number }[];
+    };
+    assert.equal(symJson.ok, true);
+    assert.equal(symJson.target, "win32-aarch64");
+    assert.equal(symJson.machine, "0xaa64");
+    assert.equal(symJson.pdata_count, 1);
+    assert.deepEqual(symJson.imported_dlls, ["KERNEL32.dll"]);
+    assert.equal(symJson.symbols[0]!.name, "add_arm64");
+    assert.equal(symJson.symbols[0]!.size, 16);
+
+    // 2. disassemble --pe --symbol
+    const disRes = runCli(["disassemble", "--pe", pePath, "--symbol", "add_arm64"]);
+    assert.equal(disRes.status, 0, disRes.stderr + disRes.stdout);
+    const disJson = JSON.parse(disRes.stdout) as { ok: boolean; target: string; instructions: { mnemonic: string }[] };
+    assert.equal(disJson.ok, true);
+    assert.equal(disJson.target, "win32-aarch64");
+    assert.equal(disJson.instructions[0]!.mnemonic, "add");
+
+    // 3. verify-leaf --pe --symbol
+    const verLeaf = runCli(["verify-leaf", "--pe", pePath, "--symbol", "add_arm64"]);
+    assert.equal(verLeaf.status, 0, verLeaf.stderr + verLeaf.stdout);
+    assert.equal((JSON.parse(verLeaf.stdout) as { ok: boolean }).ok, true);
+
+    // 4. syscalls-inventory --pe
+    const invRes = runCli(["syscalls-inventory", "--pe", pePath]);
+    assert.equal(invRes.status, 0, invRes.stderr + invRes.stdout);
+    const inv = JSON.parse(invRes.stdout) as {
+      ok: boolean;
+      verified: boolean;
+      target: string;
+      raw_syscall_count: number;
+      conditional_apis: string[];
+      forbidden_apis: string[];
+    };
+    assert.equal(inv.ok, true);
+    assert.equal(inv.verified, false);
+    assert.equal(inv.target, "win32-aarch64");
+    assert.equal(inv.raw_syscall_count, 0);
+    assert.deepEqual(inv.conditional_apis, ["ExitProcess", "WriteFile"]);
+    assert.deepEqual(inv.forbidden_apis, []);
+
+    // 5. verify-pe (passes with --require-hardening & --allow-apis, refuses narrower allowlist)
+    const vpOk = runCli(["verify-pe", "--pe", pePath, "--require-hardening", "--allow-apis", "ExitProcess,WriteFile"]);
+    assert.equal(vpOk.status, 0, vpOk.stderr + vpOk.stdout);
+    const vpDeny = runCli(["verify-pe", "--pe", pePath, "--allow-apis", "ExitProcess"]);
+    assert.equal(vpDeny.status, 1);
+
+    // 6. pe-patch-check: patches add_arm64 with `ret` (4 bytes -> 12 bytes `brk #0xf000` slack)
+    const outPath = join(dir, "patched_arm64.exe");
+    const patchOk = runCli([
+      "pe-patch-check",
+      "--pe", pePath,
+      "--symbol", "add_arm64",
+      "--replacement-hex", "c0 03 5f d6",
+      "--out", outPath,
+    ]);
+    assert.equal(patchOk.status, 0, patchOk.stderr + patchOk.stdout);
+    const pj = JSON.parse(patchOk.stdout) as { ok: boolean; slack_bytes: number; outside_span_mutations: number };
+    assert.equal(pj.ok, true);
+    assert.equal(pj.slack_bytes, 12);
+    assert.equal(pj.outside_span_mutations, 0);
+    const patchedBuf = readFileSync(outPath);
+    assert.equal(patchedBuf[0x0404], 0x00);
+    assert.equal(patchedBuf[0x0407], 0xd4); // brk #0xf000
+
+    // Negative: unaligned ARM64 patch & overflow refused
+    assert.equal(runCli(["pe-patch-check", "--pe", pePath, "--symbol", "add_arm64", "--replacement-hex", "c0 03"]).status, 1);
+    assert.equal(
+      runCli([
+        "pe-patch-check",
+        "--pe", pePath,
+        "--symbol", "add_arm64",
+        "--replacement-hex", "1f 20 03 d5 1f 20 03 d5 1f 20 03 d5 1f 20 03 d5 c0 03 5f d6",
+      ]).status,
+      1,
+    );
+
+    // Negative: raw ARM64 `svc #0` kernel bypass & forbidden Win32 API (`CreateProcessW`) & W^X & missing ASLR/NX refused!
+    const rawSvcPe = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_ARM64,
+      functions: [{ name: "bypass", bytes: [0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6] }],
+    });
+    assert.equal(verifyForeignPeContainer(rawSvcPe).ok, false);
+
+    const forbidApiPe = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_ARM64,
+      functions: [{ name: "add_arm64", bytes: addArm64 }],
+      imports: [{ dll: "KERNEL32.dll", names: ["CreateProcessW"] }],
+    });
+    const forbidRes = verifyForeignPeContainer(forbidApiPe);
+    assert.equal(forbidRes.ok, false);
+    assert.equal(forbidRes.code, "pe-policy-refused");
+
+    const wxPe = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_ARM64,
+      functions: [{ name: "add_arm64", bytes: addArm64 }],
+      wxText: true,
+    });
+    assert.equal(verifyForeignPeContainer(wxPe).code, "pe-wx-violation");
+
+    const noHardenPe = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_ARM64,
+      functions: [{ name: "add_arm64", bytes: addArm64 }],
+      dllCharacteristics: 0,
+    });
+    assert.equal(verifyForeignPeContainer(noHardenPe, { requireHardening: true }).code, "pe-missing-hardening");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PE32+ x86-64 (0x8664) & raw COFF .obj (ARM64 + AMD64): filters embedded 0f 05 and parses COFF symbols", () => {
+  // Embedded `0f 05` inside `movabs rax, ...; ret` -> must be filtered with 0 raw syscalls!
+  const emb = [0x48, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x00, 0x00, 0xc3];
+  const peX64 = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [{ name: "emb_fn", bytes: emb }],
+    imports: [{ dll: "KERNEL32.dll", names: ["ExitProcess"] }],
+  });
+  const inv = buildForeignPeSyscallInventory(peX64);
+  assert.equal(inv.ok, true);
+  assert.equal(inv.raw_syscall_count, 0);
+  assert.equal(inv.false_positive_bytes_filtered, 1);
+
+  // Raw ARM64 COFF .obj file
+  const coffArm64 = buildSyntheticCoffObj(IMAGE_FILE_MACHINE_ARM64, "leaf_fn", [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6]);
+  const parsedObj = parseForeignPe(coffArm64);
+  assert.equal(parsedObj.ok, true);
+  assert.equal(parsedObj.pe.kind, "COFF_OBJ");
+  assert.equal(parsedObj.pe.target, "win32-aarch64");
+  assert.equal(parsedObj.pe.symbols[0]!.name, "leaf_fn");
+  const patchedObj = checkAndApplyPeSymbolPatch(coffArm64, parsedObj.pe, "leaf_fn", [0xc0, 0x03, 0x5f, 0xd6]);
+  assert.equal(patchedObj.ok, true);
+  assert.equal(patchedObj.slack_bytes, 4);
+});
+
+test("app-image patchPinnedPeAppImage validates COFF Machine for both AMD64 (0x8664) and ARM64 (0xAA64)", () => {
+  const armPayload = packAppPayloadV1({
+    isa: "aarch64",
+    coreBytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+    allowedSlotIndices: [0],
+  });
+  assert.equal(armPayload.ok, true);
+
+  // Unknown COFF Machine 0x1234 -> refused fail-closed
+  const badPe = new Uint8Array(128);
+  const dv = new DataView(badPe.buffer);
+  badPe[0] = 0x4d;
+  badPe[1] = 0x5a;
+  dv.setUint32(0x3c, 0x40, true);
+  badPe[0x40] = 0x50;
+  badPe[0x41] = 0x45;
+  dv.setUint16(0x40 + 4, 0x1234, true);
+  const badRes = patchPinnedPeAppImage(badPe, armPayload.payload);
+  assert.equal(badRes.ok, false);
+  assert.equal(badRes.code, "app-image-pe-unsupported-arch");
+});
