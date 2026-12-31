@@ -1,0 +1,92 @@
+0000: b8 00 00 80 3f              ; mov eax, 0x3f800000         ; +1.0f
+0005: 66 44 0f 6e f0              ; movd xmm14, eax
+000a: b8 00 00 80 bf              ; mov eax, 0xbf800000         ; -1.0f
+000f: 66 44 0f 6e f8              ; movd xmm15, eax
+0014: 45 31 c0                    ; xor r8d, r8d                ; i = 0
+0017: 49 39 c8                    ; loop: cmp r8, rcx           ; i >= n_verts?
+001a: 0f 83 85 01 00 00           ; jae done                    ; -> 0x01a5
+0020: 4f 8d 0c 40                 ; lea r9, [r8+r8*2]           ; 3*i
+0024: 49 c1 e1 02                 ; shl r9, 2                   ; 12*i (normals off)
+0028: 4f 8d 14 09                 ; lea r10, [r9+r9]            ; 24*i (tan_bitan off)
+002c: 4d 89 c3                    ; mov r11, r8                 ; i
+002f: 49 c1 e3 04                 ; shl r11, 4                  ; 16*i (out off)
+0033: f3 42 0f 10 04 0f           ; movss xmm0, [rdi+r9]        ; nx
+0039: f3 42 0f 10 4c 0f 04        ; movss xmm1, [rdi+r9+4]      ; ny
+0040: f3 42 0f 10 54 0f 08        ; movss xmm2, [rdi+r9+8]      ; nz
+0047: f3 42 0f 10 1c 16           ; movss xmm3, [rsi+r10]       ; tx
+004d: f3 42 0f 10 64 16 04        ; movss xmm4, [rsi+r10+4]     ; ty
+0054: f3 42 0f 10 6c 16 08        ; movss xmm5, [rsi+r10+8]     ; tz
+005b: f3 42 0f 10 74 16 0c        ; movss xmm6, [rsi+r10+12]    ; bitan.x
+0062: f3 42 0f 10 7c 16 10        ; movss xmm7, [rsi+r10+16]    ; by
+0069: f3 46 0f 10 44 16 14        ; movss xmm8, [rsi+r10+20]    ; bz
+0070: 44 0f 28 c8                 ; movaps xmm9, xmm0           ; d = nx*tx
+0074: f3 44 0f 59 cb              ; mulss xmm9, xmm3
+0079: 44 0f 28 d1                 ; movaps xmm10, xmm1          ; + ny*ty
+007d: f3 44 0f 59 d4              ; mulss xmm10, xmm4
+0082: f3 45 0f 58 ca              ; addss xmm9, xmm10
+0087: 44 0f 28 d2                 ; movaps xmm10, xmm2          ; + nz*tz
+008b: f3 44 0f 59 d5              ; mulss xmm10, xmm5
+0090: f3 45 0f 58 ca              ; addss xmm9, xmm10
+0095: 44 0f 28 d3                 ; movaps xmm10, xmm3          ; tx' = tx - nx*d
+0099: 44 0f 28 d8                 ; movaps xmm11, xmm0
+009d: f3 45 0f 59 d9              ; mulss xmm11, xmm9
+00a2: f3 45 0f 5c d3              ; subss xmm10, xmm11
+00a7: 44 0f 28 dc                 ; movaps xmm11, xmm4          ; ty' = ty - ny*d
+00ab: 44 0f 28 e1                 ; movaps xmm12, xmm1
+00af: f3 45 0f 59 e1              ; mulss xmm12, xmm9
+00b4: f3 45 0f 5c dc              ; subss xmm11, xmm12
+00b9: 44 0f 28 e5                 ; movaps xmm12, xmm5          ; tz' = tz - nz*d
+00bd: f3 44 0f 59 ca              ; mulss xmm9, xmm2
+00c2: f3 45 0f 5c e1              ; subss xmm12, xmm9
+00c7: 45 0f 28 ca                 ; movaps xmm9, xmm10          ; len2 = tx'*tx'
+00cb: f3 45 0f 59 ca              ; mulss xmm9, xmm10
+00d0: 45 0f 28 eb                 ; movaps xmm13, xmm11         ; + ty'*ty'
+00d4: f3 45 0f 59 eb              ; mulss xmm13, xmm11
+00d9: f3 45 0f 58 cd              ; addss xmm9, xmm13
+00de: 45 0f 28 ec                 ; movaps xmm13, xmm12         ; + tz'*tz'
+00e2: f3 45 0f 59 ec              ; mulss xmm13, xmm12
+00e7: f3 45 0f 58 cd              ; addss xmm9, xmm13
+00ec: f3 45 0f 51 c9              ; sqrtss xmm9, xmm9           ; len = sqrt(len2)
+00f1: 45 0f 57 ed                 ; xorps xmm13, xmm13          ; 0.0f
+00f5: 45 0f 2e cd                 ; ucomiss xmm9, xmm13         ; len <= 0.0f or NaN?
+00f9: 76 1a                       ; jbe deg                     ; -> 0x0116
+00fb: 45 0f 28 ee                 ; movaps xmm13, xmm14         ; inv = 1.0f / len
+00ff: f3 45 0f 5e e9              ; divss xmm13, xmm9
+0104: f3 45 0f 59 d5              ; mulss xmm10, xmm13          ; tx' *= inv
+0109: f3 45 0f 59 dd              ; mulss xmm11, xmm13          ; ty' *= inv
+010e: f3 45 0f 59 e5              ; mulss xmm12, xmm13          ; tz' *= inv
+0113: eb 0c                       ; jmp handed                  ; -> 0x0122
+0115: 45 0f 28 d6                 ; deg: movaps xmm10, xmm14    ; (1.0, 0.0, 0.0)
+0119: 45 0f 57 db                 ; xorps xmm11, xmm11
+011d: 45 0f 57 e4                 ; xorps xmm12, xmm12
+0121: 44 0f 28 c9                 ; handed: movaps xmm9, xmm1   ; cross.x = ny*tz - nz*ty
+0125: f3 44 0f 59 cd              ; mulss xmm9, xmm5
+012a: 44 0f 28 ea                 ; movaps xmm13, xmm2
+012e: f3 44 0f 59 ec              ; mulss xmm13, xmm4
+0133: f3 45 0f 5c cd              ; subss xmm9, xmm13
+0138: f3 44 0f 59 ce              ; mulss xmm9, xmm6            ; cross.x*bitan.x
+013d: f3 0f 59 d3                 ; mulss xmm2, xmm3            ; cy = nz*tx - nx*tz
+0141: 44 0f 28 e8                 ; movaps xmm13, xmm0
+0145: f3 44 0f 59 ed              ; mulss xmm13, xmm5
+014a: f3 41 0f 5c d5              ; subss xmm2, xmm13
+014f: f3 0f 59 d7                 ; mulss xmm2, xmm7            ; cy*by
+0153: f3 44 0f 58 ca              ; addss xmm9, xmm2
+0158: f3 0f 59 c4                 ; mulss xmm0, xmm4            ; cz = nx*ty - ny*tx
+015c: f3 0f 59 cb                 ; mulss xmm1, xmm3
+0160: f3 0f 5c c1                 ; subss xmm0, xmm1
+0164: f3 41 0f 59 c0              ; mulss xmm0, xmm8            ; cz*bz
+0169: f3 44 0f 58 c8              ; addss xmm9, xmm0            ; h = dot(cross(n,t), b)
+016e: 45 0f 57 ed                 ; xorps xmm13, xmm13          ; 0.0f
+0172: 45 0f 2e e9                 ; ucomiss xmm13, xmm9         ; 0.0f > h? (h < 0)
+0176: 77 06                       ; ja neg_sign                 ; -> 0x017f
+0178: 45 0f 28 ce                 ; movaps xmm9, xmm14          ; +1.0f
+017c: eb 04                       ; jmp store                   ; -> 0x0183
+017e: 45 0f 28 cf                 ; neg_sign: movaps xmm9, xmm15 ; -1.0f
+0182: f3 46 0f 11 14 1a           ; store: movss [rdx+r11], xmm10
+0188: f3 46 0f 11 5c 1a 04        ; movss [rdx+r11+4], xmm11
+018f: f3 46 0f 11 64 1a 08        ; movss [rdx+r11+8], xmm12
+0196: f3 46 0f 11 4c 1a 0c        ; movss [rdx+r11+12], xmm9
+019d: 49 ff c0                    ; inc r8
+01a0: e9 72 fe ff ff              ; jmp loop                    ; -> 0x0017
+01a5: 31 c0                       ; done: xor eax, eax
+01a7: c3                          ; ret
