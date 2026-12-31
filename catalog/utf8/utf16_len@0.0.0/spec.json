@@ -1131,36 +1131,65 @@
                     "name": "len"
                   },
                   "body": {
-                    "op": "eq",
-                    "a": {
-                      "op": "bitand",
-                      "a": {
-                        "op": "fold_at",
-                        "name": "u16_dfa",
-                        "index": {
-                          "op": "add",
+                    "op": "and",
+                    "args": [
+                      {
+                        "op": "ult",
+                        "a": {
+                          "op": "bitand",
                           "a": {
-                            "op": "var",
-                            "name": "k"
+                            "op": "fold_at",
+                            "name": "u16_dfa",
+                            "index": {
+                              "op": "var",
+                              "name": "k"
+                            }
                           },
                           "b": {
                             "op": "lit",
                             "sort": "u64",
-                            "v": 1
+                            "v": 15
                           }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 8
                         }
                       },
-                      "b": {
-                        "op": "lit",
-                        "sort": "u64",
-                        "v": 15
+                      {
+                        "op": "eq",
+                        "a": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "fold_at",
+                            "name": "u16_dfa",
+                            "index": {
+                              "op": "add",
+                              "a": {
+                                "op": "var",
+                                "name": "k"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 15
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 8
+                        }
                       }
-                    },
-                    "b": {
-                      "op": "lit",
-                      "sort": "u64",
-                      "v": 8
-                    }
+                    ]
                   }
                 }
               ]
