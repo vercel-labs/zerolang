@@ -627,10 +627,17 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       };
     }
     let thunkIdx = 0;
-    while (imports.length < MAX_PE_IMPORTS && lookupOff + (thunkIdx + 1) * 8 <= bytes.length) {
+    while (lookupOff + (thunkIdx + 1) * 8 <= bytes.length) {
       const lo = readU32LE(bytes, lookupOff + thunkIdx * 8);
       const hi = readU32LE(bytes, lookupOff + thunkIdx * 8 + 4);
       if (lo === 0 && hi === 0) break;
+      if (imports.length >= MAX_PE_IMPORTS) {
+        return {
+          ok: false,
+          code: "pe-too-many-imports",
+          message: `PE32+ import count exceeds fail-closed limit of ${String(MAX_PE_IMPORTS)}`,
+        };
+      }
       const entryIatRva = iatRva + thunkIdx * 8;
       thunkIdx++;
       if ((hi & 0x80000000) !== 0) {
@@ -697,12 +704,19 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
         return { ok: false, code: "pe-bad-imports", message: `PE32+ import directory RVA 0x${impRva.toString(16)} is unmapped` };
       }
       let descIdx = 0;
-      while (descIdx < MAX_PE_IMPORT_DLLS && impOff + (descIdx + 1) * 20 <= bytes.length) {
+      while (impOff + (descIdx + 1) * 20 <= bytes.length) {
         const dOff = impOff + descIdx * 20;
         const iltRva = readU32LE(bytes, dOff);
         const nameRva = readU32LE(bytes, dOff + 12);
         const iatRva = readU32LE(bytes, dOff + 16);
         if (iltRva === 0 && nameRva === 0 && iatRva === 0) break;
+        if (descIdx >= MAX_PE_IMPORT_DLLS) {
+          return {
+            ok: false,
+            code: "pe-too-many-imports",
+            message: `PE32+ import descriptor count exceeds fail-closed limit of ${String(MAX_PE_IMPORT_DLLS)}`,
+          };
+        }
         descIdx++;
         const dllNameOff = rvaToFileOffset(sections, nameRva);
         const dllName =
@@ -731,13 +745,20 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
         return { ok: false, code: "pe-bad-delay-imports", message: `PE32+ delay-load directory RVA 0x${delayRva.toString(16)} is unmapped` };
       }
       let descIdx = 0;
-      while (descIdx < MAX_PE_IMPORT_DLLS && delayOff + (descIdx + 1) * 32 <= bytes.length) {
+      while (delayOff + (descIdx + 1) * 32 <= bytes.length) {
         const dOff = delayOff + descIdx * 32;
         const grAttrs = readU32LE(bytes, dOff + 0);
         const rawDllName = readU32LE(bytes, dOff + 4);
         const rawIat = readU32LE(bytes, dOff + 12);
         const rawInt = readU32LE(bytes, dOff + 16);
         if (grAttrs === 0 && rawDllName === 0 && rawIat === 0 && rawInt === 0) break;
+        if (descIdx >= MAX_PE_IMPORT_DLLS) {
+          return {
+            ok: false,
+            code: "pe-too-many-imports",
+            message: `PE32+ delay-load descriptor count exceeds fail-closed limit of ${String(MAX_PE_IMPORT_DLLS)}`,
+          };
+        }
         descIdx++;
         const rvaMode = (grAttrs & 1) !== 0;
         const resolveField = (raw: number): number | null => {

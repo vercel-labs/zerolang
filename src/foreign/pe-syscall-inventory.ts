@@ -104,7 +104,7 @@ function countRawPatternsArm64(bytes: readonly number[]): number {
   let n = 0;
   for (let i = 0; i + 3 < bytes.length; i += 4) {
     const word = (bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24)) >>> 0;
-    if ((word & 0xffe0001c) === 0xd4000000) {
+    if (((word & 0xffe0001c) >>> 0) === 0xd4000000) {
       const ll = word & 3;
       if (ll === 1 || ll === 2 || ll === 3) n++;
     }
@@ -144,6 +144,9 @@ function buildPeInventoryFromParsed(
       truncated = true;
       return;
     }
+    if (size > MAX_SYMBOL_DECODE_BYTES) {
+      truncated = true;
+    }
     const sliceLen = Math.min(size, MAX_SYMBOL_DECODE_BYTES);
     const slice: number[] = [];
     for (let i = 0; i < sliceLen; i++) slice.push(bytes[fileOff + i]!);
@@ -152,6 +155,7 @@ function buildPeInventoryFromParsed(
       pe.target === "win32-x86_64" ? countRawPatternsX64(slice) : countRawPatternsArm64(slice);
 
     if (totalDecodedBytes + sliceLen > MAX_TOTAL_DECODED_BYTES) {
+      truncated = true;
       if (rawCount > 0) {
         rawSyscalls.push({
           vaddr: "0x" + startVa.toString(16),
@@ -196,7 +200,7 @@ function buildPeInventoryFromParsed(
       } else {
         for (let i = 0; i + 3 < slice.length && rawSyscalls.length < MAX_PE_RAW_SITES; i += 4) {
           const word = (slice[i]! | (slice[i + 1]! << 8) | (slice[i + 2]! << 16) | (slice[i + 3]! << 24)) >>> 0;
-          if ((word & 0xffe0001c) !== 0xd4000000) continue;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
           const ll = word & 3;
           const enc: PeRawSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
           if (enc === null) continue;
@@ -243,16 +247,42 @@ function buildPeInventoryFromParsed(
     }
   };
 
-  if (textSymbols.length > 0) {
-    for (let i = 0; i < textSymbols.length; i++) {
-      const s = textSymbols[i]!;
-      scanRange(s.name, s.rva, s.vaddr, s.file_offset, s.size);
+  const coveredBySec = new Map<number, { start: number; end: number }[]>();
+  for (let i = 0; i < textSymbols.length; i++) {
+    const s = textSymbols[i]!;
+    scanRange(s.name, s.rva, s.vaddr, s.file_offset, s.size);
+    let list = coveredBySec.get(s.section_index);
+    if (list === undefined) {
+      list = [];
+      coveredBySec.set(s.section_index, list);
     }
-  } else if (matchFilter === null || matchFilter.length === 0) {
+    list.push({ start: s.file_offset, end: s.file_offset + s.size });
+  }
+  // When scanning the whole image (no --match filter), also scan every uncovered executable byte
+  // gap so raw syscall/svc instructions hidden outside named symbols can never bypass verification.
+  if (matchFilter === null || matchFilter.length === 0) {
     for (let i = 0; i < pe.sections.length; i++) {
       const sec = pe.sections[i]!;
-      if (!sec.is_executable || sec.raw_size <= 0) continue;
-      scanRange(null, sec.virtual_address, pe.image_base + sec.virtual_address, sec.raw_ptr, sec.raw_size);
+      const scanBytes = sec.virtual_size > 0 ? Math.min(sec.raw_size, sec.virtual_size) : sec.raw_size;
+      if (!sec.is_executable || scanBytes <= 0) continue;
+      const secStart = sec.raw_ptr;
+      const secEnd = Math.min(bytes.length, secStart + scanBytes);
+      const intervals = coveredBySec.get(sec.index) ?? [];
+      intervals.sort((a, b) => a.start - b.start);
+      let cursor = secStart;
+      for (let k = 0; k < intervals.length; k++) {
+        const iv = intervals[k]!;
+        if (iv.start > cursor) {
+          const gapLen = Math.min(iv.start, secEnd) - cursor;
+          const rel = cursor - secStart;
+          scanRange(null, sec.virtual_address + rel, pe.image_base + sec.virtual_address + rel, cursor, gapLen);
+        }
+        if (iv.end > cursor) cursor = Math.min(iv.end, secEnd);
+      }
+      if (cursor < secEnd) {
+        const rel = cursor - secStart;
+        scanRange(null, sec.virtual_address + rel, pe.image_base + sec.virtual_address + rel, cursor, secEnd - cursor);
+      }
     }
   }
 
@@ -384,6 +414,14 @@ export function verifyForeignPeContainer(
   }
 
   const inv = buildPeInventoryFromParsed(bytes, pe, null);
+  if (inv.truncated) {
+    return {
+      ok: false,
+      code: "pe-verification-truncated",
+      message: "PE32+ executable scan exceeded decode/site budget; refusing fail-closed",
+      target: pe.target,
+    };
+  }
   const violations: string[] = [];
   for (let i = 0; i < inv.raw_syscalls.length; i++) {
     const rs = inv.raw_syscalls[i]!;

@@ -494,4 +494,21 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const parsedBad = parseForeignPe(badDelay);
   assert.equal(parsedBad.ok, false);
   assert.equal(parsedBad.code, "pe-bad-delay-imports");
+
+  // 5. Raw svc hidden in an uncovered .text gap after a clean exported function MUST be caught fail-closed!
+  const hiddenGapPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [{ name: "add_arm64", bytes: addArm64 }],
+  });
+  // Extend .text VirtualSize to 32 bytes and place `svc #0` (01 00 00 d4) at offset 0x408 (outside add_arm64's 8 B span!)
+  const gdv = new DataView(hiddenGapPe.buffer);
+  const secTblOff = 0x44 + 20 + 240;
+  gdv.setUint32(secTblOff + 8, 32, true); // .text VirtualSize = 32
+  hiddenGapPe[0x0408] = 0x01;
+  hiddenGapPe[0x0409] = 0x00;
+  hiddenGapPe[0x040a] = 0x00;
+  hiddenGapPe[0x040b] = 0xd4;
+  const verGap = verifyForeignPeContainer(hiddenGapPe);
+  assert.equal(verGap.ok, false);
+  assert.equal(verGap.code, "pe-policy-refused");
 });
