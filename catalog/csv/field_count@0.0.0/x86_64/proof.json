@@ -1,13 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-x86_64",
-  "reg_bindings": {
-    "row": "rdi",
-    "len": "rsi"
-  },
-  "ret_bindings": {
-    "fields": "rax"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -55,6 +48,18 @@
             }
           },
           {
+            "op": "ne",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
             "op": "ule",
             "a": {
               "op": "reg",
@@ -67,15 +72,67 @@
             }
           },
           {
-            "op": "uge",
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            ]
+          },
+          {
+            "op": "eq",
             "a": {
-              "op": "param",
-              "name": "len"
+              "op": "bitor",
+              "a": {
+                "op": "shl",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "reg",
+                "name": "rdx",
+                "sort": "u64"
+              }
             },
             "b": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 1
+              "op": "fold_at",
+              "name": "fstate",
+              "index": {
+                "op": "reg",
+                "name": "rcx",
+                "sort": "u64"
+              }
             }
           },
           {

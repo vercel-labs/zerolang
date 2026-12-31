@@ -1,19 +1,64 @@
 {
   "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "qcnt",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "elem"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 34
+          }
+        },
+        "then": {
+          "op": "add",
+          "a": {
+            "op": "acc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "else": {
+          "op": "acc"
+        }
+      }
+    }
+  ],
   "requires": [],
   "ensures": [
     {
       "op": "mem_unchanged_all"
     },
     {
-      "op": "ule",
+      "op": "eq",
       "a": {
         "op": "result",
         "name": "count"
       },
       "b": {
-        "op": "param",
-        "name": "len"
+        "op": "fold_at",
+        "name": "qcnt",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
       }
     }
   ]
