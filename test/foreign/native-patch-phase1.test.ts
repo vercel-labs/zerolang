@@ -2218,15 +2218,44 @@ test("Native patch isolation catches x86-64 branches straddling a symbol boundar
   assert.equal(app3.ok, false, "applyNativePatch must catch symbol->gap straddling 0f 84 rel32");
   assert.equal(app3.code, "target-tail-shared");
 
-  // 4. Positive control: straddling `e9 rel32` targets `fn_target` ENTRY (0x1005 + 0x0b = 0x1010) -> PASSES!
+  // 4. Straddling non-branch instruction hiding an interior short jump in its immediate:
+  //    `fn_sib` [0x1000, 0x1003) contains `b8 eb 11` and bytes `00 00` sit at 0x1003..0x1005
+  //    (`mov eax, 0x000011eb` straddles the boundary); byte offset 0x1001 holds `eb 11`
+  //    (`jmp 0x1003 + 0x11 = 0x1014`, interior to `fn_target` [0x1010, 0x101b)). Both check
+  //    and apply must still refuse with `target-tail-shared`!
   const code4 = new Array<number>(0x20).fill(0x90);
-  code4[0] = 0xe9;
-  code4[1] = 0x0b; code4[2] = 0x00; code4[3] = 0x00; code4[4] = 0x00;
+  code4[0] = 0xb8; // mov eax, imm32 (5 bytes straddling fn_sib size=3)
+  code4[1] = 0xeb; code4[2] = 0x11; // hidden `jmp +0x11` at 0x1001 -> 0x1014 interior!
+  code4[3] = 0x00; code4[4] = 0x00;
   for (let i = 0; i < X64_ORIG.length; i++) code4[0x10 + i] = X64_ORIG[i] as number;
   const elf4 = buildBoundaryStraddleElf(code4, [
-    { name: "fn_sib", vaddr: 0x1001, size: 0x0f },
+    { name: "fn_sib", vaddr: 0x1000, size: 3 },
     { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
   ]);
   const chk4 = checkNativePatch(elf4, { symbol: "fn_target", replacementBytes: newX64 });
-  assert.equal(chk4.ok, true, chk4.ok ? "" : chk4.message);
+  assert.equal(chk4.ok, false, "checkNativePatch must catch embedded short jmp inside straddling immediate");
+  assert.equal(chk4.code, "target-tail-shared");
+  const app4 = applyNativePatch(elf4, makeHandWrittenCodeOnlyManifest({
+    elfBytes: elf4,
+    target: "linux-x86_64",
+    symbol: "fn_target",
+    vaddr: 0x1010,
+    fileOffset: 0x1010,
+    origBytes: X64_ORIG,
+    newBytesPadded: newX64Padded,
+  }));
+  assert.equal(app4.ok, false, "applyNativePatch must catch embedded short jmp inside straddling immediate");
+  assert.equal(app4.code, "target-tail-shared");
+
+  // 5. Positive control: straddling `e9 rel32` targets `fn_target` ENTRY (0x1005 + 0x0b = 0x1010) -> PASSES!
+  const code5 = new Array<number>(0x20).fill(0x90);
+  code5[0] = 0xe9;
+  code5[1] = 0x0b; code5[2] = 0x00; code5[3] = 0x00; code5[4] = 0x00;
+  for (let i = 0; i < X64_ORIG.length; i++) code5[0x10 + i] = X64_ORIG[i] as number;
+  const elf5 = buildBoundaryStraddleElf(code5, [
+    { name: "fn_sib", vaddr: 0x1001, size: 0x0f },
+    { name: "fn_target", vaddr: 0x1010, size: X64_ORIG.length },
+  ]);
+  const chk5 = checkNativePatch(elf5, { symbol: "fn_target", replacementBytes: newX64 });
+  assert.equal(chk5.ok, true, chk5.ok ? "" : chk5.message);
 });

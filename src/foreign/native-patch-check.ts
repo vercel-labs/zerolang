@@ -618,6 +618,16 @@ function scanSiblingForInteriorBranch(
       const dest = baseVa + dec.branchTarget;
       if (dest > targetVa && dest < targetEnd) return dest;
     }
+    if (off + dec.length > size) {
+      // Instruction straddles the symbol's declared end boundary: always run the raw bytewise
+      // interior-branch scan across its bytes in `[off, size)` so an embedded branch (e.g.
+      // `eb rel8` inside a straddling immediate) cannot hide behind read-ahead decoding.
+      for (let k = off; k < size; k++) {
+        const rawHit = x64RawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
+        if (rawHit !== null) return rawHit;
+      }
+      return null;
+    }
     off += dec.length;
   }
   return null;
