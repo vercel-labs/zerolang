@@ -917,29 +917,26 @@ export function resolvePeSymbol(
       message: `symbol "${sym.name}" is ${String(sym.size)} bytes, past the ${String(MAX_RESOLVE_PE_SYMBOL_BYTES)}-byte limit`,
     };
   }
-  // Trim trailing alignment padding directly on raw bytes without running a full decoder over huge spans.
-  let trimEnd = sym.size;
-  if (pe.target === "win32-x86_64") {
-    while (trimEnd > 1) {
-      const b = image[sym.file_offset + trimEnd - 1]!;
-      if (b !== 0x90 && b !== 0xcc && b !== 0x00) break;
-      trimEnd--;
-    }
-  } else {
-    while (trimEnd >= 8 && (trimEnd & 3) === 0) {
-      const off = sym.file_offset + trimEnd - 4;
+  // On fixed-width ARM64 (4-byte instructions), trailing zero/NOP words can be trimmed in O(padding)
+  // without running a full decode. On variable-length x86-64, NEVER raw-strip trailing 0x00/0x90/0xcc
+  // bytes before decoding (an operand such as `jmp rel32` = `e9 00 00 00 00` legitimately ends in 0x00);
+  // only trim decoded trailing nop/int3 instructions after a terminating instruction when compact (<= 64 KiB).
+  let copyLen = sym.size;
+  if (pe.target === "win32-aarch64") {
+    while (copyLen >= 8 && (copyLen & 3) === 0) {
+      const off = sym.file_offset + copyLen - 4;
       const w = readU32LE(image, off);
       if (w !== 0x00000000 && w !== 0xd503201f) break; // zero or ARM64 NOP
-      trimEnd -= 4;
+      copyLen -= 4;
     }
   }
-  const out: number[] = new Array<number>(trimEnd);
-  for (let i = 0; i < trimEnd; i++) {
+  const out: number[] = new Array<number>(copyLen);
+  for (let i = 0; i < copyLen; i++) {
     out[i] = image[sym.file_offset + i]!;
   }
   let trimmed = out;
-  // For compact functions (<= 64 KiB), optionally trim multi-byte NOP sleds after a terminating instruction.
-  if (trimEnd <= 65536) {
+  // For compact functions (<= 64 KiB), trim decoded trailing nop/int3 padding after a terminating instruction.
+  if (copyLen <= 65536) {
     const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, out);
     if (dec.ok && dec.insns.length > 0) {
       let lastReal = dec.insns.length - 1;

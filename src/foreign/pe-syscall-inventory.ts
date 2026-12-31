@@ -194,9 +194,10 @@ function buildPeInventoryFromParsed(
   ): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
     if (truncated) return;
-    // Deduplicate identical (fileOff, size) spans across symbol aliases and gap sweeps so thousands of
-    // COFF symbol aliases pointing to the same span are decoded and scanned at most ONCE.
-    const rangeKey = `${String(fileOff)}:${String(size)}`;
+    // Deduplicate identical (startRva, fileOff, size) spans across symbol aliases and gap sweeps so
+    // COFF symbol aliases at the same RVA are decoded once, while the same file bytes mapped at two
+    // distinct RVAs are decoded at EACH RVA so every relative branch target is discovered!
+    const rangeKey = `${String(startRva)}:${String(fileOff)}:${String(size)}`;
     if (seenScanRanges.has(rangeKey)) return;
     seenScanRanges.add(rangeKey);
     scanRangeCount += 1;
@@ -336,6 +337,7 @@ function buildPeInventoryFromParsed(
         continue;
       }
       decodedTraps++;
+      if (reportedOffsets.has(fileOff + ins.offset)) continue;
       if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
         truncated = true;
         continue;
@@ -441,9 +443,40 @@ function buildPeInventoryFromParsed(
     }
 
     allCoveredSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
-    for (let i = 0; i < disjointExec.length; i++) {
+    // Decode uncovered executable gaps per distinct (fileOff -> RVA) mapping so aliased PE sections
+    // mapping the same file bytes at multiple RVAs still contribute their relative branch targets
+    // (strictly bounded by `MAX_TOTAL_DECODED_BYTES` and `MAX_PE_SCAN_RANGES` fail-closed).
+    const mappingGroups = new Map<number, { start: number; end: number; rvaBase: number }[]>();
+    for (let i = 0; i < rawExecSpans.length; i++) {
+      const sp = rawExecSpans[i]!;
+      const delta = sp.rvaBase - sp.start;
+      let grp = mappingGroups.get(delta);
+      if (grp === undefined) {
+        grp = [];
+        mappingGroups.set(delta, grp);
+      }
+      grp.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+    }
+    const perMappingExec: { start: number; end: number; rvaBase: number }[] = [];
+    for (const grp of mappingGroups.values()) {
+      grp.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+      for (let i = 0; i < grp.length; i++) {
+        const sp = grp[i]!;
+        if (
+          perMappingExec.length === 0 ||
+          perMappingExec[perMappingExec.length - 1]!.rvaBase - perMappingExec[perMappingExec.length - 1]!.start !==
+            sp.rvaBase - sp.start ||
+          sp.start > perMappingExec[perMappingExec.length - 1]!.end
+        ) {
+          perMappingExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+        } else if (sp.end > perMappingExec[perMappingExec.length - 1]!.end) {
+          perMappingExec[perMappingExec.length - 1]!.end = sp.end;
+        }
+      }
+    }
+    for (let i = 0; i < perMappingExec.length; i++) {
       if (truncated) break;
-      const iv = disjointExec[i]!;
+      const iv = perMappingExec[i]!;
       let cursor = iv.start;
       for (let k = 0; k < allCoveredSpans.length; k++) {
         if (truncated) break;

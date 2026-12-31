@@ -889,4 +889,69 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   assert.equal(resBig.ok, false);
   assert.equal(resBig.code, "pe-symbol-too-large");
   assert.equal(bigMs < 500, true, `resolvePeSymbol took too long: ${String(bigMs)}ms`);
+
+  // 19. Regression: x64 tail-call thunk ending in 0x00/0x90/0xcc operand bytes (`jmp rel32` = `e9 00 00 00 00`)
+  //     MUST NOT have its displacement bytes stripped as padding!
+  const thunkPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [{ name: "tail_thunk", bytes: [0xe9, 0x00, 0x00, 0x00, 0x00] }],
+  });
+  const parsedThunk = parseForeignPe(thunkPe);
+  assert.equal(parsedThunk.ok, true);
+  const resolvedThunk = resolvePeSymbol(thunkPe, parsedThunk.pe, "tail_thunk");
+  assert.equal(resolvedThunk.ok, true);
+  assert.deepEqual(resolvedThunk.bytes, [0xe9, 0x00, 0x00, 0x00, 0x00]);
+
+  // 20. Security regression: same file bytes mapped at TWO distinct RVAs (.tx0 @ RVA 0x1000, .tx1 @ RVA 0x2000)
+  //     where the SECOND mapping's relative `jmp` lands on embedded `0f 05` inside `.tx2` (@ RVA 0x3003)
+  //     MUST NOT be deduplicated away and MUST cause verify-pe to refuse fail-closed!
+  const dualRvaPe = new Uint8Array(0x2000);
+  const drdv = new DataView(dualRvaPe.buffer);
+  dualRvaPe[0] = 0x4d; dualRvaPe[1] = 0x5a;
+  drdv.setUint32(0x3c, 0x40, true);
+  dualRvaPe[0x40] = 0x50; dualRvaPe[0x41] = 0x45;
+  drdv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  drdv.setUint16(0x46, 3, true); // 3 executable sections
+  drdv.setUint16(0x44 + 16, 240, true);
+  drdv.setUint16(0x58, 0x20b, true);
+  drdv.setBigUint64(0x58 + 24, 0x140000000n, true);
+  drdv.setUint32(0x58 + 108, 16, true);
+  // Point DataDirectory[3] (.pdata) to 0x800 (12 bytes) defining `tricky` at RVA 0x3000..0x3006
+  drdv.setUint32(0x58 + 112 + 3 * 8, 0x3200, true);
+  drdv.setUint32(0x58 + 112 + 3 * 8 + 4, 12, true);
+  const drstbl = 0x58 + 240;
+  // .tx0: file 0x400..0x405 -> RVA 0x1000
+  writeAscii(dualRvaPe, drstbl, ".tx0");
+  drdv.setUint32(drstbl + 8, 5, true);
+  drdv.setUint32(drstbl + 12, 0x1000, true);
+  drdv.setUint32(drstbl + 16, 5, true);
+  drdv.setUint32(drstbl + 20, 0x400, true);
+  drdv.setUint32(drstbl + 36, 0x60000020, true);
+  // .tx1: SAME file bytes 0x400..0x405 -> RVA 0x2000!
+  writeAscii(dualRvaPe, drstbl + 40, ".tx1");
+  drdv.setUint32(drstbl + 40 + 8, 5, true);
+  drdv.setUint32(drstbl + 40 + 12, 0x2000, true);
+  drdv.setUint32(drstbl + 40 + 16, 5, true);
+  drdv.setUint32(drstbl + 40 + 20, 0x400, true);
+  drdv.setUint32(drstbl + 40 + 36, 0x60000020, true);
+  // .tx2: file 0x600..0x820 -> RVA 0x3000 (`tricky` @ 0x3000..0x3006 + .pdata @ 0x3200)
+  writeAscii(dualRvaPe, drstbl + 80, ".tx2");
+  drdv.setUint32(drstbl + 80 + 8, 0x220, true);
+  drdv.setUint32(drstbl + 80 + 12, 0x3000, true);
+  drdv.setUint32(drstbl + 80 + 16, 0x220, true);
+  drdv.setUint32(drstbl + 80 + 20, 0x600, true);
+  drdv.setUint32(drstbl + 80 + 36, 0x60000020, true);
+  // Bytes at 0x400: `jmp +0x0ffe` (`e9 fe 0f 00 00`):
+  //   from .tx0 (0x1000) -> 0x1005 + 0x0ffe = 0x2003 (harmless)
+  //   from .tx1 (0x2000) -> 0x2005 + 0x0ffe = 0x3003 (lands right on embedded `0f 05` inside `tricky`!)
+  dualRvaPe[0x400] = 0xe9; dualRvaPe[0x401] = 0xfe; dualRvaPe[0x402] = 0x0f; dualRvaPe[0x403] = 0x00; dualRvaPe[0x404] = 0x00;
+  // Bytes at 0x600 (RVA 0x3000): `mov eax, 0x050f9090; ret` (`b8 90 90 0f 05 c3`) -> `0f 05` at RVA 0x3003!
+  const trickyBytes = [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3];
+  for (let i = 0; i < trickyBytes.length; i++) dualRvaPe[0x600 + i] = trickyBytes[i]!;
+  // .pdata @ 0x800 (RVA 0x3200): begin=0x3000, end=0x3006
+  drdv.setUint32(0x800, 0x3000, true);
+  drdv.setUint32(0x804, 0x3006, true);
+  const verDualRva = verifyForeignPeContainer(dualRvaPe);
+  assert.equal(verDualRva.ok, false);
+  assert.equal(verDualRva.code, "pe-policy-refused");
 });
