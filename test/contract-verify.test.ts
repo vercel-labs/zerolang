@@ -1089,6 +1089,15 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   // both arm64 ports prove under v1 `verifyLeaf`, and all 4 native bundles are clean in shadow-IR.
   { id: "font/sdf_seg7_glyph_f32", code: "capacity-overflow" },
   { id: "font/sdf_hex_row_f32", code: "capacity-overflow" },
+  // LLM inference math (`zerolang-simd-v1` x86-64 SSE/FP routines; v1 `LEAF_PROFILE` bans SSE/FP
+  // opcodes and caps leaf size at 128B). All 6 arm64 ports verify directly here, and all 12 native
+  // bundles verify under `zerolang-simd-v1` via `zero catalog verify --dir` + Z3 proofs.
+  { id: "llm/dot_q4_0_q8_0", code: "capacity-overflow" },
+  { id: "llm/dot_q8_0_q8_0", code: "capacity-overflow" },
+  { id: "llm/exp_f32_vec", code: "capacity-overflow" },
+  { id: "llm/gemm_tile_4x4_f32", code: "opcode-not-allowed" },
+  { id: "llm/gemv_q4_0_q8_0", code: "capacity-overflow" },
+  { id: "llm/gemv_q8_0_q8_0", code: "capacity-overflow" },
   // Wave 1A PR-12a (linear float32 HDR pipeline: `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` spans on AArch64);
   // all verified under their own profiles by `zero catalog verify --dir`.
   { id: "tex/sample_bilinear_f32", code: "capacity-overflow" },
