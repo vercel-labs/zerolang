@@ -1,0 +1,82 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "out",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "ctrl",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "n_segs",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "dt_q14",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "count",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "count"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "count"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "count"
+          },
+          "b": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "n_segs"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
