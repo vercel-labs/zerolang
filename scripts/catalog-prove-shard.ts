@@ -8,15 +8,17 @@
  *
  * Usage:
  *   node scripts/catalog-prove-shard.ts [--shard N] [--shards M] [--list] [--reconcile]
- *     [--rlimit N] [--timeout-ms N] [--no-cache] [--json] [--catalog-dir DIR]
+ *     [--rlimit N] [--timeout-ms N] [--no-cache] [--known-failing FILE] [--json]
+ *     [--catalog-dir DIR]
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { MAX_JSON_CHARS, asBool, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
+import { MAX_JSON_CHARS, asArr, asBool, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
 import { discoverCatalogBundleDirs, resolveBundleFileOnDisk, resolveV3BundleContext } from "../src/catalog/layout.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -24,7 +26,32 @@ import { isWasmTarget } from "../src/wasm/targets.ts";
 import { ROOT } from "../test/harness.ts";
 
 export const CATALOG_PROVE_SHARD_SCHEMA = "zerolang-catalog-prove-shard-v1";
+export const CATALOG_PROVE_KNOWN_FAILING_SCHEMA = "zerolang-catalog-prove-known-failing-v1";
 export const DEFAULT_CATALOG_PROVE_TIMEOUT_MS = 60_000;
+
+export type KnownFailingAllowedVerdict = "UNKNOWN" | "TIMEOUT";
+
+export type KnownFailingEntry = {
+  readonly id: string;
+  readonly allowedVerdict: KnownFailingAllowedVerdict;
+  readonly codeSha256: string;
+  readonly specSha256: string;
+  readonly reason: string;
+};
+
+export type KnownFailingLedger = {
+  readonly schema: typeof CATALOG_PROVE_KNOWN_FAILING_SCHEMA;
+  readonly entries: readonly KnownFailingEntry[];
+};
+
+export type CatalogInventoryReconcileResult =
+  | {
+      readonly ok: true;
+      readonly diskSpecFiles: number;
+      readonly manifestSpecEntries: number;
+      readonly discoveredObligations: number;
+    }
+  | { readonly ok: false; readonly message: string };
 
 export type CatalogProofObligation = {
   readonly obligationId: string;
@@ -49,6 +76,8 @@ export type CatalogObligationOutcome = {
   readonly verdict: string;
   readonly elapsedMs: number;
   readonly message: string | null;
+  readonly codeSha256?: string;
+  readonly specSha256?: string;
 };
 
 export type CatalogProveShardReport = {
@@ -60,6 +89,9 @@ export type CatalogProveShardReport = {
   readonly shardObligations: number;
   readonly proved: number;
   readonly failed: number;
+  readonly knownFailed?: number;
+  readonly unexpectedFailed?: number;
+  readonly unexpectedlyProved?: readonly string[];
   readonly elapsedMs: number;
   readonly results: readonly CatalogObligationOutcome[];
 };
@@ -143,6 +175,7 @@ export function discoverCatalogProofObligations(
     }
     const mParsed = parseJson(mLoaded.data.toString("utf8"));
     let cObj: ReturnType<typeof asObj> = null;
+    let manifestDeclaresSpec = false;
     if (mParsed.ok) {
       const mObj = asObj(mParsed.value);
       if (v3Ctx !== null && mObj !== null) {
@@ -156,14 +189,21 @@ export function discoverCatalogProofObligations(
         ) {
           continue;
         }
+        if (filesObj !== null) manifestDeclaresSpec = true;
         cObj = archEntry !== null ? asObj(objGet(archEntry, "contract")) : null;
       } else {
         const filesObj = mObj !== null ? asObj(objGet(mObj, "files")) : null;
         if (filesObj !== null && filesObj.keys.indexOf("spec.json") < 0) continue;
+        if (filesObj !== null) manifestDeclaresSpec = true;
       }
     }
     const resolvedSpec = resolveBundleFileOnDisk(bdir, "spec.json");
-    if (resolvedSpec === null) continue;
+    if (resolvedSpec === null) {
+      if (manifestDeclaresSpec) {
+        throw new Error(`bundle ${item.relDir} failed validation: manifest declares spec.json, but file is missing on disk`);
+      }
+      continue;
+    }
 
     const sealed = validateBundleDir(bdir);
     if (!sealed.ok) {
@@ -302,6 +342,250 @@ export function reconcileObligationShards(
   return { ok: true, total: seen.size };
 }
 
+/**
+ * Independently walks `catalogDir` on disk to verify that:
+ *   1. Every on-disk `spec.json` file is covered by at least one discovered obligation
+ *      (catches unsealed or orphaned `spec.json` files).
+ *   2. Every `manifest.json` arch entry declaring `spec.json` in `files` corresponds
+ *      1-to-1 with a discovered obligation (catches silent discovery skips).
+ */
+export function reconcileCatalogInventory(
+  obligations: readonly CatalogProofObligation[],
+  catalogDir: string = join(ROOT, "catalog"),
+  repoRoot: string = ROOT,
+): CatalogInventoryReconcileResult {
+  const absCat = resolve(catalogDir);
+  if (!existsSync(absCat)) {
+    return { ok: false, message: `catalog directory does not exist: ${absCat}` };
+  }
+  const diskSpecs = new Set<string>();
+  let manifestSpecEntries = 0;
+
+  const walk = (dir: string): string | null => {
+    const entries = readdirSync(dir).sort();
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i] as string;
+      const full = join(dir, name);
+      const st = statSync(full);
+      if (st.isDirectory()) {
+        const err = walk(full);
+        if (err !== null) return err;
+        continue;
+      }
+      if (!st.isFile()) continue;
+      if (name === "spec.json") {
+        diskSpecs.add(realpathSync(full));
+      } else if (name === "manifest.json") {
+        const raw = readFileSync(full, "utf8");
+        const parsed = parseJson(raw, MAX_JSON_CHARS);
+        if (!parsed.ok) {
+          return `unreadable manifest.json at ${full}`;
+        }
+        const mObj = asObj(parsed.value);
+        if (mObj === null) return `manifest.json is not an object at ${full}`;
+        if (asString(objGet(mObj, "schema")) === "zerolang-manifest-v3") {
+          const arches = asObj(objGet(mObj, "arches"));
+          if (arches !== null) {
+            for (let ai = 0; ai < arches.keys.length; ai++) {
+              const akey = arches.keys[ai] as string;
+              const aObj = asObj(arches.values[ai] ?? null);
+              const filesObj = aObj !== null ? asObj(objGet(aObj, "files")) : null;
+              if (
+                filesObj !== null &&
+                (filesObj.keys.indexOf("spec.json") >= 0 || filesObj.keys.indexOf(`${akey}/spec.json`) >= 0)
+              ) {
+                manifestSpecEntries += 1;
+              }
+            }
+          }
+        } else {
+          const filesObj = asObj(objGet(mObj, "files"));
+          if (filesObj !== null && filesObj.keys.indexOf("spec.json") >= 0) {
+            manifestSpecEntries += 1;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const walkErr = walk(absCat);
+  if (walkErr !== null) return { ok: false, message: walkErr };
+
+  const coveredSpecs = new Set<string>();
+  for (let i = 0; i < obligations.length; i++) {
+    const ob = obligations[i] as CatalogProofObligation;
+    const specAbs = resolve(repoRoot, ob.bundleDir, ob.specRel);
+    if (!existsSync(specAbs)) {
+      return { ok: false, message: `discovered obligation ${ob.obligationId} points to missing spec ${specAbs}` };
+    }
+    coveredSpecs.add(realpathSync(specAbs));
+  }
+
+  for (const diskPath of diskSpecs) {
+    if (!coveredSpecs.has(diskPath)) {
+      const rel = relative(absCat, diskPath).split(sep).join("/");
+      return {
+        ok: false,
+        message: `unsealed or orphaned spec.json on disk is not covered by discovery: ${rel}`,
+      };
+    }
+  }
+
+  if (manifestSpecEntries !== obligations.length) {
+    return {
+      ok: false,
+      message: `manifest spec entry count (${String(manifestSpecEntries)}) disagrees with discovered obligations (${String(obligations.length)})`,
+    };
+  }
+
+  return {
+    ok: true,
+    diskSpecFiles: diskSpecs.size,
+    manifestSpecEntries,
+    discoveredObligations: obligations.length,
+  };
+}
+
+/**
+ * Parses and validates a shrink-only `zerolang-catalog-prove-known-failing-v1` ledger.
+ * Enforces sorted unique IDs and non-empty reasons; rejects stale IDs when `knownIds` is supplied.
+ */
+export function sha256File(filePath: string): string {
+  return "sha256:" + createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function isSha256Digest(s: string | null): s is string {
+  return s !== null && /^sha256:[0-9a-f]{64}$/.test(s);
+}
+
+/**
+ * Validates and loads a shrink-only known-failing catalog ledger.
+ * Every entry MUST pin `allowedVerdict` (`"UNKNOWN"` or `"TIMEOUT"` only — NEVER `"REFUTED"`,
+ * `"VACUOUS"`, or `"ERROR"`) plus exact `codeSha256` and `specSha256` digests so any change
+ * to a listed routine or any counterexample / error fails CI closed immediately.
+ */
+export function parseKnownFailingLedger(
+  rawJson: string,
+  knownIds?: ReadonlySet<string>,
+):
+  | {
+      readonly ok: true;
+      readonly ledger: KnownFailingLedger;
+      readonly idSet: ReadonlySet<string>;
+      readonly entryMap: ReadonlyMap<string, KnownFailingEntry>;
+    }
+  | { readonly ok: false; readonly message: string } {
+  const parsed = parseJson(rawJson, MAX_JSON_CHARS);
+  if (!parsed.ok) return { ok: false, message: `known-failing JSON parse error: ${parsed.message}` };
+  const root = asObj(parsed.value);
+  if (root === null) return { ok: false, message: "known-failing root must be a JSON object" };
+  const schema = asString(objGet(root, "schema"));
+  if (schema !== CATALOG_PROVE_KNOWN_FAILING_SCHEMA) {
+    return { ok: false, message: `unsupported known-failing schema '${String(schema)}'` };
+  }
+  const rawEntries = asArr(objGet(root, "entries"));
+  if (rawEntries === null) return { ok: false, message: "known-failing 'entries' must be an array" };
+
+  const entries: KnownFailingEntry[] = [];
+  const idSet = new Set<string>();
+  const entryMap = new Map<string, KnownFailingEntry>();
+  let prevId = "";
+  for (let i = 0; i < rawEntries.length; i++) {
+    const item = asObj(rawEntries[i] ?? null);
+    if (item === null) return { ok: false, message: `known-failing entries[${String(i)}] must be an object` };
+    const id = asString(objGet(item, "id"));
+    const allowedVerdict = asString(objGet(item, "allowedVerdict"));
+    const codeSha256 = asString(objGet(item, "codeSha256"));
+    const specSha256 = asString(objGet(item, "specSha256"));
+    const reason = asString(objGet(item, "reason"));
+    if (id === null || id.trim().length === 0) {
+      return { ok: false, message: `known-failing entries[${String(i)}].id must be a non-empty string` };
+    }
+    if (allowedVerdict !== "UNKNOWN" && allowedVerdict !== "TIMEOUT") {
+      return {
+        ok: false,
+        message: `known-failing entries[${String(i)}].allowedVerdict must be 'UNKNOWN' or 'TIMEOUT' (got '${String(allowedVerdict)}'; REFUTED/VACUOUS/ERROR may never be exempted)`,
+      };
+    }
+    if (!isSha256Digest(codeSha256)) {
+      return { ok: false, message: `known-failing entries[${String(i)}].codeSha256 must be sha256:<64 hex>` };
+    }
+    if (!isSha256Digest(specSha256)) {
+      return { ok: false, message: `known-failing entries[${String(i)}].specSha256 must be sha256:<64 hex>` };
+    }
+    if (reason === null || reason.trim().length === 0) {
+      return { ok: false, message: `known-failing entries[${String(i)}].reason must be a non-empty string` };
+    }
+    if (idSet.has(id)) {
+      return { ok: false, message: `duplicate known-failing obligation ID: ${id}` };
+    }
+    if (prevId.length > 0 && id < prevId) {
+      return { ok: false, message: `known-failing entries must be sorted by id (${id} after ${prevId})` };
+    }
+    if (knownIds !== undefined && !knownIds.has(id)) {
+      return { ok: false, message: `stale known-failing obligation ID not in catalog: ${id}` };
+    }
+    prevId = id;
+    idSet.add(id);
+    const entry: KnownFailingEntry = { id, allowedVerdict, codeSha256, specSha256, reason };
+    entries.push(entry);
+    entryMap.set(id, entry);
+  }
+  return { ok: true, ledger: { schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries }, idSet, entryMap };
+}
+
+/**
+ * Evaluates shard outcomes against an optional shrink-only known-failing entry map.
+ * An exemption applies ONLY when ALL of the following match:
+ *   1. `obligationId` is listed in `knownFailing`
+ *   2. `r.verdict === entry.allowedVerdict` (`"UNKNOWN"` or `"TIMEOUT"` — NEVER `"REFUTED"`, `"VACUOUS"`, or `"ERROR"`)
+ *   3. `r.codeSha256 === entry.codeSha256` and `r.specSha256 === entry.specSha256`
+ * Any counterexample (`REFUTED`), vacuity, error, or code/spec change immediately fails the shard.
+ */
+export function evaluateShardOutcomes(
+  results: readonly CatalogObligationOutcome[],
+  knownFailing: ReadonlyMap<string, KnownFailingEntry> | null,
+): {
+  readonly ok: boolean;
+  readonly proved: number;
+  readonly failed: number;
+  readonly knownFailed: number;
+  readonly unexpectedFailed: number;
+  readonly unexpectedlyProved: readonly string[];
+} {
+  let proved = 0;
+  let failed = 0;
+  let knownFailed = 0;
+  let unexpectedFailed = 0;
+  const unexpectedlyProved: string[] = [];
+
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i] as CatalogObligationOutcome;
+    const entry = knownFailing !== null ? knownFailing.get(r.obligationId) : undefined;
+    if (r.ok) {
+      proved += 1;
+      if (entry !== undefined) unexpectedlyProved.push(r.obligationId);
+    } else {
+      failed += 1;
+      const verdictMatches =
+        entry !== undefined &&
+        (entry.allowedVerdict === "UNKNOWN" || entry.allowedVerdict === "TIMEOUT") &&
+        r.verdict === entry.allowedVerdict;
+      const hashesMatch =
+        entry !== undefined &&
+        r.codeSha256 !== undefined &&
+        r.specSha256 !== undefined &&
+        r.codeSha256 === entry.codeSha256 &&
+        r.specSha256 === entry.specSha256;
+      if (verdictMatches && hashesMatch) knownFailed += 1;
+      else unexpectedFailed += 1;
+    }
+  }
+  const ok = results.length > 0 && unexpectedFailed === 0 && unexpectedlyProved.length === 0;
+  return { ok, proved, failed, knownFailed, unexpectedFailed, unexpectedlyProved };
+}
+
 export function buildProveCliArgs(
   obligation: CatalogProofObligation,
   opts: {
@@ -384,6 +668,7 @@ export function runCatalogProveShard(opts: {
   readonly timeoutMs?: number;
   readonly noCache?: boolean;
   readonly requireZ3?: boolean;
+  readonly knownFailingPath?: string;
 }): CatalogProveShardReport {
   const repoRoot = opts.repoRoot ?? ROOT;
   const catalogDir = opts.catalogDir ?? join(repoRoot, "catalog");
@@ -400,21 +685,35 @@ export function runCatalogProveShard(opts: {
   }
 
   const all = discoverCatalogProofObligations(catalogDir, repoRoot);
+  const inv = reconcileCatalogInventory(all, catalogDir, repoRoot);
+  if (!inv.ok) {
+    throw new Error(`catalog inventory reconciliation failed: ${inv.message}`);
+  }
   const rec = reconcileObligationShards(all, opts.shards);
   if (!rec.ok) {
     throw new Error(`obligation shard reconciliation failed: ${rec.message}`);
+  }
+  let knownFailingMap: ReadonlyMap<string, KnownFailingEntry> | null = null;
+  if (opts.knownFailingPath !== undefined && opts.knownFailingPath.length > 0) {
+    const allIds = new Set(all.map((o) => o.obligationId));
+    const parsedKf = parseKnownFailingLedger(readFileSync(resolve(opts.knownFailingPath), "utf8"), allIds);
+    if (!parsedKf.ok) {
+      throw new Error(`invalid --known-failing ledger: ${parsedKf.message}`);
+    }
+    knownFailingMap = parsedKf.entryMap;
   }
   const slice = shardObligations(all, opts.shard, opts.shards);
 
   const wasmTempDir = mkdtempSync(join(tmpdir(), "zl-cat-prove-"));
   const results: CatalogObligationOutcome[] = [];
-  let proved = 0;
-  let failed = 0;
   const tStart = Date.now();
 
   try {
     for (let i = 0; i < slice.length; i++) {
       const ob = slice[i] as CatalogProofObligation;
+      const bdir = resolve(repoRoot, ob.bundleDir);
+      const codeSha256 = sha256File(join(bdir, ob.codeHexRel));
+      const specSha256 = sha256File(join(bdir, ob.specRel));
       const t0 = Date.now();
       let ok = false;
       let verdict = "ERROR";
@@ -437,7 +736,7 @@ export function runCatalogProveShard(opts: {
             message = `non-JSON output (exit ${String(res.status)}): ${(res.stderr || res.stdout).slice(0, 200)}`;
           } else {
             const repOk = asBool(objGet(repObj, "ok")) === true;
-            const repVerdict = asString(objGet(repObj, "verdict")) ?? "UNKNOWN";
+            const repVerdict = asString(objGet(repObj, "verdict")) ?? "ERROR";
             verdict = repVerdict;
             if (res.status === 0 && repOk && repVerdict === "PROVED") {
               ok = true;
@@ -449,8 +748,6 @@ export function runCatalogProveShard(opts: {
       } catch (err) {
         message = err instanceof Error ? err.message : String(err);
       }
-      if (ok) proved += 1;
-      else failed += 1;
       results.push({
         obligationId: ob.obligationId,
         target: ob.target,
@@ -458,21 +755,27 @@ export function runCatalogProveShard(opts: {
         verdict,
         elapsedMs: Date.now() - t0,
         message,
+        codeSha256,
+        specSha256,
       });
     }
   } finally {
     rmSync(wasmTempDir, { recursive: true, force: true });
   }
 
+  const evalSummary = evaluateShardOutcomes(results, knownFailingMap);
   return {
     schema: CATALOG_PROVE_SHARD_SCHEMA,
-    ok: failed === 0 && proved === slice.length && slice.length > 0,
+    ok: evalSummary.ok,
     shard: opts.shard,
     shards: opts.shards,
     totalObligations: all.length,
     shardObligations: slice.length,
-    proved,
-    failed,
+    proved: evalSummary.proved,
+    failed: evalSummary.failed,
+    knownFailed: evalSummary.knownFailed,
+    unexpectedFailed: evalSummary.unexpectedFailed,
+    unexpectedlyProved: evalSummary.unexpectedlyProved,
     elapsedMs: Date.now() - tStart,
     results,
   };
@@ -495,33 +798,62 @@ function main(argv: readonly string[]): number {
   try {
     const shard = wholeCount(flag("--shard") ?? process.env["CATALOG_PROVE_SHARD"], 1, "shard");
     const shards = wholeCount(flag("--shards") ?? process.env["CATALOG_PROVE_SHARDS"], 1, "shards");
-    const rlimitRaw = flag("--rlimit");
-    const rlimit = rlimitRaw !== undefined ? wholeCount(rlimitRaw, 1, "rlimit") : undefined;
+    const rlimitRaw = flag("--rlimit") ?? process.env["CATALOG_PROVE_RLIMIT"];
+    const rlimit = rlimitRaw !== undefined && rlimitRaw.trim() !== "" ? wholeCount(rlimitRaw, 1, "rlimit") : undefined;
     const timeoutMs = wholeCount(flag("--timeout-ms"), DEFAULT_CATALOG_PROVE_TIMEOUT_MS, "timeout-ms");
     const catalogDir = flag("--catalog-dir") ?? join(ROOT, "catalog");
+    const knownFailingPath = flag("--known-failing") ?? process.env["CATALOG_PROVE_KNOWN_FAILING"];
     const jsonOut = argv.includes("--json");
     const noCache = argv.includes("--no-cache");
 
     const all = discoverCatalogProofObligations(catalogDir, ROOT);
     if (argv.includes("--reconcile")) {
+      const inv = reconcileCatalogInventory(all, catalogDir, ROOT);
+      if (!inv.ok) {
+        process.stderr.write(`catalog prove inventory reconcile failed: ${inv.message}\n`);
+        return 1;
+      }
       const rec = reconcileObligationShards(all, shards);
       if (!rec.ok) {
         process.stderr.write(`catalog prove reconcile failed: ${rec.message}\n`);
         return 1;
       }
+      let knownFailingCount = 0;
+      if (knownFailingPath !== undefined && knownFailingPath.length > 0) {
+        const allIds = new Set(all.map((o) => o.obligationId));
+        const kf = parseKnownFailingLedger(readFileSync(resolve(knownFailingPath), "utf8"), allIds);
+        if (!kf.ok) {
+          process.stderr.write(`catalog prove known-failing check failed: ${kf.message}\n`);
+          return 1;
+        }
+        knownFailingCount = kf.ledger.entries.length;
+      }
       if (jsonOut) {
-        process.stdout.write(JSON.stringify({ ok: true, totalObligations: rec.total, shards }) + "\n");
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            totalObligations: rec.total,
+            diskSpecFiles: inv.diskSpecFiles,
+            manifestSpecEntries: inv.manifestSpecEntries,
+            knownFailingCount,
+            shards,
+          }) + "\n",
+        );
       } else {
-        process.stdout.write(`reconciled ${String(rec.total)} catalog proof obligations across ${String(shards)} shards\n`);
+        process.stdout.write(
+          `reconciled ${String(rec.total)} catalog proof obligations (${String(inv.diskSpecFiles)} spec files) across ${String(shards)} shards\n`,
+        );
       }
       return 0;
     }
 
     if (argv.includes("--list")) {
       const slice = shardObligations(all, shard, shards);
+      const lines: string[] = [];
       for (let i = 0; i < slice.length; i++) {
-        process.stdout.write((slice[i] as CatalogProofObligation).obligationId + "\n");
+        lines.push((slice[i] as CatalogProofObligation).obligationId);
       }
+      process.stdout.write(lines.join("\n") + "\n");
       return 0;
     }
 
@@ -534,20 +866,23 @@ function main(argv: readonly string[]): number {
       timeoutMs,
       noCache,
       requireZ3: process.env["ZERO_REQUIRE_Z3"] === "1",
+      knownFailingPath,
     });
 
     if (jsonOut) {
       process.stdout.write(JSON.stringify(report) + "\n");
-    } else {
-      process.stderr.write(
-        `catalog prove shard ${String(report.shard)}/${String(report.shards)}: ${String(report.proved)}/${String(report.shardObligations)} PROVED (${String(report.elapsedMs)} ms)\n`,
-      );
-      for (let i = 0; i < report.results.length; i++) {
-        const r = report.results[i] as CatalogObligationOutcome;
-        if (!r.ok) {
-          process.stderr.write(`  FAIL ${r.obligationId} [${r.verdict}]: ${r.message ?? ""}\n`);
-        }
+    }
+    process.stderr.write(
+      `catalog prove shard ${String(report.shard)}/${String(report.shards)}: ${String(report.proved)}/${String(report.shardObligations)} PROVED, ${String(report.knownFailed ?? 0)} known-failing, ${String(report.unexpectedFailed ?? report.failed)} unexpected-failing (${String(report.elapsedMs)} ms)\n`,
+    );
+    for (let i = 0; i < report.results.length; i++) {
+      const r = report.results[i] as CatalogObligationOutcome;
+      if (!r.ok) {
+        process.stderr.write(`  FAIL ${r.obligationId} [${r.verdict}] (${String(r.elapsedMs)}ms): ${r.message ?? ""}\n`);
       }
+    }
+    for (const up of report.unexpectedlyProved ?? []) {
+      process.stderr.write(`  SHRINK-LEDGER ${up}: listed in known-failing but now PROVED; remove it\n`);
     }
     return report.ok ? 0 : 1;
   } catch (err) {
@@ -557,5 +892,5 @@ function main(argv: readonly string[]): number {
 }
 
 if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1]) {
-  process.exit(main(process.argv.slice(2)));
+  process.exitCode = main(process.argv.slice(2));
 }
