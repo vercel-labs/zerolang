@@ -1745,6 +1745,26 @@ refused as `cov-empty-target`.
       `verdict: "counterexample"` (`prove-equiv-counterexample`, exit 1) and writes no proof file.
     - Loops, unmodeled opcodes, timeouts, and vacuous preconditions fail closed (`verdict: "unknown"`,
       exit 1).
+  - Phase 3 new-segment call-site retargeting (`--placement new-segment [--allow-direct-callers-only]`):
+    - Keeps the original function at `orig_va` 100% untouched (`orig-slot-must-stay-untouched` if any
+      splice overlaps it), relocates the ELF64 Program Header Table into a new page-aligned `PF_R`
+      `PT_LOAD` (`append_pages` `kind: "pht_ro"`, `flags: 4`) and places the replacement at `fast_va`
+      in a new page-aligned `PF_R|PF_X` `W^X` `PT_LOAD` (`append_pages` `kind: "code_rx"`, `flags: 5`)
+      strictly past `max(PT_LOAD.p_vaddr + max(p_filesz, p_memsz))` (lifting `elf-phdr-no-slot` and
+      enforcing `.bss` non-overlap via `elf-bss-overlap` and `0x1000` x86-64 / `0x10000` AArch64
+      alignment via `elf-page-size-unsupported`).
+    - Audits `.dynsym`, `.rela.*`/`.relr.dyn`, `.init_array`/`.fini_array`/`.preinit_array`, and
+      PC-relative `lea [rip+disp]`/`adr`/`adrp+add` instructions, failing closed with
+      `target-address-taken` unless `--allow-direct-callers-only` (`direct_callers_only: true`) is
+      explicitly declared.
+    - Enumerates every direct incoming `call rel32`/`jmp rel32` (x86-64) or `bl imm26`/`b imm26`
+      (AArch64) targeting `orig_va` (`kind: "call_site"` splices + 2 `kind: "elf_header"` splices
+      for `e_phoff`/`e_phnum`) and verifies strict read-only guard discipline on every CFG path
+      reaching any fallback tail-jump (`jmp orig_va`/`b orig_va`, refusing impure guards with
+      `patch-fallback-guard-impure`).
+    - `native-patch-revert` verifies all `append_pages` and inter-page zero padding, restores all
+      `elf_header` and `call_site` splices, truncates back to `input_binary_bytes`, and verifies
+      exact `sha256(reverted) === input_binary_sha256`.
 
 
 

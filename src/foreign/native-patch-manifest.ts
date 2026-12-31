@@ -14,6 +14,7 @@ import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
 
 import {
   asArr,
+  asBool,
   asObj,
   asSafeInt,
   asString,
@@ -28,13 +29,26 @@ export const NATIVE_PATCH_CHECK_SCHEMA = "zerolang-native-patch-check-v1";
 export const NATIVE_PATCH_RECEIPT_SCHEMA = "zerolang-native-patch-receipt-v1";
 
 export const MAX_NATIVE_PATCH_MANIFEST_BYTES = 1_048_576;
-export const MAX_NATIVE_PATCH_SPLICES = 16;
+export const MAX_NATIVE_PATCH_SPLICES = 256;
+export const MAX_NATIVE_PATCH_APPEND_PAGES = 4;
 export const MAX_NATIVE_PATCH_SPLICE_BYTES = 65_536;
+export const MAX_NATIVE_PATCH_APPEND_BYTES = 262_144;
 export const MAX_EH_FRAME_SCAN_RECORDS = 262_144;
 
-export type NativePatchPlacement = "in-place";
+export type NativePatchPlacement = "in-place" | "new-segment";
 export type NativePatchAssuranceTier = "safety-only" | "differential-tested" | "proved-equivalent";
-export type NativePatchSpliceKind = "code" | "eh_frame_cfa";
+export type NativePatchSpliceKind = "code" | "eh_frame_cfa" | "elf_header" | "call_site";
+export type NativePatchAppendPageKind = "pht_ro" | "code_rx";
+
+export type NativePatchAppendPage = {
+  label: string;
+  kind: NativePatchAppendPageKind;
+  file_offset: number;
+  vaddr: string;
+  flags: number;
+  length: number;
+  hex: string;
+};
 export type NativePatchBufferContractKind =
   | "buf-len-to-u64"
   | "bytes-slice-to-u64"
@@ -92,6 +106,8 @@ export type NativePatchManifest = {
   placement: NativePatchPlacement;
   target_symbol: string;
   target_vaddr: string;
+  fast_vaddr?: string;
+  direct_callers_only?: boolean;
   profile: string;
   abi: string;
   arg_contract: NativePatchArgContract;
@@ -103,6 +119,7 @@ export type NativePatchManifest = {
   expected_output_sha256: string;
   expected_output_bytes: number;
   splices: NativePatchSplice[];
+  append_pages?: NativePatchAppendPage[];
 };
 
 export type NativePatchManifestParseResult =
@@ -265,6 +282,8 @@ const MANIFEST_KEYS: readonly string[] = [
   "placement",
   "target_symbol",
   "target_vaddr",
+  "fast_vaddr",
+  "direct_callers_only",
   "profile",
   "abi",
   "arg_contract",
@@ -276,6 +295,17 @@ const MANIFEST_KEYS: readonly string[] = [
   "expected_output_sha256",
   "expected_output_bytes",
   "splices",
+  "append_pages",
+];
+
+const APPEND_PAGE_KEYS: readonly string[] = [
+  "label",
+  "kind",
+  "file_offset",
+  "vaddr",
+  "flags",
+  "length",
+  "hex",
 ];
 
 const ARG_CONTRACT_KEYS: readonly string[] = ["kind", "justification"];
@@ -372,13 +402,14 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
     return fail("container-not-supported", `manifest container must be "elf64" in Phase 1`);
   }
 
-  const placement = asString(objGet(root, "placement"));
-  if (placement !== "in-place") {
+  const placementRaw = asString(objGet(root, "placement"));
+  if (placementRaw !== "in-place" && placementRaw !== "new-segment") {
     return fail(
       "placement-not-supported",
-      `Phase 1 only supports placement "in-place" (got ${placement === null ? "missing" : `"${placement}"`})`,
+      `manifest placement must be "in-place" or "new-segment" (got ${placementRaw === null ? "missing" : `"${placementRaw}"`})`,
     );
   }
+  const placement: NativePatchPlacement = placementRaw;
 
   const targetSymbol = asString(objGet(root, "target_symbol"));
   if (targetSymbol === null || targetSymbol.length === 0 || targetSymbol.length > 4096) {
@@ -569,11 +600,47 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
   }
 
   const outputBytes = asSafeInt(objGet(root, "expected_output_bytes"));
-  if (outputBytes === null || outputBytes !== inputBytes) {
-    return fail(
-      "manifest-invalid",
-      "in-place manifest requires expected_output_bytes === input_binary_bytes",
-    );
+  if (placement === "in-place") {
+    if (outputBytes === null || outputBytes !== inputBytes) {
+      return fail(
+        "manifest-invalid",
+        "in-place manifest requires expected_output_bytes === input_binary_bytes",
+      );
+    }
+  } else {
+    if (outputBytes === null || outputBytes <= inputBytes || outputBytes - inputBytes > 16 * 1024 * 1024) {
+      return fail(
+        "manifest-invalid",
+        "new-segment manifest requires expected_output_bytes strictly greater than input_binary_bytes (at most +16 MiB)",
+      );
+    }
+  }
+
+  let fastVaddr: string | undefined = undefined;
+  const rawFastVaddr = objGet(root, "fast_vaddr");
+  if (placement === "in-place") {
+    if (rawFastVaddr !== null) {
+      return fail("manifest-invalid", 'in-place manifest must not specify "fast_vaddr"');
+    }
+  } else {
+    const fv = asString(rawFastVaddr);
+    if (fv === null || parseHexVa(fv) === null) {
+      return fail("manifest-invalid", 'new-segment manifest requires a 0x-prefixed hex "fast_vaddr"');
+    }
+    fastVaddr = fv;
+  }
+
+  let directCallersOnly: boolean | undefined = undefined;
+  const rawDirectOnly = objGet(root, "direct_callers_only");
+  if (rawDirectOnly !== null) {
+    if (placement === "in-place") {
+      return fail("manifest-invalid", 'in-place manifest must not specify "direct_callers_only"');
+    }
+    const b = asBool(rawDirectOnly);
+    if (b === null) {
+      return fail("manifest-invalid", "direct_callers_only must be a boolean");
+    }
+    directCallersOnly = b;
   }
 
   const splicesArr = asArr(objGet(root, "splices"));
@@ -591,6 +658,8 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
   const splices: NativePatchSplice[] = [];
   const seenLabels = new Set<string>();
   let codeCount = 0;
+  let elfHeaderCount = 0;
+  let callSiteCount = 0;
 
   for (let i = 0; i < splicesArr.length; i++) {
     const sObj = asObj(splicesArr[i] ?? null);
@@ -611,13 +680,24 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
     seenLabels.add(label);
 
     const kindRaw = asString(objGet(sObj, "kind"));
-    if (kindRaw !== "code" && kindRaw !== "eh_frame_cfa") {
-      return fail(
-        "manifest-invalid",
-        `splices[${String(i)}].kind must be "code" or "eh_frame_cfa"`,
-      );
+    if (placement === "in-place") {
+      if (kindRaw !== "code" && kindRaw !== "eh_frame_cfa") {
+        return fail(
+          "manifest-invalid",
+          `in-place splices[${String(i)}].kind must be "code" or "eh_frame_cfa"`,
+        );
+      }
+      if (kindRaw === "code") codeCount += 1;
+    } else {
+      if (kindRaw !== "elf_header" && kindRaw !== "call_site") {
+        return fail(
+          "manifest-invalid",
+          `new-segment splices[${String(i)}].kind must be "elf_header" or "call_site"`,
+        );
+      }
+      if (kindRaw === "elf_header") elfHeaderCount += 1;
+      if (kindRaw === "call_site") callSiteCount += 1;
     }
-    if (kindRaw === "code") codeCount += 1;
 
     const fileOffset = asSafeInt(objGet(sObj, "file_offset"));
     const length = asSafeInt(objGet(sObj, "length"));
@@ -671,11 +751,26 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
     });
   }
 
-  if (codeCount !== 1) {
-    return fail(
-      "manifest-invalid",
-      `Phase 1 in-place manifest requires exactly 1 "code" splice (got ${String(codeCount)})`,
-    );
+  if (placement === "in-place") {
+    if (codeCount !== 1) {
+      return fail(
+        "manifest-invalid",
+        `in-place manifest requires exactly 1 "code" splice (got ${String(codeCount)})`,
+      );
+    }
+  } else {
+    if (elfHeaderCount !== 2) {
+      return fail(
+        "manifest-invalid",
+        `new-segment manifest requires exactly 2 "elf_header" splices (e_phoff + e_phnum; got ${String(elfHeaderCount)})`,
+      );
+    }
+    if (callSiteCount < 1) {
+      return fail(
+        "manifest-invalid",
+        'new-segment manifest requires at least 1 "call_site" splice',
+      );
+    }
   }
 
   // Ensure splices are mutually disjoint in file space.
@@ -691,11 +786,138 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
     }
   }
 
+  // Parse and strictly validate `append_pages` for `placement === "new-segment"`.
+  let appendPages: NativePatchAppendPage[] | undefined = undefined;
+  const rawAppendPages = objGet(root, "append_pages");
+  if (placement === "in-place") {
+    if (rawAppendPages !== null) {
+      return fail("manifest-invalid", 'in-place manifest must not specify "append_pages"');
+    }
+  } else {
+    const apArr = asArr(rawAppendPages);
+    if (apArr === null || apArr.length === 0 || apArr.length > MAX_NATIVE_PATCH_APPEND_PAGES) {
+      return fail(
+        "manifest-invalid",
+        `new-segment manifest requires append_pages with 1..${String(MAX_NATIVE_PATCH_APPEND_PAGES)} entries`,
+      );
+    }
+    const pages: NativePatchAppendPage[] = [];
+    const seenPageLabels = new Set<string>();
+    let phtRoCount = 0;
+    let codeRxCount = 0;
+    let maxAppendEnd = 0;
+
+    for (let i = 0; i < apArr.length; i++) {
+      const pObj = asObj(apArr[i] ?? null);
+      if (pObj === null) {
+        return fail("manifest-invalid", `append_pages[${String(i)}] must be an object`);
+      }
+      const pExtra = hasOnlyAllowedKeys(pObj, APPEND_PAGE_KEYS);
+      if (pExtra !== null) {
+        return fail("manifest-invalid", `unexpected field "${pExtra}" in append_pages[${String(i)}]`);
+      }
+      const label = asString(objGet(pObj, "label"));
+      if (label === null || label.length === 0 || label.length > 128) {
+        return fail("manifest-invalid", `append_pages[${String(i)}].label must be a non-empty string`);
+      }
+      if (seenPageLabels.has(label)) {
+        return fail("manifest-invalid", `duplicate append_pages label "${label}"`);
+      }
+      seenPageLabels.add(label);
+
+      const kindRaw = asString(objGet(pObj, "kind"));
+      if (kindRaw !== "pht_ro" && kindRaw !== "code_rx") {
+        return fail("manifest-invalid", `append_pages[${String(i)}].kind must be "pht_ro" or "code_rx"`);
+      }
+      if (kindRaw === "pht_ro") phtRoCount += 1;
+      if (kindRaw === "code_rx") codeRxCount += 1;
+
+      const fileOffset = asSafeInt(objGet(pObj, "file_offset"));
+      const length = asSafeInt(objGet(pObj, "length"));
+      if (
+        fileOffset === null ||
+        fileOffset < inputBytes ||
+        length === null ||
+        length <= 0 ||
+        length > MAX_NATIVE_PATCH_APPEND_BYTES ||
+        fileOffset + length > outputBytes
+      ) {
+        return fail(
+          "manifest-invalid",
+          `append_pages[${String(i)}] file_offset/length out of bounds (must lie in [input_binary_bytes, expected_output_bytes])`,
+        );
+      }
+
+      const vaddr = asString(objGet(pObj, "vaddr"));
+      if (vaddr === null || parseHexVa(vaddr) === null) {
+        return fail("manifest-invalid", `append_pages[${String(i)}].vaddr must be a 0x-prefixed hex address`);
+      }
+
+      const flags = asSafeInt(objGet(pObj, "flags"));
+      const expectedFlags = kindRaw === "pht_ro" ? 4 : 5;
+      if (flags === null || (flags & 2) !== 0 || flags !== expectedFlags) {
+        return fail(
+          "elf-relro-or-nx-violated",
+          `append_pages[${String(i)}] "${label}" (${kindRaw}) must have W^X flags ${String(expectedFlags)} (got ${String(flags)})`,
+        );
+      }
+
+      const hex = asString(objGet(pObj, "hex"));
+      if (hex === null) {
+        return fail("manifest-invalid", `append_pages[${String(i)}].hex must be a string`);
+      }
+      const decoded = hexToBytesStrict(hex);
+      if (decoded === null || decoded.length !== length) {
+        return fail(
+          "manifest-invalid",
+          `append_pages[${String(i)}].hex must decode to exactly ${String(length)} bytes`,
+        );
+      }
+
+      if (fileOffset + length > maxAppendEnd) maxAppendEnd = fileOffset + length;
+      pages.push({
+        label,
+        kind: kindRaw,
+        file_offset: fileOffset,
+        vaddr,
+        flags,
+        length,
+        hex: bytesToHexLower(decoded),
+      });
+    }
+
+    if (phtRoCount !== 1 || codeRxCount !== 1) {
+      return fail(
+        "manifest-invalid",
+        `new-segment manifest requires exactly 1 "pht_ro" and 1 "code_rx" append_pages entry (got pht_ro=${String(phtRoCount)}, code_rx=${String(codeRxCount)})`,
+      );
+    }
+    if (maxAppendEnd !== outputBytes) {
+      return fail(
+        "manifest-invalid",
+        `expected_output_bytes (${String(outputBytes)}) must equal end of last append_pages entry (${String(maxAppendEnd)})`,
+      );
+    }
+
+    const sortedPages = pages.slice().sort((a, b) => a.file_offset - b.file_offset);
+    for (let i = 1; i < sortedPages.length; i++) {
+      const prev = sortedPages[i - 1]!;
+      const cur = sortedPages[i]!;
+      if (prev.file_offset + prev.length > cur.file_offset) {
+        return fail(
+          "manifest-splice-overlap",
+          `append_pages "${prev.label}" and "${cur.label}" overlap in file space`,
+        );
+      }
+    }
+    appendPages = pages;
+  }
+
   const manifest: NativePatchManifest = {
     schema: NATIVE_PATCH_MANIFEST_SCHEMA,
     target,
     container: "elf64",
-    placement: "in-place",
+    placement,
     target_symbol: targetSymbol,
     target_vaddr: targetVaddr,
     profile,
@@ -708,8 +930,11 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
     expected_output_bytes: outputBytes,
     splices,
   };
+  if (fastVaddr !== undefined) manifest.fast_vaddr = fastVaddr;
+  if (directCallersOnly !== undefined) manifest.direct_callers_only = directCallersOnly;
   if (clobberAssumption !== undefined) manifest.clobber_assumption = clobberAssumption;
   if (structBounds !== undefined) manifest.struct_bounds = structBounds;
+  if (appendPages !== undefined) manifest.append_pages = appendPages;
 
   return {
     ok: true,
@@ -738,23 +963,51 @@ export function hashBinaryBytes(bytes: Uint8Array): string {
   return sha256BytesHex(bytes);
 }
 
-/** Computes SHA-256 of a manifest after canonical splice simulation in memory. */
+/** Computes SHA-256 of a manifest after canonical splice + append_pages simulation in memory. */
 export function computeExpectedOutputDigest(
   inputBytes: Uint8Array,
   splices: readonly NativePatchSplice[],
-): { ok: true; sha256: string } | { ok: false; message: string } {
-  const copy = new Uint8Array(inputBytes);
+  appendPages?: readonly NativePatchAppendPage[],
+): { ok: true; sha256: string; outputBytes: number } | { ok: false; message: string } {
+  let outLen = inputBytes.length;
+  if (appendPages !== undefined && appendPages.length > 0) {
+    for (let i = 0; i < appendPages.length; i++) {
+      const p = appendPages[i]!;
+      if (p.file_offset < inputBytes.length || p.length <= 0) {
+        return { ok: false, message: `invalid append_pages entry "${p.label}"` };
+      }
+      if (p.file_offset + p.length > outLen) outLen = p.file_offset + p.length;
+    }
+  }
+  const copy = new Uint8Array(outLen);
+  copy.set(inputBytes, 0);
   for (let i = 0; i < splices.length; i++) {
     const sp = splices[i] as NativePatchSplice;
     const nb = hexToBytesStrict(sp.new_hex);
-    if (nb === null || sp.file_offset + sp.length > copy.length) {
+    if (nb === null || sp.file_offset + sp.length > inputBytes.length) {
       return { ok: false, message: `invalid splice "${sp.label}"` };
     }
     for (let k = 0; k < nb.length; k++) {
       copy[sp.file_offset + k] = nb[k] as number;
     }
   }
-  return { ok: true, sha256: "sha256:" + createHash("sha256").update(copy).digest("hex") };
+  if (appendPages !== undefined && appendPages.length > 0) {
+    for (let i = 0; i < appendPages.length; i++) {
+      const p = appendPages[i]!;
+      const pb = hexToBytesStrict(p.hex);
+      if (pb === null || pb.length !== p.length || p.file_offset + p.length > copy.length) {
+        return { ok: false, message: `invalid append_pages hex "${p.label}"` };
+      }
+      for (let k = 0; k < pb.length; k++) {
+        copy[p.file_offset + k] = pb[k] as number;
+      }
+    }
+  }
+  return {
+    ok: true,
+    sha256: "sha256:" + createHash("sha256").update(copy).digest("hex"),
+    outputBytes: outLen,
+  };
 }
 
 // ---------------------------------------------------------------------------

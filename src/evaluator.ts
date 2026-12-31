@@ -5072,6 +5072,8 @@ function nativePatchCheckCommand(args: readonly string[]): number {
   const replArg = flagValue(args, "--replacement");
   const hexArg = flagValue(args, "--hex");
   const targetArg = flagValue(args, "--target");
+  const placementArg = flagValue(args, "--placement");
+  const allowDirectCallersOnly = args.indexOf("--allow-direct-callers-only") >= 0;
   const profileArg = flagValue(args, "--profile");
   const abiArg = flagValue(args, "--abi");
   const signatureArg = flagValue(args, "--signature");
@@ -5159,6 +5161,17 @@ function nativePatchCheckCommand(args: readonly string[]): number {
     argContract = validated.contract;
   }
 
+  let placement: "in-place" | "new-segment" = "in-place";
+  if (placementArg !== null) {
+    if (placementArg !== "in-place" && placementArg !== "new-segment") {
+      return usageError(`native-patch-check --placement must be in-place or new-segment (got "${placementArg}")`);
+    }
+    placement = placementArg;
+  }
+  if (allowDirectCallersOnly && placement !== "new-segment") {
+    return usageError("--allow-direct-callers-only requires --placement new-segment");
+  }
+
   let expectedTarget: ForeignTargetId | null = null;
   if (targetArg !== null) {
     if (targetArg !== "linux-x86_64" && targetArg !== "linux-aarch64") {
@@ -5228,6 +5241,8 @@ function nativePatchCheckCommand(args: readonly string[]): number {
     symbolVa,
     replacementBytes,
     expectedTarget,
+    placement,
+    allowDirectCallersOnly,
     profile,
     abi: abiArg,
     argContract,
