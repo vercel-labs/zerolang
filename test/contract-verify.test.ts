@@ -1072,6 +1072,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
+  // Wave 2 PR-15a (SDF vector hex / 7-segment glyph font: `zerolang-simd-v1` > 128B x86-64);
+  // both arm64 ports prove under v1 `verifyLeaf`, and all 4 native bundles are clean in shadow-IR.
+  { id: "font/sdf_seg7_glyph_f32", code: "capacity-overflow" },
+  { id: "font/sdf_hex_row_f32", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
