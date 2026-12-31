@@ -40,6 +40,7 @@ const EVALUATOR_COMMANDS: readonly string[] = [
   "syscalls-inventory",
   "inspect-elf",
   "native-patch-check",
+  "native-patch-fuzz",
   "native-patch-apply",
   "native-patch-revert",
   "verify-pe",
