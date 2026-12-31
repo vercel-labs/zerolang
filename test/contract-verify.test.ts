@@ -1072,6 +1072,9 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
+  // Phase 0 PR-02a (`zerolang-neon-arm64-v1` multi-dim span / countdown); verified under their own profiles by `zero catalog verify --dir`.
+  { id: "img-arm64/aa_resolve", code: "contract-unsupported" },
+  { id: "img-arm64/linear_to_srgb", code: "non-monotone-back-edge" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

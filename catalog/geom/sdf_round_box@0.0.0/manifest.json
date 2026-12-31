@@ -159,6 +159,140 @@
       },
       "bundle_digest": "sha256:26a261e712269da0169b839a8b12cea32b764f3d45fb1b4ed5fdac9b8cbdf3c1",
       "tests_digest": "sha256:030f32c9e693b364de16bab770d1033902794b2f2d9bccb3e7bedab1e5baa3d3"
+    },
+    "arm64": {
+      "id": "geom-arm64/sdf_round_box",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/sdf_round_box",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e4e528917ef50cd30d3aec8a1ee92922fd070a2ea408f30a5e99250d1087c28b",
+        "code_bytes": 72,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "v0",
+              "name": "p",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v1",
+              "name": "half_extents",
+              "kind": "vec4f",
+              "finite_only": true
+            },
+            {
+              "reg": "v2",
+              "name": "radius",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "returns": [
+            {
+              "reg": "v0",
+              "name": "signed_dist",
+              "kind": "f32",
+              "finite_only": true
+            }
+          ],
+          "clobbers": [
+            "v0",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "flags"
+          ],
+          "preserves": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "v1",
+            "v2",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "pure",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:116123cb03f269fc74f6d8e314b7ea4a25c29107a2869c5d1b3ad915e794c9b0",
+        "intent.md": "sha256:43a5da6d93de5a787e8d4ba52687031a170af46b6705f7fac1a1cb204919461c",
+        "tests/public.json": "sha256:ca83e2a8ed62c766d3a6b8df8ef31a5d479c0f5bc5060e8c78545c715e1905f1"
+      },
+      "bundle_digest": "sha256:93941d3b3bf095e3b2e8067fce70b2f1ffdeb28caf0ee879e884817381792bcd",
+      "tests_digest": "sha256:74ab76495d12f084d2a68948ff7a6ce6220f97d97b698e4392d1f424c380a3c4"
     }
   }
 }

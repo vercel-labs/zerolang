@@ -1,0 +1,59 @@
+0000: 22 07 00 b4 ; cbz  x2, done                ; n_pixels == 0 -> 0xa4 (+41 insns)
+0004: 70 00 c0 3d ; ldr  q16, [x3]               ; thresh (0.0031308)
+0008: 71 04 c0 3d ; ldr  q17, [x3, #16]          ; 12.92
+000c: 72 08 c0 3d ; ldr  q18, [x3, #32]          ; 1.055
+0010: 73 0c c0 3d ; ldr  q19, [x3, #48]          ; 0.055
+0014: 74 10 c0 3d ; ldr  q20, [x3, #64]          ; [1.0, c1, c2, c3]
+0018: 75 14 c0 3d ; ldr  q21, [x3, #80]          ; [c4, c5, 255.0, 0.5]
+001c: 96 06 04 4e ; dup  v22.4s, v20.s[0]        ; 1.0
+0020: 97 06 0c 4e ; dup  v23.4s, v20.s[1]        ; c1
+0024: 98 06 14 4e ; dup  v24.4s, v20.s[2]        ; c2
+0028: 99 06 1c 4e ; dup  v25.4s, v20.s[3]        ; c3
+002c: ba 06 04 4e ; dup  v26.4s, v21.s[0]        ; c4
+0030: bb 06 0c 4e ; dup  v27.4s, v21.s[1]        ; c5
+0034: bc 06 14 4e ; dup  v28.4s, v21.s[2]        ; 255.0
+0038: bd 06 1c 4e ; dup  v29.4s, v21.s[3]        ; 0.5
+003c: 1e 04 00 4f ; movi v30.4s, #0              ; 0.0
+0040: e4 03 00 aa ; mov  x4, x0                  ; src_ptr = src_rgba32f
+0044: e5 03 01 aa ; mov  x5, x1                  ; dst_ptr = dst_rgb8
+0048: e6 03 02 aa ; mov  x6, x2                  ; rem = n_pixels
+004c: 80 00 c0 3d ; loop: ldr q0, [x4]           ; load rgba32f
+0050: 00 f4 3e 4e ; fmax v0.4s, v0.4s, v30.4s    ; clamp >= 0.0
+0054: 00 f4 b6 4e ; fmin v0.4s, v0.4s, v22.4s    ; clamp <= 1.0
+0058: 01 e6 20 6e ; fcmge v1.4s, v16.4s, v0.4s   ; mask = (thresh >= x)
+005c: 02 dc 31 6e ; fmul v2.4s, v0.4s, v17.4s    ; lin = x * 12.92
+0060: 03 f8 a1 6e ; fsqrt v3.4s, v0.4s           ; x^(1/2)
+0064: 63 f8 a1 6e ; fsqrt v3.4s, v3.4s           ; x^(1/4)
+0068: 64 f8 a1 6e ; fsqrt v4.4s, v3.4s           ; x^(1/8)
+006c: 85 f8 a1 6e ; fsqrt v5.4s, v4.4s           ; x^(1/16)
+0070: a5 d4 b6 4e ; fsub v5.4s, v5.4s, v22.4s    ; u = x^(1/16) - 1.0
+0074: 66 df 25 6e ; fmul v6.4s, v27.4s, v5.4s    ; p = c5 * u
+0078: c6 d4 3a 4e ; fadd v6.4s, v6.4s, v26.4s    ; + c4
+007c: c6 dc 25 6e ; fmul v6.4s, v6.4s, v5.4s     ; * u
+0080: c6 d4 39 4e ; fadd v6.4s, v6.4s, v25.4s    ; + c3
+0084: c6 dc 25 6e ; fmul v6.4s, v6.4s, v5.4s     ; * u
+0088: c6 d4 38 4e ; fadd v6.4s, v6.4s, v24.4s    ; + c2
+008c: c6 dc 25 6e ; fmul v6.4s, v6.4s, v5.4s     ; * u
+0090: c6 d4 37 4e ; fadd v6.4s, v6.4s, v23.4s    ; + c1
+0094: c6 dc 25 6e ; fmul v6.4s, v6.4s, v5.4s     ; * u
+0098: c6 d4 36 4e ; fadd v6.4s, v6.4s, v22.4s    ; + 1.0
+009c: 63 dc 24 6e ; fmul v3.4s, v3.4s, v4.4s     ; x^(3/8)
+00a0: 63 dc 26 6e ; fmul v3.4s, v3.4s, v6.4s     ; x^(5/12)
+00a4: 63 dc 32 6e ; fmul v3.4s, v3.4s, v18.4s    ; * 1.055
+00a8: 63 d4 b3 4e ; fsub v3.4s, v3.4s, v19.4s    ; - 0.055
+00ac: 41 1c 63 6e ; bsl  v1.16b, v2.16b, v3.16b  ; mask ? lin : curve
+00b0: 21 dc 3c 6e ; fmul v1.4s, v1.4s, v28.4s    ; * 255.0
+00b4: 21 d4 3d 4e ; fadd v1.4s, v1.4s, v29.4s    ; + 0.5
+00b8: 21 b8 a1 4e ; fcvtzs v1.4s, v1.4s          ; trunc to i32
+00bc: 27 3c 04 0e ; umov w7, v1.s[0]             ; r
+00c0: a7 00 00 39 ; strb w7, [x5]
+00c4: 27 3c 0c 0e ; umov w7, v1.s[1]             ; g
+00c8: a7 04 00 39 ; strb w7, [x5, #1]
+00cc: 27 3c 14 0e ; umov w7, v1.s[2]             ; b
+00d0: a7 08 00 39 ; strb w7, [x5, #2]
+00d4: 84 40 00 91 ; add  x4, x4, #16             ; src_ptr += 16
+00d8: a5 0c 00 91 ; add  x5, x5, #3              ; dst_ptr += 3
+00dc: c6 04 00 d1 ; sub  x6, x6, #1              ; rem--
+00e0: 66 fb ff b5 ; cbnz x6, loop                ; -> 0x4c (-37 insns)
+00e4: e0 03 02 aa ; done: mov x0, x2             ; return n_pixels
+00e8: c0 03 5f d6 ; ret
