@@ -940,9 +940,36 @@
                   }
                 },
                 "else": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 7
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "acc"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 7
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 6
+                    }
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 6
+                  },
+                  "else": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 7
+                  }
                 }
               }
             }
@@ -951,6 +978,24 @@
       }
     }
   ],
+  "lets": {
+    "end_st": {
+      "op": "bitand",
+      "a": {
+        "op": "fold_at",
+        "name": "tlv",
+        "index": {
+          "op": "param",
+          "name": "len"
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 7
+      }
+    }
+  },
   "requires": [],
   "ensures": [
     {
@@ -988,25 +1033,25 @@
           {
             "op": "ule",
             "a": {
-              "op": "bitand",
-              "a": {
-                "op": "fold_at",
-                "name": "tlv",
-                "index": {
-                  "op": "param",
-                  "name": "len"
-                }
-              },
-              "b": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 7
-              }
+              "op": "let",
+              "name": "end_st"
             },
             "b": {
               "op": "lit",
               "sort": "u64",
               "v": 3
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "let",
+              "name": "end_st"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 6
             }
           },
           {
