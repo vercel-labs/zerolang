@@ -6,32 +6,152 @@
       "op": "mem_unchanged_all"
     },
     {
-      "op": "or",
-      "args": [
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "idx"
-          },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": "18446744073709551615"
-          }
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "idx"
         },
-        {
-          "op": "ult",
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      },
+      "then": {
+        "op": "forall_u64",
+        "var": "j",
+        "lo": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "hi": {
+          "op": "param",
+          "name": "len"
+        },
+        "body": {
+          "op": "ne",
           "a": {
-            "op": "result",
-            "name": "idx"
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "buf",
+              "off": {
+                "op": "var",
+                "name": "j"
+              }
+            }
           },
           "b": {
-            "op": "param",
-            "name": "len"
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "needle"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 255
+            }
           }
         }
-      ]
+      },
+      "else": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ult",
+            "a": {
+              "op": "result",
+              "name": "idx"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "result",
+                  "name": "idx"
+                }
+              }
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "needle"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 255
+              }
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "add",
+              "a": {
+                "op": "result",
+                "name": "idx"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "hi": {
+              "op": "param",
+              "name": "len"
+            },
+            "body": {
+              "op": "ne",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "var",
+                    "name": "j"
+                  }
+                }
+              },
+              "b": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "needle"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 255
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ]
 }

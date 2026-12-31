@@ -3,20 +3,8 @@
   "target": "linux-aarch64",
   "invariants": [
     {
-      "label": "loop",
       "offset": "0x0c",
-      "ranking": {
-        "op": "sub",
-        "a": {
-          "op": "param",
-          "name": "len"
-        },
-        "b": {
-          "op": "reg",
-          "name": "x3",
-          "sort": "u64"
-        }
-      },
+      "label": "loop",
       "expr": {
         "op": "and",
         "args": [
@@ -48,6 +36,30 @@
             }
           },
           {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "p"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
             "op": "ule",
             "a": {
               "op": "reg",
@@ -58,8 +70,102 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "fold_at",
+              "name": "sc",
+              "index": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "fold_at",
+              "name": "sc",
+              "index": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "fold_at",
+                "name": "sc",
+                "index": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "reg",
+                "name": "x2",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "param",
+              "name": "p"
+            }
           }
         ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x3",
+          "sort": "u64"
+        }
       }
     }
   ]

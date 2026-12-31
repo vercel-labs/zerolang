@@ -1,0 +1,57 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "arr",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "val",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "written",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "written"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "written"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        }
+      ]
+    }
+  ]
+}
