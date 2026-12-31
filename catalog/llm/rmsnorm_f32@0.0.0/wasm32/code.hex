@@ -1,0 +1,43 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 0a                                                                         ; type section (10 bytes)
+000a: 01 60 05 7f 7f 7f 7f 7f 01 7f                                                 ; type 0: (i32, i32, i32, i32, i32) -> i32
+0014: 03 02                                                                         ; function section (2 bytes)
+0016: 01 00                                                                         ; func 0 -> type 0
+0018: 05 04                                                                         ; memory section (4 bytes)
+001a: 01 01 01 01                                                                   ; memory 0: min 1 page, max 1 page
+001e: 07 18                                                                         ; export section (24 bytes)
+0020: 02                                                                            ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" -> mem 0
+002a: 0b 72 6d 73 6e 6f 72 6d 5f 66 33 32 00 00                                     ; export "rmsnorm_f32" -> func 0
+0038: 0a ae 02                                                                      ; code section (302 bytes: 1 + 2 + 299)
+003b: 01                                                                            ; 1 function body
+003c: ab 02                                                                         ; body size 299 bytes
+003e: 01 05 7f                                                                      ; locals: 5 i32 (5: i, 6: ss_bits, 7: inv_bits, 8: tmp, 9: off)
+0041: 20 03 41 80 20 4b 04 40 41 00 0f 0b                                           ; if n > 4096 return 0
+004d: 20 00 41 80 80 03 4b 04 40 41 00 0f 0b                                        ; if x > 49152 return 0
+005a: 20 01 41 80 80 03 4b 04 40 41 00 0f 0b                                        ; if w > 49152 return 0
+0067: 20 02 41 80 80 03 4b 04 40 41 00 0f 0b                                        ; if out > 49152 return 0
+0074: 20 03 45 04 40 41 00 0f 0b                                                    ; if n == 0 return 0
+007d: 41 00 21 05 41 00 21 06                                                       ; i = 0; ss_bits = 0
+0085: 02 40 03 40                                                                   ; block $ss_done; loop $ss_loop
+0089: 20 05 20 03 4f 0d 01                                                          ; if i >= n br $ss_done
+0090: 20 06 be 20 00 20 05 41 02 74 6a 28 02 00 22 08 be 20 08 be 94 92 bc 21 06    ; ss += x[i]*x[i]
+00a9: 20 05 41 01 6a 21 05 0c 00 0b 0b                                              ; i += 1; br 0; end loop; end block
+00b4: 20 06 be 20 03 b3 95 20 04 be 92 bc 21 06                                     ; after_ss: ss_bits = ss/float(n) + eps
+00c2: 20 06 be 91 bc 21 06                                                          ; after_mean: ss_bits = sqrt(mean + eps)
+00c9: 43 00 00 80 3f 20 06 be 95 bc 21 07                                           ; after_sqrt: inv_bits = 1.0f / sqrt
+00d5: 20 00 28 02 00 be 20 07 be 94 20 01 28 02 00 be 94 bc 21 08                   ; after_inv: o0 = (x[0]*inv)*w[0]
+00e9: 20 02 20 08 36 02 00                                                          ; store out[0]
+00f0: 20 03 41 01 46 04 40 41 00 0f 0b                                              ; if n == 1 return 0
+00fb: 20 00 28 02 04 be 20 07 be 94 20 01 28 02 04 be 94 bc 21 08                   ; o1 = (x[1]*inv)*w[1]
+010f: 20 02 20 08 36 02 04                                                          ; store out[1]
+0116: 20 03 41 02 46 04 40 41 00 0f 0b                                              ; if n == 2 return 0
+0121: 41 02 21 05                                                                   ; i = 2
+0125: 02 40 03 40                                                                   ; block $t_done; loop $tail_loop
+0129: 20 05 20 03 4f 0d 01                                                          ; if i >= n br $t_done
+0130: 20 05 41 02 74 21 09                                                          ; off = i << 2
+0137: 20 00 20 09 6a 28 02 00 be 20 07 be 94 20 01 20 09 6a 28 02 00 be 94 bc 21 08 ; tmp = (x[i]*inv)*w[i]
+0151: 20 02 20 09 6a 20 08 36 02 00                                                 ; tail_store: store out[i]
+015b: 20 05 41 01 6a 21 05 0c 00 0b 0b                                              ; i += 1; br 0; end loop; end block
+0166: 41 00 0b                                                                      ; return 0; end func
