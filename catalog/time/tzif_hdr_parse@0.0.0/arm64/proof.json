@@ -1,0 +1,218 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "invariants": [
+    {
+      "label": "read_cnts",
+      "offset": "0x50",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "let",
+            "name": "magic_ok"
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "let",
+              "name": "ver"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out_hdr"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "ver"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "write_out",
+      "offset": "0x9c",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "let",
+            "name": "valid"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out_hdr"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "ver"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "reg",
+                "name": "x6",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "isut"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "reg",
+                "name": "x7",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "isstd"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "reg",
+                "name": "x8",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "leap"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "reg",
+                "name": "x9",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "timec"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "reg",
+                "name": "x10",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "typec"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "reg",
+                "name": "x11",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "charc"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
