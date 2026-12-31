@@ -26,7 +26,7 @@
               "reg": "rdi",
               "name": "t",
               "kind": "int",
-              "width": 8,
+              "width": 64,
               "signed": false,
               "min": 0,
               "max": 255
@@ -78,10 +78,11 @@
       },
       "files": {
         "intent.md": "sha256:d82ac4c99d8f5a42589f6981f119e2885812bd31c5e77c73954b2af77b5f7081",
+        "spec.json": "sha256:33156aaae337145df5db16835169fea1cc956c91735ca7c782885254e3a4f35d",
         "tests/public.json": "sha256:7a88a859558a6bf49fe9e72f3bc911096a1254b5d92abf269abb6a7834587dfd",
         "x86_64/code.hex": "sha256:f1e900fb7639472ec0607711d9ccbf873fd6e43a3abc31be498c384ea1e00c47"
       },
-      "bundle_digest": "sha256:474a80d35e5ab9b2bcc386b842a3d4ac0c23e4bc86dc3c4e6f1462bcdbb1e1ff",
+      "bundle_digest": "sha256:619d4a0a81b0f85e25b8038f9858cc65f9e67ecc000d731160c7a9d55a73d0df",
       "tests_digest": "sha256:ef8ade79788f81ff3a45b7b4b79869e2104ed0f2411ce18718ce0a05eb4c0c1a"
     },
     "arm64": {
@@ -105,7 +106,7 @@
               "reg": "x0",
               "name": "t",
               "kind": "int",
-              "width": 8,
+              "width": 64,
               "signed": false,
               "min": 0,
               "max": 255
@@ -174,9 +175,10 @@
       "files": {
         "arm64/code.hex": "sha256:ac4a45f17bde48acd8600f414ac66aa1c61f5c344d39f6eabbe4dad955fe8538",
         "intent.md": "sha256:d82ac4c99d8f5a42589f6981f119e2885812bd31c5e77c73954b2af77b5f7081",
+        "spec.json": "sha256:33156aaae337145df5db16835169fea1cc956c91735ca7c782885254e3a4f35d",
         "tests/public.json": "sha256:7a88a859558a6bf49fe9e72f3bc911096a1254b5d92abf269abb6a7834587dfd"
       },
-      "bundle_digest": "sha256:1840ef370642772007cac27cb0460accf19e1c7b9dfbb9e4e1511a2588ee490d",
+      "bundle_digest": "sha256:6a3aca975ace61eadccb9d7c71334ab1aac24cac5d19144c16e2758b9447314d",
       "tests_digest": "sha256:ef8ade79788f81ff3a45b7b4b79869e2104ed0f2411ce18718ce0a05eb4c0c1a"
     },
     "wasm32": {
