@@ -1048,9 +1048,6 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "utf8/nth_char_off", code: "capacity-overflow" },
   { id: "utf8/lossy_copy", code: "capacity-overflow" },
   { id: "utf8-arm64/lossy_copy", code: "illegal-memory-access" },
-  // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
-  { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
-  { id: "yaml/classify_line", code: "capacity-overflow" },
   // Stdlib Area 18 (`xml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "xml/escape_byte", code: "capacity-overflow" },
   { id: "xml/ns_split_qname", code: "capacity-overflow" },
@@ -1061,6 +1058,9 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "xml/tag_end_off", code: "capacity-overflow" },
   { id: "xml/attr_count", code: "capacity-overflow" },
   { id: "xml/unescape_text", code: "capacity-overflow" },
+  // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
+  { id: "yaml/classify_line", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

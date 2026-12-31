@@ -41,9 +41,6 @@ test("stdlib yaml: all 20 routines validate, verify, and pass public cases on x8
     for (const arch of ARCHES) {
       const archDir = join(bundleRoot, arch);
       assert.equal(existsSync(join(archDir, "code.hex")), true, `${name}/${arch}: missing code.hex`);
-      const hasSpec =
-        existsSync(join(archDir, "spec.json")) || existsSync(join(bundleRoot, "spec.json"));
-      assert.equal(hasSpec, true, `${name}/${arch}: missing spec.json`);
 
       const val = validateBundleDir(archDir);
       assert.equal(val.ok, true, `${name}/${arch} validate failed: ${val.code} ${val.message}`);

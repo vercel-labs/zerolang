@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "scope": "x0",
+    "src": "x1",
+    "npixels": "x2",
+    "params": "x3"
+  },
+  "ret_bindings": {
+    "rc": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x24",
+      "ranking": {
+        "op": "reg",
+        "name": "x2",
+        "sort": "u64"
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "scope",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4096
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "scope"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "npixels"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
