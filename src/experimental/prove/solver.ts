@@ -1028,22 +1028,20 @@ export function runSmt2(
   smt2: string,
   timeoutMs: number,
   rlimit?: number | null,
-  seed?: number,
 ): SmtCheckResult {
-  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit, seed);
+  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit, DEFAULT_SOLVER_SEED);
 }
 
 /**
- * Spawns one solver process asynchronously with an exact millisecond budget (and optional
- * deterministic solver step limit + seed) and a `cancel()` handle that kills it with SIGKILL
- * immediately when a racing sibling wins.
+ * Spawns one solver process asynchronously with an exact millisecond budget, optional
+ * deterministic solver step limit, and explicit seed.
  */
-export function startSmt2Async(
+function startSmt2AsyncSeeded(
   solver: ActiveSolver,
   smt2: string,
   rawBudgetMs: number,
-  rawRlimit?: number | null,
-  rawSeed?: number,
+  rawRlimit: number | null | undefined,
+  rawSeed: number | undefined,
 ): AsyncSolverHandle {
   const rlimit = normalizeRlimit(rawRlimit);
   const seed = normalizeSolverSeed(rawSeed);
@@ -1171,6 +1169,20 @@ export function startSmt2Async(
   });
 
   return { solver, promise, cancel };
+}
+
+/**
+ * Spawns one solver process asynchronously with an exact millisecond budget (and optional
+ * deterministic solver step limit) and a `cancel()` handle that kills it with SIGKILL
+ * immediately when a racing sibling wins. Kept at exact 4-parameter `AsyncQueryStarter` arity.
+ */
+export function startSmt2Async(
+  solver: ActiveSolver,
+  smt2: string,
+  rawBudgetMs: number,
+  rawRlimit?: number | null,
+): AsyncSolverHandle {
+  return startSmt2AsyncSeeded(solver, smt2, rawBudgetMs, rawRlimit, DEFAULT_SOLVER_SEED);
 }
 
 /**
@@ -2472,7 +2484,7 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   const collectCe = opts.collectCounterexample ?? (opts.startQuery === undefined);
   const effectiveJobs = opts.jobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.jobs))) : 1;
   const seededStartSmt2Async: AsyncQueryStarter = (solver, smt2, remMs, rl) =>
-    startSmt2Async(solver, smt2, remMs, rl, seed);
+    startSmt2AsyncSeeded(solver, smt2, remMs, rl, seed);
   const wantPersistent =
     opts.usePersistentZ3 !== false &&
     opts.startQuery === undefined &&
