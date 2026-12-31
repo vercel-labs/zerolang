@@ -10,7 +10,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "elf-calls", "caller-va", "target", "profile", "max-leaf-bytes", "contract", "rodata-hex", "rodata-va", "code-va", "full", "cache-dir", "scope", "second-checker", "compact", "no-compact"]],
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
   ["symbols", ["elf", "wasm", "match", "extract", "symbol-va", "out", "raw", "wasm-features", "compact", "no-compact"]],
-  ["syscalls-inventory", ["elf", "match", "compact", "no-compact"]],
+  ["syscalls-inventory", ["elf", "wasm", "match", "wasm-features", "compact", "no-compact"]],
   ["inspect-elf", ["elf", "target", "match", "symbol", "symbol-va", "abi", "profile", "caller-stack-bytes", "max-leaf-bytes", "max-symbols", "no-leaf-audit", "require-hardening", "compact", "no-compact"]],
   ["native-patch-check", ["elf", "symbol", "symbol-va", "replacement", "hex", "target", "profile", "abi", "signature", "contract-justification", "compact", "no-compact"]],
   ["native-patch-apply", ["elf", "manifest", "out", "receipt", "compact", "no-compact"]],

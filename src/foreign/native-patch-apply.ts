@@ -30,6 +30,7 @@ import {
 import { inspectForeignElf, type InspectElfHardeningFailure } from "./inspect-elf.ts";
 import {
   checkEntryLandingPad,
+  checkSpliceFileMappingExclusivity,
   checkTargetSymbolIsolation,
   verifyFramelessLeafReplacement,
 } from "./native-patch-check.ts";
@@ -289,6 +290,31 @@ export function applyNativePatch(
         code: "expected-bytes-mismatch",
         message: `splice "${sp.label}" expected_hex does not match input binary at offset ${String(sp.file_offset)}`,
         offset: sp.file_offset,
+      };
+    }
+
+    const spVaddr = parseHexVa(sp.vaddr);
+    if (spVaddr === null) {
+      return {
+        ok: false,
+        code: "manifest-invalid",
+        message: `invalid vaddr "${sp.vaddr}" in splice "${sp.label}"`,
+        offset: sp.file_offset,
+      };
+    }
+    const mapCheck = checkSpliceFileMappingExclusivity(
+      parsed.loadSegments,
+      sp.file_offset,
+      sp.length,
+      spVaddr,
+      sp.label,
+    );
+    if (mapCheck.ok === false) {
+      return {
+        ok: false,
+        code: mapCheck.code,
+        message: mapCheck.message,
+        offset: mapCheck.offset,
       };
     }
 
