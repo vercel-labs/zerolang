@@ -522,8 +522,11 @@ function x64RawBranchInteriorTarget(
  * for any direct branch or call targeting `(targetVa, targetEnd)`.
  *
  * Because unsymbolized regions have no guaranteed instruction boundary at offset 0 on
- * variable-length ISAs, x86-64 checks every byte offset for relative branch/call opcodes
- * while AArch64 checks every 4-byte aligned instruction word.
+ * variable-length ISAs, x86-64 checks every byte offset starting in `[0, size)` while allowing
+ * instruction bytes/displacements to read up to `segFileEnd` (the end of the containing
+ * executable `PT_LOAD` segment) so an instruction starting in a gap whose displacement bytes
+ * straddle into the following symbol is still decoded in full. AArch64 checks every 4-byte
+ * aligned instruction word starting in `[0, size)` up to `segFileEnd`.
  */
 function scanUnsymbolizedRegionForInteriorBranch(
   arch: ArchDescriptor,
@@ -531,23 +534,24 @@ function scanUnsymbolizedRegionForInteriorBranch(
   fileOffset: number,
   baseVa: number,
   size: number,
+  segFileEnd: number,
   targetVa: number,
   targetEnd: number,
 ): number | null {
   if (size <= 0 || fileOffset < 0 || fileOffset + size > elfBytes.length) {
     return null;
   }
+  const bufEnd = Math.min(elfBytes.length, Math.max(fileOffset + size, segFileEnd));
   if (arch.id === "linux-aarch64") {
     const rem = baseVa % 4;
     const startOff = rem === 0 ? 0 : 4 - rem;
-    for (let off = startOff; off + 4 <= size; off += 4) {
+    for (let off = startOff; off < size && fileOffset + off + 4 <= bufEnd; off += 4) {
       const word = readU32LE(elfBytes, fileOffset + off);
       const hit = arm64InteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
       if (hit !== null) return hit;
     }
     return null;
   }
-  const bufEnd = fileOffset + size;
   for (let off = 0; off < size; off++) {
     const hit = x64RawBranchInteriorTarget(elfBytes, fileOffset, bufEnd, off, baseVa, targetVa, targetEnd);
     if (hit !== null) return hit;
@@ -559,11 +563,15 @@ function scanUnsymbolizedRegionForInteriorBranch(
  * Scans a sibling byte range `[fileOffset, fileOffset + size)` at `baseVa` for any direct
  * branch or call landing inside `(targetVa, targetEnd)`.
  *
+ * Allows decoding instructions that start inside `[0, size)` to read trailing displacement
+ * bytes past `size` up to `segFileEnd` (max 15 bytes on x86-64, 4 bytes on AArch64) so
+ * symbol metadata splitting an instruction across a symbol boundary cannot hide a branch.
+ *
  * Never aborts or skips a sibling when an unsupported instruction is encountered:
- * - On AArch64, walks every 4-byte word checking all architectural PC-relative branch encodings.
+ * - On AArch64, walks every 4-byte word starting in `[0, size)` checking all architectural PC-relative branches.
  * - On x86-64, decodes instruction-by-instruction via `decodeOneX64`; if an unsupported
- *   instruction fails to decode at `off`, checks raw relative branch/call opcodes at `off`
- *   and steps forward by 1 byte to re-synchronize rather than skipping the rest of the sibling.
+ *   instruction fails to decode at `off`, checks raw relative branch/call opcodes for every
+ *   remaining byte offset starting in `[off, size)` up to `bufEnd`.
  */
 function scanSiblingForInteriorBranch(
   arch: ArchDescriptor,
@@ -571,14 +579,16 @@ function scanSiblingForInteriorBranch(
   fileOffset: number,
   baseVa: number,
   size: number,
+  segFileEnd: number,
   targetVa: number,
   targetEnd: number,
 ): number | null {
   if (size <= 0 || fileOffset < 0 || fileOffset + size > elfBytes.length) {
     return null;
   }
+  const bufEnd = Math.min(elfBytes.length, Math.max(fileOffset + size, segFileEnd));
   if (arch.id === "linux-aarch64") {
-    for (let off = 0; off + 4 <= size; off += 4) {
+    for (let off = 0; off < size && fileOffset + off + 4 <= bufEnd; off += 4) {
       const word = readU32LE(elfBytes, fileOffset + off);
       const hit = arm64InteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
       if (hit !== null) return hit;
@@ -586,16 +596,19 @@ function scanSiblingForInteriorBranch(
     return null;
   }
 
+  // Read up to 15 trailing bytes past `size` (clamped by `bufEnd`) so an x86-64 instruction
+  // starting near the end of `[0, size)` can still finish decoding across a symbol boundary.
+  const readLen = Math.min(bufEnd - fileOffset, size + 15);
   const slice: number[] = [];
-  for (let k = 0; k < size; k++) slice.push(elfBytes[fileOffset + k] as number);
+  for (let k = 0; k < readLen; k++) slice.push(elfBytes[fileOffset + k] as number);
   let off = 0;
-  while (off < slice.length) {
+  while (off < size) {
     const dec = decodeOneX64(slice, off);
     if ("ok" in dec || dec.length <= 0 || off + dec.length > slice.length) {
       // Instruction-boundary sync is lost after an unsupported instruction; scan every
-      // remaining byte offset so trailing bytes of the unsupported instruction (e.g. `0b`
-      // in `ud2` `0f 0b`) can never falsely swallow a subsequent branch opcode.
-      for (let k = off; k < slice.length; k++) {
+      // remaining byte offset starting in `[off, size)` (allowing displacement reads up to
+      // `slice.length`) so trailing bytes or symbol boundaries cannot hide a branch opcode.
+      for (let k = off; k < size; k++) {
         const rawHit = x64RawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
         if (rawHit !== null) return rawHit;
       }
@@ -713,10 +726,10 @@ export function checkTargetSymbolIsolation(
     const entry = execSyms[i]!;
     const s = entry.sym;
     if (s.vaddr === targetVa) continue;
+    const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
+    if (seg === null) continue;
     let spanSize = s.size;
     if (spanSize <= 0) {
-      const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
-      if (seg === null) continue;
       let endVa = seg.vaddr + seg.fileSize;
       const nh = nextHigherVa[i] as number;
       if (nh > s.vaddr && nh < endVa) {
@@ -728,11 +741,12 @@ export function checkTargetSymbolIsolation(
       spanSize = endVa - s.vaddr;
       if (spanSize <= 0) continue;
     }
+    const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
     coveredIntervals.push({ start: s.vaddr, end: s.vaddr + spanSize });
-    // Key dedupe by `(vaddr, fileOffset, spanSize)`: relative branch targets depend on the
-    // instruction's virtual address, so identical file bytes mapped at a different executable
-    // VA must still be scanned independently.
-    const spanKey = String(s.vaddr) + ":" + String(entry.fileOffset) + ":" + String(spanSize);
+    // Key dedupe by `(vaddr, fileOffset, spanSize, segFileEnd)`: relative branch targets depend on
+    // the instruction's virtual address, and straddling instructions read up to `segFileEnd`.
+    const spanKey =
+      String(s.vaddr) + ":" + String(entry.fileOffset) + ":" + String(spanSize) + ":" + String(segFileEnd);
     if (seenSpans.has(spanKey)) continue;
     seenSpans.add(spanKey);
 
@@ -757,6 +771,7 @@ export function checkTargetSymbolIsolation(
       entry.fileOffset,
       s.vaddr,
       spanSize,
+      segFileEnd,
       targetVa,
       targetEnd,
     );
@@ -807,12 +822,14 @@ export function checkTargetSymbolIsolation(
           message: `executable code exceeds ${String(MAX_SIBLING_SCAN_BYTES)}-byte isolation scan cap`,
         };
       }
+      const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
       const hit = scanUnsymbolizedRegionForInteriorBranch(
         arch,
         elfBytes,
         gapFileOffset,
         gapStart,
         gapSize,
+        segFileEnd,
         targetVa,
         targetEnd,
       );
