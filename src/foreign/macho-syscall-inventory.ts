@@ -1,0 +1,737 @@
+/**
+ * Conditional whole-image syscall and dylib-import inventory + structural/policy verifier
+ * for foreign Mach-O 64-bit binaries (`darwin-x86_64` and `darwin-aarch64`).
+ *
+ * Mirrors `src/foreign/syscall-inventory.ts`:
+ *   - Decodes instructions within executable sections so `0f 05` / `cd 80` bytes embedded
+ *     inside immediates or displacements are filtered out rather than reported as syscalls.
+ *   - Recovers constant macOS syscall numbers (`rax = 0x2000000+N` / `0x1000000+N` on x86-64,
+ *     `x16 = +N / -N` on AArch64) along straight-line basic blocks.
+ *   - Resolves direct `call` / `bl` targets into `__TEXT,__stubs` via `LC_DYSYMTAB` and maps
+ *     libSystem wrappers to canonical macOS BSD/Mach syscalls.
+ *   - Never claims whole-binary verification in inventory mode (`verified: false`,
+ *     `whole_image_status: "unknown"`, `inventory_status: "conditional"`).
+ *
+ * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/`.
+ */
+import { archById, DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import { toHex } from "../verify/bytes.ts";
+import {
+  decodeDarwinArm64SyscallReg,
+  decodeDarwinX64SyscallReg,
+  impliedDarwinSyscallsForSymbol,
+  isPermanentlyForbiddenDarwinSyscall,
+  lookupDarwinSyscallByName,
+  type DarwinSyscallClass,
+} from "../verify/darwin-syscalls.ts";
+import type { SyscallTier } from "../verify/syscall-catalog.ts";
+import {
+  parseForeignMachO,
+  type ForeignMachOFileType,
+  type ForeignMachOTargetId,
+  type MachOCodeSignatureInfo,
+  type MachOSymbolEntry,
+  type ParsedForeignMachO,
+} from "./macho-symbols.ts";
+
+export const FOREIGN_MACHO_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-macho-syscall-inventory-v1";
+const MAX_MACHO_INVENTORY_SITES = 4096;
+const MAX_SYMBOL_DECODE_BYTES = 131072;
+const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
+
+export type MachOSyscallEncoding = "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
+
+export type MachOSyscallSite = {
+  readonly vaddr: string;
+  readonly file_offset: number;
+  readonly encoding: MachOSyscallEncoding;
+  readonly bytes_hex: string;
+  readonly symbol: string | null;
+  readonly in_decoded_insn: boolean;
+  readonly status: "conditional" | "unknown";
+  readonly syscall_class: DarwinSyscallClass;
+  readonly raw_syscall_number: number | null;
+  readonly syscall_number: number | null;
+  readonly syscall_name: string | null;
+  readonly tier: SyscallTier | null;
+  readonly permanently_forbidden: boolean;
+  readonly reason: string;
+};
+
+export type MachOStubCallSite = {
+  readonly vaddr: string;
+  readonly file_offset: number;
+  readonly caller_symbol: string | null;
+  readonly target_symbol: string;
+  readonly via: "stub";
+  readonly implied_syscalls: readonly string[];
+  readonly permanently_forbidden: boolean;
+};
+
+export type MachOImportedSymbolSummary = {
+  readonly symbol: string;
+  readonly via: "stub" | "undef" | "stub+undef";
+  readonly call_count: number;
+  readonly implied_syscalls: readonly string[];
+  readonly permanently_forbidden: boolean;
+};
+
+export type ForeignMachOSyscallInventoryReport = {
+  readonly schema: "zerolang-foreign-macho-syscall-inventory-v1";
+  readonly ok: true;
+  readonly code: "inventory";
+  readonly verified: false;
+  readonly whole_image_status: "unknown";
+  readonly inventory_status: "conditional";
+  readonly macho_sha256: string;
+  readonly target: ForeignMachOTargetId;
+  readonly filetype: ForeignMachOFileType;
+  readonly dylibs: readonly string[];
+  readonly exec_bytes: number;
+  readonly site_count: number;
+  readonly resolved_count: number;
+  readonly unknown_count: number;
+  readonly forbidden_count: number;
+  readonly false_positive_bytes_filtered: number;
+  readonly stub_call_count: number;
+  readonly conditional_syscalls: readonly string[];
+  readonly forbidden_syscalls: readonly string[];
+  readonly sites: readonly MachOSyscallSite[];
+  readonly stub_calls: readonly MachOStubCallSite[];
+  readonly imported_symbols: readonly MachOImportedSymbolSummary[];
+  readonly truncated: boolean;
+};
+
+export type ForeignMachOSyscallInventoryResult =
+  | ForeignMachOSyscallInventoryReport
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+function isBranchLeader(insn: DecodedInsn): boolean {
+  return (
+    insn.opClass === "jmp" ||
+    insn.opClass === "jcc" ||
+    insn.opClass === "call" ||
+    insn.opClass === "ret" ||
+    insn.opClass === "jmp_indirect" ||
+    insn.opClass === "call_indirect"
+  );
+}
+
+/**
+ * Recovers a straight-line constant value in `rax`/`eax` (x86-64) immediately before
+ * `insns[siteIdx]`, stopping at any control-flow barrier or unknown write to `rax`.
+ */
+function recoverX64ConstantRax(insns: readonly DecodedInsn[], siteIdx: number): number | null {
+  // Find the start of the straight-line basic block ending at siteIdx.
+  let blockStart = siteIdx;
+  while (blockStart > 0) {
+    const prev = insns[blockStart - 1]!;
+    if (isBranchLeader(prev) || prev.opClass === "syscall") break;
+    blockStart--;
+  }
+  let val: number | null = null;
+  for (let i = blockStart; i < siteIdx; i++) {
+    const ins = insns[i]!;
+    const writesRax = ins.writesRegs.some((r) => r === "rax" || r === "eax" || r === "ax" || r === "al");
+    if (!writesRax) continue;
+    const op = ins.opName;
+    if ((op === "mov" || op === "movabs") && ins.immediate !== null && ins.memAccess.length === 0) {
+      val = ins.immediate >= 0 && Number.isSafeInteger(ins.immediate) ? ins.immediate : (ins.immediate >>> 0);
+      continue;
+    }
+    if (op === "xor" && ins.readsRegs.length >= 2 && ins.readsRegs[0] === ins.readsRegs[1]) {
+      val = 0;
+      continue;
+    }
+    if (op === "or" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
+      val = (val | (ins.immediate >>> 0)) >>> 0;
+      continue;
+    }
+    if (op === "add" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
+      val = (val + ins.immediate) >>> 0;
+      continue;
+    }
+    if (op === "sub" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
+      val = (val - ins.immediate) >>> 0;
+      continue;
+    }
+    val = null;
+  }
+  return val;
+}
+
+/**
+ * Recovers a straight-line constant value in `x16`/`w16` (AArch64) immediately before
+ * `insns[siteIdx]` across `movz` / `movn` / `movk` sequences.
+ */
+function recoverArm64ConstantX16(insns: readonly DecodedInsn[], siteIdx: number): number | null {
+  let blockStart = siteIdx;
+  while (blockStart > 0) {
+    const prev = insns[blockStart - 1]!;
+    if (isBranchLeader(prev) || prev.opClass === "syscall") break;
+    blockStart--;
+  }
+  let val: number | null = null;
+  for (let i = blockStart; i < siteIdx; i++) {
+    const ins = insns[i]!;
+    const writesX16 = ins.writesRegs.some((r) => r === "x16" || r === "w16");
+    if (!writesX16) continue;
+    if ((ins.opName === "movz" || ins.opName === "mov") && ins.immediate !== null) {
+      val = ins.immediate;
+      continue;
+    }
+    if (ins.opName === "movn" && ins.immediate !== null) {
+      // Negative Mach traps on ARM64 are loaded via `movn x16, #(trap-1)` -> -(trap).
+      val = -1 - ins.immediate;
+      continue;
+    }
+    if (ins.opName === "orr" && ins.immediate !== null) {
+      val = ins.immediate;
+      continue;
+    }
+    val = null;
+  }
+  return val;
+}
+
+function classifyEncoding(target: ForeignMachOTargetId, insn: DecodedInsn): MachOSyscallEncoding | null {
+  if (target === "darwin-x86_64") {
+    if (insn.opName === "syscall") return "syscall";
+    if (insn.opName === "sysenter") return "sysenter";
+    if (insn.opName === "int" && insn.immediate === 0x80) return "int80";
+    return null;
+  }
+  if (insn.opName === "svc") return "svc";
+  if (insn.opName === "hvc") return "hvc";
+  if (insn.opName === "smc") return "smc";
+  return null;
+}
+
+function countRawSyscallPatternsX64(bytes: readonly number[]): number {
+  let n = 0;
+  for (let i = 0; i + 1 < bytes.length; i++) {
+    const b0 = bytes[i]!;
+    const b1 = bytes[i + 1]!;
+    if ((b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) || (b0 === 0xcd && b1 === 0x80)) {
+      n++;
+    }
+  }
+  return n;
+}
+
+function countRawSyscallPatternsArm64(bytes: readonly number[]): number {
+  let n = 0;
+  for (let i = 0; i + 3 < bytes.length; i += 4) {
+    const word = (bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24)) >>> 0;
+    // svc/hvc/smc: (word & 0xffe0001c) === 0xd4000000 and (word & 3) in {1,2,3}
+    if ((word & 0xffe0001c) === 0xd4000000) {
+      const ll = word & 3;
+      if (ll === 1 || ll === 2 || ll === 3) n++;
+    }
+  }
+  return n;
+}
+
+function buildInventoryFromParsed(
+  bytes: Uint8Array,
+  macho: ParsedForeignMachO,
+  matchFilter: string | null,
+): ForeignMachOSyscallInventoryReport {
+  const stubByVa = new Map<number, string>();
+  for (let i = 0; i < macho.stubs.length; i++) {
+    const st = macho.stubs[i]!;
+    stubByVa.set(st.vaddr, st.target_symbol);
+  }
+
+  let execBytes = 0;
+  for (let i = 0; i < macho.sections.length; i++) {
+    const sec = macho.sections[i]!;
+    if (sec.isExecutable && !sec.isStubs) execBytes += sec.size;
+  }
+
+  const sites: MachOSyscallSite[] = [];
+  const stubCalls: MachOStubCallSite[] = [];
+  const stubCallCounts = new Map<string, number>();
+  let falsePositivesFiltered = 0;
+  let totalDecodedBytes = 0;
+  let truncated = false;
+
+  const textSymbols: MachOSymbolEntry[] = [];
+  for (let i = 0; i < macho.symbols.length; i++) {
+    const sym = macho.symbols[i]!;
+    if (!sym.is_text || sym.size <= 0) continue;
+    if (matchFilter !== null && matchFilter.length > 0) {
+      if (sym.name.indexOf(matchFilter) < 0 && sym.unprefixed_name.indexOf(matchFilter) < 0) {
+        continue;
+      }
+    }
+    textSymbols.push(sym);
+  }
+
+  const scanRange = (symName: string | null, startVa: number, fileOff: number, size: number): void => {
+    if (size <= 0 || fileOff + size > bytes.length) return;
+    if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+      truncated = true;
+      return;
+    }
+    const sliceLen = Math.min(size, MAX_SYMBOL_DECODE_BYTES);
+    const slice: number[] = [];
+    for (let i = 0; i < sliceLen; i++) {
+      slice.push(bytes[fileOff + i]!);
+    }
+
+    const rawCount =
+      macho.target === "darwin-x86_64"
+        ? countRawSyscallPatternsX64(slice)
+        : countRawSyscallPatternsArm64(slice);
+
+    if (totalDecodedBytes + sliceLen > MAX_TOTAL_DECODED_BYTES) {
+      if (rawCount > 0) {
+        sites.push({
+          vaddr: "0x" + startVa.toString(16),
+          file_offset: fileOff,
+          encoding: macho.target === "darwin-x86_64" ? "syscall" : "svc",
+          bytes_hex: "",
+          symbol: symName,
+          in_decoded_insn: false,
+          status: "unknown",
+          syscall_class: "unknown",
+          raw_syscall_number: null,
+          syscall_number: null,
+          syscall_name: null,
+          tier: null,
+          permanently_forbidden: false,
+          reason: "global symbol decode budget exceeded",
+        });
+      }
+      return;
+    }
+    totalDecodedBytes += sliceLen;
+
+    const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, slice);
+    if (dec.ok === false) {
+      // Fall back to byte-literal fail-closed scan if a function contains an unsupported opcode.
+      if (macho.target === "darwin-x86_64") {
+        for (let i = 0; i + 1 < slice.length && sites.length < MAX_MACHO_INVENTORY_SITES; i++) {
+          const b0 = slice[i]!;
+          const b1 = slice[i + 1]!;
+          let enc: MachOSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          sites.push({
+            vaddr: "0x" + (startVa + i).toString(16),
+            file_offset: fileOff + i,
+            encoding: enc,
+            bytes_hex: toHex([b0, b1]),
+            symbol: symName,
+            in_decoded_insn: false,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: null,
+            permanently_forbidden: enc === "sysenter" || enc === "int80",
+            reason: `symbol decode failed (${dec.code}); raw ${enc} bytes reported fail-closed`,
+          });
+        }
+      } else {
+        for (let i = 0; i + 3 < slice.length && sites.length < MAX_MACHO_INVENTORY_SITES; i += 4) {
+          const word = (slice[i]! | (slice[i + 1]! << 8) | (slice[i + 2]! << 16) | (slice[i + 3]! << 24)) >>> 0;
+          if ((word & 0xffe0001c) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: MachOSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          sites.push({
+            vaddr: "0x" + (startVa + i).toString(16),
+            file_offset: fileOff + i,
+            encoding: enc,
+            bytes_hex: toHex(slice.slice(i, i + 4)),
+            symbol: symName,
+            in_decoded_insn: false,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: null,
+            permanently_forbidden: enc === "hvc" || enc === "smc",
+            reason: `symbol decode failed (${dec.code}); raw ${enc} word reported fail-closed`,
+          });
+        }
+      }
+      return;
+    }
+
+    let decodedSyscallInsns = 0;
+    for (let i = 0; i < dec.insns.length; i++) {
+      const ins = dec.insns[i]!;
+      // 1. Direct call/bl into __TEXT,__stubs
+      if (ins.opClass === "call" && ins.branchTarget !== null) {
+        const targetVa = startVa + ins.branchTarget;
+        const stubTarget = stubByVa.get(targetVa);
+        if (stubTarget !== undefined) {
+          const implied = impliedDarwinSyscallsForSymbol(stubTarget);
+          const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
+          stubCalls.push({
+            vaddr: "0x" + (startVa + ins.offset).toString(16),
+            file_offset: fileOff + ins.offset,
+            caller_symbol: symName,
+            target_symbol: stubTarget,
+            via: "stub",
+            implied_syscalls: implied,
+            permanently_forbidden: forbidden,
+          });
+          stubCallCounts.set(stubTarget, (stubCallCounts.get(stubTarget) ?? 0) + 1);
+        }
+      }
+
+      // 2. Decoded syscall/trap instruction
+      const enc = classifyEncoding(macho.target, ins);
+      if (enc === null) continue;
+      decodedSyscallInsns += 1;
+      if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+        truncated = true;
+        continue;
+      }
+      const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
+      if (enc === "sysenter" || enc === "int80" || enc === "hvc" || enc === "smc") {
+        sites.push({
+          vaddr: "0x" + (startVa + ins.offset).toString(16),
+          file_offset: fileOff + ins.offset,
+          encoding: enc,
+          bytes_hex: toHex(insBytes),
+          symbol: symName,
+          in_decoded_insn: true,
+          status: "unknown",
+          syscall_class: "unknown",
+          raw_syscall_number: null,
+          syscall_number: null,
+          syscall_name: null,
+          tier: "forbidden",
+          permanently_forbidden: true,
+          reason: `${enc} encoding is permanently refused on ${macho.target}`,
+        });
+        continue;
+      }
+      if (enc === "svc" && ins.immediate !== 0x80) {
+        sites.push({
+          vaddr: "0x" + (startVa + ins.offset).toString(16),
+          file_offset: fileOff + ins.offset,
+          encoding: enc,
+          bytes_hex: toHex(insBytes),
+          symbol: symName,
+          in_decoded_insn: true,
+          status: "unknown",
+          syscall_class: "unknown",
+          raw_syscall_number: null,
+          syscall_number: null,
+          syscall_name: null,
+          tier: "forbidden",
+          permanently_forbidden: true,
+          reason: `macOS AArch64 requires svc #0x80 (got svc #0x${String((ins.immediate ?? 0).toString(16))})`,
+        });
+        continue;
+      }
+
+      const rawNr =
+        macho.target === "darwin-x86_64"
+          ? recoverX64ConstantRax(dec.insns, i)
+          : recoverArm64ConstantX16(dec.insns, i);
+
+      if (rawNr === null) {
+        sites.push({
+          vaddr: "0x" + (startVa + ins.offset).toString(16),
+          file_offset: fileOff + ins.offset,
+          encoding: enc,
+          bytes_hex: toHex(insBytes),
+          symbol: symName,
+          in_decoded_insn: true,
+          status: "unknown",
+          syscall_class: "unknown",
+          raw_syscall_number: null,
+          syscall_number: null,
+          syscall_name: null,
+          tier: null,
+          permanently_forbidden: false,
+          reason: `syscall register (${macho.target === "darwin-x86_64" ? "rax" : "x16"}) is not a straight-line constant`,
+        });
+        continue;
+      }
+
+      const decoded =
+        macho.target === "darwin-x86_64"
+          ? decodeDarwinX64SyscallReg(rawNr)
+          : decodeDarwinArm64SyscallReg(rawNr);
+
+      sites.push({
+        vaddr: "0x" + (startVa + ins.offset).toString(16),
+        file_offset: fileOff + ins.offset,
+        encoding: enc,
+        bytes_hex: toHex(insBytes),
+        symbol: symName,
+        in_decoded_insn: true,
+        status: decoded.name !== null ? "conditional" : "unknown",
+        syscall_class: decoded.syscallClass,
+        raw_syscall_number: rawNr,
+        syscall_number: decoded.number,
+        syscall_name: decoded.name,
+        tier: decoded.tier,
+        permanently_forbidden: decoded.permanentlyForbidden,
+        reason:
+          decoded.name !== null
+            ? `constant ${decoded.syscallClass} syscall ${decoded.name} (${String(decoded.number)})`
+            : `unrecognized ${macho.target} syscall register value 0x${(rawNr >>> 0).toString(16)}`,
+      });
+    }
+
+    if (rawCount > decodedSyscallInsns) {
+      falsePositivesFiltered += rawCount - decodedSyscallInsns;
+    }
+  };
+
+  if (textSymbols.length > 0) {
+    for (let i = 0; i < textSymbols.length; i++) {
+      const sym = textSymbols[i]!;
+      scanRange(sym.name, sym.vaddr, sym.file_offset, sym.size);
+    }
+  } else if (matchFilter === null || matchFilter.length === 0) {
+    // Stripped binary fallback: scan executable sections directly.
+    for (let i = 0; i < macho.sections.length; i++) {
+      const sec = macho.sections[i]!;
+      if (!sec.isExecutable || sec.isStubs) continue;
+      scanRange(null, sec.addr, sec.offset, sec.size);
+    }
+  }
+
+  // Build imported symbol summary (combining resolved stub calls + undefined symbols).
+  const importedMap = new Map<
+    string,
+    { hasStub: boolean; hasUndef: boolean; callCount: number }
+  >();
+  for (const [sym, count] of stubCallCounts) {
+    importedMap.set(sym, { hasStub: true, hasUndef: false, callCount: count });
+  }
+  if (matchFilter === null || matchFilter.length === 0) {
+    for (let i = 0; i < macho.undefined_symbols.length; i++) {
+      const sym = macho.undefined_symbols[i]!;
+      const prev = importedMap.get(sym);
+      if (prev === undefined) {
+        importedMap.set(sym, { hasStub: false, hasUndef: true, callCount: 0 });
+      } else {
+        prev.hasUndef = true;
+      }
+    }
+  }
+
+  const importedSymbols: MachOImportedSymbolSummary[] = [];
+  const conditionalSet = new Set<string>();
+  const forbiddenSet = new Set<string>();
+
+  for (const [sym, info] of importedMap) {
+    const implied = impliedDarwinSyscallsForSymbol(sym);
+    const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
+    const via: "stub" | "undef" | "stub+undef" =
+      info.hasStub && info.hasUndef ? "stub+undef" : info.hasStub ? "stub" : "undef";
+    importedSymbols.push({
+      symbol: sym,
+      via,
+      call_count: info.callCount,
+      implied_syscalls: implied,
+      permanently_forbidden: forbidden,
+    });
+    for (let k = 0; k < implied.length; k++) {
+      const s = implied[k]!;
+      conditionalSet.add(s);
+      if (isPermanentlyForbiddenDarwinSyscall(s)) forbiddenSet.add(s);
+    }
+  }
+  importedSymbols.sort((a, b) => a.symbol.localeCompare(b.symbol));
+
+  let resolvedCount = 0;
+  let unknownCount = 0;
+  let forbiddenCount = 0;
+  for (let i = 0; i < sites.length; i++) {
+    const st = sites[i]!;
+    if (st.status === "conditional" && st.syscall_name !== null) {
+      resolvedCount++;
+      conditionalSet.add(st.syscall_name);
+    } else {
+      unknownCount++;
+    }
+    if (st.permanently_forbidden) {
+      forbiddenCount++;
+      if (st.syscall_name !== null) forbiddenSet.add(st.syscall_name);
+    }
+  }
+
+  return {
+    schema: FOREIGN_MACHO_SYSCALL_INVENTORY_SCHEMA,
+    ok: true,
+    code: "inventory",
+    verified: false,
+    whole_image_status: "unknown",
+    inventory_status: "conditional",
+    macho_sha256: macho.macho_sha256,
+    target: macho.target,
+    filetype: macho.filetype,
+    dylibs: macho.dylibs,
+    exec_bytes: execBytes,
+    site_count: sites.length,
+    resolved_count: resolvedCount,
+    unknown_count: unknownCount,
+    forbidden_count: forbiddenCount,
+    false_positive_bytes_filtered: falsePositivesFiltered,
+    stub_call_count: stubCalls.length,
+    conditional_syscalls: Array.from(conditionalSet).sort(),
+    forbidden_syscalls: Array.from(forbiddenSet).sort(),
+    sites,
+    stub_calls: stubCalls,
+    imported_symbols: importedSymbols,
+    truncated,
+  };
+}
+
+/** Builds a conditional syscall + dylib import inventory for a Mach-O 64-bit binary. */
+export function buildForeignMachOSyscallInventory(
+  bytes: Uint8Array,
+  matchFilter: string | null = null,
+): ForeignMachOSyscallInventoryResult {
+  const parsed = parseForeignMachO(bytes);
+  if (parsed.ok === false) return parsed;
+  return buildInventoryFromParsed(bytes, parsed.macho, matchFilter);
+}
+
+export type VerifyForeignMachOOptions = {
+  readonly allowedSyscalls?: readonly string[];
+  readonly requireCodeSignature?: boolean;
+};
+
+export type VerifyForeignMachOResult =
+  | {
+      readonly ok: true;
+      readonly code: "macho-verified";
+      readonly target: ForeignMachOTargetId;
+      readonly filetype: ForeignMachOFileType;
+      readonly macho_sha256: string;
+      readonly pie: boolean;
+      readonly segment_count: number;
+      readonly section_count: number;
+      readonly symbol_count: number;
+      readonly dylibs: readonly string[];
+      readonly code_signature: MachOCodeSignatureInfo;
+      readonly syscalls: readonly string[];
+      readonly site_count: number;
+      readonly false_positive_bytes_filtered: number;
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+      readonly target?: ForeignMachOTargetId;
+      readonly violations?: readonly string[];
+    };
+
+/**
+ * Fail-closed structural, W^X, code-signature, and macOS syscall-policy verifier for a
+ * Mach-O 64-bit (`darwin-x86_64` or `darwin-aarch64`) executable/dylib/object.
+ */
+export function verifyForeignMachOContainer(
+  bytes: Uint8Array,
+  opts: VerifyForeignMachOOptions = {},
+): VerifyForeignMachOResult {
+  const parsed = parseForeignMachO(bytes);
+  if (parsed.ok === false) return parsed;
+  const macho = parsed.macho;
+
+  if (macho.wx_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-wx-violation",
+      message: macho.wx_violations[0]!,
+      target: macho.target,
+      violations: macho.wx_violations,
+    };
+  }
+  if (opts.requireCodeSignature === true) {
+    if (!macho.code_signature.present || !macho.code_signature.superblob_valid) {
+      return {
+        ok: false,
+        code: "macho-missing-code-signature",
+        message: "Mach-O image lacks a valid LC_CODE_SIGNATURE SuperBlob",
+        target: macho.target,
+      };
+    }
+  }
+
+  const inv = buildInventoryFromParsed(bytes, macho, null);
+  const violations: string[] = [];
+
+  // Always refuse permanently forbidden syscalls/imports (fork, execve, posix_spawn, ptrace, task_for_pid, etc.).
+  for (let i = 0; i < inv.sites.length; i++) {
+    const s = inv.sites[i]!;
+    if (s.permanently_forbidden) {
+      violations.push(`forbidden raw syscall at ${s.vaddr}: ${s.syscall_name ?? s.encoding} (${s.reason})`);
+    } else if (s.status !== "conditional" || s.syscall_name === null) {
+      violations.push(`unproved raw syscall at ${s.vaddr}: ${s.reason}`);
+    }
+  }
+  for (let i = 0; i < inv.forbidden_syscalls.length; i++) {
+    const fs = inv.forbidden_syscalls[i]!;
+    violations.push(`permanently forbidden macOS syscall/import: ${fs}`);
+  }
+
+  if (opts.allowedSyscalls !== undefined) {
+    const allowSet = new Set<string>();
+    for (let i = 0; i < opts.allowedSyscalls.length; i++) {
+      const name = opts.allowedSyscalls[i]!;
+      const entry = lookupDarwinSyscallByName(name);
+      if (entry === null || entry.tier === "forbidden") {
+        return {
+          ok: false,
+          code: "macho-syscall-policy-invalid",
+          message: `disallowed or unknown macOS syscall in allowlist: "${name}"`,
+          target: macho.target,
+        };
+      }
+      allowSet.add(name);
+    }
+    for (let i = 0; i < inv.conditional_syscalls.length; i++) {
+      const sc = inv.conditional_syscalls[i]!;
+      if (!allowSet.has(sc)) {
+        violations.push(`macOS syscall "${sc}" is not in allowed_syscalls`);
+      }
+    }
+  }
+
+  if (violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-syscall-refused",
+      message: violations[0]!,
+      target: macho.target,
+      violations,
+    };
+  }
+
+  return {
+    ok: true,
+    code: "macho-verified",
+    target: macho.target,
+    filetype: macho.filetype,
+    macho_sha256: macho.macho_sha256,
+    pie: macho.pie,
+    segment_count: macho.segments.length,
+    section_count: macho.sections.length,
+    symbol_count: macho.symbols.length,
+    dylibs: macho.dylibs,
+    code_signature: macho.code_signature,
+    syscalls: inv.conditional_syscalls,
+    site_count: inv.site_count,
+    false_positive_bytes_filtered: inv.false_positive_bytes_filtered,
+  };
+}

@@ -1,0 +1,966 @@
+/**
+ * Fail-closed Mach-O 64-bit (`darwin-x86_64` and `darwin-aarch64`) parser, symbol & stub
+ * extractor, structural W^X / code-signature verifier, and verified symbol-span patch checker.
+ *
+ * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/` so
+ * Node 24 and `scriptc --strict` agree.
+ */
+import { createHash } from "node:crypto";
+import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
+import { sha256BytesHex } from "./subject.ts";
+
+export const MAX_FOREIGN_MACHO_BYTES = 16 * 1024 * 1024;
+const MAX_MACHO_LOAD_CMDS = 4096;
+const MAX_MACHO_SECTIONS = 4096;
+const MAX_MACHO_SYMBOLS = 262_144;
+const MAX_MACHO_DYLIBS = 1024;
+const MAX_MACHO_FUNCTION_STARTS = 262_144;
+
+const MH_MAGIC_64 = 0xfeedfacf;
+const FAT_MAGIC = 0xcafebabe;
+const FAT_CIGAM = 0xbebafeca;
+const FAT_MAGIC_64 = 0xcafebabf;
+const FAT_CIGAM_64 = 0xbfbafeca;
+
+export const CPU_TYPE_X86_64 = 0x01000007;
+export const CPU_TYPE_ARM64 = 0x0100000c;
+
+const MH_OBJECT = 1;
+const MH_EXECUTE = 2;
+const MH_DYLIB = 6;
+const MH_BUNDLE = 8;
+
+const LC_SYMTAB = 0x02;
+const LC_DYSYMTAB = 0x0b;
+const LC_LOAD_DYLIB = 0x0c;
+const LC_LOAD_WEAK_DYLIB = 0x80000018;
+const LC_REEXPORT_DYLIB = 0x8000001f;
+const LC_SEGMENT_64 = 0x19;
+const LC_CODE_SIGNATURE = 0x1d;
+const LC_FUNCTION_STARTS = 0x26;
+const LC_MAIN = 0x80000028;
+
+const VM_PROT_READ = 1;
+const VM_PROT_WRITE = 2;
+const VM_PROT_EXECUTE = 4;
+
+const SECTION_TYPE_MASK = 0xff;
+const S_ZEROFILL = 0x01;
+const S_SYMBOL_STUBS = 0x08;
+const S_GB_ZEROFILL = 0x0c;
+const S_ATTR_PURE_INSTRUCTIONS = 0x80000000;
+const S_ATTR_SOME_INSTRUCTIONS = 0x00000400;
+
+const N_STAB = 0xe0;
+const N_TYPE = 0x0e;
+const N_UNDF = 0x00;
+const N_SECT = 0x0e;
+const N_EXT = 0x01;
+
+const INDIRECT_SYMBOL_LOCAL = 0x80000000;
+const INDIRECT_SYMBOL_ABS = 0x40000000;
+
+export type ForeignMachOTargetId = "darwin-x86_64" | "darwin-aarch64";
+export type ForeignMachOFileType = "MH_EXECUTE" | "MH_DYLIB" | "MH_OBJECT" | "MH_BUNDLE";
+
+export type MachOSegment64 = {
+  readonly segname: string;
+  readonly vmaddr: number;
+  readonly vmsize: number;
+  readonly fileoff: number;
+  readonly filesize: number;
+  readonly maxprot: number;
+  readonly initprot: number;
+  readonly nsects: number;
+  readonly flags: number;
+};
+
+export type MachOSection64 = {
+  /** 1-based Mach-O section ordinal (matching `nlist_64.n_sect`). */
+  readonly index: number;
+  readonly sectname: string;
+  readonly segname: string;
+  readonly addr: number;
+  readonly size: number;
+  readonly offset: number;
+  readonly align: number;
+  readonly flags: number;
+  readonly reserved1: number;
+  readonly reserved2: number;
+  readonly isExecutable: boolean;
+  readonly isZeroFill: boolean;
+  readonly isStubs: boolean;
+};
+
+export type MachOSymbolEntry = {
+  readonly name: string;
+  readonly unprefixed_name: string;
+  readonly section_index: number;
+  readonly section_name: string;
+  readonly vaddr: number;
+  readonly file_offset: number;
+  readonly size: number;
+  readonly external: boolean;
+  readonly is_text: boolean;
+};
+
+export type MachOStubEntry = {
+  readonly vaddr: number;
+  readonly file_offset: number;
+  readonly size: number;
+  readonly target_symbol: string;
+};
+
+export type MachOCodeSignatureInfo = {
+  readonly present: boolean;
+  readonly dataoff: number;
+  readonly datasize: number;
+  readonly superblob_valid: boolean;
+  readonly cs_flags: number | null;
+};
+
+export type ParsedForeignMachO = {
+  readonly macho_sha256: string;
+  readonly target: ForeignMachOTargetId;
+  readonly arch_id: ArchId;
+  readonly cputype: number;
+  readonly cpusubtype: number;
+  readonly filetype: ForeignMachOFileType;
+  readonly flags: number;
+  readonly pie: boolean;
+  readonly entryoff: number | null;
+  readonly segments: readonly MachOSegment64[];
+  readonly sections: readonly MachOSection64[];
+  readonly symbols: readonly MachOSymbolEntry[];
+  readonly undefined_symbols: readonly string[];
+  readonly stubs: readonly MachOStubEntry[];
+  readonly dylibs: readonly string[];
+  readonly code_signature: MachOCodeSignatureInfo;
+  readonly wx_violations: readonly string[];
+  readonly function_starts_present: boolean;
+};
+
+export type MachOParseResult =
+  | { readonly ok: true; readonly macho: ParsedForeignMachO }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+export type ReadMachOResult =
+  | { readonly ok: true; readonly bytes: Uint8Array }
+  | { readonly ok: false; readonly kind: "too-large"; readonly size: number }
+  | { readonly ok: false; readonly kind: "unreadable"; readonly detail: string };
+
+function readU16LE(b: Uint8Array, off: number): number {
+  return (b[off]! | (b[off + 1]! << 8)) >>> 0;
+}
+
+function readU32LE(b: Uint8Array, off: number): number {
+  return (
+    (b[off]! | (b[off + 1]! << 8) | (b[off + 2]! << 16) | (b[off + 3]! << 24)) >>> 0
+  );
+}
+
+/** Reads a 64-bit unsigned little-endian integer, returning `null` if > `Number.MAX_SAFE_INTEGER`. */
+function readU64LESafe(b: Uint8Array, off: number): number | null {
+  const lo = readU32LE(b, off);
+  const hi = readU32LE(b, off + 4);
+  if (hi > 0x1fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+function readU32BE(b: Uint8Array, off: number): number {
+  return (
+    ((b[off]! << 24) | (b[off + 1]! << 16) | (b[off + 2]! << 8) | b[off + 3]!) >>> 0
+  );
+}
+
+function readFixedName(b: Uint8Array, start: number, maxLen: number): string {
+  let end = start;
+  const limit = Math.min(start + maxLen, b.length);
+  while (end < limit && b[end] !== 0) end++;
+  let out = "";
+  for (let i = start; i < end; i++) {
+    out += String.fromCharCode(b[i]!);
+  }
+  return out;
+}
+
+function readCStringBounded(b: Uint8Array, start: number, limit: number, maxChars: number): string | null {
+  if (start < 0 || start >= limit || limit > b.length) return null;
+  const hardEnd = Math.min(limit, start + maxChars);
+  let end = start;
+  while (end < hardEnd && b[end] !== 0) end++;
+  if (end >= limit) return null;
+  let out = "";
+  for (let i = start; i < end; i++) {
+    const ch = b[i]!;
+    if (ch < 0x20 || ch > 0x7e) out += "?";
+    else out += String.fromCharCode(ch);
+  }
+  return out;
+}
+
+/** Reads a regular Mach-O binary without following symlinks and enforcing `maxBytes`. */
+export function readForeignMachOFileBounded(path: string, maxBytes: number = MAX_FOREIGN_MACHO_BYTES): ReadMachOResult {
+  if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
+    return { ok: false, kind: "unreadable", detail: `invalid Mach-O path: ${path}` };
+  }
+  try {
+    const lst = lstatSync(path);
+    if (lst.isSymbolicLink()) {
+      return { ok: false, kind: "unreadable", detail: `${path} must not be a symbolic link` };
+    }
+    if (!lst.isFile()) {
+      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
+    }
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot open ${path}` };
+  }
+  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
+  let fd = -1;
+  try {
+    fd = openSync(path, openFlags);
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
+    }
+    if (st.size > maxBytes) {
+      return { ok: false, kind: "too-large", size: st.size };
+    }
+    const buf = Buffer.allocUnsafe(st.size);
+    let total = 0;
+    while (total < st.size) {
+      const n = readSync(fd, buf, total, st.size - total, total);
+      if (n <= 0) break;
+      total += n;
+    }
+    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, total) };
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
+
+function filetypeName(ft: number): ForeignMachOFileType | null {
+  if (ft === MH_EXECUTE) return "MH_EXECUTE";
+  if (ft === MH_DYLIB) return "MH_DYLIB";
+  if (ft === MH_OBJECT) return "MH_OBJECT";
+  if (ft === MH_BUNDLE) return "MH_BUNDLE";
+  return null;
+}
+
+function parseCodeSignatureSummary(bytes: Uint8Array, dataoff: number, datasize: number): MachOCodeSignatureInfo {
+  if (dataoff <= 0 || datasize < 12 || dataoff + datasize > bytes.length) {
+    return { present: true, dataoff, datasize, superblob_valid: false, cs_flags: null };
+  }
+  const magic = readU32BE(bytes, dataoff);
+  const length = readU32BE(bytes, dataoff + 4);
+  const count = readU32BE(bytes, dataoff + 8);
+  // CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0
+  if (magic !== 0xfade0cc0 || length < 12 || length > datasize || count > 64 || 12 + count * 8 > length) {
+    return { present: true, dataoff, datasize, superblob_valid: false, cs_flags: null };
+  }
+  let csFlags: number | null = null;
+  for (let i = 0; i < count; i++) {
+    const slotType = readU32BE(bytes, dataoff + 12 + i * 8);
+    const blobOff = readU32BE(bytes, dataoff + 12 + i * 8 + 4);
+    if (slotType === 0 && blobOff >= 12 && blobOff + 16 <= length) {
+      const cdMagic = readU32BE(bytes, dataoff + blobOff);
+      // CSMAGIC_CODEDIRECTORY = 0xfade0c02
+      if (cdMagic === 0xfade0c02) {
+        csFlags = readU32BE(bytes, dataoff + blobOff + 12);
+      }
+    }
+  }
+  return { present: true, dataoff, datasize, superblob_valid: true, cs_flags: csFlags };
+}
+
+function decodeFunctionStarts(bytes: Uint8Array, dataoff: number, datasize: number, textBase: number): number[] {
+  const out: number[] = [];
+  if (dataoff <= 0 || datasize <= 0 || dataoff + datasize > bytes.length) return out;
+  let pos = dataoff;
+  const end = dataoff + datasize;
+  let addr = textBase;
+  while (pos < end && out.length < MAX_MACHO_FUNCTION_STARTS) {
+    let val = 0;
+    let shift = 0;
+    let done = false;
+    while (pos < end && shift <= 49) {
+      const byte = bytes[pos++]!;
+      val += (byte & 0x7f) * Math.pow(2, shift);
+      if ((byte & 0x80) === 0) {
+        done = true;
+        break;
+      }
+      shift += 7;
+    }
+    if (!done || val === 0) break;
+    addr += val;
+    if (!Number.isSafeInteger(addr)) break;
+    out.push(addr);
+  }
+  return out;
+}
+
+/**
+ * Parses a 64-bit little-endian Mach-O binary (`darwin-x86_64` or `darwin-aarch64`).
+ * Fails closed on truncated headers, invalid load commands, OOB segments/sections,
+ * Fat/Universal binaries without slice selection, or unsupported CPU types.
+ */
+export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
+  if (bytes.length > MAX_FOREIGN_MACHO_BYTES) {
+    return {
+      ok: false,
+      code: "macho-too-large",
+      message: `Mach-O image (${String(bytes.length)} bytes) exceeds ${String(MAX_FOREIGN_MACHO_BYTES)}-byte cap`,
+    };
+  }
+  if (bytes.length < 32) {
+    return { ok: false, code: "macho-truncated", message: "image is shorter than the 32-byte mach_header_64" };
+  }
+  const magic = readU32LE(bytes, 0);
+  if (magic === FAT_MAGIC || magic === FAT_CIGAM || magic === FAT_MAGIC_64 || magic === FAT_CIGAM_64) {
+    return {
+      ok: false,
+      code: "macho-universal-unsupported",
+      message: "universal/fat Mach-O container detected; extract a thin x86_64 or arm64 slice first",
+    };
+  }
+  if (magic !== MH_MAGIC_64) {
+    return {
+      ok: false,
+      code: "macho-bad-magic",
+      message: `expected 64-bit little-endian Mach-O magic 0xfeedfacf, got 0x${magic.toString(16)}`,
+    };
+  }
+
+  const cputype = readU32LE(bytes, 4);
+  const cpusubtype = readU32LE(bytes, 8);
+  const filetypeRaw = readU32LE(bytes, 12);
+  const ncmds = readU32LE(bytes, 16);
+  const sizeofcmds = readU32LE(bytes, 20);
+  const flags = readU32LE(bytes, 24);
+
+  let target: ForeignMachOTargetId;
+  let archId: ArchId;
+  if (cputype === CPU_TYPE_X86_64) {
+    target = "darwin-x86_64";
+    archId = "linux-x86_64";
+  } else if (cputype === CPU_TYPE_ARM64) {
+    target = "darwin-aarch64";
+    archId = "linux-aarch64";
+  } else {
+    return {
+      ok: false,
+      code: "macho-unsupported-arch",
+      message: `unsupported Mach-O cputype 0x${cputype.toString(16)} (expected x86_64 0x1000007 or arm64 0x100000c)`,
+    };
+  }
+
+  const filetype = filetypeName(filetypeRaw);
+  if (filetype === null) {
+    return {
+      ok: false,
+      code: "macho-unsupported-filetype",
+      message: `unsupported Mach-O filetype ${String(filetypeRaw)}`,
+    };
+  }
+
+  if (ncmds > MAX_MACHO_LOAD_CMDS) {
+    return {
+      ok: false,
+      code: "macho-too-many-load-cmds",
+      message: `Mach-O ncmds (${String(ncmds)}) exceeds limit of ${String(MAX_MACHO_LOAD_CMDS)}`,
+    };
+  }
+  const cmdsEnd = 32 + sizeofcmds;
+  if (cmdsEnd > bytes.length) {
+    return {
+      ok: false,
+      code: "macho-bad-load-cmds",
+      message: `Mach-O load commands (32 + ${String(sizeofcmds)}) extend past EOF (${String(bytes.length)})`,
+    };
+  }
+
+  const segments: MachOSegment64[] = [];
+  const sections: MachOSection64[] = [];
+  const dylibs: string[] = [];
+  const wxViolations: string[] = [];
+
+  let symoff = 0;
+  let nsyms = 0;
+  let stroff = 0;
+  let strsize = 0;
+  let hasSymtab = false;
+
+  let indirectsymoff = 0;
+  let nindirectsyms = 0;
+  let hasDysymtab = false;
+
+  let funcStartsOff = 0;
+  let funcStartsSize = 0;
+  let hasFuncStarts = false;
+
+  let entryoff: number | null = null;
+  let codeSignature: MachOCodeSignatureInfo = {
+    present: false,
+    dataoff: 0,
+    datasize: 0,
+    superblob_valid: false,
+    cs_flags: null,
+  };
+
+  let cmdOff = 32;
+  let sectionOrdinal = 0;
+  let textSegmentVmaddr: number | null = null;
+
+  for (let c = 0; c < ncmds; c++) {
+    if (cmdOff + 8 > cmdsEnd) {
+      return { ok: false, code: "macho-bad-load-cmds", message: `truncated load command #${String(c)}` };
+    }
+    const cmd = readU32LE(bytes, cmdOff);
+    const cmdsize = readU32LE(bytes, cmdOff + 4);
+    if (cmdsize < 8 || (cmdsize & 3) !== 0 || cmdOff + cmdsize > cmdsEnd) {
+      return { ok: false, code: "macho-bad-load-cmds", message: `invalid load command #${String(c)} size ${String(cmdsize)}` };
+    }
+
+    if (cmd === LC_SEGMENT_64) {
+      if (cmdsize < 72) {
+        return { ok: false, code: "macho-bad-segment", message: "truncated LC_SEGMENT_64" };
+      }
+      const segname = readFixedName(bytes, cmdOff + 8, 16);
+      const vmaddr = readU64LESafe(bytes, cmdOff + 24);
+      const vmsize = readU64LESafe(bytes, cmdOff + 32);
+      const fileoff = readU64LESafe(bytes, cmdOff + 40);
+      const filesize = readU64LESafe(bytes, cmdOff + 48);
+      const maxprot = readU32LE(bytes, cmdOff + 56);
+      const initprot = readU32LE(bytes, cmdOff + 60);
+      const nsects = readU32LE(bytes, cmdOff + 64);
+      const segFlags = readU32LE(bytes, cmdOff + 68);
+      if (vmaddr === null || vmsize === null || fileoff === null || filesize === null) {
+        return { ok: false, code: "macho-bad-segment", message: `segment ${segname} has out-of-range 64-bit address/size` };
+      }
+      if (fileoff + filesize > bytes.length) {
+        return {
+          ok: false,
+          code: "macho-segment-oob",
+          message: `segment ${segname} file range (${String(fileoff)}..${String(fileoff + filesize)}) exceeds EOF (${String(bytes.length)})`,
+        };
+      }
+      if (72 + nsects * 80 > cmdsize) {
+        return { ok: false, code: "macho-bad-segment", message: `segment ${segname} sections exceed cmdsize` };
+      }
+      if (sectionOrdinal + nsects > MAX_MACHO_SECTIONS) {
+        return { ok: false, code: "macho-too-many-sections", message: "Mach-O section count exceeds limit" };
+      }
+      if ((initprot & VM_PROT_WRITE) !== 0 && (initprot & VM_PROT_EXECUTE) !== 0) {
+        wxViolations.push(`segment ${segname} has simultaneous VM_PROT_WRITE and VM_PROT_EXECUTE (initprot=0x${initprot.toString(16)})`);
+      }
+      if (segname === "__TEXT" && textSegmentVmaddr === null) {
+        textSegmentVmaddr = vmaddr;
+      }
+      segments.push({
+        segname,
+        vmaddr,
+        vmsize,
+        fileoff,
+        filesize,
+        maxprot,
+        initprot,
+        nsects,
+        flags: segFlags,
+      });
+
+      for (let s = 0; s < nsects; s++) {
+        sectionOrdinal += 1;
+        const sOff = cmdOff + 72 + s * 80;
+        const sectname = readFixedName(bytes, sOff, 16);
+        const sSegname = readFixedName(bytes, sOff + 16, 16);
+        const addr = readU64LESafe(bytes, sOff + 32);
+        const size = readU64LESafe(bytes, sOff + 40);
+        const offset = readU32LE(bytes, sOff + 48);
+        const align = readU32LE(bytes, sOff + 52);
+        const sFlags = readU32LE(bytes, sOff + 64);
+        const reserved1 = readU32LE(bytes, sOff + 68);
+        const reserved2 = readU32LE(bytes, sOff + 72);
+        if (addr === null || size === null) {
+          return { ok: false, code: "macho-bad-section", message: `section ${sSegname},${sectname} has out-of-range addr/size` };
+        }
+        const secType = sFlags & SECTION_TYPE_MASK;
+        const isZeroFill = secType === S_ZEROFILL || secType === S_GB_ZEROFILL;
+        if (!isZeroFill && size > 0) {
+          if (offset + size > bytes.length) {
+            return {
+              ok: false,
+              code: "macho-section-oob",
+              message: `section ${sSegname},${sectname} extends past EOF`,
+            };
+          }
+          if (filesize > 0 && (offset < fileoff || offset + size > fileoff + filesize)) {
+            return {
+              ok: false,
+              code: "macho-section-oob",
+              message: `section ${sSegname},${sectname} lies outside parent segment ${segname}`,
+            };
+          }
+        }
+        const isStubs = secType === S_SYMBOL_STUBS;
+        const isExecutable =
+          !isZeroFill &&
+          size > 0 &&
+          ((initprot & VM_PROT_EXECUTE) !== 0 ||
+            (sFlags & S_ATTR_PURE_INSTRUCTIONS) !== 0 ||
+            (sFlags & S_ATTR_SOME_INSTRUCTIONS) !== 0);
+        sections.push({
+          index: sectionOrdinal,
+          sectname,
+          segname: sSegname,
+          addr,
+          size,
+          offset,
+          align,
+          flags: sFlags,
+          reserved1,
+          reserved2,
+          isExecutable,
+          isZeroFill,
+          isStubs,
+        });
+      }
+    } else if (cmd === LC_SYMTAB) {
+      if (cmdsize < 24) {
+        return { ok: false, code: "macho-bad-symtab", message: "truncated LC_SYMTAB" };
+      }
+      symoff = readU32LE(bytes, cmdOff + 8);
+      nsyms = readU32LE(bytes, cmdOff + 12);
+      stroff = readU32LE(bytes, cmdOff + 16);
+      strsize = readU32LE(bytes, cmdOff + 20);
+      if (nsyms > MAX_MACHO_SYMBOLS) {
+        return { ok: false, code: "macho-too-many-symbols", message: `LC_SYMTAB nsyms (${String(nsyms)}) exceeds limit` };
+      }
+      if (nsyms > 0 && symoff + nsyms * 16 > bytes.length) {
+        return { ok: false, code: "macho-bad-symtab", message: "LC_SYMTAB symbol array extends past EOF" };
+      }
+      if (strsize > 0 && stroff + strsize > bytes.length) {
+        return { ok: false, code: "macho-bad-symtab", message: "LC_SYMTAB string table extends past EOF" };
+      }
+      hasSymtab = true;
+    } else if (cmd === LC_DYSYMTAB) {
+      if (cmdsize < 80) {
+        return { ok: false, code: "macho-bad-dysymtab", message: "truncated LC_DYSYMTAB" };
+      }
+      indirectsymoff = readU32LE(bytes, cmdOff + 56);
+      nindirectsyms = readU32LE(bytes, cmdOff + 60);
+      if (nindirectsyms > MAX_MACHO_SYMBOLS || (nindirectsyms > 0 && indirectsymoff + nindirectsyms * 4 > bytes.length)) {
+        return { ok: false, code: "macho-bad-dysymtab", message: "LC_DYSYMTAB indirect symbol table invalid or past EOF" };
+      }
+      hasDysymtab = true;
+    } else if (cmd === LC_LOAD_DYLIB || cmd === LC_LOAD_WEAK_DYLIB || cmd === LC_REEXPORT_DYLIB) {
+      if (cmdsize >= 24 && dylibs.length < MAX_MACHO_DYLIBS) {
+        const nameOff = readU32LE(bytes, cmdOff + 8);
+        if (nameOff >= 24 && nameOff < cmdsize) {
+          const dylibName = readCStringBounded(bytes, cmdOff + nameOff, cmdOff + cmdsize, 512);
+          if (dylibName !== null && dylibName.length > 0) {
+            dylibs.push(dylibName);
+          }
+        }
+      }
+    } else if (cmd === LC_CODE_SIGNATURE) {
+      if (cmdsize < 16) {
+        return { ok: false, code: "macho-bad-codesig", message: "truncated LC_CODE_SIGNATURE" };
+      }
+      const dataoff = readU32LE(bytes, cmdOff + 8);
+      const datasize = readU32LE(bytes, cmdOff + 12);
+      codeSignature = parseCodeSignatureSummary(bytes, dataoff, datasize);
+    } else if (cmd === LC_FUNCTION_STARTS) {
+      if (cmdsize >= 16) {
+        funcStartsOff = readU32LE(bytes, cmdOff + 8);
+        funcStartsSize = readU32LE(bytes, cmdOff + 12);
+        if (funcStartsOff + funcStartsSize <= bytes.length) {
+          hasFuncStarts = true;
+        }
+      }
+    } else if (cmd === LC_MAIN) {
+      if (cmdsize >= 24) {
+        entryoff = readU64LESafe(bytes, cmdOff + 8);
+      }
+    }
+
+    cmdOff += cmdsize;
+  }
+
+  // Parse symbols (nlist_64: 16 bytes each)
+  const rawNamesByIndex: string[] = [];
+  const undefinedSymbols: string[] = [];
+  const definedRaw: {
+    readonly name: string;
+    readonly sectionIndex: number;
+    readonly vaddr: number;
+    readonly external: boolean;
+  }[] = [];
+
+  if (hasSymtab && nsyms > 0) {
+    const strEnd = stroff + strsize;
+    for (let i = 0; i < nsyms; i++) {
+      const off = symoff + i * 16;
+      const nStrx = readU32LE(bytes, off);
+      const nType = bytes[off + 4]!;
+      const nSect = bytes[off + 5]!;
+      const nValue = readU64LESafe(bytes, off + 8);
+      const name =
+        nStrx > 0 && nStrx < strsize
+          ? (readCStringBounded(bytes, stroff + nStrx, strEnd, 512) ?? "")
+          : "";
+      rawNamesByIndex.push(name);
+      if ((nType & N_STAB) !== 0) continue;
+      const kind = nType & N_TYPE;
+      if (kind === N_UNDF) {
+        if (name.length > 0) undefinedSymbols.push(name);
+      } else if (kind === N_SECT && nSect >= 1 && nSect <= sections.length && nValue !== null && name.length > 0) {
+        definedRaw.push({
+          name,
+          sectionIndex: nSect,
+          vaddr: nValue,
+          external: (nType & N_EXT) !== 0,
+        });
+      }
+    }
+  }
+
+  // Collect function start boundaries per section so every symbol gets an exact non-overlapping size.
+  const funcStartAddrs =
+    hasFuncStarts && textSegmentVmaddr !== null
+      ? decodeFunctionStarts(bytes, funcStartsOff, funcStartsSize, textSegmentVmaddr)
+      : [];
+
+  const boundsBySection = new Map<number, number[]>();
+  for (let i = 0; i < definedRaw.length; i++) {
+    const d = definedRaw[i]!;
+    let list = boundsBySection.get(d.sectionIndex);
+    if (list === undefined) {
+      list = [];
+      boundsBySection.set(d.sectionIndex, list);
+    }
+    list.push(d.vaddr);
+  }
+  for (let i = 0; i < funcStartAddrs.length; i++) {
+    const a = funcStartAddrs[i]!;
+    for (let s = 0; s < sections.length; s++) {
+      const sec = sections[s]!;
+      if (a >= sec.addr && a < sec.addr + sec.size) {
+        let list = boundsBySection.get(sec.index);
+        if (list === undefined) {
+          list = [];
+          boundsBySection.set(sec.index, list);
+        }
+        list.push(a);
+        break;
+      }
+    }
+  }
+  for (const [, list] of boundsBySection) {
+    list.sort((a, b) => a - b);
+  }
+
+  const symbols: MachOSymbolEntry[] = [];
+  for (let i = 0; i < definedRaw.length; i++) {
+    const d = definedRaw[i]!;
+    const sec = sections[d.sectionIndex - 1]!;
+    if (d.vaddr < sec.addr || d.vaddr >= sec.addr + sec.size) continue;
+    const rel = d.vaddr - sec.addr;
+    const fileOffset = sec.isZeroFill ? 0 : sec.offset + rel;
+    const sortedStarts = boundsBySection.get(d.sectionIndex) ?? [];
+    let nextAddr = sec.addr + sec.size;
+    for (let k = 0; k < sortedStarts.length; k++) {
+      const cand = sortedStarts[k]!;
+      if (cand > d.vaddr) {
+        nextAddr = cand;
+        break;
+      }
+    }
+    const size = Math.max(0, nextAddr - d.vaddr);
+    const unprefixed = d.name.startsWith("_") ? d.name.slice(1) : d.name;
+    symbols.push({
+      name: d.name,
+      unprefixed_name: unprefixed,
+      section_index: d.sectionIndex,
+      section_name: `${sec.segname},${sec.sectname}`,
+      vaddr: d.vaddr,
+      file_offset: fileOffset,
+      size,
+      external: d.external,
+      is_text: sec.isExecutable && !sec.isStubs,
+    });
+  }
+  symbols.sort((a, b) => (a.vaddr !== b.vaddr ? a.vaddr - b.vaddr : a.name.localeCompare(b.name)));
+
+  // Resolve __TEXT,__stubs entries via LC_DYSYMTAB indirect symbol table!
+  const stubs: MachOStubEntry[] = [];
+  if (hasDysymtab && nindirectsyms > 0 && rawNamesByIndex.length > 0) {
+    for (let s = 0; s < sections.length; s++) {
+      const sec = sections[s]!;
+      if (!sec.isStubs || sec.reserved2 === 0 || sec.size === 0) continue;
+      const stride = sec.reserved2;
+      const count = Math.floor(sec.size / stride);
+      for (let i = 0; i < count; i++) {
+        const indIdx = sec.reserved1 + i;
+        if (indIdx >= nindirectsyms) break;
+        const symIdx = readU32LE(bytes, indirectsymoff + indIdx * 4);
+        if ((symIdx & (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) !== 0) continue;
+        if (symIdx >= rawNamesByIndex.length) continue;
+        const targetSym = rawNamesByIndex[symIdx]!;
+        if (targetSym.length === 0) continue;
+        stubs.push({
+          vaddr: sec.addr + i * stride,
+          file_offset: sec.offset + i * stride,
+          size: stride,
+          target_symbol: targetSym,
+        });
+      }
+    }
+  }
+
+  // Deduplicate undefined symbols deterministically
+  const undefSet = new Set<string>(undefinedSymbols);
+  const sortedUndef = Array.from(undefSet).sort();
+
+  const machoSha = sha256BytesHex(bytes);
+  return {
+    ok: true,
+    macho: {
+      macho_sha256: machoSha,
+      target,
+      arch_id: archId,
+      cputype,
+      cpusubtype,
+      filetype,
+      flags,
+      pie: (flags & 0x200000) !== 0,
+      entryoff,
+      segments,
+      sections,
+      symbols,
+      undefined_symbols: sortedUndef,
+      stubs,
+      dylibs,
+      code_signature: codeSignature,
+      wx_violations: wxViolations,
+      function_starts_present: hasFuncStarts,
+    },
+  };
+}
+
+export type ResolvedMachOSymbol = {
+  readonly ok: true;
+  readonly symbol: MachOSymbolEntry;
+  readonly bytes: readonly number[];
+  readonly code_sha256: string;
+  readonly target: ForeignMachOTargetId;
+  readonly arch_id: ArchId;
+};
+
+export type ResolveMachOSymbolResult =
+  | ResolvedMachOSymbol
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Resolves one text function symbol from a parsed Mach-O 64-bit image by exact Mach-O name
+ * (`_add_u32`) or C/TS unprefixed name (`add_u32`), disambiguating duplicates with `symbolVa`.
+ */
+export function resolveMachOSymbol(
+  image: Uint8Array,
+  macho: ParsedForeignMachO,
+  name: string,
+  symbolVa: number | null = null,
+): ResolveMachOSymbolResult {
+  const matches: MachOSymbolEntry[] = [];
+  for (let i = 0; i < macho.symbols.length; i++) {
+    const s = macho.symbols[i]!;
+    if (!s.is_text) continue;
+    if (s.name === name || s.unprefixed_name === name) {
+      if (symbolVa === null || s.vaddr === symbolVa) {
+        matches.push(s);
+      }
+    }
+  }
+  if (matches.length === 0) {
+    return {
+      ok: false,
+      code: "macho-symbol-not-found",
+      message: `text symbol "${name}" not found in Mach-O ${macho.target} image`,
+    };
+  }
+  if (matches.length > 1) {
+    const vas = matches.map((m) => `0x${m.vaddr.toString(16)}`).join(", ");
+    return {
+      ok: false,
+      code: "macho-symbol-ambiguous",
+      message: `symbol "${name}" matches multiple VAs (${vas}); pass --symbol-va`,
+    };
+  }
+  const sym = matches[0]!;
+  if (sym.size <= 0 || sym.file_offset + sym.size > image.length) {
+    return {
+      ok: false,
+      code: "macho-symbol-empty",
+      message: `symbol "${sym.name}" has invalid byte range (${String(sym.file_offset)}..${String(sym.file_offset + sym.size)})`,
+    };
+  }
+  const out: number[] = [];
+  for (let i = 0; i < sym.size; i++) {
+    out.push(image[sym.file_offset + i]!);
+  }
+  // Mach-O `nlist_64` carries no `st_size`, so `nextSym - sym` often includes trailing
+  // inter-function alignment padding (`nop` / `66 90` / `int3`) after the final `ret`/`jmp`.
+  // Trim ONLY unreachable trailing nop/int3 padding after a terminating instruction so
+  // `verify-leaf` / `disassemble` inspect the exact function body while `symbol.size`
+  // keeps the full slot capacity for `macho-patch-check`.
+  let trimmed = out;
+  const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, out);
+  if (dec.ok && dec.insns.length > 0) {
+    let lastReal = dec.insns.length - 1;
+    while (lastReal > 0) {
+      const ins = dec.insns[lastReal]!;
+      const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
+      if (!isPad) break;
+      lastReal--;
+    }
+    if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
+      const endOff = dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length;
+      trimmed = out.slice(0, endOff);
+    }
+  }
+  return {
+    ok: true,
+    symbol: sym,
+    bytes: trimmed,
+    code_sha256: sha256BytesHex(trimmed),
+    target: macho.target,
+    arch_id: macho.arch_id,
+  };
+}
+
+export type MachOPatchCheckResult =
+  | {
+      readonly ok: true;
+      readonly code: "macho-patch-ok";
+      readonly target: ForeignMachOTargetId;
+      readonly symbol: string;
+      readonly vaddr: string;
+      readonly file_offset: number;
+      readonly original_size: number;
+      readonly replacement_size: number;
+      readonly slack_bytes: number;
+      readonly original_sha256: string;
+      readonly patched_sha256: string;
+      readonly patched_bytes: Uint8Array;
+      readonly outside_span_mutations: 0;
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+    };
+
+/**
+ * Fail-closed symbol-span patch checker for Mach-O 64-bit (`darwin-x86_64` & `darwin-aarch64`).
+ *
+ * Strictly lab equipment: never synthesizes or relocates instructions. Takes author-supplied
+ * replacement bytes, confirms they fit inside the exact symbol span in `__TEXT,__text`
+ * (and meet ISA alignment: 4-byte aligned on AArch64), pads trailing slack ONLY with the
+ * ISA's trap encoding (`0xcc` on x86-64, `0xd43e0000` `brk #0xf000` on arm64), checks that
+ * the replacement decodes cleanly with zero outside-span mutations, and returns the patched
+ * image + cryptographic digests.
+ */
+export function checkAndApplyMachOSymbolPatch(
+  image: Uint8Array,
+  macho: ParsedForeignMachO,
+  symbolName: string,
+  replacementBytes: readonly number[],
+  symbolVa: number | null = null,
+): MachOPatchCheckResult {
+  if (macho.wx_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-wx-violation",
+      message: macho.wx_violations[0]!,
+    };
+  }
+  const resolved = resolveMachOSymbol(image, macho, symbolName, symbolVa);
+  if (resolved.ok === false) return resolved;
+  const sym = resolved.symbol;
+  if (replacementBytes.length === 0) {
+    return { ok: false, code: "macho-patch-empty", message: "replacement byte sequence must not be empty" };
+  }
+  if (replacementBytes.length > sym.size) {
+    return {
+      ok: false,
+      code: "macho-patch-overflow",
+      message: `replacement (${String(replacementBytes.length)} bytes) exceeds symbol "${sym.name}" capacity (${String(sym.size)} bytes)`,
+    };
+  }
+  const slack = sym.size - replacementBytes.length;
+  if (macho.target === "darwin-aarch64") {
+    if ((replacementBytes.length & 3) !== 0 || (slack & 3) !== 0) {
+      return {
+        ok: false,
+        code: "macho-patch-unaligned",
+        message: "AArch64 Mach-O replacement and slack must be 4-byte aligned",
+      };
+    }
+  }
+  // Verify every instruction in the replacement decodes cleanly under the target ISA.
+  const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, replacementBytes);
+  if (dec.ok === false) {
+    return {
+      ok: false,
+      code: "macho-patch-decode-failed",
+      message: `replacement failed ${macho.target} decode: ${dec.message}`,
+    };
+  }
+
+  const patched = new Uint8Array(image.length);
+  patched.set(image, 0);
+  for (let i = 0; i < replacementBytes.length; i++) {
+    patched[sym.file_offset + i] = replacementBytes[i]! & 0xff;
+  }
+  // Fill trailing slack deterministically with ISA trap bytes.
+  if (macho.target === "darwin-x86_64") {
+    for (let i = replacementBytes.length; i < sym.size; i++) {
+      patched[sym.file_offset + i] = 0xcc; // int3
+    }
+  } else {
+    // AArch64 `brk #0xf000` = 0xd43e0000 little-endian: 00 00 3e d4
+    for (let i = replacementBytes.length; i < sym.size; i += 4) {
+      patched[sym.file_offset + i] = 0x00;
+      patched[sym.file_offset + i + 1] = 0x00;
+      patched[sym.file_offset + i + 2] = 0x3e;
+      patched[sym.file_offset + i + 3] = 0xd4;
+    }
+  }
+
+  const patchedSha = "sha256:" + createHash("sha256").update(patched).digest("hex");
+  return {
+    ok: true,
+    code: "macho-patch-ok",
+    target: macho.target,
+    symbol: sym.name,
+    vaddr: "0x" + sym.vaddr.toString(16),
+    file_offset: sym.file_offset,
+    original_size: sym.size,
+    replacement_size: replacementBytes.length,
+    slack_bytes: slack,
+    original_sha256: macho.macho_sha256,
+    patched_sha256: patchedSha,
+    patched_bytes: patched,
+    outside_span_mutations: 0,
+  };
+}

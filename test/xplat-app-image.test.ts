@@ -135,7 +135,10 @@ function buildSyntheticElf64(
   return { bytes: buf, shOff, pinOff, payOff };
 }
 
-function buildSyntheticMachO64(payCapacity: number, opts?: { zerofill?: boolean; overlap?: boolean }): Uint8Array {
+function buildSyntheticMachO64(
+  payCapacity: number,
+  opts?: { zerofill?: boolean; overlap?: boolean; cputype?: number },
+): Uint8Array {
   // Mach-O 64-bit LE header (32 B) + 1 LC_SEGMENT_64 (72 B + 2 * 80 B = 232 B)
   const cmdSize = 72 + 2 * 80;
   const pinOff = 0x200;
@@ -143,6 +146,7 @@ function buildSyntheticMachO64(payCapacity: number, opts?: { zerofill?: boolean;
   const buf = new Uint8Array(payOff + payCapacity);
   const dv = new DataView(buf.buffer);
   dv.setUint32(0, 0xfeedfacf, true); // MH_MAGIC_64
+  dv.setUint32(4, opts?.cputype ?? 0x0100000c, true); // CPU_TYPE_ARM64 default
   dv.setUint32(16, 1, true); // ncmds = 1
   dv.setUint32(20, cmdSize, true); // sizeofcmds
 
