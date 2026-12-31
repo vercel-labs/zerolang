@@ -133,6 +133,27 @@ function buildPeInventoryFromParsed(
   const seenGapRanges = new Set<string>();
   const reportedOffsets = new Set<number>();
   const embeddedFalsePositiveOffsets = new Set<number>();
+  const iatSlotRvas = new Set<number>();
+  for (let i = 0; i < pe.imports.length; i++) {
+    iatSlotRvas.add(pe.imports[i]!.iat_rva);
+  }
+  const wholeImageTargetRvas = new Set<number>();
+  if (pe.entry_rva !== null && pe.entry_rva > 0) {
+    wholeImageTargetRvas.add(pe.entry_rva);
+  }
+  for (let i = 0; i < pe.symbols.length; i++) {
+    if (pe.symbols[i]!.rva > 0) wholeImageTargetRvas.add(pe.symbols[i]!.rva);
+  }
+  let wholeImageHasUnverifiedJump = false;
+  const candidateEmbedded: {
+    readonly fileOff: number;
+    readonly trapRva: number;
+    readonly insStartRva: number;
+    readonly insEndRva: number;
+    readonly enc: PeRawSyscallEncoding;
+    readonly rawBytes: number[];
+    readonly symName: string | null;
+  }[] = [];
 
   const textSymbols: PeSymbolEntry[] = [];
   for (let i = 0; i < pe.symbols.length; i++) {
@@ -213,6 +234,19 @@ function buildPeInventoryFromParsed(
 
     const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, slice);
     if (dec.ok === false) {
+      // Pure alignment/trap padding (`0x00`, `0x90`, `0xcc`) in an uncovered gap contains no branches;
+      // any other undecodable range may hide branches/jumps targeting embedded trap bytes -> fail closed.
+      let isPurePaddingGap = symName === null;
+      if (isPurePaddingGap) {
+        for (let i = 0; i < slice.length; i++) {
+          const b = slice[i]!;
+          if (b !== 0x00 && b !== 0x90 && b !== 0xcc) {
+            isPurePaddingGap = false;
+            break;
+          }
+        }
+      }
+      if (!isPurePaddingGap) wholeImageHasUnverifiedJump = true;
       if (pe.target === "win32-x86_64") {
         for (let i = 0; i + 1 < slice.length && rawSyscalls.length < MAX_PE_RAW_SITES; i++) {
           const b0 = slice[i]!;
@@ -263,20 +297,50 @@ function buildPeInventoryFromParsed(
     let decodedTraps = 0;
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
+      if (
+        ins.branchTarget !== null &&
+        (ins.opClass === "jmp" || ins.opClass === "jcc" || ins.opClass === "call")
+      ) {
+        wholeImageTargetRvas.add(startRva + ins.branchTarget);
+      }
+      if (ins.opClass === "jmp_indirect") {
+        let verifiedIatJmp = false;
+        if (
+          pe.target === "win32-x86_64" &&
+          ins.memAccess.length === 1 &&
+          ins.memAccess[0]!.ripRelative === true
+        ) {
+          const slotRva = startRva + ins.offset + ins.length + ins.memAccess[0]!.disp;
+          if (iatSlotRvas.has(slotRva)) verifiedIatJmp = true;
+        }
+        if (!verifiedIatJmp) wholeImageHasUnverifiedJump = true;
+      }
       const enc = classifyRawEncoding(pe.target, ins);
       if (enc === null) {
-        // Only exempt x86-64 raw trap byte pairs strictly interior to ONE cleanly decoded non-trap
-        // instruction inside a non-overlapping validated symbol span (never from overlapping/decoy spans).
+        // Defer x86-64 interior-byte exemption until whole-image branch targets, entry point,
+        // and indirect jumps are checked (never exempt bytes reachable by a mid-insn target!).
         if (allowInteriorExemption && pe.target === "win32-x86_64" && ins.length >= 2) {
+          const insStartRva = startRva + ins.offset;
           const insEnd = ins.offset + ins.length;
+          const insEndRva = startRva + insEnd;
           for (let p = ins.offset; p + 2 <= insEnd; p++) {
             const b0 = slice[p]!;
             const b1 = slice[p + 1]!;
-            if (
-              (b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) ||
-              (b0 === 0xcd && (b1 === 0x2e || b1 === 0x80))
-            ) {
-              embeddedFalsePositiveOffsets.add(fileOff + p);
+            let embEnc: PeRawSyscallEncoding | null = null;
+            if (b0 === 0x0f && b1 === 0x05) embEnc = "syscall";
+            else if (b0 === 0x0f && b1 === 0x34) embEnc = "sysenter";
+            else if (b0 === 0xcd && b1 === 0x2e) embEnc = "int2e";
+            else if (b0 === 0xcd && b1 === 0x80) embEnc = "int80";
+            if (embEnc !== null) {
+              candidateEmbedded.push({
+                fileOff: fileOff + p,
+                trapRva: startRva + p,
+                insStartRva,
+                insEndRva,
+                enc: embEnc,
+                rawBytes: [b0, b1],
+                symName,
+              });
             }
           }
         }
@@ -300,7 +364,7 @@ function buildPeInventoryFromParsed(
         reason: `direct user-mode kernel ${enc} bypass is permanently forbidden on ${pe.target}`,
       });
     }
-    if (rawCount > decodedTraps) {
+    if (pe.target !== "win32-x86_64" && rawCount > decodedTraps) {
       falsePositivesFiltered += rawCount - decodedTraps;
     }
   };
@@ -407,6 +471,46 @@ function buildPeInventoryFromParsed(
       if (!truncated && cursor < iv.end) {
         const rel = cursor - iv.start;
         scanRange(null, iv.rvaBase + rel, pe.image_base + iv.rvaBase + rel, cursor, iv.end - cursor, false);
+      }
+    }
+
+    // Resolve deferred x86-64 embedded-operand trap candidates ONLY after collecting all direct
+    // branch targets, symbols, entry point (`AddressOfEntryPoint`), and indirect jumps.
+    const sortedTargets = Array.from(wholeImageTargetRvas).sort((a, b) => a - b);
+    const hasInteriorTarget = (startRva: number, endRva: number): boolean => {
+      let lo = 0;
+      let hi = sortedTargets.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sortedTargets[mid]! <= startRva) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo < sortedTargets.length && sortedTargets[lo]! < endRva;
+    };
+    for (let i = 0; i < candidateEmbedded.length; i++) {
+      const c = candidateEmbedded[i]!;
+      if (wholeImageHasUnverifiedJump || hasInteriorTarget(c.insStartRva, c.insEndRva)) {
+        if (!reportedOffsets.has(c.fileOff)) {
+          if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
+            truncated = true;
+            break;
+          }
+          reportedOffsets.add(c.fileOff);
+          rawSyscalls.push({
+            vaddr: "0x" + (pe.image_base + c.trapRva).toString(16),
+            rva: "0x" + c.trapRva.toString(16),
+            file_offset: c.fileOff,
+            encoding: c.enc,
+            bytes_hex: toHex(c.rawBytes),
+            symbol: c.symName,
+            in_decoded_insn: false,
+            permanently_forbidden: true,
+            reason: `embedded ${c.enc} bytes reachable via mid-instruction target or unverified indirect jump`,
+          });
+        }
+      } else {
+        embeddedFalsePositiveOffsets.add(c.fileOff);
+        falsePositivesFiltered += 1;
       }
     }
 

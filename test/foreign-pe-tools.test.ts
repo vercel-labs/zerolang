@@ -339,12 +339,14 @@ test("PE32+ ARM64 (0xAA64): symbols, disassemble, verify-leaf, syscalls-inventor
     const vpDeny = runCli(["verify-pe", "--pe", pePath, "--allow-apis", "ExitProcess"]);
     assert.equal(vpDeny.status, 1);
 
-    // 6. pe-patch-check: patches add_arm64 with `ret` (4 bytes -> 12 bytes `brk #0xf000` slack)
+    // 6. pe-patch-check: requires explicit native --abi & --signature, patches add_arm64 with `ret`
     const outPath = join(dir, "patched_arm64.exe");
     const patchOk = runCli([
       "pe-patch-check",
       "--pe", pePath,
       "--symbol", "add_arm64",
+      "--abi", "aapcs64",
+      "--signature", "u64-to-u64",
       "--replacement-hex", "c0 03 5f d6",
       "--out", outPath,
     ]);
@@ -732,4 +734,74 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verStraddleArm = verifyForeignPeContainer(straddleArmCoff);
   assert.equal(verStraddleArm.ok, false);
   assert.equal(verStraddleArm.code, "pe-policy-refused");
+
+  // 14. Security regression (Finding #5): pe-patch-check on win32-x86_64 MUST reject missing ABI,
+  //     MUST reject SysV ABI, MUST enforce Windows x64 ABI (rcx, rdx, r8, r9) refusing deref of
+  //     integer rcx under `u64-to-u64`, and accept pure arithmetic on rcx!
+  const x64Dir = mkdtempSync(join(tmpdir(), "zero-pe-win64-"));
+  try {
+    const x64PeBytes = buildSyntheticPeImage({
+      machine: IMAGE_FILE_MACHINE_AMD64,
+      functions: [
+        { name: "inc_rcx", bytes: [0x48, 0x8d, 0x41, 0x01, 0xc3, 0x90, 0x90, 0x90] },
+      ],
+    });
+    const x64PePath = join(x64Dir, "win64.dll");
+    writeFileSync(x64PePath, x64PeBytes);
+    // Rejects missing --abi/--signature
+    const noAbi = runCli([
+      "pe-patch-check", "--pe", x64PePath, "--symbol", "inc_rcx", "--replacement-hex", "48 8b 01 c3",
+    ]);
+    assert.equal(noAbi.status, 1);
+    assert.equal(JSON.parse(noAbi.stdout).code, "pe-patch-abi-required");
+    // Rejects wrong ABI (`sysv` on Windows x64)
+    const wrongAbi = runCli([
+      "pe-patch-check", "--pe", x64PePath, "--symbol", "inc_rcx",
+      "--abi", "sysv", "--signature", "u64-to-u64", "--replacement-hex", "48 8d 41 01 c3",
+    ]);
+    assert.equal(wrongAbi.status, 1);
+    assert.equal(JSON.parse(wrongAbi.stdout).code, "pe-patch-abi-invalid");
+    // Under `--abi win64 --signature u64-to-u64`, dereferencing rcx (`mov rax, [rcx]; ret`) MUST be refused!
+    const derefRcx = runCli([
+      "pe-patch-check", "--pe", x64PePath, "--symbol", "inc_rcx",
+      "--abi", "win64", "--signature", "u64-to-u64", "--replacement-hex", "48 8b 01 c3",
+    ]);
+    assert.equal(derefRcx.status, 1);
+    assert.equal(JSON.parse(derefRcx.stdout).ok, false);
+    // Pure integer arithmetic on Windows x64 arg1 `rcx` (`lea rax, [rcx + 2]; ret`) passes!
+    const okWin64 = runCli([
+      "pe-patch-check", "--pe", x64PePath, "--symbol", "inc_rcx",
+      "--abi", "win64", "--signature", "u64-to-u64", "--replacement-hex", "48 8d 41 02 c3",
+    ]);
+    assert.equal(okWin64.status, 0, okWin64.stderr);
+    assert.equal(JSON.parse(okWin64.stdout).ok, true);
+  } finally {
+    rmSync(x64Dir, { recursive: true, force: true });
+  }
+
+  // 15. Security regression (Finding #6): x64 PE32+ where AddressOfEntryPoint OR a direct `jmp` lands
+  //     inside `mov eax, 0x050f9090` directly on embedded `0f 05` bytes MUST NOT be exempted and MUST fail closed!
+  const midEntryPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "tricky", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }, // 0f 05 at offset +3 (RVA 0x1003)
+    ],
+  });
+  // Point OptionalHeader.AddressOfEntryPoint (0x58 + 16) straight to RVA 0x1003 (mid-instruction `0f 05`!)
+  new DataView(midEntryPe.buffer).setUint32(0x58 + 16, 0x1003, true);
+  const verMidEntry = verifyForeignPeContainer(midEntryPe);
+  assert.equal(verMidEntry.ok, false);
+  assert.equal(verMidEntry.code, "pe-policy-refused");
+
+  // Also test direct `jmp` targeting mid-instruction `0f 05` (+3 inside `tricky`)!
+  const midJmpPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "caller", bytes: [0xeb, 0x04, 0xc3] }, // RVA 0x1000: jmp +4 -> RVA 0x1006 (0f 05 inside tricky!)
+      { name: "tricky", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }, // RVA 0x1003: +3 = RVA 0x1006!
+    ],
+  });
+  const verMidJmp = verifyForeignPeContainer(midJmpPe);
+  assert.equal(verMidJmp.ok, false);
+  assert.equal(verMidJmp.code, "pe-policy-refused");
 });

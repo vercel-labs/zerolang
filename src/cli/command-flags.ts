@@ -16,7 +16,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["native-patch-apply", ["elf", "manifest", "out", "receipt", "compact", "no-compact"]],
   ["native-patch-revert", ["elf", "manifest", "out", "compact", "no-compact"]],
   ["verify-pe", ["pe", "allow-apis", "require-hardening", "compact", "no-compact"]],
-  ["pe-patch-check", ["pe", "symbol", "symbol-va", "replacement-hex", "out", "compact", "no-compact"]],
+  ["pe-patch-check", ["pe", "symbol", "symbol-va", "replacement-hex", "abi", "signature", "caller-stack-bytes", "out", "compact", "no-compact"]],
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "allow-unbounded-memory", "max-func-bytes", "max-module-bytes", "host-imports-file", "wasm-features", "patch-mode", "allow-import", "struct-bounds", "struct-bounds-file", "full", "cache-dir", "scope"]],
   ["verify-elf", ["elf", "file", "project", "layout", "target", "profile", "allow-syscalls", "max-bss-bytes", "max-image-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "full", "cache-dir", "scope"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "allow-bounded-memory-grow", "allow-unbounded-memory", "max-module-bytes", "host-imports-file", "wasm-features", "scope"]],

@@ -1606,6 +1606,9 @@ function pePatchCheckCommand(args: readonly string[]): number {
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const replHexArg = flagValue(args, "--replacement-hex");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const outArg = flagValue(args, "--out");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) return usageError(mode.detail);
@@ -1625,6 +1628,12 @@ function pePatchCheckCommand(args: readonly string[]): number {
     const n = parseNonNegativeInt(symbolVaArg);
     if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
     symbolVa = n;
+  }
+  let callerStackBytes = 0;
+  if (callerStackBytesArg !== null) {
+    const n = parseNonNegativeInt(callerStackBytesArg);
+    if (n === null) return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+    callerStackBytes = n;
   }
   const parsedHex = parseHexInput(replHexArg);
   if (parsedHex.ok === false) {
@@ -1650,8 +1659,55 @@ function pePatchCheckCommand(args: readonly string[]): number {
     process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
     return EXIT_REJECTED;
   }
+  const expectedAbi = parsed.pe.target === "win32-x86_64" ? "win64" : "aapcs64";
+  // Fail closed unless an explicit Windows native ABI (`win64` for x64, `aapcs64` for ARM64) and
+  // `--signature` are declared; never fall back to zerolang's implicit buffer-pointer leaf ABI or SysV.
+  if (abiArg === null || abiArg.length === 0 || signatureArg === null || signatureArg.length === 0) {
+    const obj = {
+      ok: false,
+      code: "pe-patch-abi-required",
+      message: `pe-patch-check requires explicit --abi ${expectedAbi} and --signature <id> for ${parsed.pe.target}`,
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  if (abiArg !== expectedAbi) {
+    const obj = {
+      ok: false,
+      code: "pe-patch-abi-invalid",
+      message: `pe-patch-check for ${parsed.pe.target} requires --abi ${expectedAbi} (got ${abiArg})`,
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
   const arch = archById(parsed.pe.arch_id) ?? DEFAULT_ARCH;
-  const leafCheck = verifyLeaf(parsedHex.bytes, defaultProfileForArch(arch));
+  const profile = defaultProfileForArch(arch);
+  const foreignTarget = parsed.pe.target === "win32-x86_64" ? "linux-x86_64" : "linux-aarch64";
+  const resolvedAbi = resolveForeignAbiContext({
+    abi: abiArg,
+    target: foreignTarget,
+    signature: signatureArg,
+    callerStackBytes,
+    profile,
+    hasExplicitContract: false,
+  });
+  if (resolvedAbi.ok === false) {
+    if (resolvedAbi.isUsage) return usageError(resolvedAbi.message);
+    const obj = { ok: false, code: resolvedAbi.code, message: resolvedAbi.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const leafCheck = verifyLeaf(
+    parsedHex.bytes,
+    profile,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    resolvedAbi.verifyCtx,
+  );
   if (leafCheck.ok === false) {
     const obj = {
       ok: false,
