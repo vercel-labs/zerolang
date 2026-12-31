@@ -3,20 +3,8 @@
   "target": "linux-aarch64",
   "invariants": [
     {
-      "label": "loop",
       "offset": "0x38",
-      "ranking": {
-        "op": "sub",
-        "a": {
-          "op": "param",
-          "name": "len"
-        },
-        "b": {
-          "op": "reg",
-          "name": "x2",
-          "sort": "u64"
-        }
-      },
+      "label": "loop",
       "expr": {
         "op": "and",
         "args": [
@@ -48,15 +36,15 @@
             }
           },
           {
-            "op": "ule",
+            "op": "uge",
             "a": {
-              "op": "reg",
-              "name": "x2",
-              "sort": "u64"
-            },
-            "b": {
               "op": "param",
               "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 2
             }
           },
           {
@@ -70,8 +58,145 @@
               "sort": "u64",
               "v": 5
             }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x2",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "then": {
+                "op": "let",
+                "name": "a1"
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "x2",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 2
+                  }
+                },
+                "then": {
+                  "op": "let",
+                  "name": "a2"
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "x2",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 3
+                    }
+                  },
+                  "then": {
+                    "op": "let",
+                    "name": "a3"
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "eq",
+                      "a": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 4
+                      }
+                    },
+                    "then": {
+                      "op": "let",
+                      "name": "a4"
+                    },
+                    "else": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "eq",
+                        "a": {
+                          "op": "reg",
+                          "name": "x2",
+                          "sort": "u64"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 5
+                        }
+                      },
+                      "then": {
+                        "op": "let",
+                        "name": "a5"
+                      },
+                      "else": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "len"
+        },
+        "b": {
+          "op": "reg",
+          "name": "x2",
+          "sort": "u64"
+        }
       }
     }
   ]

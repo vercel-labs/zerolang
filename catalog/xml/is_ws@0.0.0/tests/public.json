@@ -1,0 +1,105 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ch_20",
+      "buffers": {},
+      "params": {
+        "ch": 32
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ch_9",
+      "buffers": {},
+      "params": {
+        "ch": 9
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ch_a",
+      "buffers": {},
+      "params": {
+        "ch": 10
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ch_d",
+      "buffers": {},
+      "params": {
+        "ch": 13
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "ch_b",
+      "buffers": {},
+      "params": {
+        "ch": 11
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ch_c",
+      "buffers": {},
+      "params": {
+        "ch": 12
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ch_0",
+      "buffers": {},
+      "params": {
+        "ch": 0
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ch_3c",
+      "buffers": {},
+      "params": {
+        "ch": 60
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ch_41",
+      "buffers": {},
+      "params": {
+        "ch": 65
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "ch_ff",
+      "buffers": {},
+      "params": {
+        "ch": 255
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

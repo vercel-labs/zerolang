@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "simple_tag",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "64697620636c6173733d2261223e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "namespaced_hyphen_dot",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7376673a706174682d312e322f3e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "underscore_start",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "5f6974656d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "colon_start",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "3a726f6f743e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "digit_start_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "316469763e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "hyphen_start_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2d6469763e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "space_start_rejected",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "206469763e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}

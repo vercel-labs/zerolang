@@ -1,0 +1,62 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "pts",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "deltas",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "count",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "scalar_q14",
+      "kind": "int",
+      "sort": "u32"
+    }
+  ],
+  "returns": [
+    {
+      "name": "applied",
+      "sort": "u32"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "applied"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "applied"
+          },
+          "b": {
+            "op": "param",
+            "name": "count"
+          }
+        }
+      ]
+    }
+  ]
+}
