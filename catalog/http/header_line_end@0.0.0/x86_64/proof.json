@@ -58,6 +58,93 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0x03ff6cfa00000000"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0x57ffffffc7fffffe"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r10",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "dfa",
+              "index": {
+                "op": "reg",
+                "name": "rax",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "reg",
+              "name": "r10",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "ne",
+                "a": {
+                  "op": "reg",
+                  "name": "r10",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 3
+                }
+              },
+              {
+                "op": "uge",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 3
+                }
+              }
+            ]
           }
         ]
       }
