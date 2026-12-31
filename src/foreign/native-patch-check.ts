@@ -724,6 +724,124 @@ export function checkTargetSymbolIsolation(
     }
   }
 
+  // 2b. Check file-offset aliasing across ALL `PT_LOAD` segments: if the target symbol's file
+  //     bytes `[targetFileStart, targetFileEnd)` are mapped at any different virtual address
+  //     (whether symbolized or unsymbolized), patching those file bytes in-place would silently
+  //     overwrite another mapped image region. Fail closed with `target-file-offset-aliased`.
+  const targetSeg = findContainingExecSegment(parsed.loadSegments, targetVa);
+  if (targetSeg === null) {
+    return {
+      ok: false,
+      code: "target-unmapped",
+      message: `target "${targetName}" at ${formatHexVa(targetVa)} is not mapped in an executable PT_LOAD segment`,
+    };
+  }
+  const targetFileStart = targetSeg.fileOffset + (targetVa - targetSeg.vaddr);
+  const targetFileEnd = targetFileStart + targetSize;
+  for (let i = 0; i < parsed.loadSegments.length; i++) {
+    const seg = parsed.loadSegments[i] as LoadSegment;
+    if (seg.fileSize <= 0) continue;
+    const ovStart = Math.max(seg.fileOffset, targetFileStart);
+    const ovEnd = Math.min(seg.fileOffset + seg.fileSize, targetFileEnd);
+    if (ovStart < ovEnd) {
+      const mappedVa = seg.vaddr + (ovStart - seg.fileOffset);
+      const expectedVa = targetVa + (ovStart - targetFileStart);
+      if (mappedVa !== expectedVa) {
+        return {
+          ok: false,
+          code: "target-file-offset-aliased",
+          message: `target "${targetName}" file range [${String(targetFileStart)}, ${String(targetFileEnd)}) is also mapped at ${formatHexVa(mappedVa)} by PT_LOAD segment ${formatHexVa(seg.vaddr)}`,
+        };
+      }
+    }
+  }
+
+  // 3. Scan every UNSYMBOLIZED gap in every executable `PT_LOAD` segment (all executable bytes
+  //    not covered by `[targetVa, targetEnd)` or an already-scanned sized symbol from Step 2)
+  //    so partially stripped PIEs with unsymbolized internal callers branching into
+  //    `(targetVa, targetEnd)` cannot evade isolation. Fail closed on truncated, unaligned
+  //    (AArch64), or over-budget executable segments.
+  const covered: { start: number; end: number }[] = [{ start: targetVa, end: targetEnd }];
+  for (let i = 0; i < execSyms.length; i++) {
+    const s = execSyms[i]!.sym;
+    if (s.size > 0 && s.vaddr !== targetVa) {
+      covered.push({ start: s.vaddr, end: s.vaddr + s.size });
+    }
+  }
+  covered.sort((a, b) => a.start - b.start);
+
+  let execScannedBytes = 0;
+  for (let i = 0; i < parsed.loadSegments.length; i++) {
+    const seg = parsed.loadSegments[i] as LoadSegment;
+    if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
+      return {
+        ok: false,
+        code: "sibling-scan-truncated",
+        message: `executable PT_LOAD segment at ${formatHexVa(seg.vaddr)} (${String(seg.fileSize)} B) exceeds file size`,
+      };
+    }
+    if (arch.id === "linux-aarch64" && (seg.vaddr % 4 !== 0 || seg.fileSize % 4 !== 0)) {
+      return {
+        ok: false,
+        code: "exec-segment-unaligned",
+        message: `AArch64 executable PT_LOAD segment at ${formatHexVa(seg.vaddr)} (${String(seg.fileSize)} B) is not 4-byte aligned`,
+      };
+    }
+    const segStart = seg.vaddr;
+    const segEnd = seg.vaddr + seg.fileSize;
+    const gaps: { va: number; fileOff: number; size: number }[] = [];
+    let cursor = segStart;
+    for (let c = 0; c < covered.length; c++) {
+      const iv = covered[c]!;
+      if (iv.end <= cursor) continue;
+      if (iv.start >= segEnd) break;
+      if (iv.start > cursor) {
+        gaps.push({
+          va: cursor,
+          fileOff: seg.fileOffset + (cursor - segStart),
+          size: iv.start - cursor,
+        });
+      }
+      if (iv.end > cursor) cursor = Math.min(iv.end, segEnd);
+    }
+    if (cursor < segEnd) {
+      gaps.push({
+        va: cursor,
+        fileOff: seg.fileOffset + (cursor - segStart),
+        size: segEnd - cursor,
+      });
+    }
+
+    for (let r = 0; r < gaps.length; r++) {
+      const sr = gaps[r]!;
+      execScannedBytes += sr.size;
+      if (execScannedBytes > MAX_SIBLING_SCAN_BYTES) {
+        return {
+          ok: false,
+          code: "sibling-scan-limit",
+          message: `executable segment scan exceeds ${String(MAX_SIBLING_SCAN_BYTES)}-byte isolation scan cap`,
+        };
+      }
+      const hit = scanSiblingForInteriorBranch(
+        arch,
+        elfBytes,
+        sr.fileOff,
+        sr.va,
+        sr.size,
+        targetVa,
+        targetEnd,
+      );
+      if (hit !== null) {
+        return {
+          ok: false,
+          code: "target-tail-shared",
+          message: `unsymbolized executable range at ${formatHexVa(sr.va)} contains a direct branch to interior address ${formatHexVa(hit)} inside "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
+        };
+      }
+    }
+  }
+
   return { ok: true };
 }
 
