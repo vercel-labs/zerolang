@@ -612,6 +612,13 @@ export function applyNativePatch(
     }
     verifiedTier = "safety-only";
   } else if (manifest.assurance_tier === "differential-tested") {
+    if (normalizedStructBounds !== null) {
+      return {
+        ok: false,
+        code: "fuzz-unsupported-convention",
+        message: 'manifest declares struct_bounds, which native-patch-fuzz does not synthesize; "differential-tested" assurance is refused for struct-bound patches',
+      };
+    }
     if (proofEv !== null) {
       return {
         ok: false,

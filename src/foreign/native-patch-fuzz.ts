@@ -686,6 +686,15 @@ export function runNativePatchFuzz(
   });
   const subjDigest = provenance.subject.verification_subject_digest;
 
+  if (normalizedStructBounds !== null) {
+    return failEarly(
+      "fuzz-unsupported-convention",
+      "native-patch-fuzz does not synthesize mapped struct_bounds pointer inputs; struct-bound patches cannot be promoted to differential-tested",
+      codeSpliceSha,
+      subjDigest,
+    );
+  }
+
   const newPaddedBytes = hexToBytesStrict(codeSplice.new_hex);
   if (newPaddedBytes === null) {
     return failEarly("manifest-invalid", "bad hex in manifest code splice", codeSpliceSha, subjDigest);
@@ -797,7 +806,7 @@ export function runNativePatchFuzz(
 
       // Keep coverage armed until every reachable CFG block has been hit (never stops at case 127).
       const wantCov = !allBlocksCovered(blockEntryOffsets, hitOffsets);
-      if (isArm64) {
+      if (isArm64 || batchSize === 1) {
         const sc = batchCases[0]!;
         const rOrig = runSingle(origCodeBuf, new Uint8Array(0), sc.regs, false, null);
         const rNew = runSingle(newCodeBuf, new Uint8Array(0), sc.regs, wantCov, wantCov ? hitOffsets : null);

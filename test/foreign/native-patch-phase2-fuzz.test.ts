@@ -867,6 +867,137 @@ test("Phase 2.2 security & review fixes: bytes-slice cap register (rdx), go-inte
     assert.equal(rLateApply.status, 0, rLateApply.stdout + rLateApply.stderr);
     const lateApplyObj = JSON.parse(rLateApply.stdout) as { receipt: { assurance_tier: string } };
     assert.equal(lateApplyObj.receipt.assurance_tier, "differential-tested");
+
+    // 7. Agent Review r5112220103: x86-64 case counts congruent to 1 mod 64 (cases=1, cases=65)
+    //    must use the single-call path (`result` instead of `calls[]`) and pass cleanly!
+    const mul3Elf = join(dir, "mul3-mod64.elf");
+    writeFileSync(mul3Elf, buildPieElf(62, "mul3_m64", X64_MUL3_ORIG));
+    const mul3Chk = runCli(["native-patch-check", "--elf", mul3Elf, "--symbol", "mul3_m64", "--hex", bytesToHexLower(X64_MUL3_GOOD)]);
+    assert.equal(mul3Chk.status, 0, mul3Chk.stdout + mul3Chk.stderr);
+    const mul3Man = join(dir, "mul3-mod64.json");
+    writeFileSync(mul3Man, JSON.stringify((JSON.parse(mul3Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    for (const c of [1, 65]) {
+      const rMod1 = runCli([
+        "native-patch-fuzz", "--elf", mul3Elf, "--manifest", mul3Man,
+        "--seed", "42", "--cases", String(c), "--allow-reduced-cases",
+      ]);
+      assert.equal(rMod1.status, 0, `cases=${String(c)} failed: ${rMod1.stdout}${rMod1.stderr}`);
+      const m1Obj = JSON.parse(rMod1.stdout) as { ok: boolean; cases_executed: number; mismatches: number };
+      assert.equal(m1Obj.ok, true);
+      assert.equal(m1Obj.cases_executed, c);
+      assert.equal(m1Obj.mismatches, 0);
+    }
+
+    // 8. Security Review on ab9bcc9: struct-bound manifests MUST fail closed for differential
+    //    fuzzing & `differential-tested` apply (never allowing a constant-zero replacement of a
+    //    null-tolerant struct-reading function to earn differential-tested without valid struct inputs).
+    //    orig: test rdi, rdi (48 85 ff); jz +4 (74 04); mov rax, [rdi] (48 8b 07); ret (c3);
+    //          xor eax, eax (31 c0); ret (c3)
+    const nullTolerantStructOrig = [
+      0x48, 0x85, 0xff,
+      0x74, 0x04,
+      0x48, 0x8b, 0x07,
+      0xc3,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const constZeroRepl = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret (ignores non-null struct!)
+    const sbElf = join(dir, "struct-null-tol.elf");
+    const sbBoundsFile = join(dir, "struct-bounds.json");
+    writeFileSync(sbElf, buildPieElf(62, "read_struct_or_zero", nullTolerantStructOrig));
+    writeFileSync(sbBoundsFile, JSON.stringify({
+      params: [{ reg: "rdi", size: 8, access: "read", align: 8 }],
+      justification: "rdi points to readable 8-byte struct when non-null",
+    }));
+
+    const sbChk = runCli([
+      "native-patch-check", "--elf", sbElf, "--symbol", "read_struct_or_zero",
+      "--hex", bytesToHexLower(constZeroRepl),
+      "--struct-bounds", sbBoundsFile,
+    ]);
+    assert.equal(sbChk.status, 0, sbChk.stdout + sbChk.stderr);
+    const sbChkObj = JSON.parse(sbChk.stdout) as {
+      proposed_manifest: NativePatchManifest;
+      verification_subject_digest: string;
+    };
+    const sbMan = join(dir, "struct-man.json");
+    writeFileSync(sbMan, JSON.stringify(sbChkObj.proposed_manifest, null, 2));
+
+    // 8a. native-patch-fuzz MUST refuse struct_bounds with fuzz-unsupported-convention!
+    const rSbFuzz = runCli([
+      "native-patch-fuzz", "--elf", sbElf, "--manifest", sbMan,
+      "--seed", "1", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rSbFuzz.status, 1);
+    const sbFuzzObj = JSON.parse(rSbFuzz.stdout) as {
+      ok: boolean;
+      code: string;
+      gate_passed: boolean;
+      seal_hmac_sha256: string | null;
+      verification_subject_digest: string;
+    };
+    assert.equal(sbFuzzObj.ok, false);
+    assert.equal(sbFuzzObj.code, "fuzz-unsupported-convention");
+    assert.equal(sbFuzzObj.gate_passed, false);
+    assert.equal(sbFuzzObj.seal_hmac_sha256, null);
+    assert.equal(sbFuzzObj.verification_subject_digest, sbChkObj.verification_subject_digest);
+
+    // 8b. Defense in depth: native-patch-apply MUST ALSO refuse `differential-tested` for
+    //     a struct_bounds manifest even if presented with a validly sealed fuzz evidence file!
+    const sbCodeSplice = sbChkObj.proposed_manifest.splices.find((s) => s.kind === "code")!;
+    const sbCodeSpliceSha = computeCodeSpliceSha256(
+      sbCodeSplice.file_offset,
+      sbCodeSplice.vaddr,
+      sbCodeSplice.expected_hex,
+      sbCodeSplice.new_hex,
+    );
+    const forgedSbPayload = {
+      ok: true,
+      code: "ok",
+      gate_passed: true,
+      preregistered_min_cases: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+      preregistered_gate_met: true,
+      target: "linux-x86_64" as const,
+      abi: sbChkObj.proposed_manifest.abi,
+      arg_contract_kind: sbChkObj.proposed_manifest.arg_contract.kind,
+      target_symbol: "read_struct_or_zero",
+      target_vaddr: sbChkObj.proposed_manifest.target_vaddr,
+      input_binary_sha256: sbChkObj.proposed_manifest.input_binary_sha256,
+      expected_output_sha256: sbChkObj.proposed_manifest.expected_output_sha256,
+      code_splice_sha256: sbCodeSpliceSha,
+      verification_subject_digest: sbChkObj.verification_subject_digest,
+      seed: 1,
+      cases_requested: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+      cases_executed: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+      mismatches: 0,
+      total_blocks: 1,
+      covered_blocks: 1,
+      block_coverage_pct: 100,
+      uncovered_block_offsets: [] as number[],
+    };
+    const forgedSbSha = computeFuzzEvidenceSha256(forgedSbPayload);
+    const sbEvPath = join(dir, "struct-ev.json");
+    writeFileSync(sbEvPath, JSON.stringify({
+      schema: NATIVE_PATCH_FUZZ_SCHEMA,
+      ...forgedSbPayload,
+      message: "ok",
+      counterexample: null,
+      evidence_sha256: forgedSbSha,
+      seal_hmac_sha256: sealEvidenceDigest(forgedSbSha, evalKey),
+    }, null, 2));
+    const sbDiffMan = join(dir, "struct-diff-man.json");
+    writeFileSync(sbDiffMan, JSON.stringify({
+      ...sbChkObj.proposed_manifest,
+      assurance_tier: "differential-tested",
+    }, null, 2));
+    const sbNoOut = join(dir, "struct-no-out.elf");
+    const rSbApply = runCli(
+      ["native-patch-apply", "--elf", sbElf, "--manifest", sbDiffMan, "--out", sbNoOut, "--fuzz-evidence", sbEvPath],
+      envWithKey,
+    );
+    assert.equal(rSbApply.status, 1);
+    assert.equal((JSON.parse(rSbApply.stdout) as { code: string }).code, "fuzz-unsupported-convention");
+    assert.equal(existsSync(sbNoOut), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
