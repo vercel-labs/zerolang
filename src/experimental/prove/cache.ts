@@ -123,6 +123,7 @@ export type ProofCacheKeyInputs = {
   semanticsVersion?: string;
   proverVersion?: string;
   checkerVersion?: string;
+  seed?: number;
 };
 
 export type CachedVcReport = {
@@ -382,6 +383,7 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     vc_set_sha256: inputs.vcSetSha256,
     lowering: inputs.lowering,
     ir_schema: inputs.irSchema,
+    ...(inputs.seed !== undefined && inputs.seed !== 0 ? { seed: inputs.seed } : {}),
     ...(inputs.fpModel !== undefined && inputs.fpModel !== null && inputs.fpModel !== "refuse"
       ? { fp_model: inputs.fpModel }
       : {}),
