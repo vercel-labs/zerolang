@@ -1,0 +1,27 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "arr",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "len",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "total",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    }
+  ]
+}

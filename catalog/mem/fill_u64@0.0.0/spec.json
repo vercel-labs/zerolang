@@ -12,6 +12,64 @@
         "op": "param",
         "name": "count"
       }
+    },
+    {
+      "op": "forall_u64",
+      "var": "j",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "count"
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u64",
+          "mem": "post",
+          "ptr": "dst",
+          "off": {
+            "op": "shl",
+            "a": {
+              "op": "var",
+              "name": "j"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3
+            }
+          }
+        },
+        "b": {
+          "op": "param",
+          "name": "value"
+        }
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "dst",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "shl",
+        "a": {
+          "op": "param",
+          "name": "count"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      }
     }
   ]
 }
