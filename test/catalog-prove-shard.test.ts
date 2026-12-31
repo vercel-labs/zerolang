@@ -499,6 +499,43 @@ test("deterministic rlimit retry classifies only rlimit-exhausted UNKNOWN and om
   });
   assert.equal(isResourceExhaustionUnknown(exhausted, 100_000_000), true);
 
+  // Positive 2: rlimit-exhausted VC cancels parallel sibling VCs via waveAbort
+  // (sibling settles as timeout with cancellation detail or undispatched pre-abort skip).
+  const exhaustedWithCancelledSiblings = mustObj({
+    verdict: "UNKNOWN",
+    vcs: [
+      { name: "vc_non_vacuity", kind: "non_vacuity", status: "sat" },
+      { name: "vc_a", kind: "proof", status: "unknown" },
+      { name: "vc_b_inflight", kind: "proof", status: "timeout" },
+      { name: "vc_c_queued", kind: "proof", status: "timeout" },
+      { name: "vc_d_preabort", kind: "proof", status: "timeout" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_non_vacuity", role: "non_vacuity", status: "sat", steps: 42 },
+      { vc_name: "vc_a", role: "original", status: "unknown", steps: 100_000_460, detail: "z3 rlimit (100000000) exhausted at 100000460 steps" },
+      { vc_name: "vc_b_inflight", role: "original", status: "timeout", detail: "z3 cancelled" },
+      { vc_name: "vc_c_queued", role: "original", status: "timeout", detail: "z3 cancelled while queued" },
+    ],
+  });
+  assert.equal(
+    isResourceExhaustionUnknown(exhaustedWithCancelledSiblings, 100_000_000),
+    true,
+    "cancelled parallel siblings must not suppress rlimit-exhaustion retry",
+  );
+
+  // Negative 0: cancelled sibling VCs alone with no rlimit-exhausted VC must NOT retry.
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [{ name: "vc_b", kind: "proof", status: "timeout" }],
+        solved_queries: [{ vc_name: "vc_b", role: "original", status: "timeout", detail: "z3 cancelled" }],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+
   // Negative 1: genuine incompleteness (steps < rlimit) must NOT retry.
   const incomplete = mustObj({
     verdict: "UNKNOWN",
@@ -534,7 +571,7 @@ test("deterministic rlimit retry classifies only rlimit-exhausted UNKNOWN and om
         ],
         solved_queries: [
           { vc_name: "vc_a", role: "original", status: "unknown", steps: 100_000_500 },
-          { vc_name: "vc_b", role: "original", status: "timeout", steps: null },
+          { vc_name: "vc_b", role: "original", status: "timeout", steps: null, detail: "z3 timed out after 300000ms" },
         ],
       }),
       100_000_000,

@@ -604,11 +604,18 @@ export function computeRetryRlimit(rlimit: number | undefined, explicitRetryRlim
   return candidate > rlimit ? candidate : null;
 }
 
+function isSiblingCancellationDetail(detail: string | null): boolean {
+  if (detail === null) return false;
+  return /\bcancelled\b/i.test(detail) || detail.indexOf("pool closed") >= 0;
+}
+
 /**
  * Returns true ONLY when a `zero prove --json` receipt returned `verdict === "UNKNOWN"`
  * solely because one or more proof VCs exhausted the deterministic solver `rlimit`
- * (`steps >= rlimit`). Never triggers on `REFUTED`, `VACUOUS`, `ERROR`, `TIMEOUT`,
- * failed `non_vacuity` VCs, or genuine incompleteness (`steps < rlimit`).
+ * (`steps >= rlimit`), allowing parallel sibling VCs that were aborted by `waveAbort`
+ * (`status === "timeout"` with a cancellation detail or undispatched pre-abort skip).
+ * Never triggers on `REFUTED`, `VACUOUS`, `ERROR`, genuine `TIMEOUT`, failed
+ * `non_vacuity` VCs, or genuine incompleteness (`steps < rlimit`).
  */
 export function isResourceExhaustionUnknown(repObj: JsonObject, rlimit: number | undefined): boolean {
   if (rlimit === undefined || !Number.isInteger(rlimit) || rlimit < 1) return false;
@@ -620,8 +627,8 @@ export function isResourceExhaustionUnknown(repObj: JsonObject, rlimit: number |
     return false;
   }
 
-  // Record the final solved query (status + steps) for each VC name.
-  const finalQueryByVc = new Map<string, { status: string; steps: number | null }>();
+  // Record the final solved query (status + steps + detail) for each VC name.
+  const finalQueryByVc = new Map<string, { status: string; steps: number | null; detail: string | null }>();
   for (let i = 0; i < solvedQueries.length; i++) {
     const q = asObj(solvedQueries[i] ?? null);
     if (q === null) continue;
@@ -631,7 +638,8 @@ export function isResourceExhaustionUnknown(repObj: JsonObject, rlimit: number |
     const status = asString(objGet(q, "status"));
     if (vcName === null || status === null) continue;
     const steps = asSafeInt(objGet(q, "steps"));
-    finalQueryByVc.set(vcName, { status, steps });
+    const detail = asString(objGet(q, "detail"));
+    finalQueryByVc.set(vcName, { status, steps, detail });
   }
 
   let exhaustedProofVcs = 0;
@@ -647,8 +655,15 @@ export function isResourceExhaustionUnknown(repObj: JsonObject, rlimit: number |
       continue;
     }
     if (status === "unsat") continue;
-    if (status !== "unknown") return false;
     const finalQ = finalQueryByVc.get(name);
+    if (status === "timeout") {
+      // Allow only sibling VCs cancelled by waveAbort after another VC exhausted rlimit;
+      // genuine wall-clock timeouts (e.g., "z3 timed out after ...ms" or missing detail) still refuse retry.
+      if (finalQ === undefined) continue;
+      if (finalQ.status === "timeout" && isSiblingCancellationDetail(finalQ.detail)) continue;
+      return false;
+    }
+    if (status !== "unknown") return false;
     if (finalQ === undefined || finalQ.status !== "unknown" || finalQ.steps === null || finalQ.steps < rlimit) {
       return false;
     }
