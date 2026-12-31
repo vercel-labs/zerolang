@@ -62,7 +62,7 @@
 00bb: 05 63 6c 65 61 72 00 1a                                                                                           ; clear
 00c3: 04 77 6f 72 6b 00 22                                                                                              ; work
 00ca: 06 74 61 62 6c 65 73 00 1f                                                                                        ; tables
-00d3: 0a 95 bd 80 80 00                                                                                                 ; code section
+00d3: 0a f3 bb 80 80 00                                                                                                 ; code section
 00d9: 23                                                                                                                ; bodies
 ; --- 0 splitmix64
 00da: b8 80 80 80 00                                                                                                    ; 56 bytes
@@ -363,87 +363,83 @@
 19ab: 20 01 bc b2 41 00 2a 02 80 1d 93 41 00 2a 02 84 1d 94 43 00 00 00 00 97 43 00 00 80 3f 96 22 01 20 01 94          ; bits ~ log2, 0..1
 19ce: 43 00 00 40 40 20 01 20 01 92 93 94 21 00 0b 41 00 20 00 38 02 a0 0a 0b                                           ; smoothstep
 ; --- 23 view
-19e6: c5 81 80 80 00                                                                                                    ; 197 bytes
-; view: handheld sway, frame centre at 0x530
-19eb: 03 02 7f 04 7d 01 7f                                                                                              ; i32 0 k 1 q; f32 2 cx 3 cy 4 f 5 a; i32 6
-19f2: 41 00 2a 02 94 11 22 02 21 03                                                                                     ; centre
-19fc: 03 40 20 00 2a 02 90 19 41 00 28 02 00 b2 94 22 04 20 04 fc 00 22 01 b2 93 21 04                                  ; three slow waves
-1a17: 20 01 41 01 6a 41 ff 01 71 41 02 74 2a 02 80 20 20 01 41 ff 01 71 41 02 74 2a 02 80 20 22 05 93 20 04 20 05 10 06 20 00 2a 02 80 19 20 02 10 06 21 02 ; sideways
-1a49: 20 01 41 c1 00 6a 41 ff 01 71 41 02 74 2a 02 80 20 20 01 41 c0 00 6a 41 ff 01 71 41 02 74 2a 02 80 20 22 05 93 20 04 20 05 10 06 ; quarter turn on
-1a74: 20 00 2a 02 80 19 41 00 2a 02 88 11 94 20 03 10 06 21 03 20 00 41 04 6a 22 00 41 0c 49 0d 00 0b                   ; up and down
-1a94: 41 00 20 02 38 02 b0 0a 41 00 20 03 38 02 b4 0a 41 00 41 00 28 02 00 36 02 ac 0a 0b                               ; store, with the frame number
+19e6: a3 80 80 80 00                                                                                                    ; 35 bytes
+; view: the camera stands still, frame centre at 0x530
+19eb: 00                                                                                                                ; no locals
+19ec: 41 00 43 00 00 20 42 38 02 b0 0a 41 00 43 00 00 20 42 38 02 b4 0a                                                 ; 40, 40
+1a02: 41 00 41 00 28 02 00 36 02 ac 0a 0b                                                                               ; and the frame number
 ; --- 24 step
-1ab0: ad 80 80 80 00                                                                                                    ; 45 bytes
+1a0e: ad 80 80 80 00                                                                                                    ; 45 bytes
 ; step: advance the show one frame, 1/60 s
-1ab5: 00 41 00 41 00 28 02 00 41 01 6a 36 02 00 10 13 10 1c 10 14                                                       ; frame += 1, lights and stars, thin smoke, segments
-1ac9: 41 00 41 9c 04 10 10 41 00 41 9c 04 10 11 10 12 10 1e 10 15 10 16 10 17 0b                                        ; drift, settle, new trails, launches, dots, fade, sway
+1a13: 00 41 00 41 00 28 02 00 41 01 6a 36 02 00 10 13 10 1c 10 14                                                       ; frame += 1, lights and stars, thin smoke, segments
+1a27: 41 00 41 9c 04 10 10 41 00 41 9c 04 10 11 10 12 10 1e 10 15 10 16 10 17 0b                                        ; drift, settle, new trails, launches, dots, fade, view
 ; --- 25 draw
-1ae2: 89 80 80 80 00                                                                                                    ; 9 bytes
+1a40: 89 80 80 80 00                                                                                                    ; 9 bytes
 ; draw: pack the smoke layers for upload
-1ae7: 00 41 00 41 b0 03 10 20 0b                                                                                        ; 432 rows
+1a45: 00 41 00 41 b0 03 10 20 0b                                                                                        ; 432 rows
 ; --- 26 clear
-1af0: 92 80 80 80 00                                                                                                    ; 18 bytes
+1a4e: 92 80 80 80 00                                                                                                    ; 18 bytes
 ; clear: empty the sky before the show starts
-1af5: 00 41 80 80 20 41 00 41 80 80 e0 07 fc 0b 00 10 05 0b                                                             ; zero 0x80000..0x1000000, noise corner
+1a53: 00 41 80 80 20 41 00 41 80 80 e0 07 fc 0b 00 10 05 0b                                                             ; zero 0x80000..0x1000000, noise corner
 ; --- 27 start
-1b07: 93 80 80 80 00                                                                                                    ; 19 bytes
+1a65: 93 80 80 80 00                                                                                                    ; 19 bytes
 ; start: the skyline, painted once into the strip at 0x140000
-1b0c: 00 41 80 80 d0 00 41 00 41 80 c0 d8 03 fc 0b 00 10 0a 0b                                                          ; zero 2240x216 texels, city
+1a6a: 00 41 80 80 d0 00 41 00 41 80 c0 d8 03 fc 0b 00 10 0a 0b                                                          ; zero 2240x216 texels, city
 ; --- 28 grid
-1b1f: d8 82 80 80 00                                                                                                    ; 344 bytes
+1a7d: d8 82 80 80 00                                                                                                    ; 344 bytes
 ; grid: the thin smoke drifts, 256x256 at 0x80000
-1b24: 02 08 7f 06 7d                                                                                                    ; i32 4 half 5 x 6 y 7 q; f32 8 sx 9 sy 10 A 11 B 12 adv
-1b29: 41 00 28 02 00 41 01 76 21 04 41 01 21 06 03 40 41 01 21 05 03 40                                                 ; grid cell
-1b3f: 20 05 b2 20 05 20 06 41 01 74 6a 20 04 6a 41 ff 01 71 41 02 74 2a 02 80 20 43 00 00 c0 3d 43 00 00 40 be 10 06 93 43 00 00 80 3f 97 43 00 00 7e 43 96 21 08 ; from x
-1b73: 20 06 b2 20 05 41 03 6c 20 06 6b 20 04 6b 41 ff 01 71 41 02 74 2a 02 80 20 43 00 00 c0 3d 43 00 00 c0 bc 10 06 93 43 00 00 80 3f 97 43 00 00 7e 43 96 21 09 ; from y
-1ba7: 20 09 fc 00 41 08 74 20 08 fc 00 6a 41 ff ff 03 71 41 02 74 21 07 20 08 20 08 fc 00 b2 93 21 08 20 09 20 09 fc 00 b2 93 21 09 ; fractions
-1bd1: 20 07 2a 02 84 80 20 20 07 2a 02 80 80 20 22 0a 93 20 08 20 0a 10 06 21 0a                                        ; upper
-1bea: 20 07 2a 02 84 88 20 20 07 2a 02 80 88 20 22 0b 93 20 08 20 0b 10 06 20 0a 93 20 09 20 0a 10 06 21 0c             ; lower, between
-1c0c: 20 06 41 01 6b 41 08 74 20 05 6a 41 02 74 22 07                                                                   ; row above
-1c1c: 20 07 2a 02 fc 87 20 20 07 2a 02 84 88 20 92 20 07 2a 02 80 80 20 92 20 07 2a 02 80 90 20 92 43 00 00 80 3d 20 0c 43 00 00 40 3f 94 10 06 38 02 80 88 30 ; soften
-1c4f: 20 05 41 01 6a 22 05 41 ff 01 49 0d 00 0b 20 06 41 01 6a 22 06 41 ff 01 49 0d 00 0b                               ; loops
-1c6b: 41 80 80 20 41 80 80 30 41 80 80 10 fc 0a 00 00 0b                                                                ; new grid
+1a82: 02 08 7f 06 7d                                                                                                    ; i32 4 half 5 x 6 y 7 q; f32 8 sx 9 sy 10 A 11 B 12 adv
+1a87: 41 00 28 02 00 41 01 76 21 04 41 01 21 06 03 40 41 01 21 05 03 40                                                 ; grid cell
+1a9d: 20 05 b2 20 05 20 06 41 01 74 6a 20 04 6a 41 ff 01 71 41 02 74 2a 02 80 20 43 00 00 c0 3d 43 00 00 40 be 10 06 93 43 00 00 80 3f 97 43 00 00 7e 43 96 21 08 ; from x
+1ad1: 20 06 b2 20 05 41 03 6c 20 06 6b 20 04 6b 41 ff 01 71 41 02 74 2a 02 80 20 43 00 00 c0 3d 43 00 00 c0 bc 10 06 93 43 00 00 80 3f 97 43 00 00 7e 43 96 21 09 ; from y
+1b05: 20 09 fc 00 41 08 74 20 08 fc 00 6a 41 ff ff 03 71 41 02 74 21 07 20 08 20 08 fc 00 b2 93 21 08 20 09 20 09 fc 00 b2 93 21 09 ; fractions
+1b2f: 20 07 2a 02 84 80 20 20 07 2a 02 80 80 20 22 0a 93 20 08 20 0a 10 06 21 0a                                        ; upper
+1b48: 20 07 2a 02 84 88 20 20 07 2a 02 80 88 20 22 0b 93 20 08 20 0b 10 06 20 0a 93 20 09 20 0a 10 06 21 0c             ; lower, between
+1b6a: 20 06 41 01 6b 41 08 74 20 05 6a 41 02 74 22 07                                                                   ; row above
+1b7a: 20 07 2a 02 fc 87 20 20 07 2a 02 84 88 20 92 20 07 2a 02 80 80 20 92 20 07 2a 02 80 90 20 92 43 00 00 80 3d 20 0c 43 00 00 40 3f 94 10 06 38 02 80 88 30 ; soften
+1bad: 20 05 41 01 6a 22 05 41 ff 01 49 0d 00 0b 20 06 41 01 6a 22 06 41 ff 01 49 0d 00 0b                               ; loops
+1bc9: 41 80 80 20 41 80 80 30 41 80 80 10 fc 0a 00 00 0b                                                                ; new grid
 ; --- 29 push
-1c7c: c5 80 80 80 00                                                                                                    ; 69 bytes
+1bda: c5 80 80 80 00                                                                                                    ; 69 bytes
 ; push(x, y, rgb): add a dot of radius 3 to the list at 0xfd0000
-1c81: 01 01 7f                                                                                                          ; n
-1c84: 41 00 28 02 a8 0a 22 03 41 ff 20 4b 04 40 0f 0b 41 00 20 03 41 01 6a 36 02 a8 0a 20 03 41 05 74 21 03             ; room for 4224
-1ca6: 20 03 20 00 38 02 80 80 f4 07 20 03 20 01 38 02 84 80 f4 07 20 03 20 02 fd 0b 04 90 80 f4 07 0b                   ; store
+1bdf: 01 01 7f                                                                                                          ; n
+1be2: 41 00 28 02 a8 0a 22 03 41 ff 20 4b 04 40 0f 0b 41 00 20 03 41 01 6a 36 02 a8 0a 20 03 41 05 74 21 03             ; room for 4224
+1c04: 20 03 20 00 38 02 80 80 f4 07 20 03 20 01 38 02 84 80 f4 07 20 03 20 02 fd 0b 04 90 80 f4 07 0b                   ; store
 ; --- 30 lift
-1cc6: 96 81 80 80 00                                                                                                    ; 150 bytes
+1c24: 96 81 80 80 00                                                                                                    ; 150 bytes
 ; lift: climbing shells leave smoke in their own colour
-1ccb: 01 04 7f                                                                                                          ; 0 e 1 packed 2 dt 3 p
-1cce: 03 40 02 40 20 00 41 05 74 22 03 28 02 80 30 22 01 41 01 76 41 07 71 41 06 47 0d 00 20 01 41 08 76 41 00 28 02 00 6b 22 02 41 01 4c 04 40 ; launch events
-1cfc: 20 03 20 01 41 71 71 36 02 80 30 0b 20 02 41 3c 4a 0d 00 20 02 20 03 10 0e                                        ; about to burst, position
-1d15: 41 00 2a 02 c0 0a 41 00 2a 02 c4 0a 41 00 2a 02 c8 0a 41 00 2a 02 cc 0a                                           ; segment
-1d2d: 20 01 41 04 76 41 0f 71 41 04 74 fd 00 04 80 28 43 00 00 80 3f fd 20 03 41 00 fd 09 02 e0 15 fd e6 01 10 0f 0b    ; the head's colour
-1d52: 20 00 41 01 6a 22 00 41 c2 00 49 0d 00 0b 0b                                                                      ; 66 events
+1c29: 01 04 7f                                                                                                          ; 0 e 1 packed 2 dt 3 p
+1c2c: 03 40 02 40 20 00 41 05 74 22 03 28 02 80 30 22 01 41 01 76 41 07 71 41 06 47 0d 00 20 01 41 08 76 41 00 28 02 00 6b 22 02 41 01 4c 04 40 ; launch events
+1c5a: 20 03 20 01 41 71 71 36 02 80 30 0b 20 02 41 3c 4a 0d 00 20 02 20 03 10 0e                                        ; about to burst, position
+1c73: 41 00 2a 02 c0 0a 41 00 2a 02 c4 0a 41 00 2a 02 c8 0a 41 00 2a 02 cc 0a                                           ; segment
+1c8b: 20 01 41 04 76 41 0f 71 41 04 74 fd 00 04 80 28 43 00 00 80 3f fd 20 03 41 00 fd 09 02 e0 15 fd e6 01 10 0f 0b    ; the head's colour
+1cb0: 20 00 41 01 6a 22 00 41 c2 00 49 0d 00 0b 0b                                                                      ; 66 events
 ; --- 31 tables
-1d61: 85 80 80 80 00                                                                                                    ; 5 bytes
+1cbf: 85 80 80 80 00                                                                                                    ; 5 bytes
 ; tables() -> where everything the page uploads lives
-1d66: 00 41 80 0c 0b                                                                                                    ; 0x600
+1cc4: 00 41 80 0c 0b                                                                                                    ; 0x600
 ; --- 32 blend
-1d6b: ff 80 80 80 00                                                                                                    ; 127 bytes
+1cc9: ff 80 80 80 00                                                                                                    ; 127 bytes
 ; blend(first row, end row): drift + still at 0x5c0000, drift opacity alone at 0xec0000
-1d70: 02 03 7f 01 7b                                                                                                    ; i32 2 x 3 i 4 p; v128 5 d
-1d75: 20 01 41 b0 03 4b 04 40 0f 0b 02 40 03 40 20 00 20 01 4f 0d 01 20 00 41 b0 03 4f 0d 01 41 00 21 02                ; rows
-1d96: 03 40 20 00 41 9c 04 6c 20 02 6a 22 03 41 04 74 22 04 20 04 fd 00 04 80 80 50 22 05 20 04 fd 00 04 80 80 90 05 fd e4 01 fd 0b 04 80 80 f0 02 ; both layers
-1dc5: 20 03 41 02 74 20 05 fd 1f 03 38 02 80 80 b0 07 20 02 41 01 6a 22 02 41 9c 04 49 0d 00 0b 20 00 41 01 6a 21 00 0c 00 0b 0b 0b ; opacity
+1cce: 02 03 7f 01 7b                                                                                                    ; i32 2 x 3 i 4 p; v128 5 d
+1cd3: 20 01 41 b0 03 4b 04 40 0f 0b 02 40 03 40 20 00 20 01 4f 0d 01 20 00 41 b0 03 4f 0d 01 41 00 21 02                ; rows
+1cf4: 03 40 20 00 41 9c 04 6c 20 02 6a 22 03 41 04 74 22 04 20 04 fd 00 04 80 80 50 22 05 20 04 fd 00 04 80 80 90 05 fd e4 01 fd 0b 04 80 80 f0 02 ; both layers
+1d23: 20 03 41 02 74 20 05 fd 1f 03 38 02 80 80 b0 07 20 02 41 01 6a 22 02 41 9c 04 49 0d 00 0b 20 00 41 01 6a 21 00 0c 00 0b 0b 0b ; opacity
 ; --- 33 barrier
-1def: 83 81 80 80 00                                                                                                    ; 131 bytes
+1d4d: 83 81 80 80 00                                                                                                    ; 131 bytes
 ; barrier(workers): the bounded-wait barrier from examples/ocean-wasm, counters at 0x560 and 0x564
-1df4: 01 03 7f                                                                                                          ; 1 gen 2 arrived 3 tries
-1df7: 20 00 41 01 4c 04 40 0f 0b 41 00 fe 10 02 e4 0a 21 01 41 00 41 01 fe 1e 02 e0 0a 41 01 6a 21 02                   ; arrive
-1e17: 20 02 20 00 4f 04 40 41 00 41 00 fe 17 02 e0 0a 41 00 20 01 41 01 6a fe 17 02 e4 0a 41 00 41 20 fe 00 02 e4 0a 1a ; last one opens it
-1e3d: 05 41 00 21 03 02 40 03 40 20 03 41 c0 84 3d 4f 0d 01 41 00 fe 10 02 e4 0a 20 01 47 0d 01                         ; the rest check
-1e5b: 41 00 20 01 42 c0 84 3d fe 01 02 e4 0a 1a 20 03 41 01 6a 21 03 0c 00 0b 0b 0b 0f 0b                               ; and wait up to 1 ms at a time
+1d52: 01 03 7f                                                                                                          ; 1 gen 2 arrived 3 tries
+1d55: 20 00 41 01 4c 04 40 0f 0b 41 00 fe 10 02 e4 0a 21 01 41 00 41 01 fe 1e 02 e0 0a 41 01 6a 21 02                   ; arrive
+1d75: 20 02 20 00 4f 04 40 41 00 41 00 fe 17 02 e0 0a 41 00 20 01 41 01 6a fe 17 02 e4 0a 41 00 41 20 fe 00 02 e4 0a 1a ; last one opens it
+1d9b: 05 41 00 21 03 02 40 03 40 20 03 41 c0 84 3d 4f 0d 01 41 00 fe 10 02 e4 0a 20 01 47 0d 01                         ; the rest check
+1db9: 41 00 20 01 42 c0 84 3d fe 01 02 e4 0a 1a 20 03 41 01 6a 21 03 0c 00 0b 0b 0b 0f 0b                               ; and wait up to 1 ms at a time
 ; --- 34 work
-1e77: f2 81 80 80 00                                                                                                    ; 242 bytes
+1dd5: f2 81 80 80 00                                                                                                    ; 242 bytes
 ; work(worker, workers, pack): one step of the show, shared between workers
-1e7c: 01 02 7f                                                                                                          ; 3 i 4 row
-1e7f: 20 00 45 04 40 41 00 41 00 28 02 00 41 01 6a 36 02 00 41 00 41 00 fe 17 02 e8 0a 41 00 41 00 fe 17 02 ec 0a 41 00 41 00 fe 17 02 f0 0a 0b 20 01 10 21 ; next frame, reset row counters
-1eb1: 20 00 45 04 40 10 13 10 1c 10 14 0b 02 40 03 40 41 00 41 04 fe 1e 02 e8 0a 22 04 41 9c 04 4f 0d 01                ; worker 0 moves the stars, everyone takes rows
-1ed2: 20 04 20 04 41 04 6a 10 10 20 03 41 01 6a 22 03 41 90 01 49 0d 00 0b 0b 20 01 10 21 41 00 21 03                   ; smoke drift, four rows at a time
-1ef2: 02 40 03 40 41 00 41 1e fe 1e 02 ec 0a 22 04 41 9c 04 4f 0d 01 20 04 20 04 41 1e 6a 10 11 20 03 41 01 6a 22 03 41 14 49 0d 00 0b 0b 20 01 10 21 ; layers settle, 30 rows at a time
-1f22: 20 00 45 04 40 10 12 10 1e 10 15 10 16 10 17 0b 20 01 10 21 20 02 45 04 40 0f 0b 41 00 21 03                      ; new smoke, dots, fade, sway
-1f41: 02 40 03 40 41 00 41 18 fe 1e 02 f0 0a 22 04 41 b0 03 4f 0d 01 20 04 20 04 41 18 6a 10 20 20 03 41 01 6a 22 03 41 14 49 0d 00 0b 0b 0b ; pack for upload
+1dda: 01 02 7f                                                                                                          ; 3 i 4 row
+1ddd: 20 00 45 04 40 41 00 41 00 28 02 00 41 01 6a 36 02 00 41 00 41 00 fe 17 02 e8 0a 41 00 41 00 fe 17 02 ec 0a 41 00 41 00 fe 17 02 f0 0a 0b 20 01 10 21 ; next frame, reset row counters
+1e0f: 20 00 45 04 40 10 13 10 1c 10 14 0b 02 40 03 40 41 00 41 04 fe 1e 02 e8 0a 22 04 41 9c 04 4f 0d 01                ; worker 0 moves the stars, everyone takes rows
+1e30: 20 04 20 04 41 04 6a 10 10 20 03 41 01 6a 22 03 41 90 01 49 0d 00 0b 0b 20 01 10 21 41 00 21 03                   ; smoke drift, four rows at a time
+1e50: 02 40 03 40 41 00 41 1e fe 1e 02 ec 0a 22 04 41 9c 04 4f 0d 01 20 04 20 04 41 1e 6a 10 11 20 03 41 01 6a 22 03 41 14 49 0d 00 0b 0b 20 01 10 21 ; layers settle, 30 rows at a time
+1e80: 20 00 45 04 40 10 12 10 1e 10 15 10 16 10 17 0b 20 01 10 21 20 02 45 04 40 0f 0b 41 00 21 03                      ; new smoke, dots, fade, view
+1e9f: 02 40 03 40 41 00 41 18 fe 1e 02 f0 0a 22 04 41 b0 03 4f 0d 01 20 04 20 04 41 18 6a 10 20 20 03 41 01 6a 22 03 41 14 49 0d 00 0b 0b 0b ; pack for upload

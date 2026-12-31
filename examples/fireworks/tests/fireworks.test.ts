@@ -178,22 +178,21 @@ test("after the show the sky empties, and the quiet city needs only view()", () 
   const show = openShow() as Show & { view: () => void };
   const buffer = show.memory.buffer;
   const frame = new Int32Array(buffer, 0, 1);
-  const counts = new Uint32Array(buffer, 0x524, 2);
-  const sway = new Float32Array(buffer, 0x530, 2);
+  const counts = new Uint32Array(buffer, 0x524, 3);
+  const camera = new Float32Array(buffer, 0x530, 2);
   show.clear();
   // The page starts its quiet city here, with every launch in the past.
   frame[0] = 1080;
   show.step();
-  assert.deepEqual([...counts], [0, 0]);
+  assert.deepEqual([counts[0], counts[1]], [0, 0]);
   const rest = sha(new Uint8Array(buffer, 0x540).slice());
-  let last = [...sway];
   for (let i = 0; i < 600; i++) {
     frame[0]! += 1;
     show.view();
-    assert.ok(Math.hypot(sway[0]! - last[0]!, sway[1]! - last[1]!) < 2, "the camera never jumps");
-    last = [...sway];
+    assert.deepEqual([...camera], [40, 40], "the camera stands still");
+    assert.equal(counts[2], frame[0]);
   }
-  assert.equal(sha(new Uint8Array(buffer, 0x540).slice()), rest, "view() moves only the camera");
+  assert.equal(sha(new Uint8Array(buffer, 0x540).slice()), rest, "view() changes nothing else");
 });
 
 test("the threads setting in the address cannot start more than four workers", () => {
