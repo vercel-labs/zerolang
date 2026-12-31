@@ -70,6 +70,98 @@
         "op": "param",
         "name": "len"
       }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "next_off"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "not",
+              "x": {
+                "op": "or",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "buf",
+                      "off": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "result",
+                          "name": "next_off"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 32
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "buf",
+                      "off": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "result",
+                          "name": "next_off"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 9
+                    }
+                  }
+                ]
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "next_off"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 35
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }
