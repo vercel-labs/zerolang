@@ -694,6 +694,179 @@ test("Phase 2.2 security & review fixes: bytes-slice cap register (rdx), go-inte
     assert.equal(lateObj.total_blocks, 3);
     assert.equal(lateObj.covered_blocks, 3);
     assert.equal(lateObj.block_coverage_pct, 100);
+
+    // 5. Security Review on eaa9f09: outcome kind (return vs exit), exit code, and stdout/stderr
+    //    MUST match byte-for-byte between orig and new on every input!
+    // 5a. Original exits on invalid input (rdi === 0 -> exit_group(0) / exit_group(1)); replacement
+    //     drops the exit and returns normally -> MUST FAIL with fuzz-mismatch!
+    for (const exitCode of [0, 1]) {
+      // test rdi, rdi (48 85 ff); jnz +12 (75 0c);
+      // mov eax, 231 (b8 e7 00 00 00); mov edi, exitCode (bf <code> 00 00 00); syscall (0f 05);
+      // lea rax, [rdi + rdi*2] (48 8d 04 7f); ret (c3)
+      const origExitBytes = [
+        0x48, 0x85, 0xff,
+        0x75, 0x0c,
+        0xb8, 0xe7, 0x00, 0x00, 0x00,
+        0xbf, exitCode, 0x00, 0x00, 0x00,
+        0x0f, 0x05,
+        0x48, 0x8d, 0x04, 0x7f,
+        0xc3,
+      ];
+      const exElf = join(dir, `exit-${String(exitCode)}.elf`);
+      writeFileSync(exElf, buildPieElf(62, "abort_fn", origExitBytes));
+      const exChk = runCli([
+        "native-patch-check", "--elf", exElf, "--symbol", "abort_fn", "--hex", bytesToHexLower(X64_MUL3_GOOD),
+        "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rax",
+        "--clobber-justification", "test fixture syscall orig is undecodable",
+      ]);
+      assert.equal(exChk.status, 0, exChk.stdout + exChk.stderr);
+      const exMan = join(dir, `exit-${String(exitCode)}.json`);
+      writeFileSync(exMan, JSON.stringify((JSON.parse(exChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+      const rEx = runCli([
+        "native-patch-fuzz", "--elf", exElf, "--manifest", exMan,
+        "--seed", "7", "--cases", "64", "--allow-reduced-cases",
+      ]);
+      assert.equal(rEx.status, 1, `expected exit_group(${String(exitCode)}) vs return to fail fuzz gate`);
+      const exObj = JSON.parse(rEx.stdout) as {
+        ok: boolean;
+        code: string;
+        gate_passed: boolean;
+        seal_hmac_sha256: string | null;
+        counterexample: { orig_status: string; new_status: string; input_regs: Record<string, string> } | null;
+      };
+      assert.equal(exObj.ok, false);
+      assert.equal(exObj.code, "fuzz-mismatch");
+      assert.equal(exObj.gate_passed, false);
+      assert.equal(exObj.seal_hmac_sha256, null);
+      assert.equal(exObj.counterexample?.orig_status, `exited:${String(exitCode)}`);
+      assert.equal(exObj.counterexample?.new_status, "returned");
+      assert.equal(exObj.counterexample?.input_regs.rdi, "0x0");
+    }
+
+    // 5b. Original writes an audit byte ('!' = 0x21) to stdout (fd=1) or stderr (fd=2) and returns 0;
+    //     replacement drops the write and returns 0 -> MUST FAIL with fuzz-mismatch!
+    for (const fd of [1, 2]) {
+      // push 0x21 (6a 21); mov eax, 1 (b8 01 00 00 00); mov edi, fd (bf <fd> 00 00 00);
+      // mov rsi, rsp (48 89 e6); mov edx, 1 (ba 01 00 00 00); syscall (0f 05);
+      // pop rcx (59); xor eax, eax (31 c0); ret (c3)
+      const origWriteBytes = [
+        0x6a, 0x21,
+        0xb8, 0x01, 0x00, 0x00, 0x00,
+        0xbf, fd, 0x00, 0x00, 0x00,
+        0x48, 0x89, 0xe6,
+        0xba, 0x01, 0x00, 0x00, 0x00,
+        0x0f, 0x05,
+        0x59,
+        0x31, 0xc0,
+        0xc3,
+      ];
+      const replZero = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret (drops write, same return value 0!)
+      const wrElf = join(dir, `write-fd${String(fd)}.elf`);
+      writeFileSync(wrElf, buildPieElf(62, "audit_fn", origWriteBytes));
+      const wrChk = runCli([
+        "native-patch-check", "--elf", wrElf, "--symbol", "audit_fn", "--hex", bytesToHexLower(replZero),
+        "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rax,rflags",
+        "--clobber-justification", "test fixture syscall orig is undecodable",
+      ]);
+      assert.equal(wrChk.status, 0, wrChk.stdout + wrChk.stderr);
+      const wrMan = join(dir, `write-fd${String(fd)}.json`);
+      writeFileSync(wrMan, JSON.stringify((JSON.parse(wrChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+      const rWr = runCli([
+        "native-patch-fuzz", "--elf", wrElf, "--manifest", wrMan,
+        "--seed", "9", "--cases", "64", "--allow-reduced-cases",
+      ]);
+      assert.equal(rWr.status, 1, `expected dropped write(fd=${String(fd)}) to fail fuzz gate`);
+      const wrObj = JSON.parse(rWr.stdout) as {
+        ok: boolean;
+        code: string;
+        gate_passed: boolean;
+        seal_hmac_sha256: string | null;
+        counterexample: { orig_status: string; new_status: string } | null;
+      };
+      assert.equal(wrObj.ok, false);
+      assert.equal(wrObj.code, "fuzz-mismatch");
+      assert.equal(wrObj.gate_passed, false);
+      assert.equal(wrObj.seal_hmac_sha256, null);
+      const expectedStream = fd === 1 ? "stdout=21" : "stderr=21";
+      assert.ok(
+        wrObj.counterexample?.orig_status.includes(expectedStream),
+        `expected ${expectedStream} in orig_status=${String(wrObj.counterexample?.orig_status)}`,
+      );
+      assert.equal(wrObj.counterexample?.new_status, "returned");
+    }
+
+    // 6. Agent Review r5112073114: manifest with `clobber_assumption` produces IDENTICAL
+    //    `verification_subject_digest` in check, fuzz, and apply, so passing sealed fuzz evidence
+    //    promotes apply to `differential-tested` (NOT `fuzz-evidence-binding-mismatch`)!
+    const keyPath = join(dir, "eval-r511.key");
+    const evalKey = "b".repeat(64);
+    writeFileSync(keyPath, evalKey + "\n", { mode: 0o600 });
+    const envWithKey = { ZEROLANG_KEY_FILE: keyPath };
+
+    const lateCheckObj = JSON.parse(lateChk.stdout) as {
+      proposed_manifest: NativePatchManifest;
+      verification_subject_digest: string;
+    };
+    const lateFuzzObj = JSON.parse(rLate.stdout) as {
+      verification_subject_digest: string;
+      code_splice_sha256: string;
+      total_blocks: number;
+      covered_blocks: number;
+      block_coverage_pct: number;
+    };
+    assert.equal(
+      lateFuzzObj.verification_subject_digest,
+      lateCheckObj.verification_subject_digest,
+      "fuzz verification_subject_digest must match check/apply when clobber_assumption is present",
+    );
+    const sealedLatePayload = {
+      ok: true,
+      code: "ok",
+      gate_passed: true,
+      preregistered_min_cases: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+      preregistered_gate_met: true,
+      target: "linux-x86_64" as const,
+      abi: lateCheckObj.proposed_manifest.abi,
+      arg_contract_kind: lateCheckObj.proposed_manifest.arg_contract.kind,
+      target_symbol: "mul3_late",
+      target_vaddr: lateCheckObj.proposed_manifest.target_vaddr,
+      input_binary_sha256: lateCheckObj.proposed_manifest.input_binary_sha256,
+      expected_output_sha256: lateCheckObj.proposed_manifest.expected_output_sha256,
+      code_splice_sha256: lateFuzzObj.code_splice_sha256,
+      verification_subject_digest: lateFuzzObj.verification_subject_digest,
+      seed: 1,
+      cases_requested: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+      cases_executed: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+      mismatches: 0,
+      total_blocks: lateFuzzObj.total_blocks,
+      covered_blocks: lateFuzzObj.covered_blocks,
+      block_coverage_pct: lateFuzzObj.block_coverage_pct,
+      uncovered_block_offsets: [] as number[],
+    };
+    const lateEvSha = computeFuzzEvidenceSha256(sealedLatePayload);
+    const lateEvDoc = {
+      schema: NATIVE_PATCH_FUZZ_SCHEMA,
+      ...sealedLatePayload,
+      message: "ok",
+      counterexample: null,
+      evidence_sha256: lateEvSha,
+      seal_hmac_sha256: sealEvidenceDigest(lateEvSha, evalKey),
+    };
+    const lateDiffMan = join(dir, "late-diff-man.json");
+    writeFileSync(lateDiffMan, JSON.stringify({
+      ...lateCheckObj.proposed_manifest,
+      assurance_tier: "differential-tested",
+    }, null, 2));
+    const lateEvPath = join(dir, "late-ev.json");
+    const lateOut = join(dir, "late-out.elf");
+    writeFileSync(lateEvPath, JSON.stringify(lateEvDoc, null, 2));
+    const rLateApply = runCli(
+      ["native-patch-apply", "--elf", lateElf, "--manifest", lateDiffMan, "--out", lateOut, "--fuzz-evidence", lateEvPath],
+      envWithKey,
+    );
+    assert.equal(rLateApply.status, 0, rLateApply.stdout + rLateApply.stderr);
+    const lateApplyObj = JSON.parse(rLateApply.stdout) as { receipt: { assurance_tier: string } };
+    assert.equal(lateApplyObj.receipt.assurance_tier, "differential-tested");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

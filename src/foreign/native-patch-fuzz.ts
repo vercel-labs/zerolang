@@ -36,8 +36,13 @@ import { profileById } from "../verify/index.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { foreignAbiSpecFor, isForeignAbiId, type ForeignAbiSpec } from "./abi.ts";
-import { buildSymbolSubjectAndProvenance, parseForeignElf, resolveElfSymbol } from "./elf-symbols.ts";
+import { buildSymbolSubjectAndProvenance, parseForeignElf, resolveElfSymbol, type ElfSymbolEntry } from "./elf-symbols.ts";
 import { verifyFramelessLeafReplacement } from "./native-patch-check.ts";
+import {
+  validateClobberAssumption,
+  validateStructBounds,
+} from "./patch-contract.ts";
+import { sha256TextHex } from "./subject.ts";
 import {
   MAX_DIFF_FUZZ_CASES,
   NATIVE_PATCH_FUZZ_SCHEMA,
@@ -52,6 +57,7 @@ import {
   bytesToHexLower,
   computeArgContractSha256,
   computeExpectedOutputDigest,
+  computeExtraContractsSha256,
   formatHexVa,
   hashBinaryBytes,
   hexToBytesStrict,
@@ -289,11 +295,92 @@ function allBlocksCovered(blockEntryOffsets: readonly number[], hitOffsets: Read
   return blockEntryOffsets.length > 0;
 }
 
-function extractReplyStatus(r: RunReply): string {
-  if (r.error !== "") return "error:" + r.error;
-  if (r.run.fault !== null) return "fault:" + (r.run.signalName ?? String(r.run.signal ?? "fault"));
-  if (!r.run.ok) return "outcome:" + r.run.outcome;
-  return "ok";
+type ObservedOutcome = {
+  status: string;
+  outcome: string;
+  exit: number;
+  signal: number | null;
+  stdoutHex: string;
+  stderrHex: string;
+  stdoutTruncated: boolean;
+  stderrTruncated: boolean;
+  result: string | null;
+};
+
+function extractObservedOutcome(r: RunReply, overrideResult?: string | null): ObservedOutcome {
+  if (r.error !== "") {
+    return {
+      status: "error:" + r.error,
+      outcome: "error",
+      exit: -1,
+      signal: null,
+      stdoutHex: "",
+      stderrHex: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      result: null,
+    };
+  }
+  const run = r.run;
+  const stdoutHex = run.stdout.toLowerCase();
+  const stderrHex = run.stderr.toLowerCase();
+  let base: string;
+  if (run.fault !== null) {
+    base = "fault:" + (run.signalName ?? String(run.signal ?? "fault"));
+  } else if (run.outcome === "exited") {
+    base = "exited:" + String(run.exit);
+  } else if (run.outcome === "returned" && run.ok) {
+    base = "returned";
+  } else {
+    const sigPart = run.signal !== null ? ":sig" + String(run.signal) : ":exit" + String(run.exit);
+    base = "outcome:" + run.outcome + sigPart;
+  }
+  const ioParts: string[] = [];
+  if (stdoutHex.length > 0 || run.stdoutTruncated) {
+    ioParts.push("stdout=" + stdoutHex + (run.stdoutTruncated ? "+trunc" : ""));
+  }
+  if (stderrHex.length > 0 || run.stderrTruncated) {
+    ioParts.push("stderr=" + stderrHex + (run.stderrTruncated ? "+trunc" : ""));
+  }
+  const status = ioParts.length > 0 ? base + ":" + ioParts.join(":") : base;
+  const callList = run.calls;
+  const defaultRes =
+    callList !== undefined && callList !== null && callList.length > 0
+      ? normalizeHexResult(callList[0])
+      : normalizeHexResult(run.result);
+  return {
+    status,
+    outcome: run.outcome,
+    exit: run.exit,
+    signal: run.signal,
+    stdoutHex,
+    stderrHex,
+    stdoutTruncated: run.stdoutTruncated,
+    stderrTruncated: run.stderrTruncated,
+    result: overrideResult !== undefined ? overrideResult : defaultRes,
+  };
+}
+
+function outcomesMatch(a: ObservedOutcome, b: ObservedOutcome): boolean {
+  return (
+    a.status === b.status &&
+    a.outcome === b.outcome &&
+    a.exit === b.exit &&
+    a.signal === b.signal &&
+    a.stdoutHex === b.stdoutHex &&
+    a.stderrHex === b.stderrHex &&
+    a.stdoutTruncated === b.stdoutTruncated &&
+    a.stderrTruncated === b.stderrTruncated &&
+    a.result === b.result
+  );
+}
+
+function isCleanReturn(o: ObservedOutcome): boolean {
+  return (
+    o.outcome === "returned" &&
+    o.signal === null &&
+    o.status.startsWith("returned")
+  );
 }
 
 function normalizeHexResult(raw: string | null | undefined): string | null {
@@ -553,12 +640,48 @@ export function runNativePatchFuzz(
     codeSplice.expected_hex,
     codeSplice.new_hex,
   );
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
+  let normalizedClobberAssumption = null;
+  if (manifest.clobber_assumption !== undefined) {
+    const caRes = validateClobberAssumption(manifest.clobber_assumption, manifest.target, symbolBinding);
+    if (caRes.ok === false) {
+      return failEarly(caRes.code, caRes.message, codeSpliceSha);
+    }
+    normalizedClobberAssumption = caRes.normalized;
+  }
+
+  let normalizedStructBounds = null;
+  if (manifest.struct_bounds !== undefined) {
+    const sbRes = validateStructBounds(manifest.struct_bounds, manifest.target, manifest.abi, argContract);
+    if (sbRes.ok === false) {
+      return failEarly(sbRes.code, sbRes.message, codeSpliceSha);
+    }
+    normalizedStructBounds = sbRes.normalized;
+  }
+
+  const combinedContractSha =
+    normalizedClobberAssumption === null && normalizedStructBounds === null
+      ? computeArgContractSha256(argContract)
+      : sha256TextHex(
+          computeArgContractSha256(argContract) +
+            "\n" +
+            computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+        );
+
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: profile.id,
     abiId: manifest.abi,
     signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: computeArgContractSha256(argContract),
+    contractSha256: combinedContractSha,
     verifiedCallees: [],
   });
   const subjDigest = provenance.subject.verification_subject_digest;
@@ -575,6 +698,7 @@ export function runNativePatchFuzz(
     profile,
     manifest.abi,
     argContract,
+    normalizedStructBounds,
   );
   if (leafCheck.ok === false) {
     return failEarly(leafCheck.code, leafCheck.message, codeSpliceSha, subjDigest);
@@ -624,7 +748,7 @@ export function runNativePatchFuzz(
     regs: Record<string, string>,
     collectCov: boolean,
     hitOffsets: Set<number> | null,
-  ): { status: string; result: string | null } => {
+  ): ObservedOutcome => {
     const usesEmu = shouldUseArm64LeafEmu(arch.id, nativeArm64Linux, hasGuestBin, { regs });
     const emuSink = collectCov && usesEmu ? makeArm64CoverageSink() : null;
     const reply = runGuest({
@@ -652,13 +776,7 @@ export function runNativePatchFuzz(
         }
       }
     }
-    const status = extractReplyStatus(reply);
-    const callList = reply.run.calls;
-    const res =
-      callList !== undefined && callList !== null && callList.length > 0
-        ? normalizeHexResult(callList[0])
-        : normalizeHexResult(reply.run.result);
-    return { status, result: res };
+    return extractObservedOutcome(reply);
   };
 
   const hitOffsets = new Set<number>();
@@ -691,16 +809,8 @@ export function runNativePatchFuzz(
             subjDigest,
           );
         }
-        if (rOrig.status !== "ok" || rNew.status !== "ok") {
-          return failEarly(
-            "fuzz-execution-fault",
-            `differential fuzz execution did not return cleanly at case ${String(executed)}: orig=${rOrig.status}, new=${rNew.status}`,
-            codeSpliceSha,
-            subjDigest,
-          );
-        }
         executed += 1;
-        if (rOrig.result !== rNew.result) {
+        if (!outcomesMatch(rOrig, rNew)) {
           const ce = shrinkScalarCounterexample(executed - 1, sc, rOrig, rNew, (regs) => ({
             orig: runSingle(origCodeBuf, new Uint8Array(0), regs, false, null),
             next: runSingle(newCodeBuf, new Uint8Array(0), regs, false, null),
@@ -732,6 +842,14 @@ export function runNativePatchFuzz(
             sealKey: null,
           });
         }
+        if (!isCleanReturn(rOrig) || !isCleanReturn(rNew)) {
+          return failEarly(
+            "fuzz-execution-fault",
+            `differential fuzz execution did not return cleanly at case ${String(executed - 1)}: orig=${rOrig.status}, new=${rNew.status}`,
+            codeSpliceSha,
+            subjDigest,
+          );
+        }
       } else {
         const rOrig = runGuest({
           code: origCodeBuf,
@@ -759,24 +877,83 @@ export function runNativePatchFuzz(
           collectCoverage: wantCov,
         });
 
-        const origStatus = extractReplyStatus(rOrig);
-        const newStatus = extractReplyStatus(rNew);
-        if (origStatus.startsWith("error:") || newStatus.startsWith("error:")) {
+        const origObs = extractObservedOutcome(rOrig, null);
+        const newObs = extractObservedOutcome(rNew, null);
+        if (origObs.status.startsWith("error:") || newObs.status.startsWith("error:")) {
           return failEarly(
             "fuzz-runner-unavailable",
-            `guest-exec failed: orig=${origStatus} (${rOrig.detail}), new=${newStatus} (${rNew.detail})`,
+            `guest-exec failed: orig=${origObs.status} (${rOrig.detail}), new=${newObs.status} (${rNew.detail})`,
             codeSpliceSha,
             subjDigest,
           );
         }
-        if (origStatus !== "ok" || newStatus !== "ok") {
+
+        const batchCleanAndEqual =
+          isCleanReturn(origObs) &&
+          isCleanReturn(newObs) &&
+          outcomesMatch(origObs, newObs);
+
+        if (!batchCleanAndEqual) {
+          // Pinpoint the exact individual case that exited, faulted, or produced divergent I/O.
+          for (let b = 0; b < batchSize; b++) {
+            const sc = batchCases[b]!;
+            const sOrig = runSingle(origCodeBuf, new Uint8Array(0), sc.regs, false, null);
+            const sNew = runSingle(newCodeBuf, new Uint8Array(0), sc.regs, false, null);
+            if (sOrig.status.startsWith("error:") || sNew.status.startsWith("error:")) {
+              return failEarly(
+                "fuzz-runner-unavailable",
+                `guest-exec failed: orig=${sOrig.status}, new=${sNew.status}`,
+                codeSpliceSha,
+                subjDigest,
+              );
+            }
+            if (!outcomesMatch(sOrig, sNew)) {
+              const ce = shrinkScalarCounterexample(
+                executed + b,
+                sc,
+                sOrig,
+                sNew,
+                (regs) => ({
+                  orig: runSingle(origCodeBuf, new Uint8Array(0), regs, false, null),
+                  next: runSingle(newCodeBuf, new Uint8Array(0), regs, false, null),
+                }),
+              );
+              return buildFuzzReport({
+                ok: false,
+                code: "fuzz-mismatch",
+                message: `differential mismatch at case ${String(ce.case_index)}: orig=${ce.orig_status}/${String(ce.orig_result)} vs new=${ce.new_status}/${String(ce.new_result)}`,
+                gate_passed: false,
+                preregistered_gate_met: false,
+                target: parsed.target,
+                abi: manifest.abi,
+                arg_contract_kind: argContract.kind,
+                target_symbol: resolved.symbol,
+                target_vaddr: formatHexVa(resolved.vaddr),
+                input_binary_sha256: manifest.input_binary_sha256,
+                expected_output_sha256: manifest.expected_output_sha256,
+                code_splice_sha256: codeSpliceSha,
+                verification_subject_digest: subjDigest,
+                seed,
+                cases_requested: casesRequested,
+                cases_executed: executed + b + 1,
+                mismatches: 1,
+                total_blocks: blockEntryOffsets.length,
+                covered_blocks: 0,
+                block_coverage_pct: 0,
+                uncovered_block_offsets: blockEntryOffsets.slice(),
+                counterexample: ce,
+                sealKey: null,
+              });
+            }
+          }
           return failEarly(
             "fuzz-execution-fault",
-            `differential fuzz batch did not return cleanly at case ${String(executed)}: orig=${origStatus}, new=${newStatus}`,
+            `differential fuzz batch did not return cleanly at case ${String(executed)}: orig=${origObs.status}, new=${newObs.status}`,
             codeSpliceSha,
             subjDigest,
           );
         }
+
         if (wantCov && rNew.run.coverage !== undefined) {
           const insns = rNew.run.coverage.insns;
           for (let k = 0; k < insns.length; k++) {
@@ -791,11 +968,13 @@ export function runNativePatchFuzz(
           const nRes = normalizeHexResult(newCalls[b]);
           if (oRes !== nRes || origCalls.length !== batchSize || newCalls.length !== batchSize) {
             const sc = batchCases[b]!;
+            const oItem = extractObservedOutcome(rOrig, oRes);
+            const nItem = extractObservedOutcome(rNew, nRes);
             const ce = shrinkScalarCounterexample(
               executed + b,
               sc,
-              { status: origStatus, result: oRes },
-              { status: newStatus, result: nRes },
+              oItem,
+              nItem,
               (regs) => ({
                 orig: runSingle(origCodeBuf, new Uint8Array(0), regs, false, null),
                 next: runSingle(newCodeBuf, new Uint8Array(0), regs, false, null),
@@ -847,16 +1026,8 @@ export function runNativePatchFuzz(
           subjDigest,
         );
       }
-      if (rOrig.status !== "ok" || rNew.status !== "ok") {
-        return failEarly(
-          "fuzz-execution-fault",
-          `differential fuzz buffer case ${String(executed)} did not return cleanly: orig=${rOrig.status}, new=${rNew.status}`,
-          codeSpliceSha,
-          subjDigest,
-        );
-      }
       executed += 1;
-      if (rOrig.result !== rNew.result) {
+      if (!outcomesMatch(rOrig, rNew)) {
         const ce = shrinkBufferCounterexample(abiSpec, isSliceMode, executed - 1, bc, rOrig, rNew, (candBuf, candRegs) => ({
           orig: runSingle(origCodeBuf, candBuf, candRegs, false, null),
           next: runSingle(newCodeBuf, candBuf, candRegs, false, null),
@@ -887,6 +1058,14 @@ export function runNativePatchFuzz(
           counterexample: ce,
           sealKey: null,
         });
+      }
+      if (!isCleanReturn(rOrig) || !isCleanReturn(rNew)) {
+        return failEarly(
+          "fuzz-execution-fault",
+          `differential fuzz buffer case ${String(executed - 1)} did not return cleanly: orig=${rOrig.status}, new=${rNew.status}`,
+          codeSpliceSha,
+          subjDigest,
+        );
       }
     }
   }
@@ -973,11 +1152,11 @@ export function runNativePatchFuzz(
 function shrinkScalarCounterexample(
   caseIndex: number,
   initial: ScalarCase,
-  origOutcome: { status: string; result: string | null },
-  newOutcome: { status: string; result: string | null },
+  origOutcome: ObservedOutcome,
+  newOutcome: ObservedOutcome,
   probe: (regs: Record<string, string>) => {
-    orig: { status: string; result: string | null };
-    next: { status: string; result: string | null };
+    orig: ObservedOutcome;
+    next: ObservedOutcome;
   },
 ): NativePatchFuzzCounterexample {
   const his = initial.his.slice();
@@ -992,7 +1171,7 @@ function shrinkScalarCounterexample(
     steps += 1;
     const regs = buildRegMapFromWords(initial.regNames, cHis, cLos);
     const r = probe(regs);
-    if (r.orig.status !== r.next.status || r.orig.result !== r.next.result) {
+    if (!outcomesMatch(r.orig, r.next)) {
       for (let i = 0; i < cHis.length; i++) {
         his[i] = cHis[i] as number;
         los[i] = cLos[i] as number;
@@ -1049,11 +1228,11 @@ function shrinkBufferCounterexample(
   isSlice: boolean,
   caseIndex: number,
   initial: BufferCase,
-  origOutcome: { status: string; result: string | null },
-  newOutcome: { status: string; result: string | null },
+  origOutcome: ObservedOutcome,
+  newOutcome: ObservedOutcome,
   probe: (candBuf: Uint8Array, candRegs: Record<string, string>) => {
-    orig: { status: string; result: string | null };
-    next: { status: string; result: string | null };
+    orig: ObservedOutcome;
+    next: ObservedOutcome;
   },
 ): NativePatchFuzzCounterexample {
   let bestBuf = initial.buf;
@@ -1069,7 +1248,7 @@ function shrinkBufferCounterexample(
     const effCap = isSlice ? Math.max(candBuf.length, candCap) : candBuf.length;
     const regs = buildBufferRegs(abiSpec, candBuf.length, isSlice ? effCap : null);
     const r = probe(candBuf, regs);
-    if (r.orig.status !== r.next.status || r.orig.result !== r.next.result) {
+    if (!outcomesMatch(r.orig, r.next)) {
       bestBuf = candBuf;
       bestCap = effCap;
       bestOrig = r.orig;
