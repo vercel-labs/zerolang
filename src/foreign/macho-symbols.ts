@@ -54,6 +54,7 @@ const LC_DYLD_CHAINED_FIXUPS = 0x80000034;
 const VM_PROT_READ = 1;
 const VM_PROT_WRITE = 2;
 const VM_PROT_EXECUTE = 4;
+const SG_READ_ONLY = 0x10;
 
 const SECTION_TYPE_MASK = 0xff;
 const S_ZEROFILL = 0x01;
@@ -97,6 +98,7 @@ export type MachOSection64 = {
   readonly size: number;
   readonly offset: number;
   readonly align: number;
+  readonly nreloc: number;
   readonly flags: number;
   readonly reserved1: number;
   readonly reserved2: number;
@@ -132,6 +134,12 @@ export type MachOCodeSignatureInfo = {
   readonly cs_flags: number | null;
 };
 
+export type MachOImportBinding = {
+  readonly symbol: string;
+  readonly dylib_ordinal: number;
+  readonly dylib_path: string | null;
+};
+
 export type ParsedForeignMachO = {
   readonly macho_sha256: string;
   readonly target: ForeignMachOTargetId;
@@ -148,8 +156,10 @@ export type ParsedForeignMachO = {
   readonly sections: readonly MachOSection64[];
   readonly symbols: readonly MachOSymbolEntry[];
   readonly undefined_symbols: readonly string[];
+  /** Two-level namespace bindings for every imported symbol (from LC_SYMTAB, chained fixups, and dyld bind streams). */
+  readonly import_bindings: readonly MachOImportBinding[];
   readonly stubs: readonly MachOStubEntry[];
-  /** Verified 8-byte GOT / lazy-pointer slot VAs bound strictly to external undefined symbols. */
+  /** Verified 8-byte read-only GOT slot VAs (`S_NON_LAZY_SYMBOL_POINTERS` in `SG_READ_ONLY`/RO segment) bound strictly to external undefined symbols. */
   readonly external_pointer_slots: readonly number[];
   readonly dylibs: readonly string[];
   readonly code_signature: MachOCodeSignatureInfo;
@@ -317,10 +327,12 @@ function collectVerifiedChainedBindSlots(
   dataoff: number,
   datasize: number,
   segments: readonly MachOSegment64[],
-  dylibCount: number,
+  dylibs: readonly string[],
   out: Map<number, string>,
   dyldImportNames: Set<string>,
+  dyldImportBindings: MachOImportBinding[],
 ): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const dylibCount = dylibs.length;
   if (datasize < 28 || dataoff + datasize > bytes.length) {
     return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS header truncated or past EOF" };
   }
@@ -366,6 +378,9 @@ function collectVerifiedChainedBindSlots(
     }
     if (entry.name.length > 0) {
       dyldImportNames.add(entry.name);
+      const dPath =
+        entry.libOrdinal >= 1 && entry.libOrdinal <= dylibCount ? (dylibs[entry.libOrdinal - 1] ?? null) : null;
+      dyldImportBindings.push({ symbol: entry.name, dylib_ordinal: entry.libOrdinal, dylib_path: dPath });
     }
   }
 
@@ -464,10 +479,12 @@ function collectVerifiedDyldInfoBindSlots(
   off: number,
   size: number,
   segments: readonly MachOSegment64[],
-  dylibCount: number,
+  dylibs: readonly string[],
   out: Map<number, string>,
   dyldImportNames: Set<string>,
+  dyldImportBindings: MachOImportBinding[],
 ): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const dylibCount = dylibs.length;
   if (size === 0) return { ok: true };
   if (off + size > bytes.length) {
     return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind stream past EOF" };
@@ -486,6 +503,9 @@ function collectVerifiedDyldInfoBindSlots(
     if (work > MAX_DYLD_WORK || out.size >= maxSlots) return false;
     if (currentSymName.length > 0) {
       dyldImportNames.add(currentSymName);
+      const dPath =
+        dylibOrdinal >= 1 && dylibOrdinal <= dylibCount ? (dylibs[dylibOrdinal - 1] ?? null) : null;
+      dyldImportBindings.push({ symbol: currentSymName, dylib_ordinal: dylibOrdinal, dylib_path: dPath });
     }
     if (
       currentSymName.length > 0 &&
@@ -920,6 +940,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
         const size = readU64LESafe(bytes, sOff + 40);
         const offset = readU32LE(bytes, sOff + 48);
         const align = readU32LE(bytes, sOff + 52);
+        const nreloc = readU32LE(bytes, sOff + 60);
         const sFlags = readU32LE(bytes, sOff + 64);
         const reserved1 = readU32LE(bytes, sOff + 68);
         const reserved2 = readU32LE(bytes, sOff + 72);
@@ -970,6 +991,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
           size,
           offset,
           align,
+          nreloc,
           flags: sFlags,
           reserved1,
           reserved2,
@@ -1086,6 +1108,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   const rawNamesByIndex: string[] = [];
   const isExternalUndefByIndex: boolean[] = [];
   const undefinedSymbols: string[] = [];
+  const importBindings: MachOImportBinding[] = [];
   const definedRaw: {
     readonly name: string;
     readonly sectionIndex: number;
@@ -1100,6 +1123,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       const nStrx = readU32LE(bytes, off);
       const nType = bytes[off + 4]!;
       const nSect = bytes[off + 5]!;
+      const nDesc = readU16LE(bytes, off + 6);
       const nValue = readU64LESafe(bytes, off + 8);
       const name =
         nStrx > 0 && nStrx < strsize
@@ -1112,7 +1136,12 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       if ((nType & N_STAB) !== 0) continue;
       const kind = nType & N_TYPE;
       if (kind === N_UNDF) {
-        if (name.length > 0) undefinedSymbols.push(name);
+        if (name.length > 0) {
+          undefinedSymbols.push(name);
+          const libOrd = (nDesc >>> 8) & 0xff;
+          const dPath = libOrd >= 1 && libOrd <= dylibs.length ? (dylibs[libOrd - 1] ?? null) : null;
+          importBindings.push({ symbol: name, dylib_ordinal: libOrd, dylib_path: dPath });
+        }
       } else if (kind === N_SECT && nSect >= 1 && nSect <= sections.length && nValue !== null && name.length > 0) {
         definedRaw.push({
           name,
@@ -1305,9 +1334,10 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       chainedFixupsOff,
       chainedFixupsSize,
       segments,
-      dylibs.length,
+      dylibs,
       verifiedDyldBindSlots,
       dyldImportNames,
+      importBindings,
     );
     if (cfRes.ok === false) return cfRes;
   }
@@ -1317,9 +1347,10 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       dyldBindOff,
       dyldBindSize,
       segments,
-      dylibs.length,
+      dylibs,
       verifiedDyldBindSlots,
       dyldImportNames,
+      importBindings,
     );
     if (b1.ok === false) return b1;
     const b2 = collectVerifiedDyldInfoBindSlots(
@@ -1327,9 +1358,10 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       dyldWeakBindOff,
       dyldWeakBindSize,
       segments,
-      dylibs.length,
+      dylibs,
       verifiedDyldBindSlots,
       dyldImportNames,
+      importBindings,
     );
     if (b2.ok === false) return b2;
     const b3 = collectVerifiedDyldInfoBindSlots(
@@ -1337,9 +1369,10 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       dyldLazyBindOff,
       dyldLazyBindSize,
       segments,
-      dylibs.length,
+      dylibs,
       verifiedDyldBindSlots,
       dyldImportNames,
+      importBindings,
     );
     if (b3.ok === false) return b3;
   }
@@ -1350,10 +1383,23 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     undefinedSymbols.push(name);
   }
 
-  // Resolve verified external GOT / lazy-pointer slots (`S_NON_LAZY_SYMBOL_POINTERS` / `S_LAZY_SYMBOL_POINTERS`)
-  // bound strictly to external undefined symbols AND explicitly bound by dyld fixups/bind opcodes.
-  // Enforces a global slot budget (failing closed if exceeded), checks `nindirectsyms` BEFORE looping,
-  // and fails closed on any name mismatch between `LC_DYSYMTAB` and actual dyld bind metadata!
+  // Resolve verified READ-ONLY external GOT slots (`S_NON_LAZY_SYMBOL_POINTERS` inside a segment
+  // that is either `SG_READ_ONLY` (e.g. `__DATA_CONST`, mprotected RO by dyld after binding) or
+  // strictly non-writable (`initprot & WRITE == 0 && maxprot & WRITE == 0`)).
+  // Writable `__DATA,__la_symbol_ptr` / non-const `__got` slots are NEVER trusted as canonical
+  // stub targets because executable stores could rewrite them at runtime to hijack control flow!
+  const isSlotSectionReadOnlyAfterBind = (sec: MachOSection64): boolean => {
+    for (let k = 0; k < segments.length; k++) {
+      const seg = segments[k]!;
+      if (seg.segname !== sec.segname) continue;
+      const inVa = sec.addr >= seg.vmaddr && sec.addr + sec.size <= seg.vmaddr + Math.max(seg.vmsize, seg.filesize);
+      if (!inVa) continue;
+      if ((seg.flags & SG_READ_ONLY) !== 0) return true;
+      if ((seg.initprot & VM_PROT_WRITE) === 0 && (seg.maxprot & VM_PROT_WRITE) === 0) return true;
+      return false;
+    }
+    return false;
+  };
   const externalPointerSlots: number[] = [];
   const MAX_POINTER_SLOTS_TOTAL = 65536;
   let totalPointerSlotsChecked = 0;
@@ -1361,8 +1407,9 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     for (let s = 0; s < sections.length; s++) {
       const sec = sections[s]!;
       const secType = sec.flags & SECTION_TYPE_MASK;
-      if (secType !== S_NON_LAZY_SYMBOL_POINTERS && secType !== S_LAZY_SYMBOL_POINTERS) continue;
+      if (secType !== S_NON_LAZY_SYMBOL_POINTERS) continue;
       if (sec.isZeroFill || sec.size < 8) continue;
+      if (!isSlotSectionReadOnlyAfterBind(sec)) continue;
       const remainingIndirect = Math.max(0, nindirectsyms - sec.reserved1);
       const maxFileSlots = Math.floor(Math.max(0, bytes.length - sec.offset) / 8);
       const count = Math.min(Math.floor(sec.size / 8), remainingIndirect, maxFileSlots);
@@ -1427,6 +1474,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       sections,
       symbols,
       undefined_symbols: sortedUndef,
+      import_bindings: importBindings,
       stubs,
       external_pointer_slots: externalPointerSlots,
       dylibs,
@@ -1573,9 +1621,29 @@ export function checkAndApplyMachOSymbolPatch(
       message: macho.wx_violations[0]!,
     };
   }
+  // Refuse MH_OBJECT relocatable objects fail-closed: linker relocations can rewrite verified
+  // replacement bytes at link time. Link to MH_EXECUTE or MH_DYLIB before patching.
+  if (macho.filetype === "MH_OBJECT") {
+    return {
+      ok: false,
+      code: "macho-patch-object-unsupported",
+      message: "macho-patch-check refuses MH_OBJECT relocatable object files (linker relocations can rewrite verified bytes); link first",
+    };
+  }
   const resolved = resolveMachOSymbol(image, macho, symbolName, symbolVa);
   if (resolved.ok === false) return resolved;
   const sym = resolved.symbol;
+  // Also fail closed if the section containing `sym` declares any section relocations (`nreloc > 0`).
+  for (let i = 0; i < macho.sections.length; i++) {
+    const sec = macho.sections[i]!;
+    if (sec.index === sym.section_index && sec.nreloc > 0) {
+      return {
+        ok: false,
+        code: "macho-patch-reloc-overlap",
+        message: `section ${sec.segname},${sec.sectname} declares ${String(sec.nreloc)} relocation(s); refusing in-place patch fail-closed`,
+      };
+    }
+  }
   if (replacementBytes.length === 0) {
     return { ok: false, code: "macho-patch-empty", message: "replacement byte sequence must not be empty" };
   }

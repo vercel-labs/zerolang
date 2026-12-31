@@ -55,6 +55,9 @@ function buildSyntheticMachO64(opts: {
   readonly stubStride?: number;
   readonly wxSegment?: boolean;
   readonly includeDylib?: boolean;
+  readonly dylibName?: string;
+  readonly filetype?: number;
+  readonly headerFlags?: number;
 }): Uint8Array {
   const undefs = opts.undefSymbols ?? [];
   const stubSyms = opts.stubSymbols ?? [];
@@ -118,19 +121,20 @@ function buildSyntheticMachO64(opts: {
   const segCmdSize = 72 + nsects * 80;
   const symtabCmdSize = 24;
   const dysymCmdSize = hasStubs ? 80 : 0;
-  const dylibName = "/usr/lib/libSystem.B.dylib";
-  const dylibCmdSize = opts.includeDylib ? ((24 + dylibName.length + 1 + 7) & ~7) : 0;
-  const ncmds = 2 + (hasStubs ? 1 : 0) + (opts.includeDylib ? 1 : 0);
+  const dylibName = opts.dylibName ?? "/usr/lib/libSystem.B.dylib";
+  const includeDylib = opts.includeDylib === true || (hasStubs && opts.includeDylib !== false);
+  const dylibCmdSize = includeDylib ? ((24 + dylibName.length + 1 + 7) & ~7) : 0;
+  const ncmds = 2 + (hasStubs ? 1 : 0) + (includeDylib ? 1 : 0);
   const sizeofcmds = segCmdSize + symtabCmdSize + dysymCmdSize + dylibCmdSize;
 
   // mach_header_64
   dv.setUint32(0, 0xfeedfacf, true);
   dv.setUint32(4, opts.cputype, true);
   dv.setUint32(8, opts.cputype === CPU_TYPE_X86_64 ? 3 : 0, true);
-  dv.setUint32(12, 2, true); // MH_EXECUTE
+  dv.setUint32(12, opts.filetype ?? 2, true); // MH_EXECUTE default
   dv.setUint32(16, ncmds, true);
   dv.setUint32(20, sizeofcmds, true);
-  dv.setUint32(24, 0x200000, true); // MH_PIE
+  dv.setUint32(24, opts.headerFlags ?? 0x200080, true); // MH_PIE | MH_TWOLEVEL
   dv.setUint32(28, 0, true);
 
   let cmdOff = 32;
@@ -191,7 +195,7 @@ function buildSyntheticMachO64(opts: {
   }
 
   // LC_LOAD_DYLIB
-  if (opts.includeDylib) {
+  if (includeDylib) {
     dv.setUint32(cmdOff, 0x0c, true);
     dv.setUint32(cmdOff + 4, dylibCmdSize, true);
     dv.setUint32(cmdOff + 8, 24, true);
@@ -223,7 +227,7 @@ function buildSyntheticMachO64(opts: {
     dv.setUint32(off, symNameStrx.get(name)!, true);
     out[off + 4] = 0x01; // N_UNDF | N_EXT
     out[off + 5] = 0;
-    dv.setUint16(off + 6, 0, true);
+    dv.setUint16(off + 6, includeDylib ? 0x0100 : 0, true); // two-level ordinal 1 when dylib present
     dv.setBigUint64(off + 8, 0n, true);
   }
 
@@ -954,12 +958,13 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   sidv.setBigUint64(co + 104, 0x100001000n, true); sidv.setBigUint64(co + 112, 4n, true);
   sidv.setUint32(co + 120, 0x1000, true); sidv.setUint32(co + 136, 0x80000400, true);
   co += seg1Sz;
-  // Seg 2: __DATA_CONST with S_NON_LAZY_SYMBOL_POINTERS (0x6) @ 0x2000 (VA 0x100002000)
+  // Seg 2: __DATA_CONST with SG_READ_ONLY (0x10) and S_NON_LAZY_SYMBOL_POINTERS (0x6) @ 0x2000 (VA 0x100002000)
   sidv.setUint32(co, 0x19, true); sidv.setUint32(co + 4, seg2Sz, true);
   writeFixedStr(selfImportMacho, co + 8, "__DATA_CONST", 16);
   sidv.setBigUint64(co + 24, 0x100002000n, true); sidv.setBigUint64(co + 32, 0x1000n, true);
   sidv.setBigUint64(co + 40, 0x2000n, true); sidv.setBigUint64(co + 48, 0x1000n, true);
   sidv.setUint32(co + 56, 3, true); sidv.setUint32(co + 60, 3, true); sidv.setUint32(co + 64, 1, true);
+  sidv.setUint32(co + 68, 0x10, true); // SG_READ_ONLY!
   writeFixedStr(selfImportMacho, co + 72, "__got", 16); writeFixedStr(selfImportMacho, co + 88, "__DATA_CONST", 16);
   sidv.setBigUint64(co + 104, 0x100002000n, true); sidv.setBigUint64(co + 112, 8n, true);
   sidv.setUint32(co + 120, 0x2000, true); sidv.setUint32(co + 136, 0x06, true); // S_NON_LAZY_SYMBOL_POINTERS
@@ -1587,4 +1592,76 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(invUnmapped.ok, true);
   assert.equal(invUnmapped.unknown_count, 1);
   assert.equal(verifyForeignMachOContainer(unmappedTgt, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 44. Security regression (Finding #1): non-system dylib dependency (`/tmp/libevil.dylib`) exporting
+  //     `_puts`, AND flat-namespace (`MH_FORCE_FLAT` or `n_desc` ordinal 0) imports MUST be refused!
+  const evilDylibMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 6,
+    includeDylib: true,
+    dylibName: "/tmp/libevil.dylib",
+  });
+  const verEvilDylib = verifyForeignMachOContainer(evilDylibMacho, { allowedSyscalls: ["write"] });
+  assert.equal(verEvilDylib.ok, false);
+  assert.equal(verEvilDylib.code, "macho-untrusted-dylib");
+
+  const flatNsMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 6,
+    includeDylib: true,
+    headerFlags: 0x200100, // MH_PIE | MH_FORCE_FLAT (no MH_TWOLEVEL!)
+  });
+  const verFlatNs = verifyForeignMachOContainer(flatNsMacho, { allowedSyscalls: ["write"] });
+  assert.equal(verFlatNs.ok, false);
+  assert.equal(verFlatNs.code, "macho-flat-namespace-refused");
+
+  const zeroOrdMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 6,
+    includeDylib: false, // no dylib -> ordinal 0 (flat/self) on `_puts`!
+  });
+  const verZeroOrd = verifyForeignMachOContainer(zeroOrdMacho, { allowedSyscalls: ["write"] });
+  assert.equal(verZeroOrd.ok, false);
+  assert.equal(verZeroOrd.code, "macho-untrusted-import");
+
+  // 45. Security regression (Finding #2): WRITABLE GOT slot (no `SG_READ_ONLY` flag on `__DATA_CONST`
+  //     or lazy `S_LAZY_SYMBOL_POINTERS` slot) MUST NEVER be trusted as a canonical stub target!
+  const writableGot = new Uint8Array(selfImportMacho);
+  // Clear SG_READ_ONLY (0x10) on Seg 2 (__DATA_CONST) @ 32 + seg1Sz + 68 so slot 0x100002000 stays RW!
+  new DataView(writableGot.buffer).setUint32(32 + seg1Sz + 68, 0, true);
+  const parsedWritableGot = parseForeignMachO(writableGot);
+  assert.equal(parsedWritableGot.ok, true);
+  assert.equal(parsedWritableGot.macho.external_pointer_slots.length, 0);
+
+  // 46. Security regression (Finding #3): macho-patch-check / checkAndApplyMachOSymbolPatch MUST refuse
+  //     `MH_OBJECT` relocatable objects (`macho-patch-object-unsupported`) AND sections with `nreloc > 0`!
+  const objMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    filetype: 1, // MH_OBJECT!
+    textSymbols: [{ name: "_add_u32", bytes: [0x8d, 0x04, 0x37, 0xc3] }],
+  });
+  const parsedObjM = parseForeignMachO(objMacho);
+  assert.equal(parsedObjM.ok, true);
+  const patchObjRes = checkAndApplyMachOSymbolPatch(objMacho, parsedObjM.macho, "_add_u32", [0x31, 0xc0, 0xc3]);
+  assert.equal(patchObjRes.ok, false);
+  assert.equal(patchObjRes.code, "macho-patch-object-unsupported");
+
+  const relocExecMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    filetype: 2, // MH_EXECUTE
+    textSymbols: [{ name: "_add_u32", bytes: [0x8d, 0x04, 0x37, 0xc3] }],
+  });
+  // Set nreloc = 1 on __TEXT,__text section header (32 + 72 + 60)
+  new DataView(relocExecMacho.buffer).setUint32(32 + 72 + 60, 1, true);
+  const parsedRelocExec = parseForeignMachO(relocExecMacho);
+  assert.equal(parsedRelocExec.ok, true);
+  const patchRelocRes = checkAndApplyMachOSymbolPatch(relocExecMacho, parsedRelocExec.macho, "_add_u32", [0x31, 0xc0, 0xc3]);
+  assert.equal(patchRelocRes.ok, false);
+  assert.equal(patchRelocRes.code, "macho-patch-reloc-overlap");
 });

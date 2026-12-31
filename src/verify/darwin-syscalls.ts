@@ -461,6 +461,26 @@ const DARWIN_WRAPPER_TO_SYSCALLS: ReadonlyMap<string, readonly string[]> = new M
   ["mach_msg2", ["mach_msg2_trap"]],
 ]);
 
+/**
+ * Canonical macOS system dylibs trusted to provide modeled libSystem wrapper semantics under
+ * two-level namespace binding (`MH_TWOLEVEL`). Any non-system dylib dependency fails closed.
+ */
+export const ALLOWED_DARWIN_SYSTEM_DYLIBS: ReadonlySet<string> = new Set<string>([
+  "/usr/lib/libSystem.B.dylib",
+  "/usr/lib/system/libsystem_kernel.dylib",
+  "/usr/lib/system/libsystem_c.dylib",
+  "/usr/lib/system/libsystem_malloc.dylib",
+  "/usr/lib/system/libsystem_platform.dylib",
+  "/usr/lib/system/libsystem_pthread.dylib",
+  "/usr/lib/system/libsystem_info.dylib",
+  "/usr/lib/system/libsystem_darwin.dylib",
+  "/usr/lib/system/libdyld.dylib",
+]);
+
+export function isAllowedDarwinSystemDylib(path: string): boolean {
+  return ALLOWED_DARWIN_SYSTEM_DYLIBS.has(path);
+}
+
 const FORBIDDEN_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
   "syscall",
   "__syscall",

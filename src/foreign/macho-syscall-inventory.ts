@@ -23,6 +23,7 @@ import {
   decodeDarwinArm64SyscallReg,
   decodeDarwinX64SyscallReg,
   impliedDarwinSyscallsForSymbol,
+  isAllowedDarwinSystemDylib,
   isPermanentlyForbiddenDarwinSyscall,
   lookupDarwinSyscallByName,
   type DarwinSyscallClass,
@@ -1629,6 +1630,25 @@ export function verifyForeignMachOContainer(
     }
   }
 
+  // Enforce system-dylib allowlist and two-level namespace (`MH_TWOLEVEL`, !`MH_FORCE_FLAT`) so
+  // non-system dylibs or flat-namespace bindings can NEVER spoof libSystem wrapper semantics!
+  const untrustedDylibs: string[] = [];
+  for (let i = 0; i < macho.dylibs.length; i++) {
+    const dylibPath = macho.dylibs[i]!;
+    if (!isAllowedDarwinSystemDylib(dylibPath)) {
+      untrustedDylibs.push(`non-system Mach-O dylib dependency "${dylibPath}" is not in allowed system dylibs`);
+    }
+  }
+  if (untrustedDylibs.length > 0) {
+    return {
+      ok: false,
+      code: "macho-untrusted-dylib",
+      message: untrustedDylibs[0]!,
+      target: macho.target,
+      violations: untrustedDylibs,
+    };
+  }
+
   const inv = buildInventoryFromParsed(bytes, macho, null);
   if (inv.truncated) {
     return {
@@ -1637,6 +1657,36 @@ export function verifyForeignMachOContainer(
       message: "Mach-O executable scan exceeded decode/site budget; refusing fail-closed",
       target: macho.target,
     };
+  }
+  if (inv.imported_symbols.length > 0 || macho.import_bindings.length > 0) {
+    const hasTwoLevel = (macho.flags & 0x80) !== 0;
+    const forceFlat = (macho.flags & 0x100) !== 0;
+    if (!hasTwoLevel || forceFlat) {
+      return {
+        ok: false,
+        code: "macho-flat-namespace-refused",
+        message: "Mach-O image with external imports must use two-level namespace (MH_TWOLEVEL, not MH_FORCE_FLAT)",
+        target: macho.target,
+      };
+    }
+    const badBindings: string[] = [];
+    for (let i = 0; i < macho.import_bindings.length; i++) {
+      const b = macho.import_bindings[i]!;
+      if (b.dylib_ordinal < 1 || b.dylib_path === null || !isAllowedDarwinSystemDylib(b.dylib_path)) {
+        badBindings.push(
+          `import "${b.symbol}" has flat/self/untrusted dylib binding (ordinal ${String(b.dylib_ordinal)}, path ${b.dylib_path ?? "none"})`,
+        );
+      }
+    }
+    if (badBindings.length > 0) {
+      return {
+        ok: false,
+        code: "macho-untrusted-import",
+        message: badBindings[0]!,
+        target: macho.target,
+        violations: badBindings,
+      };
+    }
   }
   const violations: string[] = [];
 
