@@ -122,27 +122,43 @@ function isBranchLeader(insn: DecodedInsn): boolean {
   );
 }
 
+function hasSortedTargetInHalfOpen(sortedTargets: readonly number[], loExclusive: number, hiInclusive: number): boolean {
+  if (hiInclusive <= loExclusive || sortedTargets.length === 0) return false;
+  let lo = 0;
+  let hi = sortedTargets.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sortedTargets[mid]! <= loExclusive) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo < sortedTargets.length && sortedTargets[lo]! <= hiInclusive;
+}
+
 /**
  * Recovers a straight-line constant value in `rax`/`eax` (x86-64) immediately before
- * `insns[siteIdx]`, stopping at any control-flow barrier, whole-image branch target VA, or
- * unknown write to `rax`, and failing closed when the image contains non-stub `jmp_indirect`.
+ * `insns[siteIdx]`, stopping at any control-flow barrier or whole-image target VA (including
+ * targets landing mid-instruction inside operands!), and failing closed on incomplete CFG.
  */
 function recoverX64ConstantRax(
   insns: readonly DecodedInsn[],
   siteIdx: number,
   startVa: number,
-  wholeImageTargets: ReadonlySet<number>,
-  hasIndirectJump: boolean,
+  sortedTargets: readonly number[],
+  cfgIncomplete: boolean,
 ): number | null {
-  if (hasIndirectJump) return null;
+  if (cfgIncomplete) return null;
+  const trapVa = startVa + insns[siteIdx]!.offset;
   let blockStart = siteIdx;
   while (blockStart > 0) {
-    if (wholeImageTargets.has(startVa + insns[blockStart]!.offset)) break;
+    const curVa = startVa + insns[blockStart]!.offset;
     const prev = insns[blockStart - 1]!;
+    const prevVa = startVa + prev.offset;
+    if (hasSortedTargetInHalfOpen(sortedTargets, prevVa, curVa)) break;
     if (isBranchLeader(prev) || prev.opClass === "syscall") break;
     blockStart--;
   }
   let val: number | null = null;
+  let setupVa: number | null = null;
   for (let i = blockStart; i < siteIdx; i++) {
     const ins = insns[i]!;
     const writesRax = ins.writesRegs.some((r) => r === "rax" || r === "eax" || r === "ax" || r === "al");
@@ -150,10 +166,12 @@ function recoverX64ConstantRax(
     const op = ins.opName;
     if ((op === "mov" || op === "movabs") && ins.immediate !== null && ins.memAccess.length === 0) {
       val = ins.immediate >= 0 && Number.isSafeInteger(ins.immediate) ? ins.immediate : (ins.immediate >>> 0);
+      setupVa = startVa + ins.offset;
       continue;
     }
     if (op === "xor" && ins.readsRegs.length >= 2 && ins.readsRegs[0] === ins.readsRegs[1]) {
       val = 0;
+      setupVa = startVa + ins.offset;
       continue;
     }
     if (op === "or" && val !== null && ins.immediate !== null && ins.memAccess.length === 0) {
@@ -169,6 +187,10 @@ function recoverX64ConstantRax(
       continue;
     }
     val = null;
+    setupVa = null;
+  }
+  if (val !== null && setupVa !== null && hasSortedTargetInHalfOpen(sortedTargets, setupVa, trapVa)) {
+    return null;
   }
   return val;
 }
@@ -176,36 +198,42 @@ function recoverX64ConstantRax(
 /**
  * Recovers a straight-line constant value in `x16`/`w16` (AArch64) immediately before
  * `insns[siteIdx]` across `movz` / `movn` / `movk` sequences, stopping at whole-image
- * branch target VAs and failing closed on non-stub `jmp_indirect`.
+ * branch target VAs (including mid-instruction targets) and failing closed on incomplete CFG.
  */
 function recoverArm64ConstantX16(
   insns: readonly DecodedInsn[],
   siteIdx: number,
   startVa: number,
-  wholeImageTargets: ReadonlySet<number>,
-  hasIndirectJump: boolean,
+  sortedTargets: readonly number[],
+  cfgIncomplete: boolean,
 ): number | null {
-  if (hasIndirectJump) return null;
+  if (cfgIncomplete) return null;
+  const trapVa = startVa + insns[siteIdx]!.offset;
   let blockStart = siteIdx;
   while (blockStart > 0) {
-    if (wholeImageTargets.has(startVa + insns[blockStart]!.offset)) break;
+    const curVa = startVa + insns[blockStart]!.offset;
     const prev = insns[blockStart - 1]!;
+    const prevVa = startVa + prev.offset;
+    if (hasSortedTargetInHalfOpen(sortedTargets, prevVa, curVa)) break;
     if (isBranchLeader(prev) || prev.opClass === "syscall") break;
     blockStart--;
   }
   let val: number | null = null;
+  let setupVa: number | null = null;
   for (let i = blockStart; i < siteIdx; i++) {
     const ins = insns[i]!;
     const writesX16 = ins.writesRegs.some((r) => r === "x16" || r === "w16");
     if (!writesX16) continue;
     if ((ins.opName === "movz" || ins.opName === "mov") && ins.immediate !== null) {
       val = ins.immediate;
+      setupVa = startVa + ins.offset;
       continue;
     }
     if (ins.opName === "movn" && ins.immediate !== null) {
       // `decode-arm64` already stores the bitwise-inverted value in `ins.immediate`
       // (e.g. `movn x16, #43` -> `-44` = Mach trap `task_name_for_pid`); do NOT complement again!
       val = ins.immediate;
+      setupVa = startVa + ins.offset;
       continue;
     }
     if (
@@ -215,9 +243,14 @@ function recoverArm64ConstantX16(
       (ins.srcReg === null || ins.srcReg === "xzr" || ins.srcReg === "wzr")
     ) {
       val = ins.immediate;
+      setupVa = startVa + ins.offset;
       continue;
     }
     val = null;
+    setupVa = null;
+  }
+  if (val !== null && setupVa !== null && hasSortedTargetInHalfOpen(sortedTargets, setupVa, trapVa)) {
+    return null;
   }
   return val;
 }
@@ -642,24 +675,42 @@ function buildInventoryFromParsed(
     // LC_SEGMENT_64 segments (outside declared sections and after the Mach-O header/load commands),
     // so a caller placed in unsectioned RX slack jumping past a helper's constant syscall setup is
     // ALWAYS discovered and forces the helper's syscall to `unknown`!
+    // Pre-scan work is strictly budgeted AND cached by raw `(uStart, uEnd)` file interval so
+    // thousands of segments aliasing one zero tail never repeat byte scans while keeping per-mapping CFG.
     const declaredSecSpans = macho.sections
       .filter((s) => !s.isZeroFill && s.size > 0 && s.offset + s.size <= bytes.length)
       .map((s) => ({ start: s.offset, end: s.offset + s.size }))
       .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
-    const hasNonPadByte = (from: number, to: number): boolean => {
-      for (let p = from; p < to; p++) {
-        const b = bytes[p]!;
-        if (b !== 0x00 && b !== 0x90 && b !== 0xcc) return true;
-      }
-      return false;
-    };
+    let unsecPreScanBytes = 0;
+    const seenUnsecTrimCache = new Map<string, { readonly a: number; readonly b: number } | null>();
     const scanUnsectionedSubrange = (seg: MachOSegment64, uStart: number, uEnd: number): void => {
-      if (truncated || uEnd <= uStart || !hasNonPadByte(uStart, uEnd)) return;
-      // Trim leading/trailing pure zero padding so a compact caller embedded in zero slack decodes cleanly!
-      let a = uStart;
-      let b = uEnd;
-      while (a < b && bytes[a] === 0x00) a++;
-      while (b > a && bytes[b - 1] === 0x00) b--;
+      if (truncated || uEnd <= uStart) return;
+      const cacheKey = `${String(uStart)}:${String(uEnd)}`;
+      let trimmed = seenUnsecTrimCache.get(cacheKey);
+      if (trimmed === undefined) {
+        const spanLen = uEnd - uStart;
+        if (unsecPreScanBytes + spanLen > MAX_CONTIG_SCAN_BYTES) {
+          truncated = true;
+          return;
+        }
+        unsecPreScanBytes += spanLen;
+        let hasNonPad = false;
+        let firstNonZero = -1;
+        let lastNonZero = -1;
+        for (let p = uStart; p < uEnd; p++) {
+          const b = bytes[p]!;
+          if (b !== 0x00) {
+            if (firstNonZero < 0) firstNonZero = p;
+            lastNonZero = p + 1;
+            if (b !== 0x90 && b !== 0xcc) hasNonPad = true;
+          }
+        }
+        trimmed = hasNonPad && firstNonZero >= 0 ? { a: firstNonZero, b: lastNonZero } : null;
+        seenUnsecTrimCache.set(cacheKey, trimmed);
+      }
+      if (trimmed === null) return;
+      let a = trimmed.a;
+      let b = trimmed.b;
       if (macho.target === "darwin-aarch64") {
         // Align to 4-byte VM boundary on ARM64
         const vaA = seg.vmaddr + (a - seg.fileoff);
@@ -705,6 +756,19 @@ function buildInventoryFromParsed(
       }
       return lo < sortedTargets.length && sortedTargets[lo]! < insEndVa;
     };
+    // Any direct target landing strictly inside ANY decoded executable instruction anywhere in the
+    // image invalidates straight-line constant recovery fail-closed!
+    let wholeImageHasMidInsnTarget = false;
+    for (let r = 0; r < decodedRanges.length && !wholeImageHasMidInsnTarget; r++) {
+      const dr = decodedRanges[r]!;
+      for (let i = 0; i < dr.insns.length; i++) {
+        const ins = dr.insns[i]!;
+        if (ins.length >= 2 && hasInteriorTargetVa(dr.startVa + ins.offset, dr.startVa + ins.offset + ins.length)) {
+          wholeImageHasMidInsnTarget = true;
+          break;
+        }
+      }
+    }
 
     // Pass 2: Analyze every decoded range using the complete whole-image branch-target set!
     for (let r = 0; r < decodedRanges.length; r++) {
@@ -829,11 +893,12 @@ function buildInventoryFromParsed(
           continue;
         }
 
-        const cfgIncomplete = wholeImageHasIndirectJump || wholeImageHasUndecodableRange;
+        const cfgIncomplete =
+          wholeImageHasIndirectJump || wholeImageHasUndecodableRange || wholeImageHasMidInsnTarget;
         const rawNr =
           macho.target === "darwin-x86_64"
-            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete)
-            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete);
+            ? recoverX64ConstantRax(insns, i, startVa, sortedTargets, cfgIncomplete)
+            : recoverArm64ConstantX16(insns, i, startVa, sortedTargets, cfgIncomplete);
 
         if (rawNr === null) {
           sites.push({
@@ -1135,11 +1200,12 @@ function buildInventoryFromParsed(
           continue;
         }
         const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
+        const filteredTargets = Array.from(wholeImageBranchTargetVas).sort((a, b) => a - b);
         const cfgIncomplete = wholeImageHasIndirectJump || wholeImageHasUndecodableRange;
         const rawNr =
           macho.target === "darwin-x86_64"
-            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete)
-            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete);
+            ? recoverX64ConstantRax(insns, i, startVa, filteredTargets, cfgIncomplete)
+            : recoverArm64ConstantX16(insns, i, startVa, filteredTargets, cfgIncomplete);
         const decoded =
           rawNr === null
             ? null

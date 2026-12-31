@@ -1066,4 +1066,79 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const resDi = parseForeignMachO(dyldInfoCmd);
   assert.equal(resDi.ok, true);
   assert.equal(Date.now() - tDi < 500, true);
+
+  // 24. Security regression (Finding #1): direct branch landing MID-INSTRUCTION inside an intervening
+  //     instruction (`cmp eax, 0x90909090` at `_helper+5..+10`) skips decoy `mov eax, 0x2000004` and
+  //     executes `90 90 90 90; syscall` with caller's forbidden rax -> MUST mark syscall `unknown` & refuse!
+  const midSkipMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_caller_mid", bytes: [0xeb, 0x07, 0xc3] }, // VA 0x100001000: jmp +7 -> 0x100001009 (_helper + 6!)
+      {
+        name: "_helper", // VA 0x100001003
+        bytes: [
+          0xb8, 0x04, 0x00, 0x00, 0x02, // +0..+5: mov eax, 0x2000004 (write)
+          0x3d, 0x90, 0x90, 0x90, 0x90, // +5..+10: cmp eax, 0x90909090 (+6 = 0x100001009 is 4 NOPs!)
+          0x0f, 0x05, 0xc3,             // +10..+13: syscall; ret
+        ],
+      },
+    ],
+  });
+  const invMidSkip = buildForeignMachOSyscallInventory(midSkipMacho);
+  assert.equal(invMidSkip.ok, true);
+  assert.equal(invMidSkip.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(midSkipMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 25. Security regression (Finding #2, ARM64): caller in unsectioned RX bytes of `__TEXT` (@ 0x800)
+  //     branching past `_helper`'s `movz x16, #4` straight to `svc #0x80` (@ 0x100001004) -> refused!
+  const unsecArmCaller = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [
+      {
+        name: "_helper",
+        bytes: [
+          0x90, 0x00, 0x80, 0xd2, // 0x100001000: movz x16, #4 (write)
+          0x01, 0x10, 0x00, 0xd4, // 0x100001004: svc #0x80
+          0xc0, 0x03, 0x5f, 0xd6, // 0x100001008: ret
+        ],
+      },
+    ],
+  });
+  // At 0x800 (VA 0x100000800), place ARM64 `b +0x804` (imm26 = 0x804 / 4 = 0x201 -> 0x14000201) -> 0x100001004!
+  new DataView(unsecArmCaller.buffer).setUint32(0x800, 0x14000201, true);
+  const invUnsecArm = buildForeignMachOSyscallInventory(unsecArmCaller);
+  assert.equal(invUnsecArm.ok, true);
+  assert.equal(invUnsecArm.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(unsecArmCaller, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 26. Security regression (Finding #3): 128 executable LC_SEGMENT_64 segments all aliasing a 512 KiB
+  //     zero tail MUST deduplicate raw pre-scan work and complete quickly (< 500ms)!
+  const aliasSegCount = 128;
+  const aliasTailSz = 512 * 1024;
+  const aliasSegHdrSz = 32 + aliasSegCount * 72;
+  const aliasSegBuf = new Uint8Array(0x4000 + aliasTailSz);
+  const asdv = new DataView(aliasSegBuf.buffer);
+  asdv.setUint32(0, 0xfeedfacf, true);
+  asdv.setUint32(4, CPU_TYPE_X86_64, true);
+  asdv.setUint32(12, 2, true);
+  asdv.setUint32(16, aliasSegCount, true);
+  asdv.setUint32(20, aliasSegCount * 72, true);
+  for (let s = 0; s < aliasSegCount; s++) {
+    const so = 32 + s * 72;
+    asdv.setUint32(so, 0x19, true); // LC_SEGMENT_64
+    asdv.setUint32(so + 4, 72, true);
+    writeFixedStr(aliasSegBuf, so + 8, `__RX${String(s)}`, 16);
+    asdv.setBigUint64(so + 24, BigInt(0x100000000 + s * 0x100000), true);
+    asdv.setBigUint64(so + 32, BigInt(aliasTailSz), true);
+    asdv.setBigUint64(so + 40, 0x4000n, true); // ALL 128 segments alias fileoff 0x4000!
+    asdv.setBigUint64(so + 48, BigInt(aliasTailSz), true);
+    asdv.setUint32(so + 56, 5, true);
+    asdv.setUint32(so + 60, 5, true);
+  }
+  const tAs = Date.now();
+  const invAs = buildForeignMachOSyscallInventory(aliasSegBuf);
+  const asMs = Date.now() - tAs;
+  assert.equal(invAs.ok, true);
+  assert.equal(asMs < 500, true, `aliased segment pre-scan took too long: ${String(asMs)}ms`);
+  assert.equal(aliasSegHdrSz > 0, true);
 });
