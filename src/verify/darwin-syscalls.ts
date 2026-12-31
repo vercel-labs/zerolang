@@ -461,6 +461,121 @@ const DARWIN_WRAPPER_TO_SYSCALLS: ReadonlyMap<string, readonly string[]> = new M
   ["mach_msg2", ["mach_msg2_trap"]],
 ]);
 
+const FORBIDDEN_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
+  "syscall",
+  "__syscall",
+  "___syscall",
+  "dlopen",
+  "dlsym",
+  "dlopen_preflight",
+  "fork",
+  "vfork",
+  "execve",
+  "execv",
+  "execvp",
+  "execvP",
+  "execl",
+  "execlp",
+  "execle",
+  "posix_spawn",
+  "posix_spawnp",
+  "system",
+  "popen",
+  "ptrace",
+  "task_for_pid",
+  "task_name_for_pid",
+  "thread_create",
+  "thread_create_running",
+  "mach_vm_protect",
+  "vm_protect",
+  "mprotect",
+  "kdebug_trace",
+]);
+
+const PURE_USERSPACE_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
+  "memcpy",
+  "memmove",
+  "memset",
+  "memcmp",
+  "memchr",
+  "bzero",
+  "__bzero",
+  "strlen",
+  "strnlen",
+  "strcmp",
+  "strncmp",
+  "strcpy",
+  "strncpy",
+  "strchr",
+  "strrchr",
+  "strstr",
+  "snprintf",
+  "vsnprintf",
+  "qsort",
+  "bsearch",
+  "atoi",
+  "strtol",
+  "strtoll",
+  "strtoul",
+  "strtoull",
+  "__stack_chk_fail",
+  "__stack_chk_guard",
+  "__memcpy_chk",
+  "__memmove_chk",
+  "__memset_chk",
+  "__strcpy_chk",
+  "__strncpy_chk",
+  "__snprintf_chk",
+  "abort",
+  "__assert_rtn",
+]);
+
+export type DarwinImportClassification =
+  | { readonly kind: "forbidden"; readonly syscalls: readonly string[]; readonly reason: string }
+  | { readonly kind: "modeled"; readonly syscalls: readonly string[] }
+  | { readonly kind: "unmodeled"; readonly syscalls: readonly string[] };
+
+/**
+ * Classifies a Mach-O imported symbol into `forbidden` (generic syscall/dlopen/process dispatchers),
+ * `modeled` (known libSystem wrappers or pure-userspace libc helpers), or `unmodeled` (fails closed).
+ */
+export function classifyDarwinImport(rawName: string): DarwinImportClassification {
+  const norm = normalizeDarwinSymbolName(rawName);
+  if (FORBIDDEN_DARWIN_IMPORTS.has(norm)) {
+    return {
+      kind: "forbidden",
+      syscalls: [],
+      reason: `generic syscall or forbidden process/code-loading dispatcher "${rawName}"`,
+    };
+  }
+  const direct = DARWIN_WRAPPER_TO_SYSCALLS.get(norm);
+  if (direct !== undefined) {
+    if (direct.some((s) => isPermanentlyForbiddenDarwinSyscall(s))) {
+      return {
+        kind: "forbidden",
+        syscalls: direct,
+        reason: `import "${rawName}" invokes permanently forbidden macOS syscall`,
+      };
+    }
+    return { kind: "modeled", syscalls: direct };
+  }
+  const catalog = lookupDarwinSyscallByName(norm);
+  if (catalog !== null) {
+    if (catalog.tier === "forbidden") {
+      return {
+        kind: "forbidden",
+        syscalls: [catalog.name],
+        reason: `import "${rawName}" invokes permanently forbidden macOS syscall "${catalog.name}"`,
+      };
+    }
+    return { kind: "modeled", syscalls: [catalog.name] };
+  }
+  if (PURE_USERSPACE_DARWIN_IMPORTS.has(norm)) {
+    return { kind: "modeled", syscalls: [] };
+  }
+  return { kind: "unmodeled", syscalls: [] };
+}
+
 /** Maps a Mach-O imported symbol name to its implied canonical macOS syscalls. */
 export function impliedDarwinSyscallsForSymbol(rawName: string): readonly string[] {
   const norm = normalizeDarwinSymbolName(rawName);

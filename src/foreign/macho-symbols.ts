@@ -1110,6 +1110,41 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
   }
 
+  // Reject overlapping executable LC_SEGMENT_64 mappings (in VA or file offset) fail-closed so an
+  // executable file alias cannot hide relative branch targets or bypass section coverage.
+  const execSegments = segments.filter(
+    (s) => ((s.initprot & VM_PROT_EXECUTE) !== 0 || (s.maxprot & VM_PROT_EXECUTE) !== 0) && s.filesize > 0,
+  );
+  const execSegsByVa = execSegments
+    .slice()
+    .sort((a, b) => (a.vmaddr !== b.vmaddr ? a.vmaddr - b.vmaddr : a.vmsize - b.vmsize));
+  for (let i = 1; i < execSegsByVa.length; i++) {
+    const prev = execSegsByVa[i - 1]!;
+    const cur = execSegsByVa[i]!;
+    const prevEnd = prev.vmaddr + Math.max(prev.vmsize, prev.filesize);
+    if (cur.vmaddr < prevEnd) {
+      return {
+        ok: false,
+        code: "macho-overlapping-exec-segments",
+        message: `executable Mach-O segments ${prev.segname} and ${cur.segname} overlap in VA`,
+      };
+    }
+  }
+  const execSegsByOff = execSegments
+    .slice()
+    .sort((a, b) => (a.fileoff !== b.fileoff ? a.fileoff - b.fileoff : a.filesize - b.filesize));
+  for (let i = 1; i < execSegsByOff.length; i++) {
+    const prev = execSegsByOff[i - 1]!;
+    const cur = execSegsByOff[i]!;
+    if (cur.fileoff < prev.fileoff + prev.filesize) {
+      return {
+        ok: false,
+        code: "macho-overlapping-exec-segments",
+        message: `executable Mach-O segments ${prev.segname} and ${cur.segname} overlap in file offset`,
+      };
+    }
+  }
+
   // Reject overlapping non-empty sections in VA (and overlapping executable sections in file offset)
   // fail-closed so binary search over `sectionsByAddr` is strictly over non-empty, non-overlapping sections.
   const nonEmptySections = sections.filter((s) => s.size > 0);

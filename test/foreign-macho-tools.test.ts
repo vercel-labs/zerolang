@@ -1143,8 +1143,9 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const tAs = Date.now();
   const invAs = buildForeignMachOSyscallInventory(aliasSegBuf);
   const asMs = Date.now() - tAs;
-  assert.equal(invAs.ok, true);
-  assert.equal(asMs < 500, true, `aliased segment pre-scan took too long: ${String(asMs)}ms`);
+  assert.equal(invAs.ok, false);
+  assert.equal(invAs.code, "macho-overlapping-exec-segments");
+  assert.equal(asMs < 500, true, `aliased segment check took too long: ${String(asMs)}ms`);
   assert.equal(aliasSegHdrSz > 0, true);
 
   // 27. Security regression (Finding #1): LC_DYLD_CHAINED_FIXUPS binding forbidden `_fork` when
@@ -1231,8 +1232,8 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   //   from __RX1 (0x100004800) -> 0x100005005 (lands right on `_helper`'s `syscall`!)
   dualVaMacho[0x800] = 0xe9; dualVaMacho[0x801] = 0x00; dualVaMacho[0x802] = 0x08; dualVaMacho[0x803] = 0x00; dualVaMacho[0x804] = 0x00;
   const invDualVa = buildForeignMachOSyscallInventory(dualVaMacho);
-  assert.equal(invDualVa.ok, true);
-  assert.equal(invDualVa.unknown_count, 1);
+  assert.equal(invDualVa.ok, false);
+  assert.equal(invDualVa.code, "macho-overlapping-exec-segments");
   assert.equal(verifyForeignMachOContainer(dualVaMacho, { allowedSyscalls: ["write"] }).ok, false);
 
   // 30. Security regression (Finding #4): narrow 8-bit/16-bit writes to AL/AX (`mov eax, 0x200003b;
@@ -1334,4 +1335,54 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
       `${label} must be refused by verify-macho`,
     );
   }
+
+  // 35. Security regression (Finding #1): generic `_syscall` dispatcher AND any unmodeled external
+  //     import MUST be refused fail-closed by verify-macho even with an empty or allowlisted policy!
+  const genericSyscallImp = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_syscall"],
+    stubStride: 6,
+  });
+  const verGenSyscall = verifyForeignMachOContainer(genericSyscallImp, { allowedSyscalls: [] });
+  assert.equal(verGenSyscall.ok, false);
+  assert.equal(verGenSyscall.code, "macho-syscall-refused");
+
+  const unmodeledImp = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_mystery_vendor_fn"],
+    stubStride: 6,
+  });
+  const verUnmodeled = verifyForeignMachOContainer(unmodeledImp, { allowedSyscalls: [] });
+  assert.equal(verUnmodeled.ok, false);
+  assert.equal(verUnmodeled.code, "macho-syscall-refused");
+
+  // 36. Security regression (Finding #2): branch placed inside the executable-mapped Mach-O header /
+  //     load-command prefix [0, cmds_end) (e.g. inside segment name padding bytes) jumping past
+  //     `_helper`'s allowlisted constant setup straight onto `syscall`/`svc` MUST be discovered and refused!
+  const hdrJmpX64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }],
+  });
+  // Place `e9 <rel32>` at offset 48 (inside __TEXT segment name padding bytes [40..56], well inside [0, cmds_end)!):
+  //   VA = 0x100000000 + 48 = 0x100000030; target = 0x100001005 (`syscall`!) -> rel32 = 0x1005 - (48 + 5) = 0xfd0!
+  hdrJmpX64[48] = 0xe9;
+  new DataView(hdrJmpX64.buffer).setInt32(49, 0x1005 - 53, true);
+  const invHdrX64 = buildForeignMachOSyscallInventory(hdrJmpX64);
+  assert.equal(invHdrX64.ok, true);
+  assert.equal(invHdrX64.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(hdrJmpX64, { allowedSyscalls: ["write"] }).ok, false);
+
+  const hdrBranchArm64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [{ name: "_helper", bytes: armHelperBytes }],
+  });
+  // Place ARM64 `b` at 4-byte-aligned offset 48 (inside __TEXT segname padding [40..56]):
+  //   target = 0x100001004 (`svc #0x80`!) -> imm26 = (0x1004 - 48) / 4 = 0x3f5 -> 0x140003f5!
+  new DataView(hdrBranchArm64.buffer).setUint32(48, 0x140003f5, true);
+  const invHdrArm64 = buildForeignMachOSyscallInventory(hdrBranchArm64);
+  assert.equal(invHdrArm64.ok, true);
+  assert.equal(invHdrArm64.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(hdrBranchArm64, { allowedSyscalls: ["write"] }).ok, false);
 });

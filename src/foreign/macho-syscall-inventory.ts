@@ -19,6 +19,7 @@ import { decodeForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { toHex } from "../verify/bytes.ts";
 import {
+  classifyDarwinImport,
   decodeDarwinArm64SyscallReg,
   decodeDarwinX64SyscallReg,
   impliedDarwinSyscallsForSymbol,
@@ -78,6 +79,7 @@ export type MachOImportedSymbolSummary = {
   readonly via: "stub" | "undef" | "stub+undef";
   readonly call_count: number;
   readonly implied_syscalls: readonly string[];
+  readonly modeled: boolean;
   readonly permanently_forbidden: boolean;
 };
 
@@ -723,15 +725,94 @@ function buildInventoryFromParsed(
     }
 
     // Also discover control flow across EVERY unsectioned executable byte range inside executable
-    // LC_SEGMENT_64 segments (outside declared sections and after the Mach-O header/load commands),
-    // so a caller placed in unsectioned RX slack jumping past a helper's constant syscall setup is
-    // ALWAYS discovered and forces the helper's syscall to `unknown`!
-    // Pre-scan work is strictly budgeted AND cached by raw `(uStart, uEnd)` file interval so
-    // thousands of segments aliasing one zero tail never repeat byte scans while keeping per-mapping CFG.
-    const declaredSecSpans = macho.sections
-      .filter((s) => !s.isZeroFill && s.size > 0 && s.offset + s.size <= bytes.length)
-      .map((s) => ({ start: s.offset, end: s.offset + s.size }))
-      .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    // LC_SEGMENT_64 segments (outside declared sections, keyed by (VA - fileoff) mapping delta!)
+    // AND scan executable-mapped Mach-O header/load-command bytes [0, cmds_end) for any branch or
+    // indirect jump/call targeting executable code so header metadata can never hide a jump-over gadget!
+    const declaredSecSpansByMapping = new Map<number, { start: number; end: number }[]>();
+    for (let i = 0; i < macho.sections.length; i++) {
+      const s = macho.sections[i]!;
+      if (s.isZeroFill || s.size <= 0 || s.offset + s.size > bytes.length) continue;
+      const delta = s.addr - s.offset;
+      let arr = declaredSecSpansByMapping.get(delta);
+      if (arr === undefined) {
+        arr = [];
+        declaredSecSpansByMapping.set(delta, arr);
+      }
+      arr.push({ start: s.offset, end: s.offset + s.size });
+    }
+    for (const arr of declaredSecSpansByMapping.values()) {
+      arr.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    }
+    const execVaRanges = macho.segments
+      .filter((s) => ((s.initprot & 4) !== 0 || (s.maxprot & 4) !== 0) && s.filesize > 0)
+      .map((s) => ({ lo: s.vmaddr, hi: s.vmaddr + Math.max(s.vmsize, s.filesize) }));
+    const vaInExecSegment = (va: number): boolean => {
+      for (let i = 0; i < execVaRanges.length; i++) {
+        const r = execVaRanges[i]!;
+        if (va >= r.lo && va < r.hi) return true;
+      }
+      return false;
+    };
+    const scanHeaderPrefixBranches = (seg: MachOSegment64, prefixEnd: number): void => {
+      const end = Math.min(bytes.length, prefixEnd);
+      if (macho.target === "darwin-x86_64") {
+        for (let p = seg.fileoff; p < end; p++) {
+          const b0 = bytes[p]!;
+          const pcVa = seg.vmaddr + (p - seg.fileoff);
+          if ((b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f)) && p + 2 <= end) {
+            const rel8 = bytes[p + 1]! >= 128 ? bytes[p + 1]! - 256 : bytes[p + 1]!;
+            const tVa = pcVa + 2 + rel8;
+            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if ((b0 === 0xe9 || b0 === 0xe8) && p + 5 <= end) {
+            const u32 =
+              (bytes[p + 1]! | (bytes[p + 2]! << 8) | (bytes[p + 3]! << 16) | (bytes[p + 4]! << 24)) | 0;
+            const tVa = pcVa + 5 + u32;
+            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if (b0 === 0x0f && p + 6 <= end && bytes[p + 1]! >= 0x80 && bytes[p + 1]! <= 0x8f) {
+            const u32 =
+              (bytes[p + 2]! | (bytes[p + 3]! << 8) | (bytes[p + 4]! << 16) | (bytes[p + 5]! << 24)) | 0;
+            const tVa = pcVa + 6 + u32;
+            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if (b0 === 0xff && p + 2 <= end) {
+            const reg = (bytes[p + 1]! >>> 3) & 7;
+            if (reg === 2 || reg === 4) {
+              wholeImageHasIndirectJump = true;
+            }
+          }
+        }
+      } else {
+        for (let p = seg.fileoff; p + 4 <= end; p += 4) {
+          const w =
+            (bytes[p]! | (bytes[p + 1]! << 8) | (bytes[p + 2]! << 16) | (bytes[p + 3]! << 24)) >>> 0;
+          const pcVa = seg.vmaddr + (p - seg.fileoff);
+          if (((w & 0x7c000000) >>> 0) === 0x14000000) {
+            // B / BL imm26
+            const raw26 = w & 0x03ffffff;
+            const imm26 = (raw26 & 0x02000000) !== 0 ? raw26 - 0x04000000 : raw26;
+            const tVa = pcVa + imm26 * 4;
+            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if (
+            ((w & 0xff000010) >>> 0) === 0x54000000 ||
+            ((w & 0x7e000000) >>> 0) === 0x34000000
+          ) {
+            // B.cond / CBZ / CBNZ imm19
+            const raw19 = (w >>> 5) & 0x7ffff;
+            const imm19 = (raw19 & 0x40000) !== 0 ? raw19 - 0x80000 : raw19;
+            const tVa = pcVa + imm19 * 4;
+            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
+            // TBZ / TBNZ imm14
+            const raw14 = (w >>> 5) & 0x3fff;
+            const imm14 = (raw14 & 0x2000) !== 0 ? raw14 - 0x4000 : raw14;
+            const tVa = pcVa + imm14 * 4;
+            if (vaInExecSegment(tVa)) wholeImageBranchTargetVas.add(tVa);
+          } else if (((w & 0xfe1f0000) >>> 0) === 0xd61f0000 || ((w & 0xfe1f0000) >>> 0) === 0xd71f0000) {
+            // BR / BLR / RET / PAC branch-register family
+            wholeImageHasIndirectJump = true;
+          }
+        }
+      }
+    };
     let unsecPreScanBytes = 0;
     const seenUnsecTrimCache = new Map<string, { readonly a: number; readonly b: number } | null>();
     const scanUnsectionedSubrange = (seg: MachOSegment64, uStart: number, uEnd: number): void => {
@@ -779,8 +860,11 @@ function buildInventoryFromParsed(
       const segExec = (seg.initprot & 4) !== 0 || (seg.maxprot & 4) !== 0;
       if (!segExec || seg.filesize <= 0) continue;
       const segEnd = Math.min(bytes.length, seg.fileoff + seg.filesize);
-      // Skip the Mach-O header + load commands prefix [0, cmds_end) (header bytes are still swept in Pass 4!).
+      if (seg.fileoff === 0 && macho.cmds_end > 0) {
+        scanHeaderPrefixBranches(seg, Math.min(segEnd, macho.cmds_end));
+      }
       let cursor = seg.fileoff === 0 ? Math.min(segEnd, macho.cmds_end) : seg.fileoff;
+      const declaredSecSpans = declaredSecSpansByMapping.get(seg.vmaddr - seg.fileoff) ?? [];
       for (let j = 0; j < declaredSecSpans.length && !truncated; j++) {
         const ds = declaredSecSpans[j]!;
         if (ds.end <= cursor) continue;
@@ -1324,8 +1408,9 @@ function buildInventoryFromParsed(
   const forbiddenSet = new Set<string>();
 
   for (const [sym, info] of importedMap) {
-    const implied = impliedDarwinSyscallsForSymbol(sym);
-    const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
+    const cls = classifyDarwinImport(sym);
+    const implied = cls.syscalls;
+    const forbidden = cls.kind === "forbidden";
     const via: "stub" | "undef" | "stub+undef" =
       info.hasStub && info.hasUndef ? "stub+undef" : info.hasStub ? "stub" : "undef";
     importedSymbols.push({
@@ -1333,8 +1418,12 @@ function buildInventoryFromParsed(
       via,
       call_count: info.callCount,
       implied_syscalls: implied,
+      modeled: cls.kind === "modeled",
       permanently_forbidden: forbidden,
     });
+    if (cls.kind === "forbidden") {
+      forbiddenSet.add(sym);
+    }
     for (let k = 0; k < implied.length; k++) {
       const s = implied[k]!;
       conditionalSet.add(s);
@@ -1482,6 +1571,14 @@ export function verifyForeignMachOContainer(
   for (let i = 0; i < inv.forbidden_syscalls.length; i++) {
     const fs = inv.forbidden_syscalls[i]!;
     violations.push(`permanently forbidden macOS syscall/import: ${fs}`);
+  }
+  for (let i = 0; i < inv.imported_symbols.length; i++) {
+    const im = inv.imported_symbols[i]!;
+    if (im.permanently_forbidden) {
+      violations.push(`permanently forbidden macOS import: ${im.symbol}`);
+    } else if (!im.modeled) {
+      violations.push(`unmodeled macOS external import "${im.symbol}" cannot be proved syscall-free`);
+    }
   }
 
   if (opts.allowedSyscalls !== undefined) {
