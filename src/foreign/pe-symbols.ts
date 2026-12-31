@@ -220,6 +220,48 @@ function readMappedRvaBytes(
   return out;
 }
 
+/**
+ * Reads a NUL-terminated ASCII string starting at `startRva`, stepping across RVA-contiguous
+ * sections even when their file offsets are non-adjacent. Returns `null` if any byte before
+ * NUL is unmapped or the string exceeds `maxChars`.
+ */
+function readMappedCStringBounded(
+  bytes: Uint8Array,
+  sections: readonly PeSectionInfo[],
+  startRva: number,
+  maxChars: number,
+): string | null {
+  if (startRva < 0 || maxChars <= 0) return null;
+  let out = "";
+  let curRva = startRva;
+  for (let count = 0; count <= maxChars; count++) {
+    let found = false;
+    let ch = 0;
+    for (let i = 0; i < sections.length; i++) {
+      const s = sections[i]!;
+      const span = Math.max(s.virtual_size, s.raw_size);
+      if (curRva >= s.virtual_address && curRva < s.virtual_address + span) {
+        const rel = curRva - s.virtual_address;
+        if (rel < s.raw_size) {
+          const fOff = s.raw_ptr + rel;
+          if (fOff >= bytes.length) return null;
+          ch = bytes[fOff]!;
+        } else {
+          ch = 0;
+        }
+        found = true;
+        break;
+      }
+    }
+    if (!found) return null;
+    if (ch === 0) return out;
+    if (count >= maxChars) return null;
+    out += ch < 0x20 || ch > 0x7e ? "?" : String.fromCharCode(ch);
+    curRva++;
+  }
+  return null;
+}
+
 function rvaToFileOffset(sections: readonly PeSectionInfo[], rva: number): number | null {
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i]!;
@@ -637,9 +679,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             if (addrOff + (ord + 1) * 4 > bytes.length) continue;
             const fnRva = readU32LE(bytes, addrOff + ord * 4);
             if (fnRva >= expRva && fnRva < expRva + expSize) continue;
-            const strFileOff = rvaToFileOffset(sections, strRva);
-            if (strFileOff === null) continue;
-            const name = readCStringBounded(bytes, strFileOff, bytes.length, 512);
+            const name = readMappedCStringBounded(bytes, sections, strRva, 512);
             if (name !== null && name.length > 0) {
               exportSyms.push({ name, rva: fnRva });
             }
@@ -872,15 +912,14 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
           }
           hnRva = fullVa - imageBase;
         }
-        const hintNameOff = rvaToFileOffset(sections, hnRva);
-        if (hintNameOff === null || hintNameOff + 3 > bytes.length) {
+        if (readMappedRvaBytes(bytes, sections, hnRva, 2) === null) {
           return {
             ok: false,
             code: delayLoad ? "pe-bad-delay-imports" : "pe-bad-imports",
             message: `${delayLoad ? "delay-load " : ""}import hint/name RVA 0x${hnRva.toString(16)} for ${dllName} is out of bounds`,
           };
         }
-        const fnName = readCStringBounded(bytes, hintNameOff + 2, bytes.length, 512);
+        const fnName = readMappedCStringBounded(bytes, sections, hnRva + 2, 512);
         if (fnName === null || fnName.length === 0) {
           return {
             ok: false,
@@ -926,9 +965,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
           };
         }
         descIdx++;
-        const dllNameOff = rvaToFileOffset(sections, nameRva);
-        const dllName =
-          dllNameOff !== null ? (readCStringBounded(bytes, dllNameOff, bytes.length, 256) ?? "") : "";
+        const dllName = readMappedCStringBounded(bytes, sections, nameRva, 256) ?? "";
         if (dllName.length === 0) {
           return { ok: false, code: "pe-bad-imports", message: `import descriptor #${String(descIdx)} has invalid DLL name RVA` };
         }
@@ -984,9 +1021,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             message: `delay-load descriptor #${String(descIdx)} has invalid DLL/INT/IAT address`,
           };
         }
-        const dllNameOff = rvaToFileOffset(sections, dllNameRva);
-        const dllName =
-          dllNameOff !== null ? (readCStringBounded(bytes, dllNameOff, bytes.length, 256) ?? "") : "";
+        const dllName = readMappedCStringBounded(bytes, sections, dllNameRva, 256) ?? "";
         if (dllName.length === 0) {
           return {
             ok: false,

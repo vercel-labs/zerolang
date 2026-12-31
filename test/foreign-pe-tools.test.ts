@@ -1234,4 +1234,31 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verSplitThunk = verifyForeignPeContainer(splitThunkPe, { allowedApis: ["ExitProcess"] });
   assert.equal(verSplitThunk.ok, false);
   assert.equal(verSplitThunk.code, "pe-policy-refused");
+
+  // 32. Regression (r5110578853): import name spanning RVA-contiguous sections `.rd0` -> `.rd1` with
+  //     non-adjacent file offsets (`"Create"` at end of `.rd0`, decoy `"FileW\0"` in raw file slack
+  //     right after `.rd0`, real `"ProcessW\0"` at start of `.rd1`) MUST read `"CreateProcessW"` and refuse!
+  const splitNamePe = new Uint8Array(splitThunkPe);
+  const sndv = new DataView(splitNamePe.buffer);
+  // Put single ILT entry at RVA 0x2080 (file 0x680) pointing to Hint/Name at RVA 0x20f8 (file 0x6f8):
+  //   0x6f8..0x6fa = 2-byte hint (0), 0x6fa..0x700 = "Create" (last 6 bytes of .rd0!)
+  //   0x700..0x706 = decoy "FileW\0" in UNMAPPED file slack right after .rd0!
+  //   0x900..0x909 = real "ProcessW\0" at start of .rd1 (RVA 0x2100)!
+  sndv.setUint32(0x600, 0x2080, true); // ILT RVA = 0x2080
+  sndv.setUint32(0x600 + 16, 0x2080, true); // IAT RVA = 0x2080
+  sndv.setUint32(0x680, 0x20f8, true); // ILT[0] -> Hint/Name RVA 0x20f8
+  sndv.setUint32(0x684, 0, true);
+  sndv.setUint32(0x688, 0, true); // ILT[1] = 0 terminator
+  splitNamePe[0x6f8] = 0; splitNamePe[0x6f9] = 0;
+  writeAscii(splitNamePe, 0x6fa, "Create");
+  writeAscii(splitNamePe, 0x700, "FileW");
+  splitNamePe[0x705] = 0;
+  writeAscii(splitNamePe, 0x900, "ProcessW");
+  splitNamePe[0x908] = 0;
+  const parsedSplitName = parseForeignPe(splitNamePe);
+  assert.equal(parsedSplitName.ok, true);
+  assert.deepEqual(parsedSplitName.pe.imports.map((im) => im.name), ["CreateProcessW"]);
+  const verSplitName = verifyForeignPeContainer(splitNamePe, { allowedApis: ["CreateFileW"] });
+  assert.equal(verSplitName.ok, false);
+  assert.equal(verSplitName.code, "pe-policy-refused");
 });
