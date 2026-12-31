@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "out": "rdi",
+    "ctrl": "rsi",
+    "n_segs": "rdx",
+    "dt_q14": "ecx"
+  },
+  "ret_bindings": {
+    "count": "rax"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x14",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "param",
+          "name": "n_segs"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r8",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "frame_outside",
+            "ptr": "out",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "len": {
+              "op": "add",
+              "a": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "name": "n_segs"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 8
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_segs"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "n_segs"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "pts": "x0",
+    "n": "x1",
+    "px": "w2",
+    "py": "w3"
+  },
+  "ret_bindings": {
+    "wn": "x0"
+  },
+  "invariants": [
+    {
+      "label": "loop",
+      "offset": "0x24",
+      "ranking": {
+        "op": "reg",
+        "name": "x1",
+        "sort": "u64"
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "n"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
