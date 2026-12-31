@@ -1,0 +1,733 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "z": {
+      "op": "add",
+      "a": {
+        "op": "param",
+        "name": "days"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 865565
+      }
+    },
+    "in_range": {
+      "op": "and",
+      "args": [
+        {
+          "op": "uge",
+          "a": {
+            "op": "let",
+            "name": "z"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 146037
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "let",
+            "name": "z"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1461115971
+          }
+        }
+      ]
+    },
+    "era": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "z"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1926630778
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 48
+      }
+    },
+    "doe": {
+      "op": "sub",
+      "a": {
+        "op": "let",
+        "name": "z"
+      },
+      "b": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "era"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 146097
+        }
+      }
+    },
+    "base_y": {
+      "op": "mul",
+      "a": {
+        "op": "sub",
+        "a": {
+          "op": "let",
+          "name": "era"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 400
+      }
+    },
+    "d1460": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "doe"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 2941759
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 32
+      }
+    },
+    "d36524": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "doe"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 235187
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 33
+      }
+    },
+    "d146096": {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": {
+          "op": "let",
+          "name": "doe"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 146096
+        }
+      },
+      "then": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "yoe_num": {
+      "op": "sub",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "sub",
+          "a": {
+            "op": "let",
+            "name": "doe"
+          },
+          "b": {
+            "op": "let",
+            "name": "d1460"
+          }
+        },
+        "b": {
+          "op": "let",
+          "name": "d36524"
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "d146096"
+      }
+    },
+    "yoe": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "yoe_num"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 11767034
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 32
+      }
+    },
+    "y0": {
+      "op": "add",
+      "a": {
+        "op": "let",
+        "name": "base_y"
+      },
+      "b": {
+        "op": "let",
+        "name": "yoe"
+      }
+    },
+    "yoe_div100": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "yoe"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 41
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 12
+      }
+    },
+    "doy": {
+      "op": "add",
+      "a": {
+        "op": "sub",
+        "a": {
+          "op": "sub",
+          "a": {
+            "op": "let",
+            "name": "doe"
+          },
+          "b": {
+            "op": "mul",
+            "a": {
+              "op": "let",
+              "name": "yoe"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 365
+            }
+          }
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "yoe"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2
+          }
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "yoe_div100"
+      }
+    },
+    "mp": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "add",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "let",
+              "name": "doy"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 5
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 6854
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 20
+      }
+    },
+    "mday_off": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "add",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "let",
+              "name": "mp"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 153
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 13108
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 16
+      }
+    },
+    "day": {
+      "op": "add",
+      "a": {
+        "op": "sub",
+        "a": {
+          "op": "let",
+          "name": "doy"
+        },
+        "b": {
+          "op": "let",
+          "name": "mday_off"
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      }
+    },
+    "month": {
+      "op": "ite",
+      "cond": {
+        "op": "ult",
+        "a": {
+          "op": "let",
+          "name": "mp"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 10
+        }
+      },
+      "then": {
+        "op": "add",
+        "a": {
+          "op": "let",
+          "name": "mp"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      },
+      "else": {
+        "op": "sub",
+        "a": {
+          "op": "let",
+          "name": "mp"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 9
+        }
+      }
+    },
+    "year": {
+      "op": "ite",
+      "cond": {
+        "op": "ult",
+        "a": {
+          "op": "let",
+          "name": "mp"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 10
+        }
+      },
+      "then": {
+        "op": "let",
+        "name": "y0"
+      },
+      "else": {
+        "op": "add",
+        "a": {
+          "op": "let",
+          "name": "y0"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "out_civil",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "in_range"
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 12
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "status"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "in_range"
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
+        }
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "in_range"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u64",
+            "mem": "post",
+            "ptr": "out_civil",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "b": {
+            "op": "bitor",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "let",
+                  "name": "year"
+                }
+              }
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "trunc",
+                  "target": "u32",
+                  "x": {
+                    "op": "let",
+                    "name": "month"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 32
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "in_range"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u8",
+            "mem": "post",
+            "ptr": "out_civil",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "b": {
+            "op": "trunc",
+            "target": "u8",
+            "x": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "day"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "in_range"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u8",
+            "mem": "post",
+            "ptr": "out_civil",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 9
+            }
+          },
+          "b": {
+            "op": "trunc",
+            "target": "u8",
+            "x": {
+              "op": "lshr",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "let",
+                  "name": "day"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 8
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "in_range"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u8",
+            "mem": "post",
+            "ptr": "out_civil",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 10
+            }
+          },
+          "b": {
+            "op": "trunc",
+            "target": "u8",
+            "x": {
+              "op": "lshr",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "let",
+                  "name": "day"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 16
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "in_range"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "load_u8",
+            "mem": "post",
+            "ptr": "out_civil",
+            "off": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 11
+            }
+          },
+          "b": {
+            "op": "trunc",
+            "target": "u8",
+            "x": {
+              "op": "lshr",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "let",
+                  "name": "day"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 24
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
