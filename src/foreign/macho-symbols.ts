@@ -42,8 +42,11 @@ const LC_REEXPORT_DYLIB = 0x8000001f;
 const LC_LOAD_UPWARD_DYLIB = 0x80000023;
 const LC_SEGMENT_64 = 0x19;
 const LC_CODE_SIGNATURE = 0x1d;
+const LC_DYLD_INFO = 0x22;
+const LC_DYLD_INFO_ONLY = 0x80000022;
 const LC_FUNCTION_STARTS = 0x26;
 const LC_MAIN = 0x80000028;
+const LC_DYLD_CHAINED_FIXUPS = 0x80000034;
 
 const VM_PROT_READ = 1;
 const VM_PROT_WRITE = 2;
@@ -206,6 +209,207 @@ function readCStringBounded(b: Uint8Array, start: number, limit: number, maxChar
     else out += String.fromCharCode(ch);
   }
   return out;
+}
+
+function readUleb128(
+  b: Uint8Array,
+  pos: number,
+  end: number,
+): { readonly value: number; readonly nextPos: number } | null {
+  let result = 0;
+  let shift = 0;
+  let cur = pos;
+  while (cur < end && shift < 53) {
+    const byte = b[cur++]!;
+    result += (byte & 0x7f) * Math.pow(2, shift);
+    if ((byte & 0x80) === 0) return { value: result, nextPos: cur };
+    shift += 7;
+  }
+  return null;
+}
+
+function readSleb128(
+  b: Uint8Array,
+  pos: number,
+  end: number,
+): { readonly value: number; readonly nextPos: number } | null {
+  let result = 0;
+  let shift = 0;
+  let cur = pos;
+  let byte = 0;
+  while (cur < end && shift < 53) {
+    byte = b[cur++]!;
+    result += (byte & 0x7f) * Math.pow(2, shift);
+    shift += 7;
+    if ((byte & 0x80) === 0) {
+      if ((byte & 0x40) !== 0) result -= Math.pow(2, shift);
+      return { value: result, nextPos: cur };
+    }
+  }
+  return null;
+}
+
+/**
+ * Walks `LC_DYLD_CHAINED_FIXUPS` fixup chains and collects ONLY slot VAs whose actual chained
+ * pointer entry has `bind === 1` and a valid external import ordinal (`< imports_count`).
+ * Rebase entries (`bind === 0`) and unchained slots are NEVER added.
+ */
+function collectVerifiedChainedBindSlots(
+  bytes: Uint8Array,
+  dataoff: number,
+  datasize: number,
+  segments: readonly MachOSegment64[],
+  out: Set<number>,
+): void {
+  if (datasize < 28 || dataoff + datasize > bytes.length) return;
+  const startsOff = readU32LE(bytes, dataoff + 4);
+  const importsCount = readU32LE(bytes, dataoff + 16);
+  if (importsCount === 0 || startsOff + 4 > datasize) return;
+  const segCount = readU32LE(bytes, dataoff + startsOff);
+  if (segCount === 0 || startsOff + 4 + segCount * 4 > datasize) return;
+  let totalSteps = 0;
+  for (let s = 0; s < segCount && totalSteps < 65536; s++) {
+    const segInfoRel = readU32LE(bytes, dataoff + startsOff + 4 + s * 4);
+    if (segInfoRel === 0) continue;
+    const base = dataoff + startsOff + segInfoRel;
+    if (base + 22 > dataoff + datasize) continue;
+    const pageSize = readU16LE(bytes, base + 4);
+    const ptrFmt = readU16LE(bytes, base + 6);
+    const segOffset = readU64LESafe(bytes, base + 8);
+    const pageCount = readU16LE(bytes, base + 20);
+    if (segOffset === null || pageSize === 0 || (pageSize & (pageSize - 1)) !== 0) continue;
+    if (base + 22 + pageCount * 2 > dataoff + datasize) continue;
+    // Supported 64-bit chained pointer formats:
+    // 1=ARM64E, 2=PTR_64, 6=PTR_64_OFFSET, 7=ARM64E_USERLAND, 12=ARM64E_USERLAND24
+    const isPtr64 = ptrFmt === 2 || ptrFmt === 6;
+    const isArm64e = ptrFmt === 1 || ptrFmt === 7 || ptrFmt === 12;
+    if (!isPtr64 && !isArm64e) continue;
+    const stride = isPtr64 ? 4 : 8;
+    // Match segment by fileoff (fallback to segments[s])
+    let seg: MachOSegment64 | null = null;
+    for (let k = 0; k < segments.length; k++) {
+      if (segments[k]!.fileoff === segOffset && segments[k]!.filesize > 0) {
+        seg = segments[k]!;
+        break;
+      }
+    }
+    if (seg === null && s < segments.length) seg = segments[s]!;
+    if (seg === null) continue;
+    for (let pg = 0; pg < pageCount && totalSteps < 65536; pg++) {
+      const pageStart = readU16LE(bytes, base + 22 + pg * 2);
+      if (pageStart === 0xffff || (pageStart & 0x8000) !== 0) continue;
+      let curOff = segOffset + pg * pageSize + pageStart;
+      while (curOff + 8 <= seg.fileoff + seg.filesize && curOff + 8 <= bytes.length && totalSteps < 65536) {
+        totalSteps++;
+        const lo = readU32LE(bytes, curOff);
+        const hi = readU32LE(bytes, curOff + 4);
+        const isBind = (hi & 0x80000000) !== 0;
+        const next = isPtr64 ? (hi >>> 19) & 0xfff : (hi >>> 19) & 0x7ff;
+        const ordinal = isPtr64 || ptrFmt === 12 ? lo & 0x00ffffff : lo & 0x0000ffff;
+        if (isBind && ordinal < importsCount) {
+          out.add(seg.vmaddr + (curOff - seg.fileoff));
+        }
+        if (next === 0) break;
+        curOff += next * stride;
+      }
+    }
+  }
+}
+
+/**
+ * Walks classic `LC_DYLD_INFO` / `LC_DYLD_INFO_ONLY` bind or lazy-bind opcode stream and collects
+ * ONLY slot VAs explicitly bound to an external dylib (`dylibOrdinal > 0`).
+ */
+function collectVerifiedDyldInfoBindSlots(
+  bytes: Uint8Array,
+  off: number,
+  size: number,
+  segments: readonly MachOSegment64[],
+  out: Set<number>,
+): void {
+  if (size === 0 || off + size > bytes.length) return;
+  const end = off + size;
+  let pos = off;
+  let dylibOrdinal = 0;
+  let segIndex = -1;
+  let segOffset = 0;
+  let steps = 0;
+  const recordSlot = (): void => {
+    if (dylibOrdinal > 0 && segIndex >= 0 && segIndex < segments.length) {
+      const seg = segments[segIndex]!;
+      if (segOffset >= 0 && segOffset + 8 <= seg.vmsize) {
+        out.add(seg.vmaddr + segOffset);
+      }
+    }
+  };
+  while (pos < end && steps < 65536) {
+    steps++;
+    const b = bytes[pos++]!;
+    const opcode = b & 0xf0;
+    const imm = b & 0x0f;
+    if (opcode === 0x00) {
+      // BIND_OPCODE_DONE (in lazy bind streams, continues to next entry)
+      continue;
+    } else if (opcode === 0x10) {
+      dylibOrdinal = imm;
+    } else if (opcode === 0x20) {
+      const u = readUleb128(bytes, pos, end);
+      if (u === null) break;
+      dylibOrdinal = u.value;
+      pos = u.nextPos;
+    } else if (opcode === 0x30) {
+      // SET_DYLIB_SPECIAL_IMM (signed 4-bit; <= 0 means self/main/flat -> not verified external dylib!)
+      dylibOrdinal = imm === 0 ? 0 : imm - 16;
+    } else if (opcode === 0x40) {
+      // SET_SYMBOL_TRAILING_FLAGS_IMM: skip null-terminated symbol name
+      while (pos < end && bytes[pos] !== 0) pos++;
+      if (pos < end) pos++;
+    } else if (opcode === 0x50) {
+      // SET_TYPE_IMM
+      continue;
+    } else if (opcode === 0x60) {
+      const s = readSleb128(bytes, pos, end);
+      if (s === null) break;
+      pos = s.nextPos;
+    } else if (opcode === 0x70) {
+      segIndex = imm;
+      const u = readUleb128(bytes, pos, end);
+      if (u === null) break;
+      segOffset = u.value;
+      pos = u.nextPos;
+    } else if (opcode === 0x80) {
+      const u = readUleb128(bytes, pos, end);
+      if (u === null) break;
+      segOffset += u.value;
+      pos = u.nextPos;
+    } else if (opcode === 0x90) {
+      recordSlot();
+      segOffset += 8;
+    } else if (opcode === 0xa0) {
+      recordSlot();
+      const u = readUleb128(bytes, pos, end);
+      if (u === null) break;
+      segOffset += 8 + u.value;
+      pos = u.nextPos;
+    } else if (opcode === 0xb0) {
+      recordSlot();
+      segOffset += 8 + imm * 8;
+    } else if (opcode === 0xc0) {
+      const cnt = readUleb128(bytes, pos, end);
+      if (cnt === null) break;
+      pos = cnt.nextPos;
+      const skip = readUleb128(bytes, pos, end);
+      if (skip === null) break;
+      pos = skip.nextPos;
+      const n = Math.min(cnt.value, 4096);
+      for (let i = 0; i < n; i++) {
+        recordSlot();
+        segOffset += 8 + skip.value;
+      }
+    } else {
+      break;
+    }
+  }
 }
 
 function upperBound(sorted: readonly number[], target: number): number {
@@ -414,6 +618,16 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   let funcStartsSize = 0;
   let hasFuncStarts = false;
 
+  let chainedFixupsOff = 0;
+  let chainedFixupsSize = 0;
+  let hasChainedFixups = false;
+
+  let dyldBindOff = 0;
+  let dyldBindSize = 0;
+  let dyldLazyBindOff = 0;
+  let dyldLazyBindSize = 0;
+  let hasDyldInfo = false;
+
   let entryoff: number | null = null;
   let codeSignature: MachOCodeSignatureInfo = {
     present: false,
@@ -621,6 +835,24 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       if (cmdsize >= 24) {
         entryoff = readU64LESafe(bytes, cmdOff + 8);
       }
+    } else if (cmd === LC_DYLD_CHAINED_FIXUPS) {
+      if (cmdsize >= 16) {
+        const off = readU32LE(bytes, cmdOff + 8);
+        const sz = readU32LE(bytes, cmdOff + 12);
+        if (off + sz <= bytes.length) {
+          chainedFixupsOff = off;
+          chainedFixupsSize = sz;
+          hasChainedFixups = true;
+        }
+      }
+    } else if (cmd === LC_DYLD_INFO || cmd === LC_DYLD_INFO_ONLY) {
+      if (cmdsize >= 48) {
+        dyldBindOff = readU32LE(bytes, cmdOff + 16);
+        dyldBindSize = readU32LE(bytes, cmdOff + 20);
+        dyldLazyBindOff = readU32LE(bytes, cmdOff + 32);
+        dyldLazyBindSize = readU32LE(bytes, cmdOff + 36);
+        hasDyldInfo = true;
+      }
     }
 
     cmdOff += cmdsize;
@@ -801,10 +1033,22 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
   }
 
+  // Collect verified external binding slot VAs directly from `LC_DYLD_CHAINED_FIXUPS` (bind=1) or
+  // `LC_DYLD_INFO`/`LC_DYLD_INFO_ONLY` bind/lazy-bind opcode streams. Slots without an actual dyld
+  // external binding entry (e.g., rebases or unverified GOT metadata) are NEVER trusted.
+  const verifiedDyldBindSlots = new Set<number>();
+  if (hasChainedFixups) {
+    collectVerifiedChainedBindSlots(bytes, chainedFixupsOff, chainedFixupsSize, segments, verifiedDyldBindSlots);
+  }
+  if (hasDyldInfo) {
+    collectVerifiedDyldInfoBindSlots(bytes, dyldBindOff, dyldBindSize, segments, verifiedDyldBindSlots);
+    collectVerifiedDyldInfoBindSlots(bytes, dyldLazyBindOff, dyldLazyBindSize, segments, verifiedDyldBindSlots);
+  }
+
   // Resolve verified external GOT / lazy-pointer slots (`S_NON_LAZY_SYMBOL_POINTERS` / `S_LAZY_SYMBOL_POINTERS`)
-  // bound strictly to external undefined symbols with zero internal executable target value on disk.
+  // bound strictly to external undefined symbols AND explicitly bound by dyld fixups/bind opcodes.
   const externalPointerSlots: number[] = [];
-  if (hasDysymtab && nindirectsyms > 0 && isExternalUndefByIndex.length > 0) {
+  if (hasDysymtab && nindirectsyms > 0 && isExternalUndefByIndex.length > 0 && verifiedDyldBindSlots.size > 0) {
     for (let s = 0; s < sections.length; s++) {
       const sec = sections[s]!;
       const secType = sec.flags & SECTION_TYPE_MASK;
@@ -812,6 +1056,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       if (sec.isZeroFill || sec.size < 8) continue;
       const count = Math.floor(sec.size / 8);
       for (let i = 0; i < count; i++) {
+        const slotVa = sec.addr + i * 8;
+        if (!verifiedDyldBindSlots.has(slotVa)) continue;
         const indIdx = sec.reserved1 + i;
         if (indIdx >= nindirectsyms) break;
         const symIdx = readU32LE(bytes, indirectsymoff + indIdx * 4);
@@ -824,7 +1070,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
         // Accept only unbound (0) or dyld chained-fixup external bind (bit 63 = 1) slots; refuse any
         // slot whose on-disk bytes hold an internal image pointer.
         if ((lo === 0 && hi === 0) || (hi & 0x80000000) !== 0) {
-          externalPointerSlots.push(sec.addr + i * 8);
+          externalPointerSlots.push(slotVa);
         }
       }
     }

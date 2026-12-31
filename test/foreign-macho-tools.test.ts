@@ -795,4 +795,68 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   // Write internal address `_helper + 5` (0x100001005, skipping `mov eax, 0x2000004`!) into the fake slot @ 0x2106
   new DataView(spoofSlotMacho.buffer).setBigUint64(0x2106, 0x100001005n, true);
   assert.equal(verifyForeignMachOContainer(spoofSlotMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 16. Security regression (Finding #1): ARM64 `orr x16, x1, #4; svc #0x80; ret` MUST NOT recover
+  //     constant syscall #4 (`write`) because source reg `x1` is non-zero -> verify-macho refuses!
+  const orrNonZeroArm64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [
+      {
+        name: "_orr_sneaky",
+        bytes: [
+          0x30, 0x00, 0x7e, 0xb2, // orr x16, x1, #4 (non-zero source register x1!)
+          0x01, 0x10, 0x00, 0xd4, // svc #0x80
+          0xc0, 0x03, 0x5f, 0xd6, // ret
+        ],
+      },
+    ],
+  });
+  const invOrr = buildForeignMachOSyscallInventory(orrNonZeroArm64);
+  assert.equal(invOrr.ok, true);
+  assert.equal(invOrr.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(orrNonZeroArm64, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 17. Security regression (Finding #2): x86-64 `mov eax, 0x050f9090; ret` where a direct `jmp` lands
+  //     directly on the embedded `0f 05` bytes (+3 inside `_tricky`) MUST NOT be exempted -> refused!
+  const midJmpMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_caller", bytes: [0xeb, 0x04, 0xc3] }, // VA 0x100001000: jmp +4 -> 0x100001006 (mid-insn 0f 05!)
+      { name: "_tricky", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }, // VA 0x100001003: +3 = 0x100001006!
+    ],
+  });
+  const verMidJmpMacho = verifyForeignMachOContainer(midJmpMacho, { allowedSyscalls: [] });
+  assert.equal(verMidJmpMacho.ok, false);
+  assert.equal(verMidJmpMacho.code, "macho-syscall-refused");
+
+  // 18. Security regression (Finding #3): raw `0f 05` hidden in UNSECTIONED executable bytes of `__TEXT`
+  //     (file offset 0x800, between load commands and `__TEXT,__text` @ 0x1000) MUST be caught and refused!
+  const unsectionedExec = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+  });
+  unsectionedExec[0x800] = 0x0f;
+  unsectionedExec[0x801] = 0x05;
+  const verUnsec = verifyForeignMachOContainer(unsectionedExec, { allowedSyscalls: [] });
+  assert.equal(verUnsec.ok, false);
+  assert.equal(verUnsec.code, "macho-syscall-refused");
+
+  // 19. Security regression (Finding #4): canonical stub `jmp qword ptr [rip+disp]` pointing to a fake
+  //     `S_NON_LAZY_SYMBOL_POINTERS` slot with `LC_DYSYMTAB` `indirectsym` pointing to external `_puts`
+  //     and 0 bytes on disk, WITHOUT an actual `LC_DYLD_CHAINED_FIXUPS`/`LC_DYLD_INFO` binding, MUST NOT
+  //     be exempted -> verify-macho refuses!
+  const fakeGotMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 6,
+  });
+  // Place `jmp qword ptr [rip + 0]` (`ff 25 00 00 00 00`) in __TEXT,__stubs @ 0x2000 -> slot 0x100002006
+  // (no LC_DYLD_CHAINED_FIXUPS / LC_DYLD_INFO binding exists in synthetic Mach-O, so external_pointer_slots is empty!)
+  const jmpStub = [0xff, 0x25, 0x00, 0x00, 0x00, 0x00];
+  for (let i = 0; i < jmpStub.length; i++) fakeGotMacho[0x2000 + i] = jmpStub[i]!;
+  const parsedFakeGot = parseForeignMachO(fakeGotMacho);
+  assert.equal(parsedFakeGot.ok, true);
+  assert.equal(parsedFakeGot.macho.external_pointer_slots.length, 0);
+  assert.equal(verifyForeignMachOContainer(fakeGotMacho, { allowedSyscalls: ["write"] }).ok, false);
 });

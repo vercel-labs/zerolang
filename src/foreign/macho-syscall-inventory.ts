@@ -206,7 +206,12 @@ function recoverArm64ConstantX16(
       val = -1 - ins.immediate;
       continue;
     }
-    if (ins.opName === "orr" && ins.immediate !== null) {
+    if (
+      ins.opName === "orr" &&
+      ins.immediate !== null &&
+      ins.readsRegs.length === 0 &&
+      (ins.srcReg === null || ins.srcReg === "xzr" || ins.srcReg === "wzr")
+    ) {
       val = ins.immediate;
       continue;
     }
@@ -379,8 +384,27 @@ function buildInventoryFromParsed(
   };
   const decodedRanges: DecodedMachORange[] = [];
   const wholeImageBranchTargetVas = new Set<number>();
+  // Seed whole-image entry/target VAs with all defined symbols + LC_MAIN entry point so mid-instruction
+  // entry points or symbol starts can never silently bypass embedded trap-byte validation.
+  for (let i = 0; i < macho.symbols.length; i++) {
+    wholeImageBranchTargetVas.add(macho.symbols[i]!.vaddr);
+  }
+  if (macho.entryoff !== null) {
+    let textSegVmaddr: number | null = null;
+    for (let i = 0; i < macho.segments.length; i++) {
+      const seg = macho.segments[i]!;
+      if (seg.segname === "__TEXT" || (seg.fileoff === 0 && seg.filesize > 0)) {
+        textSegVmaddr = seg.vmaddr;
+        break;
+      }
+    }
+    if (textSegVmaddr !== null) {
+      wholeImageBranchTargetVas.add(textSegVmaddr + macho.entryoff);
+    }
+  }
   let wholeImageHasIndirectJump = false;
   let wholeImageHasUndecodableRange = false;
+  let wholeImageHasUndecodableCodeRange = false;
 
   const decodeAndRecordRange = (
     symName: string | null,
@@ -389,6 +413,7 @@ function buildInventoryFromParsed(
     size: number,
     allowInteriorExemption: boolean,
     isStubSection: boolean,
+    isInsnSection = true,
   ): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
     if (symName === null) {
@@ -444,6 +469,19 @@ function buildInventoryFromParsed(
       // Any undecodable executable range may hide outgoing branches targeting a syscall past its
       // constant setup; mark whole-image CFG incomplete so no raw syscall can claim constant setup.
       wholeImageHasUndecodableRange = true;
+      let isPurePaddingGap = symName === null;
+      if (isPurePaddingGap) {
+        for (let i = 0; i < slice.length; i++) {
+          const b = slice[i]!;
+          if (b !== 0x00 && b !== 0x90 && b !== 0xcc) {
+            isPurePaddingGap = false;
+            break;
+          }
+        }
+      }
+      if ((isInsnSection || symName !== null) && !isPurePaddingGap) {
+        wholeImageHasUndecodableCodeRange = true;
+      }
       // Fall back to byte-literal fail-closed scan if a range contains an unsupported opcode.
       if (macho.target === "darwin-x86_64") {
         for (let i = 0; i + 1 < slice.length && sites.length < MAX_MACHO_INVENTORY_SITES; i++) {
@@ -534,7 +572,7 @@ function buildInventoryFromParsed(
     allCoveredSpans.push({ start: sym.file_offset, end: sym.file_offset + sym.size });
   }
 
-  const rawExecSpans: { readonly start: number; readonly end: number; readonly vaBase: number; readonly isStub: boolean }[] = [];
+  const rawExecSpans: { readonly start: number; readonly end: number; readonly vaBase: number; readonly isStub: boolean; readonly isInsn: boolean }[] = [];
   if (matchFilter === null || matchFilter.length === 0) {
     for (let i = 0; i < macho.sections.length; i++) {
       const sec = macho.sections[i]!;
@@ -542,24 +580,26 @@ function buildInventoryFromParsed(
       const secStart = sec.offset;
       const secEnd = Math.min(bytes.length, secStart + sec.size);
       if (secEnd <= secStart) continue;
-      rawExecSpans.push({ start: secStart, end: secEnd, vaBase: sec.addr, isStub: sec.isStubs });
+      const secType = sec.flags & 0xff;
+      const isInsn = sec.isStubs || (sec.flags & 0x80000400) !== 0 || (sec.sectname === "__text" && secType === 0);
+      rawExecSpans.push({ start: secStart, end: secEnd, vaBase: sec.addr, isStub: sec.isStubs, isInsn });
     }
     rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
     // Only merge adjacent/overlapping spans when they share the exact same linear file->VA mapping
     // (`vaBase - start`) and stub classification; otherwise keep them separate so VAs never drift
     // and non-existent runtime fallthroughs are never created.
-    const disjointExec: { start: number; end: number; vaBase: number; isStub: boolean }[] = [];
+    const disjointExec: { start: number; end: number; vaBase: number; isStub: boolean; isInsn: boolean }[] = [];
     for (let i = 0; i < rawExecSpans.length; i++) {
       const sp = rawExecSpans[i]!;
       if (disjointExec.length === 0) {
-        disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub });
+        disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub, isInsn: sp.isInsn });
       } else {
         const prev = disjointExec[disjointExec.length - 1]!;
         const sameMapping = sp.vaBase - sp.start === prev.vaBase - prev.start;
-        if (sp.start <= prev.end && sameMapping && sp.isStub === prev.isStub) {
+        if (sp.start <= prev.end && sameMapping && sp.isStub === prev.isStub && sp.isInsn === prev.isInsn) {
           if (sp.end > prev.end) prev.end = sp.end;
         } else {
-          disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub });
+          disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub, isInsn: sp.isInsn });
         }
       }
     }
@@ -580,16 +620,29 @@ function buildInventoryFromParsed(
         if (cov.start > cursor) {
           const gapEnd = Math.min(cov.start, iv.end);
           const rel = cursor - iv.start;
-          decodeAndRecordRange(null, iv.vaBase + rel, cursor, gapEnd - cursor, false, iv.isStub);
+          decodeAndRecordRange(null, iv.vaBase + rel, cursor, gapEnd - cursor, false, iv.isStub, iv.isInsn);
         }
         if (cov.end > cursor) cursor = Math.min(cov.end, iv.end);
         k++;
       }
       if (!truncated && cursor < iv.end) {
         const rel = cursor - iv.start;
-        decodeAndRecordRange(null, iv.vaBase + rel, cursor, iv.end - cursor, false, iv.isStub);
+        decodeAndRecordRange(null, iv.vaBase + rel, cursor, iv.end - cursor, false, iv.isStub, iv.isInsn);
       }
     }
+
+    // Sorted whole-image entry/symbol/branch targets for O(log N) mid-instruction target checks.
+    const sortedTargets = Array.from(wholeImageBranchTargetVas).sort((a, b) => a - b);
+    const hasInteriorTargetVa = (insStartVa: number, insEndVa: number): boolean => {
+      let lo = 0;
+      let hi = sortedTargets.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (sortedTargets[mid]! <= insStartVa) lo = mid + 1;
+        else hi = mid;
+      }
+      return lo < sortedTargets.length && sortedTargets[lo]! < insEndVa;
+    };
 
     // Pass 2: Analyze every decoded range using the complete whole-image branch-target set!
     for (let r = 0; r < decodedRanges.length; r++) {
@@ -620,12 +673,48 @@ function buildInventoryFromParsed(
         const enc = classifyEncoding(macho.target, ins);
         if (enc === null) {
           if (allowInteriorExemption && macho.target === "darwin-x86_64" && ins.length >= 2) {
+            const insStartVa = startVa + ins.offset;
             const insEnd = ins.offset + ins.length;
+            const insEndVa = startVa + insEnd;
+            const midReachable =
+              wholeImageHasIndirectJump ||
+              wholeImageHasUndecodableCodeRange ||
+              hasInteriorTargetVa(insStartVa, insEndVa);
             for (let p = ins.offset; p + 2 <= insEnd; p++) {
               const b0 = slice[p]!;
               const b1 = slice[p + 1]!;
-              if ((b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) || (b0 === 0xcd && b1 === 0x80)) {
+              let embEnc: MachOSyscallEncoding | null = null;
+              if (b0 === 0x0f && b1 === 0x05) embEnc = "syscall";
+              else if (b0 === 0x0f && b1 === 0x34) embEnc = "sysenter";
+              else if (b0 === 0xcd && b1 === 0x80) embEnc = "int80";
+              if (embEnc === null) continue;
+              if (midReachable) {
+                if (!reportedOffsets.has(fileOff + p)) {
+                  if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+                    truncated = true;
+                  } else {
+                    reportedOffsets.add(fileOff + p);
+                    sites.push({
+                      vaddr: "0x" + (startVa + p).toString(16),
+                      file_offset: fileOff + p,
+                      encoding: embEnc,
+                      bytes_hex: toHex([b0, b1]),
+                      symbol: symName,
+                      in_decoded_insn: false,
+                      status: "unknown",
+                      syscall_class: "unknown",
+                      raw_syscall_number: null,
+                      syscall_number: null,
+                      syscall_name: null,
+                      tier: "forbidden",
+                      permanently_forbidden: true,
+                      reason: `embedded ${embEnc} bytes reachable via mid-instruction target or unverified indirect jump`,
+                    });
+                  }
+                }
+              } else {
                 embeddedFalsePositiveOffsets.add(fileOff + p);
+                falsePositivesFiltered += 1;
               }
             }
           }
@@ -728,7 +817,7 @@ function buildInventoryFromParsed(
               : `unrecognized ${macho.target} syscall register value 0x${(rawNr >>> 0).toString(16)}`,
         });
       }
-      if (rawCount > decodedSyscallInsns) {
+      if (macho.target !== "darwin-x86_64" && rawCount > decodedSyscallInsns) {
         falsePositivesFiltered += rawCount - decodedSyscallInsns;
       }
     }
@@ -816,10 +905,23 @@ function buildInventoryFromParsed(
       }
     }
 
-    // Pass 4: Boundary-straddle & full merged-file union raw trap sweep (ignoring stub-class and
-    // file->VA mapping splits) + VA-contiguous section boundaries so a trap split across
-    // `__TEXT,__text` -> `__TEXT,__stubs` or any two adjacent executable sections ALWAYS fails closed!
-    const mergedMachoInput = rawExecSpans.slice().sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    // Pass 4: Boundary-straddle & full merged-file union raw trap sweep across EVERY executable
+    // LC_SEGMENT_64 (including unsectioned executable segment slack!) AND all executable sections
+    // (ignoring stub-class and file->VA mapping splits) + VA-contiguous section boundaries.
+    const mergedMachoInput: { start: number; end: number; vaBase: number }[] = rawExecSpans.map((sp) => ({
+      start: sp.start,
+      end: sp.end,
+      vaBase: sp.vaBase,
+    }));
+    for (let i = 0; i < macho.segments.length; i++) {
+      const seg = macho.segments[i]!;
+      const segExec = (seg.initprot & 4) !== 0 || (seg.maxprot & 4) !== 0;
+      if (!segExec || seg.filesize <= 0) continue;
+      const segEnd = Math.min(bytes.length, seg.fileoff + seg.filesize);
+      if (segEnd <= seg.fileoff) continue;
+      mergedMachoInput.push({ start: seg.fileoff, end: segEnd, vaBase: seg.vmaddr });
+    }
+    mergedMachoInput.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
     const mergedMachoFile: { start: number; end: number; vaBase: number }[] = [];
     for (let i = 0; i < mergedMachoInput.length; i++) {
       const sp = mergedMachoInput[i]!;
