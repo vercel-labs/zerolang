@@ -1,0 +1,165 @@
+0000: 62 14 00 b4 ; cbz  x2, ret_zero            ; -> 0x28c
+0004: 43 14 00 b4 ; cbz  x3, ret_zero            ; -> 0x28c
+0008: 5f 00 20 f1 ; cmp  x2, #2048
+000c: 08 14 00 54 ; b.hi ret_zero                ; -> 0x28c
+0010: 7f 00 20 f1 ; cmp  x3, #2048
+0014: c8 13 00 54 ; b.hi ret_zero                ; -> 0x28c
+0018: 10 04 00 4f ; movi v16.4s, #0 ; 0.0f
+001c: 11 10 2e 1e ; fmov s17, #1.0 ; 1.0f
+0020: 12 10 20 1e ; fmov s18, #2.0 ; 2.0f
+0024: 13 10 22 1e ; fmov s19, #4.0 ; 4.0f
+0028: 14 10 2c 1e ; fmov s20, #0.5 ; 0.5f
+002c: 55 00 23 9e ; ucvtf s21, x2 ; f32(w)
+0030: 76 00 23 9e ; ucvtf s22, x3 ; f32(h)
+0034: b5 3a 31 1e ; fsub s21, s21, s17 ; wm1 = w - 1
+0038: d6 3a 31 1e ; fsub s22, s22, s17 ; hm1 = h - 1
+003c: 05 00 80 d2 ; movz x5, #0 ; y = 0
+0040: bf 00 03 eb ; yloop: cmp x5, x3
+0044: 02 12 00 54 ; b.hs done_all                ; -> 0x284
+0048: 06 00 80 d2 ; movz x6, #0 ; x = 0
+004c: df 00 02 eb ; xloop: cmp x6, x2
+0050: 62 11 00 54 ; b.hs ynext                   ; -> 0x27c
+0054: c0 00 23 9e ; ucvtf s0, x6 ; fx = f32(x)
+0058: a1 00 23 9e ; ucvtf s1, x5 ; fy = f32(y)
+005c: 82 10 40 bd ; ldr  s2, [x4, #16] ; curl_freq
+0060: 83 18 40 bd ; ldr  s3, [x4, #24] ; phase
+0064: 04 08 22 1e ; fmul s4, s0, s2 ; fx * freq
+0068: 84 28 23 1e ; fadd s4, s4, s3 ; u = fx*freq + phase
+006c: 85 28 34 1e ; fadd s5, s4, s20 ; u + 0.5
+0070: a7 00 38 9e ; fcvtzs x7, s5 ; trunc(u + 0.5)
+0074: e6 00 22 9e ; scvtf s6, x7
+0078: a0 20 26 1e ; fcmp s5, s6
+007c: 4a 00 00 54 ; b.ge u_fl_ok                 ; -> 0x084
+0080: c6 38 31 1e ; fsub s6, s6, s17
+0084: 84 38 26 1e ; u_fl_ok: fsub s4, s4, s6 ; u wrapped in [-0.5, 0.5]
+0088: 84 28 24 1e ; fadd s4, s4, s4 ; tu in [-1, 1]
+008c: 85 c0 20 1e ; fabs s5, s4 ; |tu|
+0090: 26 3a 25 1e ; fsub s6, s17, s5 ; 1 - |tu|
+0094: 86 08 26 1e ; fmul s6, s4, s6 ; tu * (1 - |tu|)
+0098: c6 08 33 1e ; fmul s6, s6, s19 ; su = 4 * tu * (1 - |tu|)
+009c: a5 28 25 1e ; fadd s5, s5, s5 ; 2*|tu|
+00a0: 25 3a 25 1e ; fsub s5, s17, s5 ; 1 - 2*|tu|
+00a4: a7 08 33 1e ; fmul s7, s5, s19 ; spu = 4 * (1 - 2*|tu|)
+00a8: 24 08 22 1e ; fmul s4, s1, s2 ; fy * freq
+00ac: 84 38 23 1e ; fsub s4, s4, s3 ; v = fy*freq - phase
+00b0: 85 28 34 1e ; fadd s5, s4, s20 ; v + 0.5
+00b4: a7 00 38 9e ; fcvtzs x7, s5
+00b8: e2 00 22 9e ; scvtf s2, x7
+00bc: a0 20 22 1e ; fcmp s5, s2
+00c0: 4a 00 00 54 ; b.ge v_fl_ok                 ; -> 0x0c8
+00c4: 42 38 31 1e ; fsub s2, s2, s17
+00c8: 84 38 22 1e ; v_fl_ok: fsub s4, s4, s2 ; v wrapped in [-0.5, 0.5]
+00cc: 84 28 24 1e ; fadd s4, s4, s4 ; tv in [-1, 1]
+00d0: 85 c0 20 1e ; fabs s5, s4 ; |tv|
+00d4: 22 3a 25 1e ; fsub s2, s17, s5 ; 1 - |tv|
+00d8: 82 08 22 1e ; fmul s2, s4, s2
+00dc: 42 08 33 1e ; fmul s2, s2, s19 ; sv = 4 * tv * (1 - |tv|)
+00e0: a5 28 25 1e ; fadd s5, s5, s5
+00e4: 25 3a 25 1e ; fsub s5, s17, s5
+00e8: a3 08 33 1e ; fmul s3, s5, s19 ; spv = 4 * (1 - 2*|tv|)
+00ec: 84 0c 40 bd ; ldr  s4, [x4, #12] ; curl_amp
+00f0: c5 08 23 1e ; fmul s5, s6, s3 ; su * spv
+00f4: a5 08 24 1e ; fmul s5, s5, s4 ; curl_amp * su * spv
+00f8: 86 04 40 bd ; ldr  s6, [x4, #4] ; wind_x
+00fc: c5 28 25 1e ; fadd s5, s6, s5 ; vx = wind_x + curl_amp*su*spv
+0100: e6 08 22 1e ; fmul s6, s7, s2 ; spu * sv
+0104: c6 08 24 1e ; fmul s6, s6, s4 ; curl_amp * spu * sv
+0108: 87 08 40 bd ; ldr  s7, [x4, #8] ; buoyancy_y
+010c: e6 38 26 1e ; fsub s6, s7, s6 ; vy = buoyancy_y - curl_amp*spu*sv
+0110: 87 00 40 bd ; ldr  s7, [x4] ; dt
+0114: a5 08 27 1e ; fmul s5, s5, s7 ; dx = vx * dt
+0118: c6 08 27 1e ; fmul s6, s6, s7 ; dy = vy * dt
+011c: 02 38 25 1e ; fsub s2, s0, s5 ; bx = fx - dx
+0120: 23 38 26 1e ; fsub s3, s1, s6 ; by = fy - dy
+0124: 42 48 30 1e ; fmax s2, s2, s16 ; clamp bx in [0, wm1]
+0128: 42 58 35 1e ; fmin s2, s2, s21
+012c: 63 48 30 1e ; fmax s3, s3, s16 ; clamp by in [0, hm1]
+0130: 63 58 36 1e ; fmin s3, s3, s22
+0134: 47 00 39 9e ; fcvtzu x7, s2 ; x0
+0138: e7 28 40 92 ; and  x7, x7, #0x7ff
+013c: ff 00 02 eb ; cmp  x7, x2
+0140: 62 0a 00 54 ; b.hs ret_zero                ; -> 0x28c
+0144: 68 00 39 9e ; fcvtzu x8, s3 ; y0
+0148: 08 29 40 92 ; and  x8, x8, #0x7ff
+014c: 1f 01 03 eb ; cmp  x8, x3
+0150: e2 09 00 54 ; b.hs ret_zero                ; -> 0x28c
+0154: e4 00 23 9e ; ucvtf s4, x7 ; f32(x0)
+0158: 42 38 24 1e ; fsub s2, s2, s4 ; tx = bx - x0
+015c: 04 01 23 9e ; ucvtf s4, x8 ; f32(y0)
+0160: 63 38 24 1e ; fsub s3, s3, s4 ; ty = by - y0
+0164: e9 04 00 91 ; add  x9, x7, #1 ; x1 = min(x0 + 1, w - 1)
+0168: 3f 01 02 eb ; cmp  x9, x2
+016c: 43 00 00 54 ; b.lo x1_ok                   ; -> 0x174
+0170: e9 03 07 aa ; mov  x9, x7
+0174: 3f 01 02 eb ; x1_ok: cmp x9, x2
+0178: a2 08 00 54 ; b.hs ret_zero                ; -> 0x28c
+017c: 0a 05 00 91 ; add  x10, x8, #1 ; y1 = min(y0 + 1, h - 1)
+0180: 5f 01 03 eb ; cmp  x10, x3
+0184: 43 00 00 54 ; b.lo y1_ok                   ; -> 0x18c
+0188: ea 03 08 aa ; mov  x10, x8
+018c: 5f 01 03 eb ; y1_ok: cmp x10, x3
+0190: e2 07 00 54 ; b.hs ret_zero                ; -> 0x28c
+0194: 0b 7d 02 9b ; mul  x11, x8, x2 ; y0 * w
+0198: 6c 01 07 8b ; add  x12, x11, x7 ; idx00
+019c: 04 78 6c bc ; ldr  s4, [x0, x12, lsl #2] ; p00
+01a0: 6c 01 09 8b ; add  x12, x11, x9 ; idx10
+01a4: 17 78 6c bc ; ldr  s23, [x0, x12, lsl #2] ; p10
+01a8: 4b 7d 02 9b ; mul  x11, x10, x2 ; y1 * w
+01ac: 6c 01 07 8b ; add  x12, x11, x7 ; idx01
+01b0: 18 78 6c bc ; ldr  s24, [x0, x12, lsl #2] ; p01
+01b4: 6c 01 09 8b ; add  x12, x11, x9 ; idx11
+01b8: 19 78 6c bc ; ldr  s25, [x0, x12, lsl #2] ; p11
+01bc: 9a 58 37 1e ; fmin s26, s4, s23 ; phi_min
+01c0: 5a 5b 38 1e ; fmin s26, s26, s24
+01c4: 5a 5b 39 1e ; fmin s26, s26, s25
+01c8: 9b 48 37 1e ; fmax s27, s4, s23 ; phi_max
+01cc: 7b 4b 38 1e ; fmax s27, s27, s24
+01d0: 7b 4b 39 1e ; fmax s27, s27, s25
+01d4: f7 3a 24 1e ; fsub s23, s23, s4 ; p10 - p00
+01d8: f7 0a 22 1e ; fmul s23, s23, s2 ; * tx
+01dc: 84 28 37 1e ; fadd s4, s4, s23 ; row0
+01e0: 39 3b 38 1e ; fsub s25, s25, s24 ; p11 - p01
+01e4: 39 0b 22 1e ; fmul s25, s25, s2 ; * tx
+01e8: 18 2b 39 1e ; fadd s24, s24, s25 ; row1
+01ec: 18 3b 24 1e ; fsub s24, s24, s4 ; row1 - row0
+01f0: 18 0b 23 1e ; fmul s24, s24, s3 ; * ty
+01f4: 84 28 38 1e ; fadd s4, s4, s24 ; phi_hat in s4
+01f8: 02 28 25 1e ; fadd s2, s0, s5 ; fx + dx (forward-characteristic sample for MacCormack error)
+01fc: 23 28 26 1e ; fadd s3, s1, s6 ; fy + dy
+0200: 42 48 30 1e ; fmax s2, s2, s16
+0204: 42 58 35 1e ; fmin s2, s2, s21
+0208: 63 48 30 1e ; fmax s3, s3, s16
+020c: 63 58 36 1e ; fmin s3, s3, s22
+0210: 47 00 39 9e ; fcvtzu x7, s2 ; fx0
+0214: e7 28 40 92 ; and  x7, x7, #0x7ff
+0218: ff 00 02 eb ; cmp  x7, x2
+021c: 82 03 00 54 ; b.hs ret_zero                ; -> 0x28c
+0220: 68 00 39 9e ; fcvtzu x8, s3 ; fy0
+0224: 08 29 40 92 ; and  x8, x8, #0x7ff
+0228: 1f 01 03 eb ; cmp  x8, x3
+022c: 02 03 00 54 ; b.hs ret_zero                ; -> 0x28c
+0230: 0b 7d 02 9b ; mul  x11, x8, x2
+0234: 6c 01 07 8b ; add  x12, x11, x7
+0238: 05 78 6c bc ; ldr  s5, [x0, x12, lsl #2] ; phi_fwd (nearest at p + v*dt)
+023c: ab 7c 02 9b ; mul  x11, x5, x2 ; y * w
+0240: 6c 01 06 8b ; add  x12, x11, x6 ; dst_idx = y*w + x
+0244: 06 78 6c bc ; ldr  s6, [x0, x12, lsl #2] ; phi_orig = src[y*w + x]
+0248: c5 38 25 1e ; fsub s5, s6, s5 ; phi_orig - phi_fwd
+024c: a5 08 34 1e ; fmul s5, s5, s20 ; err = 0.5 * (phi_orig - phi_fwd)
+0250: 87 1c 40 bd ; ldr  s7, [x4, #28] ; bfecc_gain
+0254: a5 08 27 1e ; fmul s5, s5, s7 ; bfecc_gain * err
+0258: 84 28 25 1e ; fadd s4, s4, s5 ; phi_mc = phi_hat + bfecc_gain*err
+025c: 84 48 3a 1e ; fmax s4, s4, s26 ; clamp >= phi_min
+0260: 84 58 3b 1e ; fmin s4, s4, s27 ; clamp <= phi_max
+0264: 87 14 40 bd ; ldr  s7, [x4, #20] ; decay
+0268: 84 08 27 1e ; fmul s4, s4, s7 ; * decay
+026c: 84 48 30 1e ; fmax s4, s4, s16 ; >= 0.0
+0270: 24 78 2c bc ; str  s4, [x1, x12, lsl #2] ; dst[y*w + x]
+0274: c6 04 00 91 ; add  x6, x6, #1
+0278: 75 ff ff 17 ; b    xloop                   ; -> 0x04c
+027c: a5 04 00 91 ; ynext: add x5, x5, #1
+0280: 70 ff ff 17 ; b    yloop                   ; -> 0x040
+0284: 40 7c 03 9b ; done_all: mul x0, x2, x3 ; return w * h
+0288: c0 03 5f d6 ; ret
+028c: 00 00 80 d2 ; ret_zero: movz x0, #0
+0290: c0 03 5f d6 ; ret

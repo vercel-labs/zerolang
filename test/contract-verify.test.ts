@@ -1072,6 +1072,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
+  // Wave 3 PR-17a (Fireworks volumetrics & Bridson/MacCormack curl advection:
+  // `zerolang-simd-v1` > 128B x86-64 and 2D `w * h * 4` product-span arm64)
+  { id: "shade/worley_cumulus_2d_f32", code: "capacity-overflow" },
+  { id: "shade/vol_shadow_march_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/vol_shadow_march_2d_f32", code: "illegal-memory-access" },
+  { id: "phys/grid2d_curl_advect_f32", code: "capacity-overflow" },
+  { id: "phys-arm64/grid2d_curl_advect_f32", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
