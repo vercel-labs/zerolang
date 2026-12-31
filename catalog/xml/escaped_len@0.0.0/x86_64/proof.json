@@ -60,19 +60,7 @@
             }
           },
           {
-            "op": "uge",
-            "a": {
-              "op": "reg",
-              "name": "rax",
-              "sort": "u64"
-            },
-            "b": {
-              "op": "param",
-              "name": "len"
-            }
-          },
-          {
-            "op": "ule",
+            "op": "eq",
             "a": {
               "op": "reg",
               "name": "rax",
@@ -85,16 +73,12 @@
                 "name": "len"
               },
               "b": {
-                "op": "mul",
-                "a": {
+                "op": "fold_at",
+                "name": "esc_extra",
+                "index": {
                   "op": "reg",
                   "name": "rcx",
                   "sort": "u64"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 5
                 }
               }
             }
