@@ -1,0 +1,204 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "alo": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "a",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "blo": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "b",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "ahi": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "a",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    "bhi": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "b",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    "slo": {
+      "op": "add",
+      "a": {
+        "op": "let",
+        "name": "alo"
+      },
+      "b": {
+        "op": "let",
+        "name": "blo"
+      }
+    },
+    "c0": {
+      "op": "ite",
+      "cond": {
+        "op": "ult",
+        "a": {
+          "op": "let",
+          "name": "slo"
+        },
+        "b": {
+          "op": "let",
+          "name": "alo"
+        }
+      },
+      "then": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "shi1": {
+      "op": "add",
+      "a": {
+        "op": "let",
+        "name": "ahi"
+      },
+      "b": {
+        "op": "let",
+        "name": "bhi"
+      }
+    },
+    "shi": {
+      "op": "add",
+      "a": {
+        "op": "let",
+        "name": "shi1"
+      },
+      "b": {
+        "op": "let",
+        "name": "c0"
+      }
+    },
+    "cout": {
+      "op": "ite",
+      "cond": {
+        "op": "or",
+        "args": [
+          {
+            "op": "ult",
+            "a": {
+              "op": "let",
+              "name": "shi1"
+            },
+            "b": {
+              "op": "let",
+              "name": "ahi"
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "let",
+              "name": "shi"
+            },
+            "b": {
+              "op": "let",
+              "name": "shi1"
+            }
+          }
+        ]
+      },
+      "then": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      },
+      "else": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "out",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 16
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "out",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "slo"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "out",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "shi"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "carry"
+      },
+      "b": {
+        "op": "let",
+        "name": "cout"
+      }
+    }
+  ]
+}

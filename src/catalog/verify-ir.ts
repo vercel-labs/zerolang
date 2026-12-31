@@ -224,6 +224,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
   },
   {
+    id: "geom/mesh_tangents_accum",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "x86-64 multi-step triangle index walk and dynamic `12/24 * idx` gather/scatter",
+  },
+  {
+    id: "geom/mesh_tangents_ortho",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "x86-64 strided `12 * i` / `24 * i` (`lea [r8+r8*2]; shl`) tangent orthogonalization loop",
+  },
+  {
     id: "geom/ray_heightfield",
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "nonlinear-product-span",
