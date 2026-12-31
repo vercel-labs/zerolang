@@ -3,7 +3,8 @@
  * - `manifest.json` (`kind: "program"`) passes `zero catalog validate --dir` (Node and `dist/zero`)
  * - `intent.md`, `src/<arch>/*.hex`, and `tests/*.test.ts` exist and are sealed
  * - every `specs/*.spec.json` passes `zero --experimental=prove spec-check`
- * - no compiled/packed binaries are committed under migrated examples (except `examples/ocean-wasm/ocean.wasm`)
+ * - no compiled/packed binaries are committed under migrated examples (except the packed modules that the static
+ *   pages in `examples/ocean-wasm` and `examples/fireworks` fetch)
  * - `zero test --scripts --dir examples/ocean-wasm` passes end to end
  */
 import assert from "node:assert/strict";
@@ -19,6 +20,8 @@ const DISALLOWED_BIN_EXT = /\.(bin|elf|exe|o|so|wasm)$/i;
 const ALLOWED_COMMITTED_BINARIES = new Set<string>([
   "ocean-wasm/ocean.wasm",
   "ocean-wasm/ocean-threads.wasm",
+  "fireworks/fireworks.wasm",
+  "fireworks/fireworks-threads.wasm",
 ]);
 
 function walkRelFiles(baseDir: string, prefix = ""): string[] {
@@ -68,7 +71,7 @@ test("migrated examples validate as zerolang-manifest-v2 program bundles with ze
         const key = `${name}/${rel}`;
         assert.ok(
           ALLOWED_COMMITTED_BINARIES.has(key),
-          `disallowed committed binary in examples/${key} (only ocean-wasm/ocean.wasm is permitted)`,
+          `disallowed committed binary in examples/${key} (only the ocean-wasm and fireworks modules are permitted)`,
         );
       }
       if (/^specs\/[^/]+\.spec\.json$/.test(rel)) {
@@ -79,6 +82,7 @@ test("migrated examples validate as zerolang-manifest-v2 program bundles with ze
   }
 
   assert.ok(migrated.includes("ocean-wasm"), "expected examples/ocean-wasm to be migrated");
+  assert.ok(migrated.includes("fireworks"), "expected examples/fireworks to be migrated");
   assert.ok(migrated.includes("ocean"), "expected examples/ocean to be migrated");
   assert.ok(migrated.includes("render3d"), "expected examples/render3d to be migrated");
 });

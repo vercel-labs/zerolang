@@ -101,6 +101,39 @@
       }
     },
     {
+      "name": "fireworks",
+      "kind": "wasm32",
+      "target": "wasm32-browser",
+      "profile": "zerolang-wasm32-browser-v1",
+      "commands": {
+        "fmt_check": {
+          "status": 0,
+          "ok": true,
+          "code": "format-ok"
+        },
+        "lint_offsets": {
+          "status": 0,
+          "ok": true,
+          "code": "offsets-match"
+        },
+        "lint": {
+          "status": 0,
+          "ok": true,
+          "code": "lint-clean"
+        },
+        "validate_wasm": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "verify_wasm_leaf": {
+          "status": 0,
+          "ok": true,
+          "code": "verified"
+        }
+      }
+    },
+    {
       "name": "hot-loop",
       "kind": "leaf",
       "target": "linux-x86_64",

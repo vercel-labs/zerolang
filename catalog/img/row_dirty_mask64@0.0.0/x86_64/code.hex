@@ -1,0 +1,20 @@
+0000: 49 89 d0              ; mov r8, rdx             ; limit = nbytes
+0003: 49 83 e0 f0           ; and r8, -16             ; limit = nbytes & ~15
+0007: 45 31 c9              ; xor r9d, r9d            ; i = 0
+000a: 31 c0                 ; xor eax, eax            ; mask = 0
+000c: 4d 39 c1              ; loop: cmp r9, r8        ; i >= limit?
+000f: 73 37                 ; jae done                ; -> 0x48
+0011: f3 42 0f 6f 04 0f     ; movdqu xmm0, [rdi+r9]   ; load a[i..i+16]
+0017: f3 42 0f 6f 0c 0e     ; movdqu xmm1, [rsi+r9]   ; load b[i..i+16]
+001d: 66 0f 74 c1           ; pcmpeqb xmm0, xmm1      ; 0xff where equal
+0021: 66 44 0f d7 d0        ; pmovmskb r10d, xmm0     ; 16-bit equality mask
+0026: 41 81 fa ff ff 00 00  ; cmp r10d, 0xffff        ; all 16 bytes equal?
+002d: 74 13                 ; je next                 ; -> 0x42
+002f: 4c 89 c9              ; mov rcx, r9             ; rcx = i
+0032: 48 c1 e9 06           ; shr rcx, 6              ; bit = i >> 6
+0036: 41 bb 01 00 00 00     ; mov r11d, 1             ; 1
+003c: 49 d3 e3              ; shl r11, cl             ; 1ULL << (i >> 6)
+003f: 4c 09 d8              ; or rax, r11             ; mask |= bit
+0042: 49 83 c1 10           ; next: add r9, 16        ; i += 16
+0046: eb c4                 ; jmp loop                ; -> 0x0c
+0048: c3                    ; done: ret

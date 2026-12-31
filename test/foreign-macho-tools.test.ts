@@ -757,4 +757,42 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const parsedBadFs = parseForeignMachO(badFs);
   assert.equal(parsedBadFs.ok, false);
   assert.equal(parsedBadFs.code, "macho-bad-func-starts");
+
+  // 14. Security regression: x86-64 `syscall` (`0f | 05`) straddling file- & VA-contiguous `__TEXT,__text` -> `__TEXT,__stubs`
+  //     boundary MUST be caught and refused by verify-macho even with empty allowlist!
+  const textStubStraddle = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_end_0f", bytes: [0x90, 0x0f] }],
+    stubSymbols: ["_puts"],
+    stubStride: 6,
+  });
+  const tsdv = new DataView(textStubStraddle.buffer);
+  // Make __TEXT,__stubs immediately follow __TEXT,__text at BOTH file offset 0x1002 AND VA 0x100001002
+  const tsSec2 = 32 + 72 + 80;
+  tsdv.setBigUint64(tsSec2 + 32, 0x100001002n, true);
+  tsdv.setUint32(tsSec2 + 48, 0x1002, true);
+  // Put `05` as first byte of __stubs (completing `0f 05` across text->stubs!) and clear symtab nsyms to 0
+  tsdv.setUint32(32 + (72 + 2 * 80) + 12, 0, true);
+  textStubStraddle[0x1002] = 0x05;
+  textStubStraddle[0x1003] = 0xc3;
+  const verTextStub = verifyForeignMachOContainer(textStubStraddle, { allowedSyscalls: [] });
+  assert.equal(verTextStub.ok, false);
+  assert.equal(verTextStub.code, "macho-syscall-refused");
+
+  // 15. Security regression: canonical stub `jmp qword ptr [rip + disp32]` in S_SYMBOL_STUBS whose pointer
+  //     slot is NOT bound to an external symbol (e.g. points to an internal helper address skipping setup)
+  //     MUST NOT be exempted and verify-macho MUST refuse!
+  const spoofSlotMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 6,
+  });
+  // Write canonical `jmp qword ptr [rip + 0x100]` (`ff 25 00 01 00 00`) in __TEXT,__stubs @ 0x2000 (VA 0x100002000),
+  // targeting slot VA 0x100002106 (not in any verified S_NON_LAZY_SYMBOL_POINTERS/S_LAZY_SYMBOL_POINTERS external slot!)
+  const jmpRip = [0xff, 0x25, 0x00, 0x01, 0x00, 0x00];
+  for (let i = 0; i < jmpRip.length; i++) spoofSlotMacho[0x2000 + i] = jmpRip[i]!;
+  // Write internal address `_helper + 5` (0x100001005, skipping `mov eax, 0x2000004`!) into the fake slot @ 0x2106
+  new DataView(spoofSlotMacho.buffer).setBigUint64(0x2106, 0x100001005n, true);
+  assert.equal(verifyForeignMachOContainer(spoofSlotMacho, { allowedSyscalls: ["write"] }).ok, false);
 });

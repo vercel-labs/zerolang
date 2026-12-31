@@ -217,12 +217,14 @@ function recoverArm64ConstantX16(
 
 function isCanonicalMachOStubRange(
   target: ForeignMachOTargetId,
+  startVa: number,
   insns: readonly DecodedInsn[],
+  externalPointerSlots: ReadonlySet<number>,
 ): boolean {
   if (insns.length === 0) return false;
   if (target === "darwin-x86_64") {
-    // Every instruction in a canonical x86-64 __TEXT,__stubs section must be either
-    // `jmp qword ptr [rip + disp32]` (lazy/non-lazy pointer slot) or `nop` padding.
+    // Every instruction in a canonical x86-64 __TEXT,__stubs section must be either `nop` or
+    // `jmp qword ptr [rip + disp32]` targeting a verified external symbol-pointer slot!
     for (let i = 0; i < insns.length; i++) {
       const ins = insns[i]!;
       if (ins.opClass === "nop" || ins.opName === "nop") continue;
@@ -231,13 +233,15 @@ function isCanonicalMachOStubRange(
         ins.memAccess.length === 1 &&
         ins.memAccess[0]!.ripRelative === true
       ) {
-        continue;
+        const slotVa = startVa + ins.offset + ins.length + ins.memAccess[0]!.disp;
+        if (externalPointerSlots.has(slotVa)) continue;
       }
       return false;
     }
     return true;
   }
-  // Canonical ARM64 dyld stub shape: repeating `adrp x16, ...; ldr x16, [x16, ...]; br x16` (or `nop`).
+  // Canonical ARM64 dyld stub shape: repeating `adrp x16, ...; ldr x16, [x16, #off]; br x16` (or `nop`)
+  // where the resolved slot VA lies in `externalPointerSlots`!
   let i = 0;
   while (i < insns.length) {
     const ins = insns[i]!;
@@ -248,10 +252,17 @@ function isCanonicalMachOStubRange(
     if (i + 2 >= insns.length) return false;
     const i1 = insns[i + 1]!;
     const i2 = insns[i + 2]!;
-    const okAdrp = ins.opName === "adrp" && ins.writesRegs.includes("x16");
-    const okLdr = i1.opName === "ldr" && i1.writesRegs.includes("x16") && i1.readsRegs.includes("x16");
+    const okAdrp = ins.opName === "adrp" && ins.writesRegs.includes("x16") && ins.immediate !== null;
+    const okLdr =
+      i1.opName === "ldr" &&
+      i1.writesRegs.includes("x16") &&
+      i1.readsRegs.includes("x16") &&
+      i1.memAccess.length === 1;
     const okBr = i2.opClass === "jmp_indirect" && i2.opName === "br" && i2.readsRegs.includes("x16");
     if (!okAdrp || !okLdr || !okBr) return false;
+    const pcPage = Math.floor((startVa + ins.offset) / 4096) * 4096;
+    const slotVa = pcPage + ins.immediate! + i1.memAccess[0]!.disp;
+    if (!externalPointerSlots.has(slotVa)) return false;
     i += 3;
   }
   return true;
@@ -305,6 +316,7 @@ function buildInventoryFromParsed(
     const st = macho.stubs[i]!;
     stubByVa.set(st.vaddr, st.target_symbol);
   }
+  const externalPointerSlots = new Set<number>(macho.external_pointer_slots);
 
   let execBytes = 0;
   for (let i = 0; i < macho.sections.length; i++) {
@@ -492,7 +504,8 @@ function buildInventoryFromParsed(
     // Collect whole-image branch target VAs and indirect jumps from every decoded range.
     // Only exempt `jmp_indirect` inside S_SYMBOL_STUBS when the range decodes strictly to the
     // canonical dyld stub shape (`jmp [rip+disp]` on x64; `adrp x16; ldr x16; br x16` on arm64).
-    const canonicalStub = isStubSection && isCanonicalMachOStubRange(macho.target, dec.insns);
+    const canonicalStub =
+      isStubSection && isCanonicalMachOStubRange(macho.target, startVa, dec.insns, externalPointerSlots);
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
       if (!canonicalStub && ins.opClass === "jmp_indirect") {
@@ -799,6 +812,127 @@ function buildInventoryFromParsed(
             permanently_forbidden: true,
             reason: `raw ${enc} spans symbol boundary or unattributed executable bytes`,
           });
+        }
+      }
+    }
+
+    // Pass 4: Boundary-straddle & full merged-file union raw trap sweep (ignoring stub-class and
+    // file->VA mapping splits) + VA-contiguous section boundaries so a trap split across
+    // `__TEXT,__text` -> `__TEXT,__stubs` or any two adjacent executable sections ALWAYS fails closed!
+    const mergedMachoInput = rawExecSpans.slice().sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    const mergedMachoFile: { start: number; end: number; vaBase: number }[] = [];
+    for (let i = 0; i < mergedMachoInput.length; i++) {
+      const sp = mergedMachoInput[i]!;
+      if (mergedMachoFile.length === 0) {
+        mergedMachoFile.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase });
+      } else {
+        const prev = mergedMachoFile[mergedMachoFile.length - 1]!;
+        if (sp.start <= prev.end) {
+          if (sp.end > prev.end) prev.end = sp.end;
+        } else {
+          mergedMachoFile.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase });
+        }
+      }
+    }
+
+    const recordMachOStraddle = (pos: number, vaddr: number, enc: MachOSyscallEncoding, rawBytes: number[]): void => {
+      if (reportedOffsets.has(pos)) return;
+      if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+        truncated = true;
+        return;
+      }
+      reportedOffsets.add(pos);
+      sites.push({
+        vaddr: "0x" + vaddr.toString(16),
+        file_offset: pos,
+        encoding: enc,
+        bytes_hex: toHex(rawBytes),
+        symbol: null,
+        in_decoded_insn: false,
+        status: "unknown",
+        syscall_class: "unknown",
+        raw_syscall_number: null,
+        syscall_number: null,
+        syscall_name: null,
+        tier: "forbidden",
+        permanently_forbidden: true,
+        reason: `raw ${enc} straddles executable section boundary`,
+      });
+    };
+
+    for (let i = 0; i < mergedMachoFile.length; i++) {
+      if (truncated) break;
+      const m = mergedMachoFile[i]!;
+      const mLen = m.end - m.start;
+      if (contigBytesScanned + mLen > MAX_CONTIG_SCAN_BYTES * 2) {
+        truncated = true;
+        break;
+      }
+      contigBytesScanned += mLen;
+      if (macho.target === "darwin-x86_64") {
+        for (let pos = m.start; pos + 1 < m.end; pos++) {
+          const b0 = bytes[pos]!;
+          const b1 = bytes[pos + 1]!;
+          let enc: MachOSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          if (reportedOffsets.has(pos) || embeddedFalsePositiveOffsets.has(pos)) continue;
+          recordMachOStraddle(pos, m.vaBase + (pos - m.start), enc, [b0, b1]);
+          if (truncated) break;
+        }
+      } else {
+        const vaMis = m.vaBase & 3;
+        const delta = vaMis === 0 ? 0 : 4 - vaMis;
+        for (let pos = m.start + delta; pos + 3 < m.end; pos += 4) {
+          const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: MachOSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          recordMachOStraddle(pos, m.vaBase + (pos - m.start), enc, [bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]);
+          if (truncated) break;
+        }
+      }
+    }
+
+    // Also check VA-contiguous executable sections whose file bytes are non-adjacent.
+    const execByVa = macho.sections
+      .filter((s) => s.isExecutable && s.size > 0 && s.offset + s.size <= bytes.length)
+      .sort((a, b) => a.addr - b.addr);
+    for (let i = 1; i < execByVa.length && !truncated; i++) {
+      const a = execByVa[i - 1]!;
+      const b = execByVa[i]!;
+      if (a.addr + a.size !== b.addr) continue;
+      const tailLen = Math.min(3, a.size);
+      const headLen = Math.min(3, b.size);
+      const win: number[] = [];
+      for (let t = a.size - tailLen; t < a.size; t++) win.push(bytes[a.offset + t]!);
+      for (let h = 0; h < headLen; h++) win.push(bytes[b.offset + h]!);
+      if (macho.target === "darwin-x86_64") {
+        for (let w = 0; w + 1 < win.length; w++) {
+          if (w + 1 < tailLen || w >= tailLen) continue;
+          const b0 = win[w]!;
+          const b1 = win[w + 1]!;
+          let enc: MachOSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          recordMachOStraddle(a.offset + a.size - tailLen + w, b.addr - (tailLen - w), enc, [b0, b1]);
+        }
+      } else {
+        for (let w = 0; w + 3 < win.length; w++) {
+          if (w + 3 < tailLen || w >= tailLen) continue;
+          const va = b.addr - (tailLen - w);
+          if ((va & 3) !== 0) continue;
+          const word = (win[w]! | (win[w + 1]! << 8) | (win[w + 2]! << 16) | (win[w + 3]! << 24)) >>> 0;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: MachOSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          recordMachOStraddle(a.offset + a.size - tailLen + w, va, enc, [win[w]!, win[w + 1]!, win[w + 2]!, win[w + 3]!]);
         }
       }
     }

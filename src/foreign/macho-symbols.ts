@@ -51,6 +51,8 @@ const VM_PROT_EXECUTE = 4;
 
 const SECTION_TYPE_MASK = 0xff;
 const S_ZEROFILL = 0x01;
+const S_NON_LAZY_SYMBOL_POINTERS = 0x06;
+const S_LAZY_SYMBOL_POINTERS = 0x07;
 const S_SYMBOL_STUBS = 0x08;
 const S_GB_ZEROFILL = 0x0c;
 const S_ATTR_PURE_INSTRUCTIONS = 0x80000000;
@@ -139,6 +141,8 @@ export type ParsedForeignMachO = {
   readonly symbols: readonly MachOSymbolEntry[];
   readonly undefined_symbols: readonly string[];
   readonly stubs: readonly MachOStubEntry[];
+  /** Verified 8-byte GOT / lazy-pointer slot VAs bound strictly to external undefined symbols. */
+  readonly external_pointer_slots: readonly number[];
   readonly dylibs: readonly string[];
   readonly code_signature: MachOCodeSignatureInfo;
   readonly wx_violations: readonly string[];
@@ -624,6 +628,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
 
   // Parse symbols (nlist_64: 16 bytes each)
   const rawNamesByIndex: string[] = [];
+  const isExternalUndefByIndex: boolean[] = [];
   const undefinedSymbols: string[] = [];
   const definedRaw: {
     readonly name: string;
@@ -645,6 +650,9 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
           ? (readCStringBounded(bytes, stroff + nStrx, strEnd, 512) ?? "")
           : "";
       rawNamesByIndex.push(name);
+      const isExtUndef =
+        (nType & N_STAB) === 0 && (nType & N_TYPE) === N_UNDF && (nType & N_EXT) !== 0 && name.length > 0;
+      isExternalUndefByIndex.push(isExtUndef);
       if ((nType & N_STAB) !== 0) continue;
       const kind = nType & N_TYPE;
       if (kind === N_UNDF) {
@@ -793,6 +801,35 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
   }
 
+  // Resolve verified external GOT / lazy-pointer slots (`S_NON_LAZY_SYMBOL_POINTERS` / `S_LAZY_SYMBOL_POINTERS`)
+  // bound strictly to external undefined symbols with zero internal executable target value on disk.
+  const externalPointerSlots: number[] = [];
+  if (hasDysymtab && nindirectsyms > 0 && isExternalUndefByIndex.length > 0) {
+    for (let s = 0; s < sections.length; s++) {
+      const sec = sections[s]!;
+      const secType = sec.flags & SECTION_TYPE_MASK;
+      if (secType !== S_NON_LAZY_SYMBOL_POINTERS && secType !== S_LAZY_SYMBOL_POINTERS) continue;
+      if (sec.isZeroFill || sec.size < 8) continue;
+      const count = Math.floor(sec.size / 8);
+      for (let i = 0; i < count; i++) {
+        const indIdx = sec.reserved1 + i;
+        if (indIdx >= nindirectsyms) break;
+        const symIdx = readU32LE(bytes, indirectsymoff + indIdx * 4);
+        if ((symIdx & (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) !== 0) continue;
+        if (symIdx >= isExternalUndefByIndex.length || !isExternalUndefByIndex[symIdx]) continue;
+        const slotFileOff = sec.offset + i * 8;
+        if (slotFileOff + 8 > bytes.length) break;
+        const lo = readU32LE(bytes, slotFileOff);
+        const hi = readU32LE(bytes, slotFileOff + 4);
+        // Accept only unbound (0) or dyld chained-fixup external bind (bit 63 = 1) slots; refuse any
+        // slot whose on-disk bytes hold an internal image pointer.
+        if ((lo === 0 && hi === 0) || (hi & 0x80000000) !== 0) {
+          externalPointerSlots.push(sec.addr + i * 8);
+        }
+      }
+    }
+  }
+
   // Deduplicate undefined symbols deterministically
   const undefSet = new Set<string>(undefinedSymbols);
   const sortedUndef = Array.from(undefSet).sort();
@@ -815,6 +852,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       symbols,
       undefined_symbols: sortedUndef,
       stubs,
+      external_pointer_slots: externalPointerSlots,
       dylibs,
       code_signature: codeSignature,
       wx_violations: wxViolations,
