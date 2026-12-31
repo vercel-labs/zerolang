@@ -252,6 +252,84 @@
       },
       "bundle_digest": "sha256:3ebcd0c6ae197cb06f98110e63f8ab7705c0d456a3eb3e37ababae9d8078279b",
       "tests_digest": "sha256:506d06d1db166401a0d9c396ae4fb37582af614c6368524d89066d0982be7923"
+    },
+    "wasm32": {
+      "id": "geom-wasm/bvh_traverse",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/bvh_traverse",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:628d333fe2a582963ddb23d2d37663c1d620879be8f96f6d82ae98a7945a2ae4",
+        "code_bytes": 1231,
+        "export": "bvh_traverse",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "bvh_nodes",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "ray",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "hit_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "tris",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "stack_buf",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "n_tris",
+              "type": "i32"
+            },
+            {
+              "index": 6,
+              "name": "tmax",
+              "type": "f32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "hit",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:8151756ae800bffd98b69a5e1e2a28a93421de40eb0fe556545932daf6d9ff3e",
+        "wasm32/code.hex": "sha256:65f50d272e8bbdb9e298acaaa0b47a1a3f6d269898037c4bc08444920fa3307b",
+        "wasm32/tests/public.json": "sha256:47c649428f8b370154a173f774a1187ea89d1132a1e55e7a4950367105286412"
+      },
+      "bundle_digest": "sha256:c50d5feb15a43d48ec05e04043c6092373962f5e8073d98d22184525d7bc349f",
+      "tests_digest": "sha256:2cee31f86750829eb79eacdb5bcb7f9c070a1378d14abf3de6c96e71536d1508"
     }
   }
 }

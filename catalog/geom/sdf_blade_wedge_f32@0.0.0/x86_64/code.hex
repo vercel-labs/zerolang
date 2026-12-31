@@ -1,0 +1,59 @@
+0000: f3 0f 10 07                 ; movss xmm0, [rdi]           ; px
+0004: f3 0f 10 4f 04              ; movss xmm1, [rdi+4]         ; py
+0009: f3 0f 10 57 08              ; movss xmm2, [rdi+8]         ; pz
+000e: f3 0f 10 1e                 ; movss xmm3, [rsi]           ; half_len_x
+0012: f3 0f 10 66 04              ; movss xmm4, [rsi+4]         ; half_height_y
+0017: f3 0f 10 6e 08              ; movss xmm5, [rsi+8]         ; spine_half_z
+001c: f3 0f 10 76 0c              ; movss xmm6, [rsi+12]        ; edge_half_z
+0021: f3 0f 10 7e 10              ; movss xmm7, [rsi+16]        ; bevel_r
+0026: b8 6f 12 83 3a              ; mov eax, 0x3a83126f         ; 0.001f
+002b: 66 44 0f 6e c0              ; movd xmm8, eax
+0030: b8 00 00 80 3f              ; mov eax, 0x3f800000         ; 1.0f
+0035: 66 44 0f 6e c8              ; movd xmm9, eax
+003a: 45 0f 57 d2                 ; xorps xmm10, xmm10          ; 0.0f
+003e: b8 ff ff ff 7f              ; mov eax, 0x7fffffff         ; abs mask
+0043: 66 44 0f 6e d8              ; movd xmm11, eax
+0048: 44 0f 28 e4                 ; movaps xmm12, xmm4          ; full_h
+004c: f3 44 0f 58 e4              ; addss xmm12, xmm4           ; 2 * half_height_y
+0051: f3 45 0f 5f e0              ; maxss xmm12, xmm8           ; max(full_h, 0.001)
+0056: 44 0f 28 e9                 ; movaps xmm13, xmm1          ; py
+005a: f3 44 0f 58 ec              ; addss xmm13, xmm4           ; py + half_height_y
+005f: f3 45 0f 5e ec              ; divss xmm13, xmm12          ; / full_h
+0064: f3 45 0f 5f ea              ; maxss xmm13, xmm10          ; >= 0.0
+0069: f3 45 0f 5d e9              ; minss xmm13, xmm9           ; ty in [0, 1]
+006e: 44 0f 28 f5                 ; movaps xmm14, xmm5          ; spine
+0072: f3 44 0f 5c f6              ; subss xmm14, xmm6           ; dz = spine - edge
+0077: 45 0f 28 fe                 ; movaps xmm15, xmm14
+007b: f3 45 0f 59 fd              ; mulss xmm15, xmm13          ; dz * ty
+0080: f3 44 0f 58 fe              ; addss xmm15, xmm6           ; hz = edge + dz*ty
+0085: 41 0f 54 c3                 ; andps xmm0, xmm11           ; abs(px)
+0089: f3 0f 5c c3                 ; subss xmm0, xmm3            ; qx
+008d: 41 0f 54 cb                 ; andps xmm1, xmm11           ; abs(py)
+0091: f3 0f 5c cc                 ; subss xmm1, xmm4            ; qy
+0095: 41 0f 54 d3                 ; andps xmm2, xmm11           ; abs(pz)
+0099: f3 41 0f 5c d7              ; subss xmm2, xmm15           ; qz
+009e: 0f 28 d8                    ; movaps xmm3, xmm0
+00a1: f3 41 0f 5f da              ; maxss xmm3, xmm10
+00a6: f3 0f 59 db                 ; mulss xmm3, xmm3            ; ox^2
+00aa: 0f 28 e1                    ; movaps xmm4, xmm1
+00ad: f3 41 0f 5f e2              ; maxss xmm4, xmm10
+00b2: f3 0f 59 e4                 ; mulss xmm4, xmm4            ; oy^2
+00b6: f3 0f 58 dc                 ; addss xmm3, xmm4
+00ba: 0f 28 e2                    ; movaps xmm4, xmm2
+00bd: f3 41 0f 5f e2              ; maxss xmm4, xmm10
+00c2: f3 0f 59 e4                 ; mulss xmm4, xmm4            ; oz^2
+00c6: f3 0f 58 dc                 ; addss xmm3, xmm4
+00ca: f3 0f 51 db                 ; sqrtss xmm3, xmm3           ; outside
+00ce: f3 0f 5f c1                 ; maxss xmm0, xmm1
+00d2: f3 0f 5f c2                 ; maxss xmm0, xmm2            ; max(qx,qy,qz)
+00d6: f3 41 0f 5d c2              ; minss xmm0, xmm10           ; inside
+00db: f3 0f 58 c3                 ; addss xmm0, xmm3            ; raw_d
+00df: f3 45 0f 5e f4              ; divss xmm14, xmm12          ; slope = dz / full_h
+00e4: f3 45 0f 59 f6              ; mulss xmm14, xmm14          ; slope^2
+00e9: f3 45 0f 58 f1              ; addss xmm14, xmm9           ; 1 + slope^2
+00ee: f3 45 0f 51 f6              ; sqrtss xmm14, xmm14         ; sqrt(1 + slope^2)
+00f3: f3 41 0f 5e c6              ; divss xmm0, xmm14           ; raw_d / sqrt(1 + slope^2)
+00f8: f3 0f 5c c7                 ; subss xmm0, xmm7            ; - bevel_r
+00fc: f3 0f 11 02                 ; movss [rdx], xmm0           ; store signed_dist
+0100: 31 c0                       ; xor eax, eax                ; status = 0
+0102: c3                          ; ret

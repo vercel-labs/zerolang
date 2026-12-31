@@ -144,6 +144,10 @@ import {
   inspectForeignElf,
 } from "./foreign/inspect-elf.ts";
 import { buildForeignSyscallInventory } from "./foreign/syscall-inventory.ts";
+import {
+  MAX_WASM_INVENTORY_BYTES,
+  buildForeignWasmSyscallInventory,
+} from "./foreign/wasm-syscall-inventory.ts";
 import { checkNativePatch } from "./foreign/native-patch-check.ts";
 import {
   applyNativePatch,
@@ -157,6 +161,9 @@ import {
   readManifestFileBounded,
   validateArgContract,
   type NativePatchArgContract,
+  type NativePatchClobberAssumption,
+  type NativePatchClobberBasis,
+  type NativePatchStructBounds,
 } from "./foreign/native-patch-manifest.ts";
 import {
   MAX_EVIDENCE_JSON_BYTES,
@@ -166,6 +173,7 @@ import {
   type NativePatchProofEvidence,
 } from "./foreign/native-patch-evidence.ts";
 import { runNativePatchFuzz } from "./foreign/native-patch-fuzz.ts";
+import { parseStructBoundsJson } from "./foreign/patch-contract.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { arm64ProfileById } from "./verify/isa-arm64.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
@@ -1121,6 +1129,7 @@ function symbolsCommand(args: readonly string[]): number {
 
 function syscallsInventoryCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
+  const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
@@ -1128,8 +1137,44 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
+  if (elfArg !== null && wasmArg !== null) {
+    return usageError("syscalls-inventory: pass either --elf or --wasm, not both");
+  }
+  if (wasmArg !== null) {
+    if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
+      return usageError("syscalls-inventory needs --wasm <path>");
+    }
+    if (matchArg !== null && (matchArg.length > 4096 || matchArg.indexOf("\0") >= 0)) {
+      return usageError("invalid --match value");
+    }
+    const parsedFeatures = parseWasmFeaturesFromArgv(args);
+    if (parsedFeatures.ok === false) {
+      return usageError(parsedFeatures.message);
+    }
+    // Single-open O_NOFOLLOW | O_NONBLOCK bounded read (eliminates lstat->open symlink TOCTOU).
+    const read = readForeignElfFileBounded(wasmArg, MAX_WASM_INVENTORY_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "module-too-large",
+          message: `${wasmArg} is ${String(read.size)} bytes, past the ${String(MAX_WASM_INVENTORY_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const report = buildForeignWasmSyscallInventory(read.bytes, {
+      matchFilter: matchArg,
+      features: parsedFeatures.features,
+    });
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
   if (elfArg === null || elfArg.length === 0) {
-    return usageError("syscalls-inventory needs --elf <path>");
+    return usageError("syscalls-inventory needs --elf <path> or --wasm <path>");
   }
 
   const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
@@ -4085,6 +4130,10 @@ function nativePatchCheckCommand(args: readonly string[]): number {
   const abiArg = flagValue(args, "--abi");
   const signatureArg = flagValue(args, "--signature");
   const justificationArg = flagValue(args, "--contract-justification");
+  const clobberBasisArg = flagValue(args, "--clobber-basis");
+  const extraClobbersArg = flagValue(args, "--extra-clobbers");
+  const clobberJustArg = flagValue(args, "--clobber-justification");
+  const structBoundsArg = flagValue(args, "--struct-bounds");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -4102,6 +4151,55 @@ function nativePatchCheckCommand(args: readonly string[]): number {
   }
   if (justificationArg !== null && signatureArg === null) {
     return usageError("--contract-justification requires --signature <kind>");
+  }
+
+  let clobberAssumption: NativePatchClobberAssumption | null = null;
+  const anyClobberFlag = clobberBasisArg !== null || extraClobbersArg !== null || clobberJustArg !== null;
+  if (anyClobberFlag) {
+    if (clobberBasisArg === null || extraClobbersArg === null || clobberJustArg === null) {
+      return usageError(
+        "explicit clobber assumption requires all three of --clobber-basis, --extra-clobbers, and --clobber-justification",
+      );
+    }
+    if (
+      clobberBasisArg !== "stb-global-sysv-c-abi" &&
+      clobberBasisArg !== "stb-global-aapcs64-c-abi" &&
+      clobberBasisArg !== "verified-callers-dead"
+    ) {
+      const obj = {
+        ok: false,
+        code: "clobber-assumption-invalid",
+        message: `unsupported --clobber-basis "${clobberBasisArg}"`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const basis: NativePatchClobberBasis = clobberBasisArg;
+    const rawRegs = extraClobbersArg
+      .split(",")
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => s.length > 0);
+    clobberAssumption = {
+      basis,
+      extra_clobbers: rawRegs,
+      justification: clobberJustArg,
+    };
+  }
+
+  let structBounds: NativePatchStructBounds | null = null;
+  if (structBoundsArg !== null) {
+    const sbRead = readRegularTextFileBounded(structBoundsArg, 65_536);
+    if (sbRead.ok === false) {
+      const detail = sbRead.kind === "too-large" ? "exceeds 65536 bytes" : sbRead.detail;
+      return usageError(`cannot read --struct-bounds file "${structBoundsArg}": ${detail}`);
+    }
+    const sbParsed = parseStructBoundsJson(sbRead.text);
+    if (sbParsed.ok === false) {
+      const obj = { ok: false, code: sbParsed.code, message: sbParsed.message };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    structBounds = sbParsed.bounds;
   }
 
   let argContract: NativePatchArgContract = { kind: "opaque-ints" };
@@ -4187,6 +4285,8 @@ function nativePatchCheckCommand(args: readonly string[]): number {
     profile,
     abi: abiArg,
     argContract,
+    clobberAssumption,
+    structBounds,
   });
   process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;

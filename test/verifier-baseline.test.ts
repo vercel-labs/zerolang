@@ -357,7 +357,7 @@ test("baseline validates and verifies all live native and wasm catalog bundles",
   assert.equal(catalogRefused, 0);
 });
 
-test("baseline pins all 28 examples by target, profile, and command", () => {
+test("baseline pins all 29 examples by target, profile, and command", () => {
   const liveExamples = readdirSync(join(ROOT, "examples"))
     .filter(
       (name) =>
@@ -368,7 +368,7 @@ test("baseline pins all 28 examples by target, profile, and command", () => {
         !name.startsWith("app-"),
     )
     .sort();
-  assert.equal(liveExamples.length, 28, "expected 28 examples in tree");
+  assert.equal(liveExamples.length, 29, "expected 29 examples in tree");
   assert.equal(BASELINE.examples.length, liveExamples.length);
   assert.deepEqual(
     BASELINE.examples.map((e) => e.name),
@@ -385,8 +385,9 @@ test("baseline pins all 28 examples by target, profile, and command", () => {
     for (const entry of BASELINE.examples) {
       const dir = join("examples", entry.name);
       if (entry.kind === "wasm32") {
-        const hexPath = resolveExampleHex(dir, "wasm32", "ocean.hex");
-        const wasmPath = join(dir, "ocean.wasm");
+        const stem = entry.name.replace(/-wasm$/, "");
+        const hexPath = resolveExampleHex(dir, "wasm32", `${stem}.hex`);
+        const wasmPath = join(dir, `${stem}.wasm`);
         assert.deepEqual(
           outcomeOf(["fmt", "--target", entry.target, "--file", hexPath, "--check"]),
           entry.commands.fmt_check,

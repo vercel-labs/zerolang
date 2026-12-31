@@ -1,13 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-aarch64",
-  "reg_bindings": {
-    "buf": "x0",
-    "len": "x1"
-  },
-  "ret_bindings": {
-    "count": "x0"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -27,6 +20,9 @@
       "expr": {
         "op": "and",
         "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
           {
             "op": "eq",
             "a": {
@@ -77,7 +73,21 @@
             }
           },
           {
-            "op": "mem_unchanged_all"
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "b64cnt",
+              "index": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              }
+            }
           }
         ]
       }

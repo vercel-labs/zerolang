@@ -311,8 +311,12 @@ test("Phase 2.2: 1-bit injected bug fails fuzz gate with minimized counterexampl
     assert.equal(bugObj.counterexample?.new_result, "0x1");
 
     // 2. Conditional bug (only for rdi >= 8) -> detected & shrunk
-    const condChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_COND_BUG)]);
-    assert.equal(condChk.status, 0);
+    const condChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_COND_BUG),
+      "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rflags",
+      "--clobber-justification", "test fixture branching replacement modifies rflags",
+    ]);
+    assert.equal(condChk.status, 0, condChk.stdout + condChk.stderr);
     const condManPath = join(dir, "cond-man.json");
     writeFileSync(condManPath, JSON.stringify((JSON.parse(condChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
     const rCond = runCli([
@@ -349,7 +353,11 @@ test("Phase 2.2: 1-bit injected bug fails fuzz gate with minimized counterexampl
     assert.equal(bufBugObj.counterexample?.input_hex.length, 2); // minimized to 1 byte!
 
     // 4. < 100% replacement basic-block coverage -> refused with fuzz-incomplete-block-coverage
-    const covChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_UNCOVERED_BLOCK)]);
+    const covChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_UNCOVERED_BLOCK),
+      "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rflags",
+      "--clobber-justification", "test fixture branching replacement modifies rflags",
+    ]);
     assert.equal(covChk.status, 0, covChk.stdout + covChk.stderr);
     const covManPath = join(dir, "cov-man.json");
     writeFileSync(covManPath, JSON.stringify((JSON.parse(covChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
@@ -669,7 +677,11 @@ test("Phase 2.2 security & review fixes: bytes-slice cap register (rdx), go-inte
     ];
     const lateElf = join(dir, "late-cov.elf");
     writeFileSync(lateElf, buildPieElf(62, "mul3_late", X64_MUL3_ORIG));
-    const lateChk = runCli(["native-patch-check", "--elf", lateElf, "--symbol", "mul3_late", "--hex", bytesToHexLower(lateHitRepl)]);
+    const lateChk = runCli([
+      "native-patch-check", "--elf", lateElf, "--symbol", "mul3_late", "--hex", bytesToHexLower(lateHitRepl),
+      "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rflags",
+      "--clobber-justification", "test fixture branching replacement modifies rflags",
+    ]);
     assert.equal(lateChk.status, 0, lateChk.stdout + lateChk.stderr);
     const lateMan = join(dir, "late-man.json");
     writeFileSync(lateMan, JSON.stringify((JSON.parse(lateChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));

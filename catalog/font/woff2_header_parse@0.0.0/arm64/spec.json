@@ -1416,30 +1416,14 @@
             "b": {
               "op": "bitor",
               "a": {
-                "op": "bitand",
-                "a": {
-                  "op": "let",
-                  "name": "flavor"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4294967295
-                }
+                "op": "let",
+                "name": "flavor"
               },
               "b": {
                 "op": "shl",
                 "a": {
-                  "op": "bitand",
-                  "a": {
-                    "op": "let",
-                    "name": "ntab"
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u64",
-                    "v": 4294967295
-                  }
+                  "op": "let",
+                  "name": "ntab"
                 },
                 "b": {
                   "op": "lit",
@@ -1464,30 +1448,14 @@
             "b": {
               "op": "bitor",
               "a": {
-                "op": "bitand",
-                "a": {
-                  "op": "let",
-                  "name": "sfnt"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4294967295
-                }
+                "op": "let",
+                "name": "sfnt"
               },
               "b": {
                 "op": "shl",
                 "a": {
-                  "op": "bitand",
-                  "a": {
-                    "op": "let",
-                    "name": "comp"
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u64",
-                    "v": 4294967295
-                  }
+                  "op": "let",
+                  "name": "comp"
                 },
                 "b": {
                   "op": "lit",
@@ -1512,30 +1480,14 @@
             "b": {
               "op": "bitor",
               "a": {
-                "op": "bitand",
-                "a": {
-                  "op": "let",
-                  "name": "moff"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4294967295
-                }
+                "op": "let",
+                "name": "moff"
               },
               "b": {
                 "op": "shl",
                 "a": {
-                  "op": "bitand",
-                  "a": {
-                    "op": "let",
-                    "name": "mlen"
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u64",
-                    "v": 4294967295
-                  }
+                  "op": "let",
+                  "name": "mlen"
                 },
                 "b": {
                   "op": "lit",
@@ -1560,30 +1512,14 @@
             "b": {
               "op": "bitor",
               "a": {
-                "op": "bitand",
-                "a": {
-                  "op": "let",
-                  "name": "poff"
-                },
-                "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": 4294967295
-                }
+                "op": "let",
+                "name": "poff"
               },
               "b": {
                 "op": "shl",
                 "a": {
-                  "op": "bitand",
-                  "a": {
-                    "op": "let",
-                    "name": "plen"
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u64",
-                    "v": 4294967295
-                  }
+                  "op": "let",
+                  "name": "plen"
                 },
                 "b": {
                   "op": "lit",
