@@ -6,9 +6,9 @@
  * Node 24 and `scriptc --strict` agree.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
+import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_MACHO_BYTES = 16 * 1024 * 1024;
@@ -206,47 +206,7 @@ export function readForeignMachOFileBounded(path: string, maxBytes: number = MAX
   if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
     return { ok: false, kind: "unreadable", detail: `invalid Mach-O path: ${path}` };
   }
-  try {
-    const lst = lstatSync(path);
-    if (lst.isSymbolicLink()) {
-      return { ok: false, kind: "unreadable", detail: `${path} must not be a symbolic link` };
-    }
-    if (!lst.isFile()) {
-      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
-    }
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot open ${path}` };
-  }
-  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
-  let fd = -1;
-  try {
-    fd = openSync(path, openFlags);
-    const st = fstatSync(fd);
-    if (!st.isFile()) {
-      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
-    }
-    if (st.size > maxBytes) {
-      return { ok: false, kind: "too-large", size: st.size };
-    }
-    const buf = Buffer.allocUnsafe(st.size);
-    let total = 0;
-    while (total < st.size) {
-      const n = readSync(fd, buf, total, st.size - total, total);
-      if (n <= 0) break;
-      total += n;
-    }
-    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, total) };
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
-  } finally {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore close errors
-      }
-    }
-  }
+  return readForeignElfFileBounded(path, maxBytes);
 }
 
 function filetypeName(ft: number): ForeignMachOFileType | null {
