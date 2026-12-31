@@ -1,0 +1,71 @@
+{
+  "schema": "zerolang-media-composition-pilot-v1",
+  "description": "Phase 0 PR-00a 3-arch caller-callee composition pilot: paeth_reconstruct_byte calling verbatim catalog/png/paeth_predictor@0.0.0 across linux-x86_64 (call rel32), linux-aarch64 (bl rel26), and wasm32 (internal call 0).",
+  "wasm_composition_note": "Single-module internal call 0 proves cleanly via --callee. Cross-module calls between separate catalog .wasm bundles are not supported under verbatim-copy rules; multi-bundle wasm32 pipelines compose at the host/app layer over linear memory.",
+  "digests": {
+    "catalog/png/paeth_predictor@0.0.0/arm64/code.hex": "sha256:99aa8955d4ccf099a150e6443f115b8bfb44e21421aca30ac12e366b090bc3c0",
+    "catalog/png/paeth_predictor@0.0.0/x86_64/code.hex": "sha256:56c49ecbc21a8d50f12ce35ce64e376168f2d80471e5386cf676b8b365e38120",
+    "test/experimental/fixtures/media-composition-pilot/paeth_predictor.native.spec.json": "sha256:7aa78a7bf36cdc7582a14093efac9948f5140800a54edfb1ba88de5b5307e8e2",
+    "test/experimental/fixtures/media-composition-pilot/paeth_predictor.wasm32.spec.json": "sha256:b9768600b24ca48a3f02639d1eeac0730f969915c8c092f2feee6d3805d26af1",
+    "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.arm64.hex": "sha256:a8768f33b39a8eb96732f08be60894282d29ee3109f6db537668cc5ab900facd",
+    "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.arm64.spec.json": "sha256:69fd1ee305a112367bbf8999a9d81cef32abe96fad03ccf2ab7a2051d3f68d0f",
+    "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.wasm32.hex": "sha256:9876347eadb27573d92a01e807296110652199ab7a2a0c21e275ef87d3307b83",
+    "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.wasm32.spec.json": "sha256:9e278bbf54a46f3b54fa19d3904749b82aa2578d7a8549cf245aaf786242236e",
+    "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.x86_64.hex": "sha256:d49765056db8cddaa1830e11f8e94dc15a613f1f2761f5dc6f86b04a92ce972c",
+    "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.x86_64.spec.json": "sha256:69fd1ee305a112367bbf8999a9d81cef32abe96fad03ccf2ab7a2051d3f68d0f"
+  },
+  "targets": [
+    {
+      "id": "png/paeth_reconstruct_byte:linux-x86_64",
+      "target": "linux-x86_64",
+      "hex": "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.x86_64.hex",
+      "offset": 0,
+      "length": 19,
+      "spec": "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.x86_64.spec.json",
+      "fp_model": "refuse",
+      "smt_only": true,
+      "callees": [
+        {
+          "kind": "native",
+          "rel_offset": "0x13",
+          "hex": "catalog/png/paeth_predictor@0.0.0/x86_64/code.hex",
+          "spec": "test/experimental/fixtures/media-composition-pilot/paeth_predictor.native.spec.json"
+        }
+      ]
+    },
+    {
+      "id": "png/paeth_reconstruct_byte:linux-aarch64",
+      "target": "linux-aarch64",
+      "hex": "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.arm64.hex",
+      "offset": 0,
+      "length": 28,
+      "spec": "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.arm64.spec.json",
+      "fp_model": "refuse",
+      "smt_only": true,
+      "callees": [
+        {
+          "kind": "native",
+          "rel_offset": "0x1c",
+          "hex": "catalog/png/paeth_predictor@0.0.0/arm64/code.hex",
+          "spec": "test/experimental/fixtures/media-composition-pilot/paeth_predictor.native.spec.json"
+        }
+      ]
+    },
+    {
+      "id": "png/paeth_reconstruct_byte:wasm32",
+      "target": "wasm32",
+      "wasm_hex": "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.wasm32.hex",
+      "func": "paeth_reconstruct_byte",
+      "spec": "test/experimental/fixtures/media-composition-pilot/paeth_reconstruct.wasm32.spec.json",
+      "fp_model": "refuse",
+      "smt_only": false,
+      "callees": [
+        {
+          "kind": "wasm",
+          "func": "paeth_predictor",
+          "spec": "test/experimental/fixtures/media-composition-pilot/paeth_predictor.wasm32.spec.json"
+        }
+      ]
+    }
+  ]
+}

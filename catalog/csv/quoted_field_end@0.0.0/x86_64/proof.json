@@ -1,13 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-x86_64",
-  "reg_bindings": {
-    "buf": "rdi",
-    "len": "rsi"
-  },
-  "ret_bindings": {
-    "close_off": "rax"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -55,18 +48,6 @@
             }
           },
           {
-            "op": "ule",
-            "a": {
-              "op": "reg",
-              "name": "rax",
-              "sort": "u64"
-            },
-            "b": {
-              "op": "param",
-              "name": "len"
-            }
-          },
-          {
             "op": "uge",
             "a": {
               "op": "param",
@@ -76,6 +57,24 @@
               "op": "lit",
               "sort": "u64",
               "v": 2
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "buf",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 34
             }
           },
           {
@@ -89,6 +88,43 @@
               "op": "lit",
               "sort": "u64",
               "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "bitxor",
+              "a": {
+                "op": "fold_at",
+                "name": "qp",
+                "index": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
             }
           },
           {
@@ -108,19 +144,74 @@
                 }
               },
               {
-                "op": "uge",
+                "op": "eq",
                 "a": {
                   "op": "reg",
-                  "name": "rax",
+                  "name": "rdx",
                   "sort": "u64"
                 },
                 "b": {
                   "op": "lit",
                   "sort": "u64",
-                  "v": 2
+                  "v": 1
                 }
               }
             ]
+          },
+          {
+            "op": "forall_u64",
+            "var": "i",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            },
+            "hi": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "not",
+              "x": {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "fold_at",
+                      "name": "qp",
+                      "index": {
+                        "op": "var",
+                        "name": "i"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  },
+                  {
+                    "op": "ne",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "buf",
+                      "off": {
+                        "op": "var",
+                        "name": "i"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 34
+                    }
+                  }
+                ]
+              }
+            }
           }
         ]
       }

@@ -656,6 +656,143 @@ jobs:
         if: matrix.runtime == 'node' && matrix.shard == 1
         run: pnpm run test:prove:stability
 
+  catalog-prove:
+    name: Verify (catalog Z3 5.4.1 proofs, node, shard ${{ matrix.shard }} of 8)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - name: Install pinned Z3 5.4.1 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          command -v unzip >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends unzip)
+          curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip" -o /tmp/z3.zip
+          echo "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85  /tmp/z3.zip" | sha256sum -c -
+          unzip -q /tmp/z3.zip -d /tmp/z3
+          sudo install -m 0755 /tmp/z3/z3-5.4.1-x64-glibc-2.39/bin/z3 /usr/local/bin/z3
+          z3 --version | grep -q "Z3 version 5.4.1"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Reconcile catalog proof obligation inventory and shards
+        if: matrix.shard == 1
+        run: node scripts/catalog-prove-shard.ts --reconcile --shards 8 --known-failing scripts/catalog-prove-known-failing.json --json
+
+      - name: Run zero-skip catalog Z3 proofs (node, shard ${{ matrix.shard }} of 8)
+        env:
+          ZERO_REQUIRE_Z3: "1"
+        run: |
+          set -euo pipefail
+          rc=0
+          node scripts/catalog-prove-shard.ts --shard ${{ matrix.shard }} --shards 8 --rlimit 100000000 --timeout-ms 60000 --known-failing scripts/catalog-prove-known-failing.json --no-cache --json > /tmp/catalog-prove-shard.json || rc=$?
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync("/tmp/catalog-prove-shard.json", "utf8"));
+            console.log({ ok: r.ok, shard: r.shard, shards: r.shards, totalObligations: r.totalObligations, shardObligations: r.shardObligations, proved: r.proved, failed: r.failed, knownFailed: r.knownFailed, unexpectedFailed: r.unexpectedFailed, unexpectedlyProved: r.unexpectedlyProved, elapsedMs: r.elapsedMs });
+            if (!r.ok) {
+              for (const x of r.results.filter((y) => !y.ok)) {
+                console.error(`  FAIL ${x.obligationId} [${x.verdict}] (${x.elapsedMs}ms): ${x.message ?? ""}`);
+              }
+              process.exit(1);
+            }
+          '
+          exit "$rc"
+
+      - name: Upload catalog proof shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-prove-node-shard-${{ matrix.shard }}
+          path: /tmp/catalog-prove-shard.json
+          retention-days: 3
+          if-no-files-found: ignore
+
+  catalog-prove-strict:
+    name: Verify (catalog Z3 5.4.1 proofs, scriptc --strict parity shard 1 of 8)
+    needs: [changes, build-zero]
+    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Z3 5.4.1 (Linux x86_64)
+        run: |
+          set -euo pipefail
+          command -v unzip >/dev/null || (sudo apt-get update && sudo apt-get install -y --no-install-recommends unzip)
+          curl -fsSL "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3-5.4.1-x64-glibc-2.39.zip" -o /tmp/z3.zip
+          echo "b548bac48ef2452b4e09ea2945cf4b011d5f43fcf39e4799df268ee7e0769d85  /tmp/z3.zip" | sha256sum -c -
+          unzip -q /tmp/z3.zip -d /tmp/z3
+          sudo install -m 0755 /tmp/z3/z3-5.4.1-x64-glibc-2.39/bin/z3 /usr/local/bin/z3
+          z3 --version | grep -q "Z3 version 5.4.1"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Download built dist binaries
+        uses: actions/download-artifact@v4
+        with:
+          name: zero-dist-linux-x64
+          path: dist
+
+      - name: Restore executable permissions on dist binaries
+        run: chmod +x dist/zero dist/guest-exec dist/guest-debug dist/guest-prof
+
+      - name: Run zero-skip catalog Z3 proofs (scriptc --strict parity shard 1 of 8)
+        env:
+          ZERO_REQUIRE_Z3: "1"
+          ZERO_BIN: dist/zero
+        run: |
+          set -euo pipefail
+          rc=0
+          node scripts/catalog-prove-shard.ts --shard 1 --shards 8 --rlimit 100000000 --timeout-ms 60000 --known-failing scripts/catalog-prove-known-failing.json --no-cache --json > /tmp/catalog-prove-strict.json || rc=$?
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync("/tmp/catalog-prove-strict.json", "utf8"));
+            console.log({ ok: r.ok, shard: r.shard, shards: r.shards, totalObligations: r.totalObligations, shardObligations: r.shardObligations, proved: r.proved, failed: r.failed, knownFailed: r.knownFailed, unexpectedFailed: r.unexpectedFailed, unexpectedlyProved: r.unexpectedlyProved, elapsedMs: r.elapsedMs });
+            if (!r.ok) {
+              for (const x of r.results.filter((y) => !y.ok)) {
+                console.error(`  FAIL ${x.obligationId} [${x.verdict}] (${x.elapsedMs}ms): ${x.message ?? ""}`);
+              }
+              process.exit(1);
+            }
+          '
+          exit "$rc"
+
+      - name: Upload catalog proof strict shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: catalog-prove-strict-shard-1
+          path: /tmp/catalog-prove-strict.json
+          retention-days: 3
+          if-no-files-found: ignore
+
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)
     needs: changes
@@ -938,6 +1075,8 @@ jobs:
       - wasm-crosscheck
       - wasm-lockstep
       - prove
+      - catalog-prove
+      - catalog-prove-strict
       - arm64-model-vs-cpu
       - xplat-darwin-arm64
       - xplat-win32-x64

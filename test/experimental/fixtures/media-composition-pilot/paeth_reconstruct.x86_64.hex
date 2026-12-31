@@ -1,0 +1,37 @@
+; Media Depth PR-00a Composition Pilot (linux-x86_64)
+; Caller paeth_reconstruct_byte(a=rdi, b=rsi, c=rdx, raw=rcx) at 0x00..0x13 (19 bytes)
+; Calls verbatim catalog/png/paeth_predictor@0.0.0/x86_64/code.hex at 0x13..0x56 (67 bytes)
+0000: 53                    ; push rbx
+0001: 48 89 cb              ; mov rbx, rcx
+0004: e8 0a 00 00 00        ; call +0x0a -> 0x13 (png/paeth_predictor)
+0009: 48 01 d8              ; add rax, rbx
+000c: 25 ff 00 00 00        ; and eax, 0xff
+0011: 5b                    ; pop rbx
+0012: c3                    ; ret
+; --- Verbatim catalog/png/paeth_predictor@0.0.0/x86_64/code.hex (67 bytes) ---
+0013: 49 89 f0              ; mov r8, rsi
+0016: 49 29 d0              ; sub r8, rdx
+0019: 49 89 f9              ; mov r9, rdi
+001c: 49 29 d1              ; sub r9, rdx
+001f: 4f 8d 14 08           ; lea r10, [r8+r9]
+0023: 4d 85 c0              ; test r8, r8
+0026: 79 03                 ; jns +3
+0028: 49 f7 d8              ; neg r8
+002b: 4d 85 c9              ; test r9, r9
+002e: 79 03                 ; jns +3
+0030: 49 f7 d9              ; neg r9
+0033: 4d 85 d2              ; test r10, r10
+0036: 79 03                 ; jns +3
+0038: 49 f7 da              ; neg r10
+003b: 4d 39 c8              ; cmp r8, r9
+003e: 7f 09                 ; jg check_b
+0040: 4d 39 d0              ; cmp r8, r10
+0043: 7f 04                 ; jg check_b
+0045: 48 89 f8              ; mov rax, rdi
+0048: c3                    ; ret
+0049: 4d 39 d1              ; check_b: cmp r9, r10
+004c: 7f 04                 ; jg ret_c
+004e: 48 89 f0              ; mov rax, rsi
+0051: c3                    ; ret
+0052: 48 89 d0              ; ret_c: mov rax, rdx
+0055: c3                    ; ret
