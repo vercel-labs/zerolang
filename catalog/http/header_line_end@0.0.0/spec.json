@@ -431,49 +431,28 @@
                     "name": "len"
                   },
                   "body": {
-                    "op": "and",
-                    "args": [
-                      {
-                        "op": "ule",
+                    "op": "eq",
+                    "a": {
+                      "op": "fold_at",
+                      "name": "dfa",
+                      "index": {
+                        "op": "add",
                         "a": {
-                          "op": "fold_at",
-                          "name": "dfa",
-                          "index": {
-                            "op": "var",
-                            "name": "k"
-                          }
+                          "op": "var",
+                          "name": "k"
                         },
                         "b": {
                           "op": "lit",
                           "sort": "u64",
-                          "v": 3
-                        }
-                      },
-                      {
-                        "op": "eq",
-                        "a": {
-                          "op": "fold_at",
-                          "name": "dfa",
-                          "index": {
-                            "op": "add",
-                            "a": {
-                              "op": "var",
-                              "name": "k"
-                            },
-                            "b": {
-                              "op": "lit",
-                              "sort": "u64",
-                              "v": 1
-                            }
-                          }
-                        },
-                        "b": {
-                          "op": "lit",
-                          "sort": "u64",
-                          "v": 5
+                          "v": 1
                         }
                       }
-                    ]
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 5
+                    }
                   }
                 }
               ]
