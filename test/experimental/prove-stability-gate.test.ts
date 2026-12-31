@@ -17,11 +17,15 @@ import {
   type StabilityBaseline,
 } from "../../scripts/prove-stability-gate.ts";
 import {
+  MAX_SOLVER_RLIMIT,
+  Z3_DETERMINISTIC_ARGV,
   clampSolverRlimit,
   computeProofCacheKey,
   parseBitwuzlaStatsOutput,
   parseZ3StatsOutput,
   resolveSolver,
+  sha256Smt,
+  solveVcBatchWithEvidence,
   type ProofCacheKeyInputs,
   type SolvedQueryRecord,
 } from "../../src/experimental/prove/index.ts";
@@ -74,10 +78,16 @@ test("parseBitwuzlaStatsOutput parses valid verdict + deterministic counters and
   assert.equal(errOut.verdict, null);
 });
 
-test("clampSolverRlimit and computeProofCacheKey bind rlimit cleanly", () => {
+test("clampSolverRlimit, Z3_DETERMINISTIC_ARGV, and computeProofCacheKey bind rlimit cleanly", () => {
   assert.equal(clampSolverRlimit(0), 1);
   assert.equal(clampSolverRlimit(500_000), 500_000);
-  assert.equal(clampSolverRlimit(999_999_999), 100_000_000);
+  assert.equal(clampSolverRlimit(400_000_000), 400_000_000);
+  assert.equal(clampSolverRlimit(9_999_999_999), MAX_SOLVER_RLIMIT);
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("smt.random_seed=0"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("sat.random_seed=0"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("fp.spacer.random_seed=0"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("sat.threads=1"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("parallel.enable=false"));
 
   const base: ProofCacheKeyInputs = {
     target: "linux-x86_64",
@@ -228,9 +238,13 @@ test("CLI --rlimit flag validates usage and produces deterministic Z3 and Bitwuz
   ];
 
   // Usage validation (works without solvers)
-  for (const bad of ["0", "-5", "abc", "100000001"]) {
+  for (const bad of ["0", "-5", "abc", String(MAX_SOLVER_RLIMIT + 1)]) {
     const r = runCli([...wordArgs, "--solver", "none", "--rlimit", bad]);
     assert.equal(r.status, 2, `expected exit 2 for --rlimit ${bad}, got ${String(r.status)}`);
+  }
+  for (const badSeed of ["-1", "abc", "2147483648"]) {
+    const r = runCli([...wordArgs, "--solver", "none", "--seed", badSeed]);
+    assert.equal(r.status, 2, `expected exit 2 for --seed ${badSeed}, got ${String(r.status)}`);
   }
 
   const z3 = resolveSolver("z3");
@@ -249,6 +263,20 @@ test("CLI --rlimit flag validates usage and produces deterministic Z3 and Bitwuz
     };
     assert.equal(j1.verdict, "PROVED");
     assert.equal(j1.rlimit, 1_000_000);
+
+    // Sync batch with explicit seed must preserve default counterexample extraction on REFUTED VCs.
+    const refutableSmt2 = "(set-logic QF_BV)\n(declare-const p_x (_ BitVec 64))\n(assert (= p_x #x000000000000002a))\n(check-sat)\n";
+    const ceSink: SolvedQueryRecord[] = [];
+    const syncRefuted = solveVcBatchWithEvidence({
+      solver: "z3",
+      vcs: [{ name: "vc_ce_sync", kind: "proof", smt2: refutableSmt2, sha256: sha256Smt(refutableSmt2) }],
+      timeoutMs: 5_000,
+      rlimit: 1_000_000,
+      seed: 1,
+      evidenceSink: ceSink,
+    });
+    assert.equal(syncRefuted.verdict, "REFUTED");
+    assert.ok(syncRefuted.counterexample !== null && syncRefuted.counterexample !== undefined, "sync REFUTED batch must extract default counterexample");
     assert.ok(j1.solved_queries.length > 0);
     for (const q of j1.solved_queries) {
       assert.equal(typeof q.steps, "number", `missing steps on ${q.vc_name}`);

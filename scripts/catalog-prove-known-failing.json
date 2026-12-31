@@ -42,13 +42,6 @@
       "codeSha256": "sha256:899227071d94eb8511a86aa47a9a0763bb9a55c336fced4220a63e166da58c55",
       "specSha256": "sha256:9dafdee94cd66fbb3a1f438f2472f7d516a541fb74210d9d16470b4692ff4b19",
       "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 7)"
-    },
-    {
-      "id": "log/token_bucket_step@0.0.0:linux-x86_64",
-      "allowedVerdict": "UNKNOWN",
-      "codeSha256": "sha256:9678e068c61b8d5a2d93e693899b509015bdad4315462b9d9cc38fd4064daed7",
-      "specSha256": "sha256:906f8e25b6bc0391d076f97dc1f41b844cc679f21e835a97761748553693e533",
-      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under timeout=60000ms / rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
     }
   ]
 }
