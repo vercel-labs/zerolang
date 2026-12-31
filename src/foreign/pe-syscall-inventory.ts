@@ -293,17 +293,21 @@ function buildPeInventoryFromParsed(
       ) {
         wholeImageTargetRvas.add(startRva + ins.branchTarget);
       }
-      if (ins.opClass === "jmp_indirect") {
-        let verifiedIatJmp = false;
+      if (
+        ins.opClass === "jmp_indirect" ||
+        ins.opClass === "call_indirect" ||
+        (ins.opClass === "call" && ins.branchTarget === null)
+      ) {
+        let verifiedIatTarget = false;
         if (
           pe.target === "win32-x86_64" &&
           ins.memAccess.length === 1 &&
           ins.memAccess[0]!.ripRelative === true
         ) {
           const slotRva = startRva + ins.offset + ins.length + ins.memAccess[0]!.disp;
-          if (iatSlotRvas.has(slotRva)) verifiedIatJmp = true;
+          if (iatSlotRvas.has(slotRva)) verifiedIatTarget = true;
         }
-        if (!verifiedIatJmp) wholeImageHasUnverifiedJump = true;
+        if (!verifiedIatTarget) wholeImageHasUnverifiedJump = true;
       }
       const enc = classifyRawEncoding(pe.target, ins);
       if (enc === null) {
@@ -360,11 +364,19 @@ function buildPeInventoryFromParsed(
     }
   };
 
-  const allCoveredSpans: { readonly start: number; readonly end: number }[] = [];
+  // Key covered symbol spans by `(rva - file_offset)` mapping delta so a symbol covering bytes in
+  // one executable mapping NEVER suppresses gap scanning of an unsymbolized alias mapping at another RVA!
+  const coveredSpansByMapping = new Map<number, { readonly start: number; readonly end: number }[]>();
   for (let i = 0; i < textSymbols.length; i++) {
     const s = textSymbols[i]!;
     scanRange(s.name, s.rva, s.vaddr, s.file_offset, s.size, !overlappingSymIdx.has(i));
-    allCoveredSpans.push({ start: s.file_offset, end: s.file_offset + s.size });
+    const delta = s.rva - s.file_offset;
+    let spans = coveredSpansByMapping.get(delta);
+    if (spans === undefined) {
+      spans = [];
+      coveredSpansByMapping.set(delta, spans);
+    }
+    spans.push({ start: s.file_offset, end: s.file_offset + s.size });
   }
   // When scanning the whole image (no --match filter):
   //   1. Merge all executable section file ranges into DISJOINT sorted intervals (covering full
@@ -442,7 +454,9 @@ function buildPeInventoryFromParsed(
       appendDisjointBucket(rawExecSpans, null);
     }
 
-    allCoveredSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    for (const spans of coveredSpansByMapping.values()) {
+      spans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    }
     // Decode uncovered executable gaps per distinct (fileOff -> RVA) mapping so aliased PE sections
     // mapping the same file bytes at multiple RVAs still contribute their relative branch targets
     // (strictly bounded by `MAX_TOTAL_DECODED_BYTES` and `MAX_PE_SCAN_RANGES` fail-closed).
@@ -477,10 +491,11 @@ function buildPeInventoryFromParsed(
     for (let i = 0; i < perMappingExec.length; i++) {
       if (truncated) break;
       const iv = perMappingExec[i]!;
+      const mappingCovered = coveredSpansByMapping.get(iv.rvaBase - iv.start) ?? [];
       let cursor = iv.start;
-      for (let k = 0; k < allCoveredSpans.length; k++) {
+      for (let k = 0; k < mappingCovered.length; k++) {
         if (truncated) break;
-        const cov = allCoveredSpans[k]!;
+        const cov = mappingCovered[k]!;
         if (cov.end <= iv.start) continue;
         if (cov.start >= iv.end) break;
         if (cov.start > cursor) {

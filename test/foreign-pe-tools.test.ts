@@ -954,4 +954,35 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verDualRva = verifyForeignPeContainer(dualRvaPe);
   assert.equal(verDualRva.ok, false);
   assert.equal(verDualRva.code, "pe-policy-refused");
+
+  // 21. Security regression: non-IAT indirect CALL (`call rax` = `ff d0`) MUST invalidate embedded-byte
+  //     exemptions just like an indirect jump, so embedded `0f 05` inside `mov eax, 0x050f9090` is refused!
+  const indCallPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "ind_caller", bytes: [0xff, 0xd0, 0xc3] }, // call rax; ret
+      { name: "emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const verIndCall = verifyForeignPeContainer(indCallPe);
+  assert.equal(verIndCall.ok, false);
+  assert.equal(verIndCall.code, "pe-policy-refused");
+
+  // 22. Security regression: `.tx0` (@ RVA 0x1000, file 0x400..0x405) HAS a `.pdata` symbol covering its
+  //     file bytes, while `.tx1` (@ RVA 0x2000, SAME file 0x400..0x405) has NO symbol of its own -> coverage
+  //     must be keyed by `(mapping/RVA, offset)` so `.tx1` is STILL gap-scanned and its branch into `.tx2`'s
+  //     embedded `0f 05` (@ RVA 0x3003) causes verify-pe to refuse fail-closed!
+  const symAliasPe = new Uint8Array(dualRvaPe);
+  const sadv2 = new DataView(symAliasPe.buffer);
+  // Expand .pdata at 0x800 (RVA 0x3200) to 2 entries (24 bytes):
+  //   entry 0: .tx0 symbol at RVA 0x1000..0x1005 (covers file 0x400..0x405 ONLY at mapping 0x1000!)
+  //   entry 1: .tx2 `tricky` at RVA 0x3000..0x3006
+  sadv2.setUint32(0x58 + 112 + 3 * 8 + 4, 24, true);
+  sadv2.setUint32(0x800, 0x1000, true);
+  sadv2.setUint32(0x804, 0x1005, true);
+  sadv2.setUint32(0x80c, 0x3000, true);
+  sadv2.setUint32(0x810, 0x3006, true);
+  const verSymAlias = verifyForeignPeContainer(symAliasPe);
+  assert.equal(verSymAlias.ok, false);
+  assert.equal(verSymAlias.code, "pe-policy-refused");
 });
