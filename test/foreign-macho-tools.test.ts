@@ -671,4 +671,90 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   } finally {
     rmSync(sdir, { recursive: true, force: true });
   }
+
+  // 10. Undecodable range (`ud2` = `0f 0b` after a branch) drops CFG -> MUST mark CFG incomplete and refuse!
+  const undecRange = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_tramp_undec", bytes: [0xeb, 0x07, 0x0f, 0x0b] }, // jmp +7; ud2 (fails decode!)
+      { name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const invUndec = buildForeignMachOSyscallInventory(undecRange);
+  assert.equal(invUndec.ok, true);
+  assert.equal(invUndec.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(undecRange, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 11. Non-canonical stub in S_SYMBOL_STUBS (`jmp rax` gadget, not `jmp [rip+disp]`) MUST NOT be exempted!
+  const badStubMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 8,
+  });
+  // Write `mov eax, 0x200003b; jmp rax; nop` inside __TEXT,__stubs @ 0x2000
+  const gadgetStub = [0xb8, 0x3b, 0x00, 0x00, 0x02, 0xff, 0xe0, 0x90];
+  for (let i = 0; i < gadgetStub.length; i++) badStubMacho[0x2000 + i] = gadgetStub[i]!;
+  assert.equal(verifyForeignMachOContainer(badStubMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 12. Two adjacent file-offset executable sections with DIFFERENT file->VA mappings MUST NOT merge
+  //     (no false cross-section fallthrough of `mov eax, 0x2000004` into `syscall` at a different VA!).
+  const diffMapMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_only_setup", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02] }],
+    stubSymbols: ["_puts"],
+    stubStride: 3,
+  });
+  const dmdv = new DataView(diffMapMacho.buffer);
+  // Make section 2 a regular executable section (`S_REGULAR | S_ATTR_PURE_INSTRUCTIONS`) adjacent in file
+  // right at 0x1005 (after 5-byte section 1 @ 0x1000..0x1005) but mapped at a DIFFERENT VA 0x100005000!
+  const sec2Off = 32 + 72 + 80;
+  dmdv.setBigUint64(sec2Off + 32, 0x100005000n, true); // addr = 0x100005000 (vaBase - start != sec1!)
+  dmdv.setBigUint64(sec2Off + 40, 3n, true); // size = 3
+  dmdv.setUint32(sec2Off + 48, 0x1005, true); // file offset right after section 1!
+  dmdv.setUint32(sec2Off + 64, 0x80000400, true); // S_REGULAR | pure insns
+  // Clear LC_SYMTAB nsyms to 0 so both sections are scanned via the disjoint gap sweep!
+  dmdv.setUint32(32 + (72 + 2 * 80) + 12, 0, true);
+  // Place `syscall; ret` (0f 05 c3) at file offset 0x1005 (VA 0x100005000)
+  diffMapMacho[0x1005] = 0x0f;
+  diffMapMacho[0x1006] = 0x05;
+  diffMapMacho[0x1007] = 0xc3;
+  assert.equal(verifyForeignMachOContainer(diffMapMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 13. Unmapped LC_FUNCTION_STARTS entry (lands in no section) MUST fail closed (`macho-bad-func-starts`).
+  const badFs = new Uint8Array(0x2000);
+  const fdv = new DataView(badFs.buffer);
+  const segSz = 72 + 80;
+  fdv.setUint32(0, 0xfeedfacf, true);
+  fdv.setUint32(4, CPU_TYPE_X86_64, true);
+  fdv.setUint32(12, 2, true); // MH_EXECUTE
+  fdv.setUint32(16, 2, true); // 2 cmds: LC_SEGMENT_64 + LC_FUNCTION_STARTS
+  fdv.setUint32(20, segSz + 16, true);
+  // LC_SEGMENT_64 (__TEXT @ 0x100000000)
+  fdv.setUint32(32, 0x19, true);
+  fdv.setUint32(36, segSz, true);
+  writeFixedStr(badFs, 40, "__TEXT", 16);
+  fdv.setBigUint64(56, 0x100000000n, true);
+  fdv.setBigUint64(64, 0x2000n, true);
+  fdv.setBigUint64(72, 0n, true);
+  fdv.setBigUint64(80, 0x2000n, true);
+  fdv.setUint32(92, 5, true);
+  fdv.setUint32(96, 1, true);
+  writeFixedStr(badFs, 104, "__text", 16);
+  writeFixedStr(badFs, 120, "__TEXT", 16);
+  fdv.setBigUint64(136, 0x100001000n, true);
+  fdv.setBigUint64(144, 4n, true);
+  fdv.setUint32(152, 0x1000, true);
+  fdv.setUint32(168, 0x80000400, true);
+  // LC_FUNCTION_STARTS @ 32 + segSz pointing to ULEB128 delta 0x5000 (-> 0x100005000, outside all sections!)
+  const fsCmd = 32 + segSz;
+  fdv.setUint32(fsCmd, 0x26, true);
+  fdv.setUint32(fsCmd + 4, 16, true);
+  fdv.setUint32(fsCmd + 8, 0x1800, true);
+  fdv.setUint32(fsCmd + 12, 4, true);
+  // ULEB128(0x5000) = [0x80, 0xa0, 0x01, 0x00]
+  badFs[0x1800] = 0x80; badFs[0x1801] = 0xa0; badFs[0x1802] = 0x01; badFs[0x1803] = 0x00;
+  const parsedBadFs = parseForeignMachO(badFs);
+  assert.equal(parsedBadFs.ok, false);
+  assert.equal(parsedBadFs.code, "macho-bad-func-starts");
 });

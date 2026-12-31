@@ -660,20 +660,20 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
   }
 
-  // Reject overlapping non-empty executable sections (in VA or file range) fail-closed so binary
-  // searches over sections and function-start boundaries are strictly deterministic.
+  // Reject overlapping non-empty sections in VA (and overlapping executable sections in file offset)
+  // fail-closed so binary search over `sectionsByAddr` is strictly over non-empty, non-overlapping sections.
   const nonEmptySections = sections.filter((s) => s.size > 0);
-  const execSectionsByVa = nonEmptySections
-    .filter((s) => s.isExecutable)
+  const sectionsByAddr = nonEmptySections
+    .slice()
     .sort((a, b) => (a.addr !== b.addr ? a.addr - b.addr : a.size - b.size));
-  for (let i = 1; i < execSectionsByVa.length; i++) {
-    const prev = execSectionsByVa[i - 1]!;
-    const cur = execSectionsByVa[i]!;
+  for (let i = 1; i < sectionsByAddr.length; i++) {
+    const prev = sectionsByAddr[i - 1]!;
+    const cur = sectionsByAddr[i]!;
     if (cur.addr < prev.addr + prev.size) {
       return {
         ok: false,
         code: "macho-overlapping-sections",
-        message: `executable Mach-O sections ${prev.segname},${prev.sectname} and ${cur.segname},${cur.sectname} overlap in VA`,
+        message: `Mach-O sections ${prev.segname},${prev.sectname} and ${cur.segname},${cur.sectname} overlap in VA`,
       };
     }
   }
@@ -719,18 +719,22 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
     list.push(d.vaddr);
   }
-  const sectionsByAddr = nonEmptySections.slice().sort((a, b) => a.addr - b.addr);
   for (let i = 0; i < funcStartAddrs.length; i++) {
     const a = funcStartAddrs[i]!;
     const sec = findSectionForAddrSorted(sectionsByAddr, a);
-    if (sec !== null && a >= sec.addr && a < sec.addr + sec.size) {
-      let list = boundsBySection.get(sec.index);
-      if (list === undefined) {
-        list = [];
-        boundsBySection.set(sec.index, list);
-      }
-      list.push(a);
+    if (sec === null) {
+      return {
+        ok: false,
+        code: "macho-bad-func-starts",
+        message: `LC_FUNCTION_STARTS entry 0x${a.toString(16)} does not map to any Mach-O section`,
+      };
     }
+    let list = boundsBySection.get(sec.index);
+    if (list === undefined) {
+      list = [];
+      boundsBySection.set(sec.index, list);
+    }
+    list.push(a);
   }
   for (const [, list] of boundsBySection) {
     list.sort((a, b) => a - b);

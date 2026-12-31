@@ -215,6 +215,48 @@ function recoverArm64ConstantX16(
   return val;
 }
 
+function isCanonicalMachOStubRange(
+  target: ForeignMachOTargetId,
+  insns: readonly DecodedInsn[],
+): boolean {
+  if (insns.length === 0) return false;
+  if (target === "darwin-x86_64") {
+    // Every instruction in a canonical x86-64 __TEXT,__stubs section must be either
+    // `jmp qword ptr [rip + disp32]` (lazy/non-lazy pointer slot) or `nop` padding.
+    for (let i = 0; i < insns.length; i++) {
+      const ins = insns[i]!;
+      if (ins.opClass === "nop" || ins.opName === "nop") continue;
+      if (
+        ins.opClass === "jmp_indirect" &&
+        ins.memAccess.length === 1 &&
+        ins.memAccess[0]!.ripRelative === true
+      ) {
+        continue;
+      }
+      return false;
+    }
+    return true;
+  }
+  // Canonical ARM64 dyld stub shape: repeating `adrp x16, ...; ldr x16, [x16, ...]; br x16` (or `nop`).
+  let i = 0;
+  while (i < insns.length) {
+    const ins = insns[i]!;
+    if (ins.opClass === "nop" || ins.opName === "nop") {
+      i += 1;
+      continue;
+    }
+    if (i + 2 >= insns.length) return false;
+    const i1 = insns[i + 1]!;
+    const i2 = insns[i + 2]!;
+    const okAdrp = ins.opName === "adrp" && ins.writesRegs.includes("x16");
+    const okLdr = i1.opName === "ldr" && i1.writesRegs.includes("x16") && i1.readsRegs.includes("x16");
+    const okBr = i2.opClass === "jmp_indirect" && i2.opName === "br" && i2.readsRegs.includes("x16");
+    if (!okAdrp || !okLdr || !okBr) return false;
+    i += 3;
+  }
+  return true;
+}
+
 function classifyEncoding(target: ForeignMachOTargetId, insn: DecodedInsn): MachOSyscallEncoding | null {
   if (target === "darwin-x86_64") {
     if (insn.opName === "syscall") return "syscall";
@@ -326,6 +368,7 @@ function buildInventoryFromParsed(
   const decodedRanges: DecodedMachORange[] = [];
   const wholeImageBranchTargetVas = new Set<number>();
   let wholeImageHasIndirectJump = false;
+  let wholeImageHasUndecodableRange = false;
 
   const decodeAndRecordRange = (
     symName: string | null,
@@ -386,6 +429,9 @@ function buildInventoryFromParsed(
 
     const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, slice);
     if (dec.ok === false) {
+      // Any undecodable executable range may hide outgoing branches targeting a syscall past its
+      // constant setup; mark whole-image CFG incomplete so no raw syscall can claim constant setup.
+      wholeImageHasUndecodableRange = true;
       // Fall back to byte-literal fail-closed scan if a range contains an unsupported opcode.
       if (macho.target === "darwin-x86_64") {
         for (let i = 0; i + 1 < slice.length && sites.length < MAX_MACHO_INVENTORY_SITES; i++) {
@@ -444,9 +490,12 @@ function buildInventoryFromParsed(
     }
 
     // Collect whole-image branch target VAs and indirect jumps from every decoded range.
+    // Only exempt `jmp_indirect` inside S_SYMBOL_STUBS when the range decodes strictly to the
+    // canonical dyld stub shape (`jmp [rip+disp]` on x64; `adrp x16; ldr x16; br x16` on arm64).
+    const canonicalStub = isStubSection && isCanonicalMachOStubRange(macho.target, dec.insns);
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
-      if (!isStubSection && ins.opClass === "jmp_indirect") {
+      if (!canonicalStub && ins.opClass === "jmp_indirect") {
         wholeImageHasIndirectJump = true;
       }
       if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc" || ins.opClass === "call")) {
@@ -483,6 +532,9 @@ function buildInventoryFromParsed(
       rawExecSpans.push({ start: secStart, end: secEnd, vaBase: sec.addr, isStub: sec.isStubs });
     }
     rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    // Only merge adjacent/overlapping spans when they share the exact same linear file->VA mapping
+    // (`vaBase - start`) and stub classification; otherwise keep them separate so VAs never drift
+    // and non-existent runtime fallthroughs are never created.
     const disjointExec: { start: number; end: number; vaBase: number; isStub: boolean }[] = [];
     for (let i = 0; i < rawExecSpans.length; i++) {
       const sp = rawExecSpans[i]!;
@@ -490,9 +542,9 @@ function buildInventoryFromParsed(
         disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub });
       } else {
         const prev = disjointExec[disjointExec.length - 1]!;
-        if (sp.start <= prev.end) {
+        const sameMapping = sp.vaBase - sp.start === prev.vaBase - prev.start;
+        if (sp.start <= prev.end && sameMapping && sp.isStub === prev.isStub) {
           if (sp.end > prev.end) prev.end = sp.end;
-          prev.isStub = prev.isStub && sp.isStub;
         } else {
           disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub });
         }
@@ -612,10 +664,11 @@ function buildInventoryFromParsed(
           continue;
         }
 
+        const cfgIncomplete = wholeImageHasIndirectJump || wholeImageHasUndecodableRange;
         const rawNr =
           macho.target === "darwin-x86_64"
-            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump)
-            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump);
+            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete)
+            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete);
 
         if (rawNr === null) {
           sites.push({
@@ -783,10 +836,11 @@ function buildInventoryFromParsed(
           continue;
         }
         const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
+        const cfgIncomplete = wholeImageHasIndirectJump || wholeImageHasUndecodableRange;
         const rawNr =
           macho.target === "darwin-x86_64"
-            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump)
-            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump);
+            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete)
+            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, cfgIncomplete);
         const decoded =
           rawNr === null
             ? null
