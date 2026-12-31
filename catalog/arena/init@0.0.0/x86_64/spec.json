@@ -190,6 +190,40 @@
           "v": 0
         }
       }
+    },
+    {
+      "op": "forall_u64",
+      "var": "j",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "capacity"
+      },
+      "body": {
+        "op": "eq",
+        "a": {
+          "op": "load_u8",
+          "mem": "post",
+          "ptr": "base",
+          "off": {
+            "op": "var",
+            "name": "j"
+          }
+        },
+        "b": {
+          "op": "load_u8",
+          "mem": "pre",
+          "ptr": "base",
+          "off": {
+            "op": "var",
+            "name": "j"
+          }
+        }
+      }
     }
   ]
 }
