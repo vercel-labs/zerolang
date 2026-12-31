@@ -1956,6 +1956,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   cur.pos += 1;
 
   if (rex.f2) {
+    if (rex.lock) {
+      return fail(cur, offset, "lock prefix is not allowed on f2 0f forms");
+    }
     if (op2 === 0x38) {
       return decodeThreeByteOracle(cur, offset, rex);
     }
@@ -1969,6 +1972,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     return fail(cur, offset, "two-byte opcode f2 0f " + op2.toString(16) + " is not a form this decoder knows");
   }
   if (rex.f3) {
+    if (rex.lock) {
+      return fail(cur, offset, "lock prefix is not allowed on f3 0f forms");
+    }
     if (op2 === 0x1e) {
       if (rex.op16 || rex.present || rex.lock) {
         return fail(cur, offset, "endbr64 is encoded as f3 0f 1e fa only");
@@ -1983,8 +1989,10 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
       return finish(cur, offset, "endbr64", "");
     }
     if (op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) {
-      if (rex.op16 && rex.w) {
-        return fail(cur, offset, "a 66 prefix combined with REX.W is redundant");
+      const f3Shape = twoByteScalarPrefixShape(op2, true);
+      if (f3Shape !== null) {
+        const pfxErr = validateScalar66AndRex(cur.bytes, offset, at, at + 1, rex, f3Shape, false);
+        if (pfxErr !== null) return fail(cur, offset, pfxErr);
       }
       const bSize = widthBytes(rex);
       const eff = effective(cur, rex, bSize);
@@ -2002,13 +2010,29 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   if (rex.op16) {
     const sse = SSE_66.get(op2);
     if (sse !== undefined) {
+      if (rex.lock) return fail(cur, offset, "lock prefix is not allowed on SSE instructions");
       return decodeSseOracle(cur, offset, rex, at, op2, sse);
     }
   } else {
     const sse = SSE_NONE.get(op2);
     if (sse !== undefined) {
+      if (rex.lock) return fail(cur, offset, "lock prefix is not allowed on SSE instructions");
       return decodeSseOracle(cur, offset, rex, at, op2, sse);
     }
+  }
+
+  if (op2 !== 0x38 && op2 !== 0x3a) {
+    const peekModrm2 = at + 1 < cur.bytes.length ? (cur.bytes[at + 1] as number) : -1;
+    if (rex.lock && !isTwoByteLockable(op2, peekModrm2)) {
+      return fail(cur, offset, "two-byte opcode 0f " + op2.toString(16) + " cannot carry a lock prefix here");
+    }
+    const shape2 = twoByteScalarPrefixShape(op2, false);
+    if (shape2 !== null) {
+      const pfxErr = validateScalar66AndRex(cur.bytes, offset, at, at + 1, rex, shape2, false);
+      if (pfxErr !== null) return fail(cur, offset, pfxErr);
+    }
+  } else if (rex.lock) {
+    return fail(cur, offset, "lock prefix is not allowed on three-byte opcodes");
   }
 
   const size = widthBytes(rex);
@@ -2142,6 +2166,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
 
 function finish(cur: Cursor, offset: number, mnemonic: string, operands: string): InsnOrFailure {
   const length = cur.pos - offset;
+  if (length > 15) {
+    return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
+  }
   return {
     ok: true,
     insn: {
@@ -2152,6 +2179,221 @@ function finish(cur: Cursor, offset: number, mnemonic: string, operands: string)
       operands,
     },
   };
+}
+
+type OraclePrefixShape = {
+  readonly modrm: boolean;
+  readonly regIsReg: boolean;
+  readonly opcodeReg: boolean;
+  readonly canWiden: boolean;
+  readonly byteReg: boolean;
+  readonly byteRm: boolean;
+  readonly byteOpcodeReg: boolean;
+  readonly allow66Override: boolean;
+};
+
+function oneBytePrefixShape(op: number, rexB: boolean, modrm: number): OraclePrefixShape | null {
+  const group = modrm >= 0 ? (modrm >> 3) & 7 : -1;
+  if (op <= 0x3d && (op & 7) <= 5) {
+    const f = op & 7;
+    if (f === 0 || f === 2) {
+      return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: false, byteReg: true, byteRm: true, byteOpcodeReg: false, allow66Override: false };
+    }
+    if (f === 1 || f === 3) {
+      return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+    }
+    if (f === 4) {
+      return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+    }
+    return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op >= 0x50 && op <= 0x5f) {
+    return { modrm: false, regIsReg: false, opcodeReg: true, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op === 0x63) {
+    return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op === 0x68 || op === 0x6a || (op >= 0x70 && op <= 0x7f) || op === 0x9c || op === 0x9d || op === 0xc3 || op === 0xc9 || op === 0xe8 || op === 0xe9 || op === 0xeb || op === 0xf5 || op === 0xf8 || op === 0xf9 || op === 0xfc || op === 0xfd) {
+    return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op === 0x69 || op === 0x6b || op === 0x85 || op === 0x87 || op === 0x89 || op === 0x8b || op === 0x8d) {
+    return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op === 0x80 || op === 0xc0 || op === 0xc6 || op === 0xd0 || op === 0xd2 || op === 0xf6 || op === 0xfe) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: true, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op === 0x81 || op === 0x83 || op === 0xc1 || op === 0xc7 || op === 0xd1 || op === 0xd3 || op === 0xf7) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op === 0x84 || op === 0x86 || op === 0x88 || op === 0x8a) {
+    return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: false, byteReg: true, byteRm: true, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op === 0x8f) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op === 0x90) {
+    return rexB
+      ? { modrm: false, regIsReg: false, opcodeReg: true, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true }
+      : { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op >= 0x91 && op <= 0x97) {
+    return { modrm: false, regIsReg: false, opcodeReg: true, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op === 0x98 || op === 0x99 || op === 0xa5 || op === 0xa7 || op === 0xa9 || op === 0xab || op === 0xad || op === 0xaf) {
+    return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op === 0xa4 || op === 0xa6 || op === 0xa8 || op === 0xaa || op === 0xac || op === 0xae) {
+    return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op >= 0xb0 && op <= 0xb7) {
+    return { modrm: false, regIsReg: false, opcodeReg: true, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: true, allow66Override: false };
+  }
+  if (op >= 0xb8 && op <= 0xbf) {
+    return { modrm: false, regIsReg: false, opcodeReg: true, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op === 0xff) {
+    const isJmpCallPush = group === 2 || group === 4 || group === 6;
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: !isJmpCallPush, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: !isJmpCallPush };
+  }
+  return null;
+}
+
+function twoByteScalarPrefixShape(op2: number, f3: boolean): OraclePrefixShape | null {
+  if (f3) {
+    if (op2 === 0xb8 || op2 === 0xbc || op2 === 0xbd) {
+      return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+    }
+    return null;
+  }
+  if (op2 === 0x05 || op2 === 0x01 || op2 === 0xa2 || (op2 >= 0x80 && op2 <= 0x8f)) {
+    return { modrm: false, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op2 === 0x1f) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op2 >= 0xc8 && op2 <= 0xcf) {
+    return { modrm: false, regIsReg: false, opcodeReg: true, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op2 >= 0x90 && op2 <= 0x9f) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: false, byteReg: false, byteRm: true, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op2 === 0xb0 || op2 === 0xc0) {
+    return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: false, byteReg: true, byteRm: true, byteOpcodeReg: false, allow66Override: false };
+  }
+  if (op2 === 0xba) {
+    return { modrm: true, regIsReg: false, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (op2 === 0xb6 || op2 === 0xbe) {
+    return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: true, byteOpcodeReg: false, allow66Override: true };
+  }
+  if (
+    (op2 >= 0x40 && op2 <= 0x4f) ||
+    op2 === 0xa3 || op2 === 0xa4 || op2 === 0xa5 || op2 === 0xab ||
+    op2 === 0xac || op2 === 0xad || op2 === 0xaf || op2 === 0xb1 ||
+    op2 === 0xb3 || op2 === 0xb7 || op2 === 0xbb || op2 === 0xbc ||
+    op2 === 0xbd || op2 === 0xbf || op2 === 0xc1
+  ) {
+    return { modrm: true, regIsReg: true, opcodeReg: false, canWiden: true, byteReg: false, byteRm: false, byteOpcodeReg: false, allow66Override: true };
+  }
+  return null;
+}
+
+function validateScalar66AndRex(
+  bytes: readonly number[],
+  offset: number,
+  opcodeAt: number,
+  modrmAt: number,
+  rex: Rex,
+  shape: OraclePrefixShape,
+  is1ByteNop: boolean,
+): string | null {
+  if (rex.op16) {
+    const isCanonical66Nop =
+      is1ByteNop && !rex.present && !rex.f2 && !rex.f3 && !rex.lock && !rex.extraOp16 && !rex.csSeg && opcodeAt === offset + 1;
+    if (!isCanonical66Nop) {
+      if (!shape.allow66Override) {
+        return "a 66 prefix is not allowed on this instruction";
+      }
+      if (rex.w) {
+        return "a 66 prefix combined with REX.W is redundant";
+      }
+    }
+  }
+  if (!rex.present) return null;
+  if (
+    is1ByteNop &&
+    rex.w && !rex.r && !rex.x && !rex.b &&
+    !rex.op16 && !rex.f2 && !rex.f3 && !rex.lock && !rex.csSeg &&
+    opcodeAt === offset + 1
+  ) {
+    return null;
+  }
+  const modrm = shape.modrm && modrmAt < bytes.length ? (bytes[modrmAt] as number) : -1;
+  const mod = modrm < 0 ? 0 : modrm >> 6;
+  const rmLow = modrm < 0 ? 0 : modrm & 7;
+  const regLow = modrm < 0 ? 0 : (modrm >> 3) & 7;
+  let hasSib = false;
+  let hasBaseReg = false;
+  if (modrm >= 0 && mod !== 3) {
+    if (rmLow === 4 && modrmAt + 1 < bytes.length) {
+      hasSib = true;
+      const sibByte = bytes[modrmAt + 1] as number;
+      hasBaseReg = !((sibByte & 7) === 5 && mod === 0);
+    } else if (!(mod === 0 && rmLow === 5)) {
+      hasBaseReg = true;
+    }
+  }
+  const rmIsReg = modrm >= 0 && mod === 3;
+  const opByte = bytes[opcodeAt] as number;
+  const opcodeRegLow = opByte & 7;
+  const unusedBit =
+    (rex.w && !shape.canWiden) ||
+    (rex.r && !shape.regIsReg) ||
+    (rex.x && !hasSib) ||
+    (rex.b && !(shape.opcodeReg || rmIsReg || hasBaseReg));
+  if (unusedBit) {
+    return "a set bit of the REX prefix changes nothing about this instruction";
+  }
+  if (!rex.w && !rex.r && !rex.x && !rex.b) {
+    const renamesByte =
+      (shape.byteReg && shape.regIsReg && regLow >= 4) ||
+      (shape.byteRm && rmIsReg && rmLow >= 4) ||
+      (shape.byteOpcodeReg && opcodeRegLow >= 4);
+    if (!renamesByte) {
+      return "the REX prefix changes nothing about this instruction";
+    }
+  }
+  return null;
+}
+
+function isTwoByteLockable(op2: number, modrm: number): boolean {
+  if (modrm < 0 || (modrm >> 6) === 3) return false;
+  if (op2 === 0xab || op2 === 0xb3 || op2 === 0xbb || op2 === 0xb0 || op2 === 0xb1 || op2 === 0xc0 || op2 === 0xc1) {
+    return true;
+  }
+  if (op2 === 0xba) {
+    const group = (modrm >> 3) & 7;
+    return group >= 5;
+  }
+  return false;
+}
+
+function isOneByteLockable(op: number, modrm: number): boolean {
+  if (modrm < 0 || (modrm >> 6) === 3) return false;
+  if (op <= 0x31 && ((op & 7) === 0 || (op & 7) === 1)) {
+    return true;
+  }
+  const group = (modrm >> 3) & 7;
+  if (op === 0x80 || op === 0x81 || op === 0x83) {
+    return group !== 7;
+  }
+  if (op === 0xf6 || op === 0xf7) {
+    return group === 2 || group === 3;
+  }
+  if (op === 0xfe || op === 0xff) {
+    return group === 0 || group === 1;
+  }
+  return false;
 }
 
 /** Decodes one instruction at `offset`. */
@@ -2307,6 +2549,9 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
     return decodeTwoByteForm(cur, offset, rex);
   }
   if (rex.f3 || rex.f2) {
+    if (rex.lock) {
+      return fail(cur, offset, "lock prefix is not allowed with rep/repne");
+    }
     if (op === 0x90) {
       if (!rex.f3 || rex.op16 || rex.present) {
         return fail(cur, offset, "pause is encoded as f3 90 only");
@@ -2336,6 +2581,16 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   const entry = slot === undefined ? null : slot;
   if (entry === null) {
     return fail(cur, offset, "opcode " + op.toString(16) + " is not a form this decoder knows");
+  }
+
+  const peekModrm1 = cur.pos < bytes.length ? (bytes[cur.pos] as number) : -1;
+  if (rex.lock && !isOneByteLockable(op, peekModrm1)) {
+    return fail(cur, offset, "opcode " + op.toString(16) + " cannot carry a lock prefix here");
+  }
+  const shape1 = oneBytePrefixShape(op, rex.b, peekModrm1);
+  if (shape1 !== null) {
+    const pfxErr = validateScalar66AndRex(bytes, offset, opcodeAt, opcodeAt + 1, rex, shape1, op === 0x90 && !rex.b);
+    if (pfxErr !== null) return fail(cur, offset, pfxErr);
   }
 
   const size = formSize(rex, entry.size);
@@ -2434,11 +2689,17 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   if (entry.mnemonic === "lea") {
     const eff = effective(cur, rex, size);
     if (eff.ok === false) return eff;
+    if (eff.value.reg !== null) {
+      return fail(cur, offset, "lea with a register source is not encodable");
+    }
     const modrm = bytes[opcodeAt + 1] as number;
     const reg = nameOf(((modrm >> 3) & 7) | (rex.r ? 8 : 0), size, rex.present);
     return finish(cur, offset, "lea", reg + "," + eff.value.text);
   }
   if (layout === "reg,m32") {
+    if (!rex.w) {
+      return fail(cur, offset, "63 without REX.W is arpl, not movsxd");
+    }
     const eff = effective(cur, rex, 4);
     if (eff.ok === false) return eff;
     const modrm = bytes[opcodeAt + 1] as number;
