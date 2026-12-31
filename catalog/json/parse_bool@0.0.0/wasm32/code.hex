@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 08                                                                         ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                       ; (i32, i32, i32) -> i32
+0012: 03 02                                                                         ; function section
+0014: 01 00                                                                         ; 1 func: type 0
+0016: 05 04                                                                         ; memory section
+0018: 01 01 01 01                                                                   ; 1 mem: min=1 max=1
+001c: 07 17                                                                         ; export section
+001e: 02                                                                            ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" mem 0
+0028: 0a 70 61 72 73 65 5f 62 6f 6f 6c 00 00                                        ; export "parse_bool" func 0
+0035: 0a ec 01                                                                      ; code section
+0038: 01 e9 01                                                                      ; 1 body, 233 bytes
+003b: 01 05 7f                                                                      ; 5 i32 locals: 3=w, 4=n, 5=v, 6=d, 7=addr
+003e: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                           ; if len > 4096 ret -1
+004a: 20 01 41 04 49 04 40 41 7f 0f 0b                                              ; if len < 4 ret -1
+0055: 20 00 41 fc ff 03 4b 04 40 41 7f 0f 0b                                        ; if buf > 65532 ret -1
+0062: 20 02 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; if out_val > 65535 ret -1
+006f: 20 00 28 00 00 22 03                                                          ; w = u32le(buf[0..4])
+0076: 41 f4 e4 d5 ab 06 46 04 40 41 04 21 04 41 01 21 05 05                         ; if "true" { n=4; v=1 } else
+0088: 20 01 41 05 49 04 40 41 7f 0f 0b                                              ; if len < 5 ret -1
+0093: 20 00 41 fb ff 03 4b 04 40 41 7f 0f 0b                                        ; if buf > 65531 ret -1
+00a0: 20 03 41 e6 c2 b1 9b 07 46 20 00 2d 00 04 41 e5 00 46 71 45 04 40 41 7f 0f 0b ; if !"false" ret -1
+00ba: 41 05 21 04 41 00 21 05 0b                                                    ; n=5; v=0; end if
+00c3: 20 04 20 01 49 04 40                                                          ; if n < len
+00ca: 20 00 20 04 6a 22 07 41 80 80 04 4f 04 40 41 7f 0f 0b                         ; if (addr=buf+n) >= 65536 ret -1
+00dc: 20 07 2d 00 00 22 06                                                          ; d = buf[n]
+00e3: 41 20 46 20 06 41 09 46 72 20 06 41 0a 46 72 20 06 41 0d 46 72 20 06 41 2c 46 72 20 06 41 fd 00 46 72 20 06 41 dd 00 46 72 20 06 41 3a 46 72 45 04 40 41 7f 0f 0b 0b ; if !delim ret -1
+011a: 20 02 20 05 3a 00 00                                                          ; out_val[0] = v (u8)
+0121: 20 04 0b                                                                      ; return n, end
