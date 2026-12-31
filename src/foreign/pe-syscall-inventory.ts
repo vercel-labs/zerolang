@@ -548,18 +548,18 @@ function buildPeInventoryFromParsed(
       }
       return count;
     };
-    const wholeImageHasUnverifiedRet = wholeImageHasRet && wholeImageMutatesReturnControl;
+    // Fail closed on x86-64 embedded kernel-trap bytes inside immediates/operands: without a
+    // full whole-program return-target proof, ANY `ret` (or unproven indirect jump/call) can jump
+    // straight into an immediate holding `0f 05` / `0f 34` / `cd 2e` / `cd 80`. Drop the exemption
+    // whenever ANY `ret` or unproven indirect control flow exists (fail closed!).
+    const hasUnprovenControlFlow = wholeImageHasUnverifiedJump || wholeImageHasRet;
     for (let i = 0; i < candidateEmbedded.length; i++) {
       const c = candidateEmbedded[i]!;
-      // Fail closed if the file bytes are mapped executable in more than one section (an alias
-      // mapping at another RVA could reach the embedded trap directly!), OR if any target lands
-      // mid-instruction, OR if any unverified indirect jump/call/ret/undecodable range exists.
       const mappedMultipleExec =
         countExecSectionsCoveringFileOff(c.fileOff) > 1 ||
         countExecSectionsCoveringFileOff(c.fileOff + 1) > 1;
       if (
-        wholeImageHasUnverifiedJump ||
-        wholeImageHasUnverifiedRet ||
+        hasUnprovenControlFlow ||
         mappedMultipleExec ||
         hasInteriorTarget(c.insStartRva, c.insEndRva)
       ) {

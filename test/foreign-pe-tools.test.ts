@@ -406,8 +406,9 @@ test("PE32+ ARM64 (0xAA64): symbols, disassemble, verify-leaf, syscalls-inventor
   }
 });
 
-test("PE32+ x86-64 (0x8664) & raw COFF .obj (ARM64 + AMD64): filters embedded 0f 05 and parses COFF symbols", () => {
-  // Embedded `0f 05` inside `movabs rax, ...; ret` -> must be filtered with 0 raw syscalls!
+test("PE32+ x86-64 (0x8664) & raw COFF .obj (ARM64 + AMD64): fails closed on embedded 0f 05 with unproven ret and parses COFF symbols", () => {
+  // Embedded `0f 05` inside `movabs rax, ...; ret` -> unproven `ret` can land inside the immediate,
+  // so verify-pe MUST refuse fail-closed rather than exempting embedded trap bytes!
   const emb = [0x48, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x00, 0x00, 0xc3];
   const peX64 = buildSyntheticPeImage({
     machine: IMAGE_FILE_MACHINE_AMD64,
@@ -416,8 +417,18 @@ test("PE32+ x86-64 (0x8664) & raw COFF .obj (ARM64 + AMD64): filters embedded 0f
   });
   const inv = buildForeignPeSyscallInventory(peX64);
   assert.equal(inv.ok, true);
-  assert.equal(inv.raw_syscall_count, 0);
-  assert.equal(inv.false_positive_bytes_filtered, 1);
+  assert.equal(inv.raw_syscall_count, 1);
+  const verEmb = verifyForeignPeContainer(peX64, { allowedApis: ["ExitProcess"] });
+  assert.equal(verEmb.ok, false);
+  assert.equal(verEmb.code, "pe-policy-refused");
+
+  // Clean x86-64 PE32+ without any kernel-trap byte patterns verifies cleanly!
+  const cleanX64 = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [{ name: "clean_fn", bytes: [0x31, 0xc0, 0xc3] }],
+    imports: [{ dll: "KERNEL32.dll", names: ["ExitProcess"] }],
+  });
+  assert.equal(verifyForeignPeContainer(cleanX64, { allowedApis: ["ExitProcess"] }).ok, true);
 
   // Raw ARM64 COFF .obj file
   const coffArm64 = buildSyntheticCoffObj(IMAGE_FILE_MACHINE_ARM64, "leaf_fn", [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6]);
@@ -1383,4 +1394,21 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verRopEmb = verifyForeignPeContainer(ropEmbPe);
   assert.equal(verRopEmb.ok, false);
   assert.equal(verRopEmb.code, "pe-policy-refused");
+
+  // 37. Security regression (Finding #1 DoS): base-relocation block with SizeOfBlock === 0 and huge
+  //     declared directory size over a giant virtual section MUST fail closed fast (< 200ms, no GiB alloc)!
+  const hugeRelocPe = new Uint8Array(relocPe);
+  const hrdv = new DataView(hugeRelocPe.buffer);
+  // Set .rdata VirtualSize to 0x40000000 (1 GiB), DataDirectory[5].Size = 0x40000000, and blockSize = 0!
+  const rdataIdx = parsedRelocBase.pe.sections.findIndex((s) => s.name === ".rdata");
+  hrdv.setUint32(0x58 + 240 + rdataIdx * 40 + 8, 0x40000000, true);
+  hrdv.setUint32(0x58 + 112 + 5 * 8 + 4, 0x40000000, true);
+  hrdv.setUint32(relOff + 4, 0, true); // SizeOfBlock = 0!
+  const tRelDos = Date.now();
+  const parsedHugeRel = parseForeignPe(hugeRelocPe);
+  const relDosMs = Date.now() - tRelDos;
+  assert.equal(parsedHugeRel.ok, true);
+  assert.equal(parsedHugeRel.pe.has_unparseable_relocs, true);
+  assert.equal(relDosMs < 500, true, `huge virtual reloc dir took too long: ${String(relDosMs)}ms`);
+  assert.equal(checkAndApplyPeSymbolPatch(hugeRelocPe, parsedHugeRel.pe, "target_fn", [0x31, 0xc0, 0xc3]).ok, false);
 });

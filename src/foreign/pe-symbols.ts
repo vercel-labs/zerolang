@@ -1010,43 +1010,62 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
 
   // Parse Base Relocation Directory (DataDirectory[5]) so `checkAndApplyPeSymbolPatch` refuses to patch
   // any symbol span whose bytes would be rewritten by the Windows loader during ASLR rebase!
+  // Strictly requires file-backed blocks, `blockSize >= 8`, 4-byte alignment, and `relocSize <= MAX_FOREIGN_PE_BYTES`;
+  // never treats `blockSize === 0` as a clean end or allocates huge virtual-section remainders.
   const baseRelocRanges: { readonly start: number; readonly end: number }[] = [];
   let hasUnparseableRelocs = false;
   if (!isCoffObj && numDataDirs > 5) {
     const relocRva = readU32LE(bytes, dataDirOff + 5 * 8);
     const relocSize = readU32LE(bytes, dataDirOff + 5 * 8 + 4);
-    if (relocRva > 0 && relocSize === 0) {
+    if (relocRva > 0 && (relocSize === 0 || relocSize > MAX_FOREIGN_PE_BYTES)) {
       hasUnparseableRelocs = true;
     } else if (relocRva > 0 && relocSize > 0) {
       let curRva = relocRva;
       const relocEndRva = relocRva + relocSize;
-      let totalRelocEntries = 0;
-      while (curRva + 8 <= relocEndRva) {
-        const hdr = readMappedRvaBytes(bytes, sections, curRva, 8);
-        if (hdr === null) {
+      let totalRelocWork = 0;
+      while (curRva < relocEndRva) {
+        totalRelocWork++;
+        if (totalRelocWork > MAX_PE_RELOC_ENTRIES || curRva + 8 > relocEndRva) {
           hasUnparseableRelocs = true;
           break;
         }
-        const pageRva = readU32LE(hdr, 0);
-        const blockSize = readU32LE(hdr, 4);
-        if (blockSize === 0) break;
-        if (blockSize < 8 || (blockSize & 1) !== 0 || curRva + blockSize > relocEndRva) {
+        const hdrFileOff = rvaToFileOffset(sections, curRva);
+        if (hdrFileOff === null || hdrFileOff + 8 > bytes.length) {
+          hasUnparseableRelocs = true;
+          break;
+        }
+        const pageRva = readU32LE(bytes, hdrFileOff);
+        const blockSize = readU32LE(bytes, hdrFileOff + 4);
+        if (blockSize < 8 || (blockSize & 3) !== 0 || curRva + blockSize > relocEndRva) {
+          hasUnparseableRelocs = true;
+          break;
+        }
+        // Verify the entire block lies within file-backed section bytes (never synthesize virtual zero pages).
+        let blockFileOff: number | null = null;
+        for (let s = 0; s < sections.length; s++) {
+          const sec = sections[s]!;
+          if (
+            sec.raw_size > 0 &&
+            curRva >= sec.virtual_address &&
+            curRva + blockSize <= sec.virtual_address + sec.raw_size
+          ) {
+            const off = sec.raw_ptr + (curRva - sec.virtual_address);
+            if (off + blockSize <= bytes.length) blockFileOff = off;
+            break;
+          }
+        }
+        if (blockFileOff === null) {
           hasUnparseableRelocs = true;
           break;
         }
         const entryCount = (blockSize - 8) >>> 1;
-        if (totalRelocEntries + entryCount > MAX_PE_RELOC_ENTRIES) {
-          hasUnparseableRelocs = true;
-          break;
-        }
-        const blockBytes = readMappedRvaBytes(bytes, sections, curRva + 8, blockSize - 8);
-        if (blockBytes === null) {
+        if (totalRelocWork + entryCount > MAX_PE_RELOC_ENTRIES) {
           hasUnparseableRelocs = true;
           break;
         }
         for (let i = 0; i < entryCount; i++) {
-          totalRelocEntries++;
-          const entry = readU16LE(blockBytes, i * 2);
+          totalRelocWork++;
+          const entry = readU16LE(bytes, blockFileOff + 8 + i * 2);
           const relType = entry >>> 12;
           const relOff = entry & 0x0fff;
           if (relType === 0) continue; // IMAGE_REL_BASED_ABSOLUTE (padding)
@@ -1056,10 +1075,8 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
         }
         curRva += blockSize;
       }
-      if (curRva < relocEndRva && !hasUnparseableRelocs) {
-        // Non-zero trailing garbage shorter than 8 bytes -> fail closed on patch
-        const rem = readMappedRvaBytes(bytes, sections, curRva, relocEndRva - curRva);
-        if (rem === null || rem.some((b) => b !== 0)) hasUnparseableRelocs = true;
+      if (curRva !== relocEndRva) {
+        hasUnparseableRelocs = true;
       }
     }
   }
