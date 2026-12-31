@@ -1,0 +1,130 @@
+0000: 44 8b 02                    ; mov r8d, [rdx]              ; op
+0003: 49 83 f8 04                 ; cmp r8, 4                   ; op > 4?
+0007: 0f 87 f7 01 00 00           ; ja invalid                  ; -> 0x0204
+000d: f3 0f 10 07                 ; movss xmm0, [rdi]           ; da
+0011: f3 0f 10 4f 04              ; movss xmm1, [rdi+4]         ; mat_a
+0016: f3 0f 10 16                 ; movss xmm2, [rsi]           ; db
+001a: f3 0f 10 5e 04              ; movss xmm3, [rsi+4]         ; mat_b
+001f: f3 44 0f 10 42 04           ; movss xmm8, [rdx+4]         ; smooth_k
+0025: f3 44 0f 10 4a 08           ; movss xmm9, [rdx+8]         ; chamfer_r
+002b: f3 44 0f 10 52 0c           ; movss xmm10, [rdx+12]       ; slice_gap
+0031: 45 0f 57 db                 ; xorps xmm11, xmm11          ; 0.0f
+0035: b8 00 00 00 3f              ; mov eax, 0x3f000000         ; 0.5f
+003a: 66 44 0f 6e e0              ; movd xmm12, eax
+003f: b8 00 00 80 3f              ; mov eax, 0x3f800000         ; 1.0f
+0044: 66 44 0f 6e e8              ; movd xmm13, eax
+0049: 49 83 f8 03                 ; cmp r8, 3
+004d: 0f 87 75 01 00 00           ; ja op_slice                 ; -> 0x01c8
+0053: 0f 84 38 01 00 00           ; je op_chamfer               ; -> 0x0191
+0059: 49 83 f8 01                 ; cmp r8, 1
+005d: 75 0b                       ; jne chk_k
+005f: 41 0f 28 e3                 ; movaps xmm4, xmm11          ; 0.0f
+0063: f3 0f 5c e2                 ; subss xmm4, xmm2            ; -db
+0067: 0f 28 d4                    ; movaps xmm2, xmm4
+006a: 45 0f 2e c3                 ; chk_k: ucomiss xmm8, xmm11  ; smooth_k > 0?
+006e: 0f 86 d0 00 00 00           ; jbe hard_012                ; -> 0x0144
+0074: 0f 8a ca 00 00 00           ; jp hard_012                 ; -> 0x0144
+007a: 0f 28 e2                    ; movaps xmm4, xmm2           ; db
+007d: f3 0f 5c e0                 ; subss xmm4, xmm0            ; db - da
+0081: f3 41 0f 59 e4              ; mulss xmm4, xmm12           ; * 0.5
+0086: f3 41 0f 5e e0              ; divss xmm4, xmm8            ; / k
+008b: 4d 85 c0                    ; test r8, r8
+008e: 0f 85 50 00 00 00           ; jnz smax_h                  ; -> 0x00e4
+0094: f3 41 0f 58 e4              ; addss xmm4, xmm12           ; h = 0.5 + ...
+0099: f3 41 0f 5f e3              ; maxss xmm4, xmm11
+009e: f3 41 0f 5d e5              ; minss xmm4, xmm13           ; clamp [0, 1]
+00a3: 41 0f 28 ed                 ; movaps xmm5, xmm13
+00a7: f3 0f 5c ec                 ; subss xmm5, xmm4            ; blend_h = 1 - h
+00ab: 0f 28 f2                    ; movaps xmm6, xmm2
+00ae: f3 0f 59 f5                 ; mulss xmm6, xmm5            ; db*(1-h)
+00b2: 0f 28 f8                    ; movaps xmm7, xmm0
+00b5: f3 0f 59 fc                 ; mulss xmm7, xmm4            ; da*h
+00b9: f3 0f 58 f7                 ; addss xmm6, xmm7
+00bd: 41 0f 28 f8                 ; movaps xmm7, xmm8
+00c1: f3 0f 59 fc                 ; mulss xmm7, xmm4            ; k*h
+00c5: f3 0f 59 fd                 ; mulss xmm7, xmm5            ; k*h*(1-h)
+00c9: f3 0f 5c f7                 ; subss xmm6, xmm7
+00cd: 0f 28 c6                    ; movaps xmm0, xmm6           ; dist
+00d0: f3 0f 59 cc                 ; mulss xmm1, xmm4            ; mat_a*h
+00d4: 0f 28 f3                    ; movaps xmm6, xmm3
+00d7: f3 0f 59 f5                 ; mulss xmm6, xmm5            ; mat_b*(1-h)
+00db: f3 0f 58 ce                 ; addss xmm1, xmm6            ; mat_out
+00df: e9 0f 01 00 00              ; jmp store_out               ; -> 0x01f3
+00e4: 41 0f 28 ec                 ; smax_h: movaps xmm5, xmm12
+00e8: f3 0f 5c ec                 ; subss xmm5, xmm4
+00ec: 0f 28 e5                    ; movaps xmm4, xmm5           ; h = 0.5 - ...
+00ef: f3 41 0f 5f e3              ; maxss xmm4, xmm11
+00f4: f3 41 0f 5d e5              ; minss xmm4, xmm13
+00f9: 41 0f 28 ed                 ; movaps xmm5, xmm13
+00fd: f3 0f 5c ec                 ; subss xmm5, xmm4            ; blend_h = 1 - h
+0101: 0f 28 f2                    ; movaps xmm6, xmm2
+0104: f3 0f 59 f5                 ; mulss xmm6, xmm5
+0108: 0f 28 f8                    ; movaps xmm7, xmm0
+010b: f3 0f 59 fc                 ; mulss xmm7, xmm4
+010f: f3 0f 58 f7                 ; addss xmm6, xmm7
+0113: 41 0f 28 f8                 ; movaps xmm7, xmm8
+0117: f3 0f 59 fc                 ; mulss xmm7, xmm4
+011b: f3 0f 59 fd                 ; mulss xmm7, xmm5
+011f: f3 0f 58 f7                 ; addss xmm6, xmm7
+0123: 0f 28 c6                    ; movaps xmm0, xmm6           ; dist
+0126: 49 83 f8 01                 ; cmp r8, 1
+012a: 0f 84 c3 00 00 00           ; je store_out                ; -> 0x01f3
+0130: f3 0f 59 cc                 ; mulss xmm1, xmm4
+0134: 0f 28 f3                    ; movaps xmm6, xmm3
+0137: f3 0f 59 f5                 ; mulss xmm6, xmm5
+013b: f3 0f 58 ce                 ; addss xmm1, xmm6
+013f: e9 af 00 00 00              ; jmp store_out               ; -> 0x01f3
+0144: 4d 85 c0                    ; hard_012: test r8, r8
+0147: 0f 85 1d 00 00 00           ; jnz hard_max                ; -> 0x016a
+014d: 0f 2e d0                    ; ucomiss xmm2, xmm0          ; db < da?
+0150: 72 09                       ; jb pick_b_u
+0152: 41 0f 28 eb                 ; movaps xmm5, xmm11          ; blend_h = 0
+0156: e9 98 00 00 00              ; jmp store_out               ; -> 0x01f3
+015b: 0f 28 c2                    ; pick_b_u: movaps xmm0, xmm2
+015e: 41 0f 28 ed                 ; movaps xmm5, xmm13          ; blend_h = 1
+0162: 0f 28 cb                    ; movaps xmm1, xmm3           ; mat_b
+0165: e9 89 00 00 00              ; jmp store_out               ; -> 0x01f3
+016a: 0f 2e d0                    ; hard_max: ucomiss xmm2, xmm0; db > da?
+016d: 77 09                       ; ja pick_b_m
+016f: 41 0f 28 eb                 ; movaps xmm5, xmm11
+0173: e9 7b 00 00 00              ; jmp store_out               ; -> 0x01f3
+0178: 0f 28 c2                    ; pick_b_m: movaps xmm0, xmm2
+017b: 41 0f 28 ed                 ; movaps xmm5, xmm13
+017f: 49 83 f8 01                 ; cmp r8, 1
+0183: 0f 84 6a 00 00 00           ; je store_out                ; -> 0x01f3
+0189: 0f 28 cb                    ; movaps xmm1, xmm3
+018c: e9 62 00 00 00              ; jmp store_out               ; -> 0x01f3
+0191: 0f 28 e0                    ; op_chamfer: movaps xmm4, xmm0
+0194: f3 0f 58 e2                 ; addss xmm4, xmm2
+0198: f3 41 0f 5c e1              ; subss xmm4, xmm9
+019d: b8 f3 04 35 3f              ; mov eax, 0x3f3504f3         ; sqrt(0.5)
+01a2: 66 0f 6e f0                 ; movd xmm6, eax
+01a6: f3 0f 59 e6                 ; mulss xmm4, xmm6            ; chamfer_val
+01aa: 0f 2e d0                    ; ucomiss xmm2, xmm0          ; db < da?
+01ad: 72 06                       ; jb ch_b
+01af: 41 0f 28 eb                 ; movaps xmm5, xmm11
+01b3: eb 0a                       ; jmp ch_min
+01b5: 0f 28 c2                    ; ch_b: movaps xmm0, xmm2
+01b8: 41 0f 28 ed                 ; movaps xmm5, xmm13
+01bc: 0f 28 cb                    ; movaps xmm1, xmm3
+01bf: f3 0f 5d c4                 ; ch_min: minss xmm0, xmm4
+01c3: e9 2b 00 00 00              ; jmp store_out               ; -> 0x01f3
+01c8: 41 0f 28 e2                 ; op_slice: movaps xmm4, xmm10
+01cc: f3 41 0f 59 e4              ; mulss xmm4, xmm12           ; slice_gap * 0.5
+01d1: b8 ff ff ff 7f              ; mov eax, 0x7fffffff
+01d6: 66 0f 6e f0                 ; movd xmm6, eax
+01da: 0f 54 d6                    ; andps xmm2, xmm6            ; abs(db)
+01dd: f3 0f 5c e2                 ; subss xmm4, xmm2            ; cut
+01e1: 0f 2e e0                    ; ucomiss xmm4, xmm0          ; cut > da?
+01e4: 77 06                       ; ja sl_cut
+01e6: 41 0f 28 eb                 ; movaps xmm5, xmm11
+01ea: eb 07                       ; jmp store_out
+01ec: 0f 28 c4                    ; sl_cut: movaps xmm0, xmm4
+01ef: 41 0f 28 ed                 ; movaps xmm5, xmm13
+01f3: f3 0f 11 01                 ; store_out: movss [rcx], xmm0; dist
+01f7: f3 0f 11 69 04              ; movss [rcx+4], xmm5         ; blend_h
+01fc: f3 0f 11 49 08              ; movss [rcx+8], xmm1         ; mat_out
+0201: 31 c0                       ; xor eax, eax                ; status = 0
+0203: c3                          ; ret
+0204: b8 01 00 00 00              ; invalid: mov eax, 1         ; status = 1
+0209: c3                          ; ret

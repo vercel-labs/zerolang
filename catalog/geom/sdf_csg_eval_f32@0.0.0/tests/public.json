@@ -1,0 +1,227 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "smooth_union_equal_blend",
+      "buffers": {
+        "a": "cdcc4c3e0000803f",
+        "b": "cdcc4c3e00004040",
+        "params": "00000000cdcccc3e0000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "a_in": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b_in": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "cdcccc3d0000003f00000040"
+      }
+    },
+    {
+      "name": "smooth_subtract_keep_matA",
+      "buffers": {
+        "a": "cdcccc3d00000040",
+        "b": "cdcccc3d00001041",
+        "params": "01000000cdcccc3e0000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "a_in": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b_in": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000003e0000803e00000040"
+      }
+    },
+    {
+      "name": "hard_intersect_pick_B",
+      "buffers": {
+        "a": "000000bf0000803f",
+        "b": "0000803e00008040",
+        "params": "02000000000000000000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "a_in": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b_in": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000803e0000803f00008040"
+      }
+    },
+    {
+      "name": "chamfer_union_bevel",
+      "buffers": {
+        "a": "0000803e0000803f",
+        "b": "0000803e00000040",
+        "params": "0300000000000000cdcc4c3e00000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "a_in": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b_in": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "2439593e000000000000803f"
+      }
+    },
+    {
+      "name": "jelly_knife_plane_slice",
+      "buffers": {
+        "a": "000000bf0000a040",
+        "b": "0ad7a33c00000000",
+        "params": "040000000000000000000000cdcccc3d",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "a_in": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b_in": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "90c2f53c0000803f0000a040"
+      }
+    },
+    {
+      "name": "invalid_op_5",
+      "buffers": {
+        "a": "cdcccc3d0000803f",
+        "b": "cdcc4c3e00000040",
+        "params": "05000000000000000000000000000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "a_in": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 8
+        },
+        "b_in": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 8
+        },
+        "params": {
+          "buffer": "params",
+          "offset": 0,
+          "len": 16
+        },
+        "out_res": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 12
+        }
+      },
+      "returns": {
+        "status": 1
+      },
+      "post": {
+        "out": "000000000000000000000000"
+      }
+    }
+  ]
+}

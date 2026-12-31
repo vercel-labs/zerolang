@@ -58,6 +58,35 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "all_dig",
+              "index": {
+                "op": "reg",
+                "name": "rcx",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
           }
         ]
       }

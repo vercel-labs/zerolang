@@ -186,6 +186,69 @@
       },
       "bundle_digest": "sha256:e81b4df8c85557e973c47b6fb4129653b1547c559c28cd3a9f07ddd069b38ce9",
       "tests_digest": "sha256:522681be8179986fdd5bbe73aaeebb68dfbdbdc9657271396bffc25ca58612f3"
+    },
+    "wasm32": {
+      "id": "geom-wasm/bvh_build_sah",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/bvh_build_sah",
+        "version": "0.0.1",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:3405b542a4ad65a8c27bc259654a768db712e310b872daff557424b46b9b0416",
+        "code_bytes": 2485,
+        "export": "bvh_build_sah",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "tris",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "n_tris",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "nodes_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "scratch",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "n_nodes",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:3cbd75ef245c16df6b53243345ff24c571a947f3f5c2d30e5456312c608704ae",
+        "wasm32/code.hex": "sha256:a0c08e5c3af63e5d5fe6adfb155e7331649746fe152204fe7ca0400d09056362",
+        "wasm32/tests/public.json": "sha256:30a31214a75a51990b2026a58d14d2e0c8d82b645034e3ea356bdfab0b65a788"
+      },
+      "bundle_digest": "sha256:9640b2f207a32cfc8aa8574ae5b76d8c6493a4424c813e3c9c2e1da0f9404d50",
+      "tests_digest": "sha256:ffb3caca09b30637f1ecaf1de0a93b6e8543dbb3beec6bfdc53d6d835a25b539"
     }
   }
 }

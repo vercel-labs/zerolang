@@ -92,6 +92,43 @@
               "name": "rdx",
               "sort": "u64"
             }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              },
+              "b": {
+                "op": "fold_at",
+                "name": "comma_cnt",
+                "index": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                }
+              }
+            }
           }
         ]
       }
