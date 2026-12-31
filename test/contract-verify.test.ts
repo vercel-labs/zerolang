@@ -1072,6 +1072,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
+  // Wave 1B PR-12b (Jelly soft-body jiggle + SDF blade/CSG: `zerolang-simd-v1` > 128B x86-64);
+  // all 4 arm64 ports prove even under v1 `verifyLeaf`, and all 8 native bundles are clean in shadow-IR.
+  { id: "phys/softbody_jiggle_step_f32", code: "capacity-overflow" },
+  { id: "phys/softbody_deform_eval_f32", code: "capacity-overflow" },
+  { id: "geom/sdf_blade_wedge_f32", code: "capacity-overflow" },
+  { id: "geom/sdf_csg_eval_f32", code: "capacity-overflow" },
   // Wave 3 PR-17a (Fireworks volumetrics & Bridson/MacCormack curl advection:
   // `zerolang-simd-v1` > 128B x86-64 and 2D `w * h * 4` product-span arm64)
   { id: "shade/worley_cumulus_2d_f32", code: "capacity-overflow" },

@@ -13,7 +13,7 @@ import { ROOT, readCatalogContract } from "./harness.ts";
 const PR17A_BUNDLES: readonly (readonly [string, number])[] = [
   ["catalog/shade/worley_cumulus_2d_f32@0.0.0", 4],
   ["catalog/shade/vol_shadow_march_2d_f32@0.0.0", 4],
-  ["catalog/phys/grid2d_curl_advect_f32@0.0.0", 4],
+  ["catalog/phys/grid2d_curl_advect_f32@0.0.0", 5],
 ];
 
 describe("Wave 3 PR-17a: Fireworks volumetrics & Bridson/MacCormack curl advection (3 routines × 3 arches)", () => {
