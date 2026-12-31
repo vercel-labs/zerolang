@@ -1,0 +1,39 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "states",
+      "kind": "int",
+      "sort": "u32"
+    },
+    {
+      "name": "cap",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "occupied",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "occupied"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 512
+      }
+    }
+  ]
+}

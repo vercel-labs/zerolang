@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "slot_or_err"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffea"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "slot_or_err"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xfffffffffffffff5"
+          }
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "result",
+            "name": "slot_or_err"
+          },
+          "b": {
+            "op": "param",
+            "name": "cap"
+          }
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "ult",
+            "a": {
+              "op": "result",
+              "name": "slot_or_err"
+            },
+            "b": {
+              "op": "param",
+              "name": "cap"
+            }
+          }
+        },
+        {
+          "op": "or",
+          "args": [
+            {
+              "op": "not",
+              "x": {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "states",
+                  "off": {
+                    "op": "result",
+                    "name": "slot_or_err"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 1
+                }
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u64",
+                "mem": "pre",
+                "ptr": "keys",
+                "off": {
+                  "op": "shl",
+                  "a": {
+                    "op": "result",
+                    "name": "slot_or_err"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              },
+              "b": {
+                "op": "param",
+                "name": "target_key"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,173 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "decoded"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 34
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 92
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 47
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "param",
+            "name": "byte"
+          }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "param",
+              "name": "byte"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 98
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "param",
+                "name": "byte"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 102
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 12
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "param",
+                  "name": "byte"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 110
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 10
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "byte"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 114
+                  }
+                },
+                "then": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 13
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "param",
+                      "name": "byte"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 116
+                    }
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 9
+                  },
+                  "else": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "0xffffffffffffffff"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

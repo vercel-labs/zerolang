@@ -1,0 +1,167 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "true_exact_4",
+      "buffers": {
+        "dst": "a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "val": 1
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "74727565"
+      }
+    },
+    {
+      "name": "true_nonzero_42",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 6
+        },
+        "cap": 6,
+        "val": 42
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "74727565a5a5"
+      }
+    },
+    {
+      "name": "true_cap_3_fail",
+      "buffers": {
+        "dst": "a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 3
+        },
+        "cap": 3,
+        "val": 1
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "a5a5a5"
+      }
+    },
+    {
+      "name": "true_cap_0_fail",
+      "buffers": {
+        "dst": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "cap": 0,
+        "val": 1
+      },
+      "returns": {
+        "written": -1
+      }
+    },
+    {
+      "name": "false_exact_5",
+      "buffers": {
+        "dst": "a5a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 5
+        },
+        "cap": 5,
+        "val": 0
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "66616c7365"
+      }
+    },
+    {
+      "name": "false_larger_8",
+      "buffers": {
+        "dst": "a5a5a5a5a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 8
+        },
+        "cap": 8,
+        "val": 0
+      },
+      "returns": {
+        "written": 5
+      },
+      "post": {
+        "dst": "66616c7365a5a5a5"
+      }
+    },
+    {
+      "name": "false_cap_4_fail",
+      "buffers": {
+        "dst": "a5a5a5a5"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cap": 4,
+        "val": 0
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "a5a5a5a5"
+      }
+    },
+    {
+      "name": "false_cap_0_fail",
+      "buffers": {
+        "dst": ""
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 0
+        },
+        "cap": 0,
+        "val": 0
+      },
+      "returns": {
+        "written": -1
+      }
+    }
+  ]
+}
