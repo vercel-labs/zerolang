@@ -29,6 +29,18 @@
       "op": "ule",
       "a": {
         "op": "param",
+        "name": "buf"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 61440
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "param",
         "name": "len"
       },
       "b": {
@@ -36,14 +48,23 @@
         "sort": "u32",
         "v": 4096
       }
+    }
+  ],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
     },
     {
-      "op": "ule",
-      "a": {
-        "op": "add",
+      "op": "ite",
+      "cond": {
+        "op": "uge",
         "a": {
-          "op": "param",
-          "name": "buf"
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "param",
+            "name": "max_bytes"
+          }
         },
         "b": {
           "op": "zext",
@@ -54,43 +75,224 @@
           }
         }
       },
-      "b": {
-        "op": "lit",
-        "sort": "u64",
-        "v": 65536
-      }
-    }
-  ],
-  "ensures": [
-    {
-      "op": "mem_unchanged_all"
-    },
-    {
-      "op": "and",
-      "args": [
-        {
-          "op": "ule",
-          "a": {
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
             "op": "result",
             "name": "off"
-          },
-          "b": {
+          }
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
             "op": "param",
             "name": "len"
           }
+        }
+      },
+      "else": {
+        "op": "ite",
+        "cond": {
+          "op": "or",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "max_bytes"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "max_bytes"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 192
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 128
+              }
+            }
+          ]
         },
-        {
-          "op": "ule",
+        "then": {
+          "op": "eq",
           "a": {
-            "op": "result",
-            "name": "off"
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "result",
+              "name": "off"
+            }
           },
           "b": {
-            "op": "param",
-            "name": "max_bytes"
+            "op": "zext",
+            "target": "u64",
+            "x": {
+              "op": "param",
+              "name": "max_bytes"
+            }
           }
+        },
+        "else": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ult",
+              "a": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "result",
+                  "name": "off"
+                }
+              },
+              "b": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "max_bytes"
+                }
+              }
+            },
+            {
+              "op": "or",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "result",
+                      "name": "off"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "ne",
+                  "a": {
+                    "op": "bitand",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "buf",
+                      "off": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "result",
+                          "name": "off"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 192
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 128
+                  }
+                }
+              ]
+            },
+            {
+              "op": "forall_u64",
+              "var": "j",
+              "lo": {
+                "op": "add",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "off"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "hi": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "max_bytes"
+                }
+              },
+              "body": {
+                "op": "eq",
+                "a": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "buf",
+                    "off": {
+                      "op": "var",
+                      "name": "j"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 192
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 128
+                }
+              }
+            }
+          ]
         }
-      ]
+      }
     }
   ]
 }

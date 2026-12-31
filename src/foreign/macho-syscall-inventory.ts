@@ -607,17 +607,30 @@ function buildInventoryFromParsed(
       isStubSection && isCanonicalMachOStubRange(macho.target, startVa, dec.insns, externalPointerSlots);
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
+      const isArm64NonX30Ret =
+        macho.target === "darwin-aarch64" &&
+        (ins.opClass === "ret" || ins.opName.startsWith("ret")) &&
+        (ins.srcReg !== "x30" || ins.opName === "retaa" || ins.opName === "retab");
+      const isArm64RegBranch =
+        macho.target === "darwin-aarch64" &&
+        (ins.opName === "br" ||
+          ins.opName === "blr" ||
+          ins.opName.startsWith("braa") ||
+          ins.opName.startsWith("brab") ||
+          ins.opName.startsWith("blraa") ||
+          ins.opName.startsWith("blrab"));
       if (
-        (!canonicalStub && ins.opClass === "jmp_indirect") ||
+        (!canonicalStub && (ins.opClass === "jmp_indirect" || isArm64RegBranch)) ||
         ins.opClass === "call_indirect" ||
-        (ins.opClass === "call" && ins.branchTarget === null)
+        (ins.opClass === "call" && ins.branchTarget === null) ||
+        isArm64NonX30Ret
       ) {
         wholeImageHasIndirectJump = true;
       }
       if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc" || ins.opClass === "call")) {
         wholeImageBranchTargetVas.add(startVa + ins.branchTarget);
       }
-      if (ins.opClass === "ret" || ins.opName === "ret" || ins.opName === "retq") {
+      if (ins.opClass === "ret" || ins.opName === "ret" || ins.opName === "retq" || ins.opName.startsWith("ret")) {
         wholeImageHasRet = true;
       }
       // Track stack / return-address manipulation across the ENTIRE executable image (not per symbol

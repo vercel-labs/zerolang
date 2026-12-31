@@ -1,0 +1,293 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 09                                                                                        ; type section (9 bytes)
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                                   ; (i32 tris, i32 n_tris, i32 nodes_out, i32 scratch) -> i32 n_nodes
+0013: 03 02                                                                                        ; function section
+0015: 01 00                                                                                        ; 1 func: type 0
+0017: 05 04                                                                                        ; memory section
+0019: 01 01 01 01                                                                                  ; 1 mem: min=1 max=1
+001d: 07 1a                                                                                        ; export section (26 bytes)
+001f: 02                                                                                           ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
+0029: 0d 62 76 68 5f 62 75 69 6c 64 5f 73 61 68 00 00                                              ; export "bvh_build_sah" func 0
+0039: 0a f9 12                                                                                     ; code section (2340 bytes)
+003c: 01                                                                                           ; 1 body
+003d: f6 12                                                                                        ; body size (2337 bytes)
+003f: 02 18 7f 1c 7d                                                                               ; locals: 24 i32 (4..27), 28 f32 (28..55)
+; i32 locals:
+; 4=max_nodes, 5=budget, 6=n_nodes, 7=sp, 8=node_idx, 9=depth, 10=np (node ptr),
+; 11=first, 12=count, 13=end_t, 14=ti/lo, 15=tp/hi, 16=axis, 17=best_axis,
+; 18=bin/k/cnt, 19=bp (bin/prefix ptr), 20=left_cnt, 21=right_cnt, 22=sp_addr,
+; 23=tp2, 24=tmp_i, 25=child_l_p, 26=child_r_p, 27=right_idx
+; f32 locals:
+; 28..30=bmin(x,y,z), 31..33=bmax(x,y,z), 34..36=cmin(x,y,z), 37..39=cmax(x,y,z),
+; 40=v0x, 41=v0y, 42=v0z, 43=v1x, 44=v1y, 45=v1z, 46=v2x, 47=v2y, 48=v2z,
+; 49=best_cost, 50=split_pos, 51=cmin_a, 52=ext_a, 53=scale_a, 54=tmp_f, 55=tmp_f2
+; --- entry guards ---
+0044: 20 01 45 04 40 41 00 0f 0b                                                                   ; n_tris == 0 -> 0
+004d: 20 01 41 80 02 4b 04 40 41 00 0f 0b                                                          ; n_tris >u 256 -> 0
+0059: 20 03 41 80 f0 03 4b 04 40 41 00 0f 0b                                                       ; scratch >u 63488 -> 0
+0066: 20 02 41 e0 ff 03 4b 04 40 41 00 0f 0b                                                       ; nodes_out >u 65504 -> 0
+0073: 20 00 41 d0 ff 03 4b 04 40 41 00 0f 0b                                                       ; tris >u 65488 -> 0
+; --- init root node & stack ---
+0080: 20 01 41 01 74 21 04                                                                         ; max_nodes (4) = n_tris << 1 (iter 5 starts at 0)
+0087: 20 02 41 00 36 00 0c                                                                         ; nodes_out[0].first = 0
+008e: 20 02 20 01 36 00 1c                                                                         ; nodes_out[0].count = n_tris
+0095: 20 03 41 00 36 00 00                                                                         ; stack[0].node = 0
+009c: 20 03 41 00 36 00 04                                                                         ; stack[0].depth = 0
+00a3: 41 01 21 06                                                                                  ; n_nodes (6) = 1
+00a7: 41 01 21 07                                                                                  ; sp (7) = 1
+; === MAIN BUILD LOOP ===
+00ab: 02 40                                                                                        ; block $done
+00ad: 03 40                                                                                        ; loop $build
+00af: 02 40                                                                                        ; block $next
+00b1: 20 07 45 0d 02                                                                               ; if sp == 0 -> br $done
+00b6: 20 07 41 01 6b 22 07                                                                         ; sp--
+00bd: 41 40 4f 0d 02                                                                               ; if sp >=u 64 -> br $done
+00c2: 20 07 41 04 74 20 03 6a 22 16 41 e0 ff 03 4b 0d 02                                           ; sp_addr (22) = scratch + (sp << 4)
+00d3: 20 16 28 00 00 22 08                                                                         ; node_idx (8)
+00da: 20 04 4f 0d 00                                                                               ; if node_idx >=u max_nodes -> continue $build
+00df: 20 16 28 00 04 21 09                                                                         ; depth (9)
+00e6: 20 08 41 05 74 20 02 6a 22 0a                                                                ; np (10) = nodes_out + (node_idx << 5)
+00f0: 41 e0 ff 03 4b 0d 00                                                                         ; if np >u 65504 -> continue
+00f7: 20 0a 20 02 49 0d 00                                                                         ; if np <u nodes_out -> continue
+00fe: 20 0a 28 00 0c 22 0b                                                                         ; first (11)
+0105: 20 01 4f 0d 00                                                                               ; if first >=u n_tris -> continue
+010a: 20 0a 28 00 1c 22 0c                                                                         ; count (12)
+0111: 20 01 20 0b 6b 4b 0d 00                                                                      ; if count >u n_tris - first -> continue
+0119: 20 0b 20 0c 6a 21 0d                                                                         ; end_t (13) = first + count
+; --- pass 1: compute node AABB (28..33) & centroid AABB (34..39) ---
+0120: 43 ca f2 49 71 21 1c 43 ca f2 49 71 21 1d 43 ca f2 49 71 21 1e                               ; bmin = +1e30
+0135: 43 ca f2 49 f1 21 1f 43 ca f2 49 f1 21 20 43 ca f2 49 f1 21 21                               ; bmax = -1e30
+014a: 43 ca f2 49 71 21 22 43 ca f2 49 71 21 23 43 ca f2 49 71 21 24                               ; cmin = +1e30
+015f: 43 ca f2 49 f1 21 25 43 ca f2 49 f1 21 26 43 ca f2 49 f1 21 27                               ; cmax = -1e30
+0174: 20 0b 21 0e                                                                                  ; ti (14) = first
+0178: 20 0e 20 0d 49 04 40                                                                         ; if ti <u end_t
+017f: 03 40                                                                                        ; loop $aabb
+0181: 20 0e 41 30 6c 20 00 6a 22 0f                                                                ; tp (15) = tris + ti * 48
+018b: 41 d0 ff 03 4b 0d 02                                                                         ; if tp >u 65488 -> continue $build
+0192: 20 0f 20 00 49 0d 02                                                                         ; if tp <u tris -> continue $build
+; v0 (40..42), v1 = v0 + e1 (43..45), v2 = v0 + e2 (46..48)
+0199: 20 0f 2a 00 00 22 28 20 0f 2a 00 10 92 21 2b                                                 ; v0x, v1x
+01a8: 20 0f 2a 00 04 22 29 20 0f 2a 00 14 92 21 2c                                                 ; v0y, v1y
+01b7: 20 0f 2a 00 08 22 2a 20 0f 2a 00 18 92 21 2d                                                 ; v0z, v1z
+01c6: 20 28 20 0f 2a 00 20 92 21 2e                                                                ; v2x
+01d0: 20 29 20 0f 2a 00 24 92 21 2f                                                                ; v2y
+01da: 20 2a 20 0f 2a 00 28 92 21 30                                                                ; v2z
+; update bmin, bmax
+01e4: 20 1c 20 28 96 20 2b 96 20 2e 96 21 1c                                                       ; bmin.x
+01f1: 20 1d 20 29 96 20 2c 96 20 2f 96 21 1d                                                       ; bmin.y
+01fe: 20 1e 20 2a 96 20 2d 96 20 30 96 21 1e                                                       ; bmin.z
+020b: 20 1f 20 28 97 20 2b 97 20 2e 97 21 1f                                                       ; bmax.x
+0218: 20 20 20 29 97 20 2c 97 20 2f 97 21 20                                                       ; bmax.y
+0225: 20 21 20 2a 97 20 2d 97 20 30 97 21 21                                                       ; bmax.z
+; update cmin, cmax with v0+v1+v2
+0232: 20 28 20 2b 92 20 2e 92 22 36 20 22 96 21 22 20 36 20 25 97 21 25                            ; cx
+0248: 20 29 20 2c 92 20 2f 92 22 36 20 23 96 21 23 20 36 20 26 97 21 26                            ; cy
+025e: 20 2a 20 2d 92 20 30 92 22 36 20 24 96 21 24 20 36 20 27 97 21 27                            ; cz
+0274: 20 0e 41 01 6a 22 0e 20 0d 49 0d 00                                                          ; ti++; br_if $aabb
+0280: 0b 0b                                                                                        ; end loop $aabb, end if
+; store node AABB & first/count
+0282: 20 0a 20 1c 38 00 00 20 0a 20 1d 38 00 04 20 0a 20 1e 38 00 08 20 0a 20 0b 36 00 0c
+029e: 20 0a 20 1f 38 00 10 20 0a 20 20 38 00 14 20 0a 20 21 38 00 18 20 0a 20 0c 36 00 1c
+; store cmin/cmax at scratch+0x600 / 0x610
+02ba: 20 03 20 22 38 00 80 0c 20 03 20 23 38 00 84 0c 20 03 20 24 38 00 88 0c
+02d2: 20 03 20 25 38 00 90 0c 20 03 20 26 38 00 94 0c 20 03 20 27 38 00 98 0c
+; leaf stop: count <= 2 || depth >= 62 -> continue
+02ea: 20 0c 41 02 4d 0d 00                                                                         ; if count <=u 2 -> continue $build
+02f1: 20 09 41 3e 4f 0d 00                                                                         ; if depth >=u 62 -> continue $build
+; best_cost (49) = half_area(bmin, bmax) * f32(count)
+02f8: 20 1f 20 1c 93 21 28                                                                         ; ex = bmax.x - bmin.x
+02ff: 20 20 20 1d 93 21 29                                                                         ; ey = bmax.y - bmin.y
+0306: 20 21 20 1e 93 21 2a                                                                         ; ez = bmax.z - bmin.z
+030d: 20 28 20 29 94 20 29 20 2a 94 92 20 2a 20 28 94 92 20 0c b2 94 21 31                         ; best_cost (49)
+0324: 41 7f 21 11                                                                                  ; best_axis (17) = -1
+; --- evaluate 3 axes x 8 bins ---
+0328: 41 00 21 10                                                                                  ; axis (16) = 0
+032c: 03 40                                                                                        ; loop $axes
+032e: 20 10 41 02 74 20 03 6a 22 13 41 d8 f3 03 4b 0d 01                                           ; bp (19) = scratch + axis*4
+033f: 20 13 2a 00 80 0c 21 33                                                                      ; cmin_a (51) = cmin[axis]
+0347: 20 13 2a 00 90 0c 20 33 93 22 34                                                             ; ext_a (52) = cmax[axis] - cmin[axis]
+0352: 43 bd 37 86 35 5e 04 40                                                                      ; if ext_a > 1e-6
+035a: 43 00 00 00 41 20 34 95 21 35                                                                ; scale_a (53) = 8.0 / ext_a
+; init 8 bins at scratch + 0x400 (48B each)
+0364: 41 00 21 12                                                                                  ; bin (18) = 0
+0368: 03 40                                                                                        ; loop $zbin
+036a: 20 12 41 30 6c 20 03 6a 41 80 08 6a 22 13 41 d0 ff 03 4b 0d 03                               ; bp = scratch + 0x400 + bin*48
+037f: 20 13 43 ca f2 49 71 38 00 00 20 13 43 ca f2 49 71 38 00 04 20 13 43 ca f2 49 71 38 00 08
+039d: 20 13 43 ca f2 49 f1 38 00 10 20 13 43 ca f2 49 f1 38 00 14 20 13 43 ca f2 49 f1 38 00 18
+03bb: 20 13 41 00 36 00 20                                                                         ; count = 0
+03c2: 20 12 41 01 6a 22 12 41 08 49 0d 00                                                          ; bin++; br_if $zbin (bin < 8)
+03ce: 0b                                                                                           ; end loop $zbin
+; bin all triangles in [first, end_t)
+03cf: 20 0b 21 0e                                                                                  ; ti = first
+03d3: 03 40                                                                                        ; loop $bintri
+03d5: 20 0e 41 30 6c 20 00 6a 22 0f                                                                ; tp = tris + ti*48
+03df: 41 d0 ff 03 4b 0d 03                                                                         ; guard tp <= 65488
+03e6: 20 0f 20 00 49 0d 03                                                                         ; guard tp >= tris
+03ed: 20 0f 2a 00 00 22 28 20 0f 2a 00 10 92 21 2b                                                 ; v0x, v1x
+03fc: 20 0f 2a 00 04 22 29 20 0f 2a 00 14 92 21 2c                                                 ; v0y, v1y
+040b: 20 0f 2a 00 08 22 2a 20 0f 2a 00 18 92 21 2d                                                 ; v0z, v1z
+041a: 20 28 20 0f 2a 00 20 92 21 2e                                                                ; v2x
+0424: 20 29 20 0f 2a 00 24 92 21 2f                                                                ; v2y
+042e: 20 2a 20 0f 2a 00 28 92 21 30                                                                ; v2z
+; store cent3 = v0+v1+v2 at scratch + 0x620
+0438: 20 03 20 28 20 2b 92 20 2e 92 38 00 a0 0c
+0446: 20 03 20 29 20 2c 92 20 2f 92 38 00 a4 0c
+0454: 20 03 20 2a 20 2d 92 20 30 92 38 00 a8 0c
+; bin = clamp_0_7(trunc((cent3[axis] - cmin_a) * scale_a)) (NaN-safe!)
+0462: 20 10 41 02 74 20 03 6a 22 13 41 d8 f3 03 4b 0d 03 20 13 2a 00 a0 0c 20 33 93 20 35 94 21 36 ; tmp_f (54)
+0481: 20 36 43 00 00 00 00 5e 45 04 40 43 00 00 00 00 21 36 0b                                     ; if !(tmp_f > 0): 0
+0494: 20 36 43 00 00 e0 40 5e 04 40 43 00 00 e0 40 21 36 0b                                        ; if tmp_f > 7.0: 7.0
+04a6: 20 36 a8 21 12                                                                               ; bin (18) in 0..7
+04ab: 20 12 41 30 6c 20 03 6a 41 80 08 6a 22 13 41 d0 ff 03 4b 0d 03                               ; bp = scratch + 0x400 + bin*48
+; update bin bmin/bmax/count
+04c0: 20 13 20 28 20 2b 96 20 2e 96 20 13 2a 00 00 96 38 00 00
+04d3: 20 13 20 29 20 2c 96 20 2f 96 20 13 2a 00 04 96 38 00 04
+04e6: 20 13 20 2a 20 2d 96 20 30 96 20 13 2a 00 08 96 38 00 08
+04f9: 20 13 20 28 20 2b 97 20 2e 97 20 13 2a 00 10 97 38 00 10
+050c: 20 13 20 29 20 2c 97 20 2f 97 20 13 2a 00 14 97 38 00 14
+051f: 20 13 20 2a 20 2d 97 20 30 97 20 13 2a 00 18 97 38 00 18
+0532: 20 13 20 13 28 00 20 41 01 6a 36 00 20                                                       ; bin.count++
+053f: 20 0e 41 01 6a 22 0e 20 0d 49 0d 00                                                          ; ti++; br_if $bintri
+054b: 0b                                                                                           ; end loop $bintri
+; prefix sweep k = 0..6 (reuse bmin/bmax locals 28..33 for running left box!)
+054c: 43 ca f2 49 71 21 1c 43 ca f2 49 71 21 1d 43 ca f2 49 71 21 1e
+0561: 43 ca f2 49 f1 21 1f 43 ca f2 49 f1 21 20 43 ca f2 49 f1 21 21
+0576: 41 00 21 14                                                                                  ; left_cnt (20) = 0
+057a: 41 00 21 12                                                                                  ; k (18) = 0
+057e: 03 40                                                                                        ; loop $pref
+0580: 20 12 41 30 6c 20 03 6a 41 80 08 6a 22 13 41 d0 ff 03 4b 0d 03                               ; bp = scratch + 0x400 + k*48
+0595: 20 13 28 00 20 22 18 04 40                                                                   ; if bin.count != 0
+059e: 20 14 20 18 6a 21 14                                                                         ; left_cnt += bin.count
+05a5: 20 1c 20 13 2a 00 00 96 21 1c
+05af: 20 1d 20 13 2a 00 04 96 21 1d
+05b9: 20 1e 20 13 2a 00 08 96 21 1e
+05c3: 20 1f 20 13 2a 00 10 97 21 1f
+05cd: 20 20 20 13 2a 00 14 97 21 20
+05d7: 20 21 20 13 2a 00 18 97 21 21
+05e1: 0b                                                                                           ; end if bin.count != 0
+05e2: 43 00 00 00 00 21 36                                                                         ; area (54) = 0.0
+05e9: 20 14 04 40                                                                                  ; if left_cnt != 0
+05ed: 20 1f 20 1c 93 21 28 20 20 20 1d 93 21 29 20 21 20 1e 93 21 2a
+0602: 20 28 20 29 94 20 29 20 2a 94 92 20 2a 20 28 94 92 21 36                                     ; area = ex*ey + ey*ez + ez*ex
+0615: 0b
+; store (area, left_cnt) at scratch + 0x580 + k*16
+0616: 20 12 41 04 74 20 03 6a 41 80 0b 6a 22 13 41 f0 ff 03 4b 0d 03                               ; bp = scratch + 0x580 + k*16
+062b: 20 13 20 36 38 00 00                                                                         ; area
+0632: 20 13 20 14 36 00 04                                                                         ; left_cnt
+0639: 20 12 41 01 6a 22 12 41 07 49 0d 00                                                          ; k++; br_if $pref (k < 7)
+0645: 0b                                                                                           ; end loop $pref
+; suffix sweep k = 6..0 (indexed via j = 0..6, k = 6 - j so loop has unsigned increasing counter j < 7!)
+0646: 43 ca f2 49 71 21 1c 43 ca f2 49 71 21 1d 43 ca f2 49 71 21 1e
+065b: 43 ca f2 49 f1 21 1f 43 ca f2 49 f1 21 20 43 ca f2 49 f1 21 21
+0670: 41 00 21 15                                                                                  ; right_cnt (21) = 0
+0674: 41 00 21 18                                                                                  ; j (24) = 0
+0678: 03 40                                                                                        ; loop $suff
+067a: 41 06 20 18 6b 21 12                                                                         ; k (18) = 6 - j
+0681: 20 12 41 01 6a 41 30 6c 20 03 6a 41 80 08 6a 22 13 41 d0 ff 03 4b 0d 03                      ; bp = scratch + 0x400 + (k+1)*48
+0699: 20 13 28 00 20 22 14 04 40                                                                   ; if bin[k+1].count != 0
+06a2: 20 15 20 14 6a 21 15                                                                         ; right_cnt += bin.count
+06a9: 20 1c 20 13 2a 00 00 96 21 1c
+06b3: 20 1d 20 13 2a 00 04 96 21 1d
+06bd: 20 1e 20 13 2a 00 08 96 21 1e
+06c7: 20 1f 20 13 2a 00 10 97 21 1f
+06d1: 20 20 20 13 2a 00 14 97 21 20
+06db: 20 21 20 13 2a 00 18 97 21 21
+06e5: 0b                                                                                           ; end if
+06e6: 20 15 04 40                                                                                  ; if right_cnt != 0
+06ea: 20 12 41 04 74 20 03 6a 41 80 0b 6a 22 13 41 f0 ff 03 4b 0d 04                               ; bp = scratch + 0x580 + k*16
+06ff: 20 13 28 00 04 22 14 04 40                                                                   ; if left_cnt != 0
+0708: 20 14 b2 20 13 2a 00 00 94 21 36                                                             ; left_cost (54) = f32(left_cnt) * left_area
+0713: 20 1f 20 1c 93 21 28 20 20 20 1d 93 21 29 20 21 20 1e 93 21 2a
+0728: 20 28 20 29 94 20 29 20 2a 94 92 20 2a 20 28 94 92 20 15 b2 94 20 36 92 22 37                ; cost (55)
+0742: 20 31 5d 04 40                                                                               ; if cost < best_cost
+0747: 20 37 21 31                                                                                  ; best_cost = cost
+074b: 20 10 21 11                                                                                  ; best_axis = axis
+074f: 20 12 41 01 6a b2 20 34 94 43 00 00 00 3e 94 20 33 92 21 32                                  ; split_pos (50) = cmin_a + (k+1)*ext_a*0.125
+0763: 0b 0b 0b                                                                                     ; end 3 ifs
+0766: 20 18 41 01 6a 22 18 41 07 49 0d 00                                                          ; j++; br_if $suff (j < 7)
+0772: 0b                                                                                           ; end loop $suff
+0773: 0b                                                                                           ; end if ext_a > 1e-6
+0774: 20 10 41 01 6a 22 10 41 03 49 0d 00                                                          ; axis++; br_if $axes (axis < 3)
+0780: 0b                                                                                           ; end loop $axes
+; --- check if a valid split was found ---
+0781: 20 11 41 03 4f 0d 00                                                                         ; if best_axis >=u 3 -> continue $build (leaf)
+; --- in-place Hoare-style partition on [first, end_t - 1] ---
+0788: 20 0b 21 0e                                                                                  ; lo (14) = first
+078c: 20 0d 41 01 6b 21 0f                                                                         ; hi (15) = end_t - 1
+0793: 41 00 21 18                                                                                  ; part_i (24) = 0 (bounded by count!)
+0797: 02 40                                                                                        ; block $part_done
+0799: 03 40                                                                                        ; loop $part
+079b: 20 0e 20 0f 4b 0d 01                                                                         ; if lo >u hi -> br $part_done
+07a2: 20 0e 20 01 4f 0d 01                                                                         ; if lo >=u n_tris -> br $part_done
+07a9: 20 0f 20 01 4f 0d 01                                                                         ; if hi >=u n_tris -> br $part_done
+07b0: 20 0e 41 30 6c 20 00 6a 22 13                                                                ; tp_lo (19) = tris + lo*48
+07ba: 41 d0 ff 03 4b 0d 01                                                                         ; guard <= 65488
+07c1: 20 13 20 00 49 0d 01                                                                         ; guard >= tris
+; compute cent3 = 3*v0 + e1 + e2 -> scratch + 0x620
+07c8: 20 13 2a 00 00 22 28 20 28 92 20 28 92 20 13 2a 00 10 92 20 13 2a 00 20 92 21 36             ; cx
+07e3: 20 03 20 36 38 00 a0 0c
+07eb: 20 13 2a 00 04 22 28 20 28 92 20 28 92 20 13 2a 00 14 92 20 13 2a 00 24 92 21 36             ; cy
+0806: 20 03 20 36 38 00 a4 0c
+080e: 20 13 2a 00 08 22 28 20 28 92 20 28 92 20 13 2a 00 18 92 20 13 2a 00 28 92 21 36             ; cz
+0829: 20 03 20 36 38 00 a8 0c
+; if cent3[best_axis] < split_pos: lo++ else swap(lo, hi), hi--
+0831: 20 11 41 02 74 20 03 6a 22 17 41 d8 f3 03 4b 0d 01 20 17 2a 00 a0 0c 20 32 5d 04 40          ; if cent3[best_axis] < split_pos
+084d: 20 0e 41 01 6a 21 0e                                                                         ; lo++
+0854: 05                                                                                           ; else
+0855: 20 0e 20 0f 4f 0d 02                                                                         ; if lo >=u hi -> br $part_done
+085c: 20 0f 41 30 6c 20 00 6a 22 17                                                                ; tp_hi (23) = tris + hi*48
+0866: 41 d0 ff 03 4b 0d 02                                                                         ; guard <= 65488
+086d: 20 17 20 00 49 0d 02                                                                         ; guard >= tris
+; swap 48 bytes (12 x i32) between tp_lo (19) and tp_hi (23) using k (18) = 0..11
+0874: 41 00 21 12                                                                                  ; k = 0
+0878: 03 40                                                                                        ; loop $swap
+087a: 20 13 20 12 41 02 74 6a 22 19                                                                ; p1 (25) = tp_lo + k*4
+0884: 41 fc ff 03 4b 0d 03                                                                         ; guard p1 <= 65532
+088b: 20 17 20 12 41 02 74 6a 22 1a                                                                ; p2 (26) = tp_hi + k*4
+0895: 41 fc ff 03 4b 0d 03                                                                         ; guard p2 <= 65532
+089c: 20 19 28 00 00 21 1b                                                                         ; tmp (27) = *p1
+08a3: 20 19 20 1a 28 00 00 36 00 00                                                                ; *p1 = *p2
+08ad: 20 1a 20 1b 36 00 00                                                                         ; *p2 = tmp
+08b4: 20 12 41 01 6a 22 12 41 0c 49 0d 00                                                          ; k++; br_if $swap (k < 12)
+08c0: 0b                                                                                           ; end loop $swap
+08c1: 20 0f 41 01 6b 21 0f                                                                         ; hi--
+08c8: 0b                                                                                           ; end if cent3 < split_pos
+08c9: 20 18 41 01 6a 22 18 20 0c 49 0d 00                                                          ; part_i++; br_if $part (part_i <u count)
+08d5: 0b                                                                                           ; end loop $part
+08d6: 0b                                                                                           ; end block $part_done
+; --- emit children if non-empty split ---
+08d7: 20 0e 20 0b 6b 22 14 45 0d 00                                                                ; left_cnt (20) = lo - first; if 0 -> continue
+08e1: 20 0c 20 14 6b 22 15 45 0d 00                                                                ; right_cnt (21) = count - left_cnt; if 0 -> continue
+08eb: 20 07 41 3e 4b 0d 00                                                                         ; if sp >u 62 -> continue
+08f2: 20 06 41 01 6a 22 1b 20 04 4f 0d 00                                                          ; right_idx (27) = n_nodes + 1; if >= max_nodes -> continue
+08fe: 20 06 20 1b 4f 0d 00                                                                         ; if n_nodes >= right_idx -> continue
+; guard child node pointers BEFORE mutating parent
+0905: 20 06 41 05 74 20 02 6a 22 19 41 e0 ff 03 4b 0d 00                                           ; child_l_p (25) <= 65504
+0916: 20 19 20 02 49 0d 00                                                                         ; child_l_p >= nodes_out
+091d: 20 1b 41 05 74 20 02 6a 22 1a 41 e0 ff 03 4b 0d 00                                           ; child_r_p (26) <= 65504
+092e: 20 1a 20 02 49 0d 00                                                                         ; child_r_p >= nodes_out
+; mutate parent to internal node, write left & right children
+0935: 20 0a 20 06 36 00 0c                                                                         ; parent.first = n_nodes
+093c: 20 0a 41 00 36 00 1c                                                                         ; parent.count = 0
+0943: 20 19 20 0b 36 00 0c                                                                         ; child_l.first = first
+094a: 20 19 20 14 36 00 1c                                                                         ; child_l.count = left_cnt
+0951: 20 1a 20 0e 36 00 0c                                                                         ; child_r.first = lo
+0958: 20 1a 20 15 36 00 1c                                                                         ; child_r.count = right_cnt
+; push right then left onto stack (depth + 1)
+095f: 20 09 41 01 6a 21 09                                                                         ; depth++
+0966: 20 07 41 04 74 20 03 6a 22 16 41 e0 ff 03 4b 0d 00                                           ; sp_addr = scratch + (sp << 4)
+0977: 20 16 20 1b 36 00 00                                                                         ; stack[sp].node = right_idx
+097e: 20 16 20 09 36 00 04                                                                         ; stack[sp].depth = depth
+0985: 20 16 20 06 36 00 10                                                                         ; stack[sp+1].node = n_nodes
+098c: 20 16 20 09 36 00 14                                                                         ; stack[sp+1].depth = depth
+0993: 20 07 41 02 6a 21 07                                                                         ; sp += 2
+099a: 20 06 41 02 6a 21 06                                                                         ; n_nodes += 2
+09a1: 0b                                                                                           ; end block $next
+09a2: 20 05 41 01 6a 21 05                                                                         ; iter++ (single unconditional step)
+09a9: 20 05 20 04 49 0d 00                                                                         ; br_if $build (iter <u max_nodes)
+09b0: 0b                                                                                           ; end loop $build
+09b1: 0b                                                                                           ; end block $done
+09b2: 20 06                                                                                        ; result = n_nodes
+09b4: 0b                                                                                           ; end func

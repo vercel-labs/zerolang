@@ -1295,4 +1295,43 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(invSplitRet.ok, true);
   assert.equal(invSplitRet.unknown_count, 1);
   assert.equal(verifyForeignMachOContainer(splitRetMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 34. Security regression (ARM64 `ret x9`, `retaa`, `blr x9`, `braaz x9`): RET through any register
+  //     other than x30 (`ret x9` = 0xd65f0120), PAC return (`retaa` = 0xd65f0bff), indirect call
+  //     (`blr x9` = 0xd63f0120), and PAC branch (`braaz x9` = 0xd61f093f) MUST all be treated as
+  //     unverified indirect control flow -> `_helper`'s syscall becomes `unknown` and verify-macho refuses!
+  const armHelperBytes = [
+    0x90, 0x00, 0x80, 0xd2, // movz x16, #4 (write)
+    0x01, 0x10, 0x00, 0xd4, // svc #0x80
+    0xc0, 0x03, 0x5f, 0xd6, // ret (x30)
+  ];
+  for (const [label, gadgetWord] of [
+    ["ret_x9", 0xd65f0120],
+    ["retaa", 0xd65f0bff],
+    ["retab", 0xd65f0fff],
+    ["blr_x9", 0xd63f0120],
+    ["braaz_x9", 0xd61f093f],
+  ] as const) {
+    const gadgetBytes = [
+      gadgetWord & 0xff,
+      (gadgetWord >>> 8) & 0xff,
+      (gadgetWord >>> 16) & 0xff,
+      (gadgetWord >>> 24) & 0xff,
+    ];
+    const armIndirect = buildSyntheticMachO64({
+      cputype: CPU_TYPE_ARM64,
+      textSymbols: [
+        { name: `_${label}`, bytes: gadgetBytes },
+        { name: "_helper", bytes: armHelperBytes },
+      ],
+    });
+    const invArmInd = buildForeignMachOSyscallInventory(armIndirect);
+    assert.equal(invArmInd.ok, true, label);
+    assert.equal(invArmInd.unknown_count, 1, `${label} must mark helper syscall unknown`);
+    assert.equal(
+      verifyForeignMachOContainer(armIndirect, { allowedSyscalls: ["write"] }).ok,
+      false,
+      `${label} must be refused by verify-macho`,
+    );
+  }
 });

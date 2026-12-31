@@ -26,16 +26,19 @@ import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
   resolveElfSymbol,
+  type ElfSymbolEntry,
 } from "./elf-symbols.ts";
 import { inspectForeignElf, type InspectElfHardeningFailure } from "./inspect-elf.ts";
 import {
   checkEntryLandingPad,
+  checkSpliceFileMappingExclusivity,
   checkTargetSymbolIsolation,
   verifyFramelessLeafReplacement,
 } from "./native-patch-check.ts";
 import {
   NATIVE_PATCH_RECEIPT_SCHEMA,
   computeArgContractSha256,
+  computeExtraContractsSha256,
   computeManifestSha256,
   formatHexVa,
   hashBinaryBytes,
@@ -45,10 +48,19 @@ import {
   validateArgContract,
   type NativePatchArgContract,
   type NativePatchAssuranceTier,
+  type NativePatchClobberAssumption,
   type NativePatchManifest,
   type NativePatchSplice,
+  type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
-import type { ForeignTargetId } from "./subject.ts";
+import {
+  MAX_ORIG_CONTRACT_DECODE_BYTES,
+  validateClobberAssumption,
+  validateStructBounds,
+  verifyEmpiricalPatchContract,
+  type EmpiricalContractSummary,
+} from "./patch-contract.ts";
+import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
 
 export type NativePatchReceipt = {
   schema: "zerolang-native-patch-receipt-v1";
@@ -63,6 +75,8 @@ export type NativePatchReceipt = {
   profile: string;
   abi: string;
   arg_contract: NativePatchArgContract;
+  empirical_contract: EmpiricalContractSummary;
+  assumptions: string[];
   pre_hardening_ok: true;
   post_hardening_ok: true;
   input_binary_sha256: string;
@@ -226,6 +240,13 @@ export function applyNativePatch(
     return { ok: false, code: resolvedRes.code, message: resolvedRes.message };
   }
   const resolved = resolvedRes.resolved;
+  if (resolved.size > MAX_ORIG_CONTRACT_DECODE_BYTES) {
+    return {
+      ok: false,
+      code: "patch-orig-too-large",
+      message: `target symbol "${resolved.symbol}" is ${String(resolved.size)} bytes, exceeding the ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
+    };
+  }
 
   // 2b. Re-run target isolation checks inside apply (ICF aliases, tail sharing, sibling interior
   //     branches) so a hand-written manifest can never bypass check's isolation invariants.
@@ -252,6 +273,33 @@ export function applyNativePatch(
   }
   const argContract = acValidated.contract;
 
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
+  let normalizedClobberAssumption: NativePatchClobberAssumption | null = null;
+  if (manifest.clobber_assumption !== undefined) {
+    const caRes = validateClobberAssumption(manifest.clobber_assumption, manifest.target, symbolBinding);
+    if (caRes.ok === false) {
+      return { ok: false, code: caRes.code, message: caRes.message };
+    }
+    normalizedClobberAssumption = caRes.normalized;
+  }
+
+  let normalizedStructBounds: NativePatchStructBounds | null = null;
+  if (manifest.struct_bounds !== undefined) {
+    const sbRes = validateStructBounds(manifest.struct_bounds, manifest.target, manifest.abi, argContract);
+    if (sbRes.ok === false) {
+      return { ok: false, code: sbRes.code, message: sbRes.message };
+    }
+    normalizedStructBounds = sbRes.normalized;
+  }
+
   const profile = resolveProfileForArch(arch, manifest.profile) ?? defaultProfileForArch(arch);
   if (profile.id !== manifest.profile) {
     return {
@@ -276,6 +324,8 @@ export function applyNativePatch(
 
   const decodedSplices: { splice: NativePatchSplice; newBytes: number[] }[] = [];
   let hasEhFrameCfaSplice = false;
+  let empiricalSummary: EmpiricalContractSummary | null = null;
+  let assumptionsLedger: string[] = [];
   for (let i = 0; i < manifest.splices.length; i++) {
     const sp = manifest.splices[i] as NativePatchSplice;
     const expBytes = hexToBytesStrict(sp.expected_hex);
@@ -289,6 +339,31 @@ export function applyNativePatch(
         code: "expected-bytes-mismatch",
         message: `splice "${sp.label}" expected_hex does not match input binary at offset ${String(sp.file_offset)}`,
         offset: sp.file_offset,
+      };
+    }
+
+    const spVaddr = parseHexVa(sp.vaddr);
+    if (spVaddr === null) {
+      return {
+        ok: false,
+        code: "manifest-invalid",
+        message: `invalid vaddr "${sp.vaddr}" in splice "${sp.label}"`,
+        offset: sp.file_offset,
+      };
+    }
+    const mapCheck = checkSpliceFileMappingExclusivity(
+      parsed.loadSegments,
+      sp.file_offset,
+      sp.length,
+      spVaddr,
+      sp.label,
+    );
+    if (mapCheck.ok === false) {
+      return {
+        ok: false,
+        code: mapCheck.code,
+        message: mapCheck.message,
+        offset: mapCheck.offset,
       };
     }
 
@@ -324,6 +399,7 @@ export function applyNativePatch(
         profile,
         manifest.abi,
         argContract,
+        normalizedStructBounds,
       );
       if (leafCheck.ok === false) {
         return {
@@ -334,6 +410,28 @@ export function applyNativePatch(
           bytes_hex: leafCheck.bytes_hex,
         };
       }
+      const empiricalRes = verifyEmpiricalPatchContract({
+        arch,
+        origBytes: resolved.codeBytes,
+        replacementInsns: leafCheck.decodedInsns,
+        replacementByteLength: stripped.length,
+        replacementStackBytes: leafCheck.stackBytes,
+        abiId: leafCheck.abiId,
+        argContract,
+        clobberAssumption: normalizedClobberAssumption,
+        structBounds: normalizedStructBounds,
+      });
+      if (empiricalRes.ok === false) {
+        return {
+          ok: false,
+          code: empiricalRes.code,
+          message: empiricalRes.message,
+          offset: empiricalRes.offset,
+          bytes_hex: empiricalRes.bytes_hex,
+        };
+      }
+      empiricalSummary = empiricalRes.summary;
+      assumptionsLedger = empiricalRes.assumptions;
     } else {
       hasEhFrameCfaSplice = true;
       // `eh_frame_cfa` splice: must match the exact FDE CFA range and write strictly DW_CFA_nop (0x00).
@@ -417,12 +515,29 @@ export function applyNativePatch(
     };
   }
 
+  if (empiricalSummary === null) {
+    return {
+      ok: false,
+      code: "manifest-invalid",
+      message: 'manifest must include a validated "code" splice',
+    };
+  }
+
+  const combinedContractSha =
+    normalizedClobberAssumption === null && normalizedStructBounds === null
+      ? computeArgContractSha256(argContract)
+      : sha256TextHex(
+          computeArgContractSha256(argContract) +
+            "\n" +
+            computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+        );
+
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: profile.id,
     abiId: manifest.abi,
     signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: computeArgContractSha256(argContract),
+    contractSha256: combinedContractSha,
     verifiedCallees: [],
   });
 
@@ -439,6 +554,8 @@ export function applyNativePatch(
     profile: manifest.profile,
     abi: manifest.abi,
     arg_contract: argContract,
+    empirical_contract: empiricalSummary,
+    assumptions: assumptionsLedger,
     pre_hardening_ok: true,
     post_hardening_ok: true,
     input_binary_sha256: actualInputSha,

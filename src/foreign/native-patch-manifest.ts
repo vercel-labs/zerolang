@@ -47,6 +47,31 @@ export type NativePatchArgContract =
       justification: string;
     };
 
+export type NativePatchClobberBasis =
+  | "stb-global-sysv-c-abi"
+  | "stb-global-aapcs64-c-abi"
+  | "verified-callers-dead";
+
+export type NativePatchClobberAssumption = {
+  basis: NativePatchClobberBasis;
+  extra_clobbers: string[];
+  justification: string;
+};
+
+export type NativePatchStructBoundAccess = "read" | "read_write";
+
+export type NativePatchStructBoundParam = {
+  reg: string;
+  size: number;
+  access: NativePatchStructBoundAccess;
+  align?: 1 | 2 | 4 | 8 | 16;
+};
+
+export type NativePatchStructBounds = {
+  params: NativePatchStructBoundParam[];
+  justification: string;
+};
+
 export const MIN_CONTRACT_JUSTIFICATION_CHARS = 8;
 export const MAX_CONTRACT_JUSTIFICATION_CHARS = 512;
 
@@ -70,6 +95,8 @@ export type NativePatchManifest = {
   profile: string;
   abi: string;
   arg_contract: NativePatchArgContract;
+  clobber_assumption?: NativePatchClobberAssumption;
+  struct_bounds?: NativePatchStructBounds;
   assurance_tier: NativePatchAssuranceTier;
   input_binary_sha256: string;
   input_binary_bytes: number;
@@ -241,6 +268,8 @@ const MANIFEST_KEYS: readonly string[] = [
   "profile",
   "abi",
   "arg_contract",
+  "clobber_assumption",
+  "struct_bounds",
   "assurance_tier",
   "input_binary_sha256",
   "input_binary_bytes",
@@ -250,6 +279,9 @@ const MANIFEST_KEYS: readonly string[] = [
 ];
 
 const ARG_CONTRACT_KEYS: readonly string[] = ["kind", "justification"];
+const CLOBBER_ASSUMPTION_KEYS: readonly string[] = ["basis", "extra_clobbers", "justification"];
+const STRUCT_BOUNDS_KEYS: readonly string[] = ["params", "justification"];
+const STRUCT_BOUND_PARAM_KEYS: readonly string[] = ["reg", "size", "access", "align"];
 
 export function isBufferContractKind(raw: string): raw is NativePatchBufferContractKind {
   return raw === "buf-len-to-u64" || raw === "bytes-slice-to-u64" || raw === "string-to-u64";
@@ -397,6 +429,115 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
       return fail(validated.code, validated.message);
     }
     argContract = validated.contract;
+  }
+
+  let clobberAssumption: NativePatchClobberAssumption | undefined = undefined;
+  const rawClobberAssumption = objGet(root, "clobber_assumption");
+  if (rawClobberAssumption !== null) {
+    const caObj = asObj(rawClobberAssumption);
+    if (caObj === null) {
+      return fail("clobber-assumption-invalid", "clobber_assumption must be an object");
+    }
+    const caExtra = hasOnlyAllowedKeys(caObj, CLOBBER_ASSUMPTION_KEYS);
+    if (caExtra !== null) {
+      return fail("clobber-assumption-invalid", `unexpected clobber_assumption field "${caExtra}"`);
+    }
+    const basisRaw = asString(objGet(caObj, "basis"));
+    if (
+      basisRaw !== "stb-global-sysv-c-abi" &&
+      basisRaw !== "stb-global-aapcs64-c-abi" &&
+      basisRaw !== "verified-callers-dead"
+    ) {
+      return fail(
+        "clobber-assumption-invalid",
+        `clobber_assumption.basis must be "stb-global-sysv-c-abi", "stb-global-aapcs64-c-abi", or "verified-callers-dead"`,
+      );
+    }
+    const regsArr = asArr(objGet(caObj, "extra_clobbers"));
+    if (regsArr === null || regsArr.length === 0 || regsArr.length > 64) {
+      return fail(
+        "clobber-assumption-invalid",
+        "clobber_assumption.extra_clobbers must be an array of 1..64 register names",
+      );
+    }
+    const regs: string[] = [];
+    for (let i = 0; i < regsArr.length; i++) {
+      const r = asString(regsArr[i] ?? null);
+      if (r === null || r.trim().length === 0) {
+        return fail(
+          "clobber-assumption-invalid",
+          `clobber_assumption.extra_clobbers[${String(i)}] must be a non-empty register string`,
+        );
+      }
+      regs.push(r.trim().toLowerCase());
+    }
+    const caJust = asString(objGet(caObj, "justification"));
+    if (caJust === null) {
+      return fail(
+        "clobber-assumption-justification-required",
+        "clobber_assumption requires a justification string",
+      );
+    }
+    clobberAssumption = {
+      basis: basisRaw,
+      extra_clobbers: regs,
+      justification: caJust,
+    };
+  }
+
+  let structBounds: NativePatchStructBounds | undefined = undefined;
+  const rawStructBounds = objGet(root, "struct_bounds");
+  if (rawStructBounds !== null) {
+    const sbObj = asObj(rawStructBounds);
+    if (sbObj === null) {
+      return fail("struct-bounds-invalid", "struct_bounds must be an object");
+    }
+    const sbExtra = hasOnlyAllowedKeys(sbObj, STRUCT_BOUNDS_KEYS);
+    if (sbExtra !== null) {
+      return fail("struct-bounds-invalid", `unexpected struct_bounds field "${sbExtra}"`);
+    }
+    const sbJust = asString(objGet(sbObj, "justification"));
+    if (sbJust === null) {
+      return fail(
+        "struct-bounds-justification-required",
+        "struct_bounds requires a justification string",
+      );
+    }
+    const paramsArr = asArr(objGet(sbObj, "params"));
+    if (paramsArr === null || paramsArr.length === 0 || paramsArr.length > 8) {
+      return fail("struct-bounds-invalid", "struct_bounds.params must be an array of 1..8 entries");
+    }
+    const params: NativePatchStructBoundParam[] = [];
+    for (let i = 0; i < paramsArr.length; i++) {
+      const pObj = asObj(paramsArr[i] ?? null);
+      if (pObj === null) {
+        return fail("struct-bounds-invalid", `struct_bounds.params[${String(i)}] must be an object`);
+      }
+      const pExtra = hasOnlyAllowedKeys(pObj, STRUCT_BOUND_PARAM_KEYS);
+      if (pExtra !== null) {
+        return fail("struct-bounds-invalid", `unexpected field "${pExtra}" in struct_bounds.params[${String(i)}]`);
+      }
+      const reg = asString(objGet(pObj, "reg"));
+      const size = asSafeInt(objGet(pObj, "size"));
+      const access = asString(objGet(pObj, "access"));
+      const alignRaw = objGet(pObj, "align");
+      if (reg === null || size === null || (access !== "read" && access !== "read_write")) {
+        return fail(
+          "struct-bounds-invalid",
+          `struct_bounds.params[${String(i)}] requires valid reg, size, and access ("read" | "read_write")`,
+        );
+      }
+      let align: 1 | 2 | 4 | 8 | 16 = 1;
+      if (alignRaw !== null) {
+        const alignNum = asSafeInt(alignRaw);
+        if (alignNum !== 1 && alignNum !== 2 && alignNum !== 4 && alignNum !== 8 && alignNum !== 16) {
+          return fail("struct-bounds-invalid", `struct_bounds.params[${String(i)}].align must be 1, 2, 4, 8, or 16`);
+        }
+        align = alignNum;
+      }
+      params.push({ reg: reg.trim().toLowerCase(), size, access, align });
+    }
+    structBounds = { params, justification: sbJust };
   }
 
   const tierRaw = asString(objGet(root, "assurance_tier"));
@@ -550,26 +691,41 @@ export function parseNativePatchManifestJson(text: string): NativePatchManifestP
     }
   }
 
+  const manifest: NativePatchManifest = {
+    schema: NATIVE_PATCH_MANIFEST_SCHEMA,
+    target,
+    container: "elf64",
+    placement: "in-place",
+    target_symbol: targetSymbol,
+    target_vaddr: targetVaddr,
+    profile,
+    abi,
+    arg_contract: argContract,
+    assurance_tier: assuranceTier,
+    input_binary_sha256: inputSha,
+    input_binary_bytes: inputBytes,
+    expected_output_sha256: outputSha,
+    expected_output_bytes: outputBytes,
+    splices,
+  };
+  if (clobberAssumption !== undefined) manifest.clobber_assumption = clobberAssumption;
+  if (structBounds !== undefined) manifest.struct_bounds = structBounds;
+
   return {
     ok: true,
-    manifest: {
-      schema: NATIVE_PATCH_MANIFEST_SCHEMA,
-      target,
-      container: "elf64",
-      placement: "in-place",
-      target_symbol: targetSymbol,
-      target_vaddr: targetVaddr,
-      profile,
-      abi,
-      arg_contract: argContract,
-      assurance_tier: assuranceTier,
-      input_binary_sha256: inputSha,
-      input_binary_bytes: inputBytes,
-      expected_output_sha256: outputSha,
-      expected_output_bytes: outputBytes,
-      splices,
-    },
+    manifest,
   };
+}
+
+/** Computes a deterministic domain-separated SHA-256 digest of optional clobber/struct-bounds contracts. */
+export function computeExtraContractsSha256(
+  clobberAssumption: NativePatchClobberAssumption | null,
+  structBounds: NativePatchStructBounds | null,
+): string {
+  return sha256TextHex(
+    "zerolang-native-patch-extra-contracts-v1\n" +
+      JSON.stringify({ clobber_assumption: clobberAssumption, struct_bounds: structBounds }),
+  );
 }
 
 /** Computes a deterministic domain-separated SHA-256 digest of a validated manifest. */

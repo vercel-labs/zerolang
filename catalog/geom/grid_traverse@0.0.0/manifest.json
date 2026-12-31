@@ -208,6 +208,84 @@
       },
       "bundle_digest": "sha256:b4b5f5df578876860a5b8e31603740619e5c01319ad62226f440f42edb3b8f62",
       "tests_digest": "sha256:948496434bb25eb932d5ffba7af9f97696993ebe78a4862c6ab8a06c501adf23"
+    },
+    "wasm32": {
+      "id": "geom-wasm/grid_traverse",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/grid_traverse",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "worker_only": false,
+        "code_sha256": "sha256:d46bfcb68f2eae73ce942af362a1ee1755659b400f7a3811ed31b640c4a13be9",
+        "code_bytes": 1578,
+        "export": "grid_traverse",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "grid_hdr",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "voxels",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "ray",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "hit_out",
+              "type": "i32"
+            },
+            {
+              "index": 4,
+              "name": "max_steps",
+              "type": "i32"
+            },
+            {
+              "index": 5,
+              "name": "voxel_bytes",
+              "type": "i32"
+            },
+            {
+              "index": 6,
+              "name": "tmax",
+              "type": "f32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "hit",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": null
+        }
+      },
+      "files": {
+        "intent.md": "sha256:dc3c463cde89319c385872ce8087698c15d061024bce2cf876d55f96ef782ad0",
+        "wasm32/code.hex": "sha256:bcb336c5c512910c035110f97caa5b5975df604f4a422bcc350ea8a0c90c8c57",
+        "wasm32/tests/public.json": "sha256:5465a3a249c294760950d42c805a4e2e9045bcad8b9b25fcb90b1624869ecd60"
+      },
+      "bundle_digest": "sha256:d66321c6d0d9b3d6a6c85b843b02d8a8ab6a7d5b4729ca28985075aa661cf887",
+      "tests_digest": "sha256:38a673b3fce051c740ae8de8e47d69f84bf28c8d8ce12dc48840747dafe5d12b"
     }
   }
 }
