@@ -158,6 +158,14 @@ import {
   validateArgContract,
   type NativePatchArgContract,
 } from "./foreign/native-patch-manifest.ts";
+import {
+  MAX_EVIDENCE_JSON_BYTES,
+  parseFuzzEvidenceJson,
+  parseProofEvidenceJson,
+  type NativePatchFuzzEvidence,
+  type NativePatchProofEvidence,
+} from "./foreign/native-patch-evidence.ts";
+import { runNativePatchFuzz } from "./foreign/native-patch-fuzz.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { arm64ProfileById } from "./verify/isa-arm64.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
@@ -4184,11 +4192,15 @@ function nativePatchCheckCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
-function nativePatchApplyCommand(args: readonly string[]): number {
+function nativePatchFuzzCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const manifestArg = flagValue(args, "--manifest");
+  const seedArg = flagValue(args, "--seed");
+  const casesArg = flagValue(args, "--cases");
+  const maxInputArg = flagValue(args, "--max-input");
   const outArg = flagValue(args, "--out");
-  const receiptArg = flagValue(args, "--receipt");
+  const allowReduced = args.indexOf("--allow-reduced-cases") >= 0;
+  const requireNamespaces = args.indexOf("--require-namespaces") >= 0;
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -4196,13 +4208,35 @@ function nativePatchApplyCommand(args: readonly string[]): number {
   const compact = mode.compact;
 
   if (elfArg === null || elfArg.length === 0) {
-    return usageError("native-patch-apply needs --elf <path>");
+    return usageError("native-patch-fuzz needs --elf <path>");
   }
   if (manifestArg === null || manifestArg.length === 0) {
-    return usageError("native-patch-apply needs --manifest <path>");
+    return usageError("native-patch-fuzz needs --manifest <path>");
   }
-  if (outArg === null || outArg.length === 0) {
-    return usageError("native-patch-apply needs --out <path>");
+  if (seedArg === null || seedArg.length === 0) {
+    return usageError("native-patch-fuzz needs an explicit deterministic --seed <u32>");
+  }
+  const seed = parseNonNegativeInt(seedArg);
+  if (seed === null || seed > 0xffffffff) {
+    return usageError(`invalid --seed value (expected 32-bit unsigned integer): ${seedArg}`);
+  }
+
+  let cases: number | undefined = undefined;
+  if (casesArg !== null) {
+    const parsed = parseNonNegativeInt(casesArg);
+    if (parsed === null || parsed <= 0) {
+      return usageError(`invalid --cases value: ${casesArg}`);
+    }
+    cases = parsed;
+  }
+
+  let maxInputBytes: number | undefined = undefined;
+  if (maxInputArg !== null) {
+    const parsed = parseNonNegativeInt(maxInputArg);
+    if (parsed === null || parsed <= 0) {
+      return usageError(`invalid --max-input value: ${maxInputArg}`);
+    }
+    maxInputBytes = parsed;
   }
 
   const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
@@ -4236,7 +4270,124 @@ function nativePatchApplyCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  const applied = applyNativePatch(elfRead.bytes, parsedMan.manifest);
+  const report = runNativePatchFuzz(elfRead.bytes, parsedMan.manifest, {
+    seed,
+    cases,
+    allowReducedCases: allowReduced,
+    maxInputBytes,
+    requireNamespaces,
+  });
+
+  if (outArg !== null && outArg.length > 0 && report.ok) {
+    const outBytes = Buffer.from(JSON.stringify(report, null, 2) + "\n", "utf8");
+    const wr = writeBytesAtomic(outArg, outBytes, 0o644);
+    if (wr.ok === false) {
+      return usageError(wr.detail);
+    }
+  }
+
+  process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function nativePatchApplyCommand(args: readonly string[]): number {
+  const elfArg = flagValue(args, "--elf");
+  const manifestArg = flagValue(args, "--manifest");
+  const outArg = flagValue(args, "--out");
+  const receiptArg = flagValue(args, "--receipt");
+  const fuzzEvArg = flagValue(args, "--fuzz-evidence");
+  const proofEvArg = flagValue(args, "--proof-evidence");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
+  if (elfArg === null || elfArg.length === 0) {
+    return usageError("native-patch-apply needs --elf <path>");
+  }
+  if (manifestArg === null || manifestArg.length === 0) {
+    return usageError("native-patch-apply needs --manifest <path>");
+  }
+  if (outArg === null || outArg.length === 0) {
+    return usageError("native-patch-apply needs --out <path>");
+  }
+
+  let fuzzEvidence: NativePatchFuzzEvidence | null = null;
+  if (fuzzEvArg !== null && fuzzEvArg.length > 0) {
+    const evRead = readManifestFileBounded(fuzzEvArg, MAX_EVIDENCE_JSON_BYTES);
+    if (evRead.ok === false) {
+      if (evRead.kind === "too-large") {
+        const obj = { ok: false, code: "fuzz-evidence-too-large", message: evRead.detail };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(evRead.detail);
+    }
+    const parsedEv = parseFuzzEvidenceJson(evRead.text);
+    if (parsedEv.ok === false) {
+      const obj = { ok: false, code: parsedEv.code, message: parsedEv.message };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    fuzzEvidence = parsedEv.evidence;
+  }
+
+  let proofEvidence: NativePatchProofEvidence | null = null;
+  if (proofEvArg !== null && proofEvArg.length > 0) {
+    const evRead = readManifestFileBounded(proofEvArg, MAX_EVIDENCE_JSON_BYTES);
+    if (evRead.ok === false) {
+      if (evRead.kind === "too-large") {
+        const obj = { ok: false, code: "proof-evidence-too-large", message: evRead.detail };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(evRead.detail);
+    }
+    const parsedEv = parseProofEvidenceJson(evRead.text);
+    if (parsedEv.ok === false) {
+      const obj = { ok: false, code: parsedEv.code, message: parsedEv.message };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    proofEvidence = parsedEv.evidence;
+  }
+
+  const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+  if (elfRead.ok === false) {
+    if (elfRead.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(elfRead.detail);
+  }
+
+  const manRead = readManifestFileBounded(manifestArg, MAX_NATIVE_PATCH_MANIFEST_BYTES);
+  if (manRead.ok === false) {
+    if (manRead.kind === "too-large") {
+      const obj = { ok: false, code: "manifest-too-large", message: manRead.detail };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(manRead.detail);
+  }
+
+  const parsedMan = parseNativePatchManifestJson(manRead.text);
+  if (parsedMan.ok === false) {
+    const obj = { ok: false, code: parsedMan.code, message: parsedMan.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const applied = applyNativePatch(elfRead.bytes, parsedMan.manifest, {
+    fuzzEvidence,
+    proofEvidence,
+  });
   if (applied.ok === false) {
     process.stdout.write((compact ? JSON.stringify(applied) : JSON.stringify(applied, null, 2)) + "\n");
     return EXIT_REJECTED;
@@ -4419,6 +4570,9 @@ export function runEvaluator(argv: readonly string[]): number {
   }
   if (command === "native-patch-check") {
     return nativePatchCheckCommand(args.slice(1));
+  }
+  if (command === "native-patch-fuzz") {
+    return nativePatchFuzzCommand(args.slice(1));
   }
   if (command === "native-patch-apply") {
     return nativePatchApplyCommand(args.slice(1));

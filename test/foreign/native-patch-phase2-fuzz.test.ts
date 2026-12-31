@@ -1,0 +1,558 @@
+/**
+ * Phase 2 (PR 2.2) tests for the preregistered Differential Fuzz Gate (`zero native-patch-fuzz`),
+ * counterexample shrinking, 100% CFG basic-block coverage enforcement, and strict 3-tier
+ * assurance receipt enforcement (`safety-only` / `differential-tested` / `proved-equivalent`)
+ * with evaluator-keyed HMAC-SHA256 verification.
+ *
+ * Runs under both Node 24 (`src/cli.ts`) and `scriptc --strict` (`ZERO_BIN=dist/zero`).
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import {
+  NATIVE_PATCH_FUZZ_SCHEMA,
+  NATIVE_PATCH_PROOF_SCHEMA,
+  PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+  computeCodeSpliceSha256,
+  computeFuzzEvidenceSha256,
+  computeProofEvidenceSha256,
+  sealEvidenceDigest,
+} from "../../src/foreign/native-patch-evidence.ts";
+import {
+  bytesToHexLower,
+  type NativePatchManifest,
+} from "../../src/foreign/native-patch-manifest.ts";
+
+const ZERO_BIN = process.env.ZERO_BIN;
+
+function runCli(
+  args: readonly string[],
+  extraEnv?: Record<string, string>,
+): { status: number | null; stdout: string; stderr: string } {
+  const env = extraEnv !== undefined ? { ...process.env, ...extraEnv } : process.env;
+  if (ZERO_BIN !== undefined && ZERO_BIN.length > 0) {
+    const res = spawnSync(ZERO_BIN, args, { encoding: "utf8", env });
+    return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+  }
+  const res = spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8", env });
+  return { status: res.status, stdout: res.stdout, stderr: res.stderr };
+}
+
+function fresh(): string {
+  return mkdtempSync(join(tmpdir(), "zero-native-patch-p2-2-"));
+}
+
+function w16(buf: Uint8Array, off: number, val: number): void {
+  buf[off] = val & 0xff;
+  buf[off + 1] = (val >>> 8) & 0xff;
+}
+
+function w32(buf: Uint8Array, off: number, val: number): void {
+  buf[off] = val & 0xff;
+  buf[off + 1] = (val >>> 8) & 0xff;
+  buf[off + 2] = (val >>> 16) & 0xff;
+  buf[off + 3] = (val >>> 24) & 0xff;
+}
+
+function w64(buf: Uint8Array, off: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 4294967296) >>> 0;
+  w32(buf, off, lo);
+  w32(buf, off + 4, hi);
+}
+
+function buildPieElf(machine: 62 | 183, symbolName: string, codeBytes: readonly number[]): Uint8Array {
+  const codeBaseVa = 0x1000;
+  const codeFileOff = 0x1000;
+  const codeLen = Math.max(codeBytes.length, 48);
+  const symtabOff = codeFileOff + ((codeLen + 0xfff) & ~0xfff);
+
+  const strtab: number[] = [0];
+  const nameOff = strtab.length;
+  for (let i = 0; i < symbolName.length; i++) strtab.push(symbolName.charCodeAt(i));
+  strtab.push(0);
+
+  const shstrtab: number[] = [0];
+  const addSh = (s: string): number => {
+    const o = shstrtab.length;
+    for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+    shstrtab.push(0);
+    return o;
+  };
+  const shText = addSh(".text");
+  const shSym = addSh(".symtab");
+  const shStr = addSh(".strtab");
+  const shShstr = addSh(".shstrtab");
+
+  const symtabSize = 2 * 24;
+  const strtabOff = symtabOff + 64;
+  const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+  const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+  const buf = new Uint8Array(shdrOff + 5 * 64);
+
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 3); w16(buf, 18, machine); w32(buf, 20, 1);
+  w64(buf, 24, codeBaseVa); w64(buf, 32, 64); w64(buf, 40, shdrOff);
+  w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, 2);
+  w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+  w32(buf, 64 + 0, 1); w32(buf, 64 + 4, 5);
+  w64(buf, 64 + 8, codeFileOff); w64(buf, 64 + 16, codeBaseVa); w64(buf, 64 + 24, codeBaseVa);
+  w64(buf, 64 + 32, codeLen); w64(buf, 64 + 40, codeLen); w64(buf, 64 + 48, 0x1000);
+  w32(buf, 120 + 0, 0x6474e551); w32(buf, 120 + 4, 6); w64(buf, 120 + 48, 0x10);
+
+  for (let i = 0; i < codeBytes.length; i++) buf[codeFileOff + i] = codeBytes[i]!;
+
+  const sOff = symtabOff + 24;
+  w32(buf, sOff + 0, nameOff);
+  buf[sOff + 4] = (1 << 4) | 2;
+  w16(buf, sOff + 6, 1);
+  w64(buf, sOff + 8, codeBaseVa);
+  w64(buf, sOff + 16, codeBytes.length);
+
+  for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i]!;
+  for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i]!;
+
+  const writeSh = (
+    idx: number, name: number, type: number, flags: number,
+    addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number,
+  ): void => {
+    const p = shdrOff + idx * 64;
+    w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+    w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+    w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+  };
+  writeSh(1, shText, 1, 6, codeBaseVa, codeFileOff, codeLen, 0, 0, 16, 0);
+  writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+  writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+  writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+  return buf;
+}
+
+// x86-64: push rbp; mov rbp, rsp; lea rax, [rdi + rdi*2]; nop*16; pop rbp; ret (26 B)
+const X64_MUL3_ORIG = [
+  0x55, 0x48, 0x89, 0xe5,
+  0x48, 0x8d, 0x04, 0x7f,
+  0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+  0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+  0x5d, 0xc3,
+];
+// Equivalent: lea rax, [rdi + rdi*2]; ret
+const X64_MUL3_GOOD = [0x48, 0x8d, 0x04, 0x7f, 0xc3];
+// 1-bit bug: lea rax, [rdi + rdi*2 + 1]; ret
+const X64_MUL3_BUG = [0x48, 0x8d, 0x44, 0x7f, 0x01, 0xc3];
+// Conditional bug only for rdi >= 8:
+//   lea rax, [rdi + rdi*2] (48 8d 04 7f)
+//   cmp rdi, 8 (48 83 ff 08)
+//   jb +3 (72 03)
+//   xor eax, 1 (83 f0 01)
+//   ret (c3)
+const X64_MUL3_COND_BUG = [
+  0x48, 0x8d, 0x04, 0x7f,
+  0x48, 0x83, 0xff, 0x08,
+  0x72, 0x03,
+  0x83, 0xf0, 0x01,
+  0xc3,
+];
+// Semantically identical but contains an unhit cold basic block (`cmp rdi, 0x13371337; je cold`):
+//   0:  48 81 ff 37 13 37 13   cmp rdi, 0x13371337
+//   7:  74 05                  je +5 (offset 14)
+//   9:  48 8d 04 7f            lea rax, [rdi + rdi*2]
+//   13: c3                     ret
+//   14: 48 8d 04 7f            lea rax, [rdi + rdi*2]  <-- cold block never hit!
+//   18: c3                     ret
+const X64_MUL3_UNCOVERED_BLOCK = [
+  0x48, 0x81, 0xff, 0x37, 0x13, 0x37, 0x13,
+  0x74, 0x05,
+  0x48, 0x8d, 0x04, 0x7f,
+  0xc3,
+  0x48, 0x8d, 0x04, 0x7f,
+  0xc3,
+];
+
+// Buffer leaf (`buf-len-to-u64`): returns first byte or 0 if empty
+//   test rsi, rsi (48 85 f6); jz +4 (74 04); movzx eax, byte ptr [rdi] (0f b6 07); ret (c3); xor eax, eax (31 c0); ret (c3)
+const X64_BUF_ORIG = [0x48, 0x85, 0xf6, 0x74, 0x04, 0x0f, 0xb6, 0x07, 0xc3, 0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0x90];
+const X64_BUF_GOOD = [0x48, 0x85, 0xf6, 0x74, 0x04, 0x0f, 0xb6, 0x07, 0xc3, 0x31, 0xc0, 0xc3];
+// Buffer bug: xor eax, 1 on non-empty buffer (jz +7 skips 3+3+1 = 7 bytes)
+const X64_BUF_BUG = [0x48, 0x85, 0xf6, 0x74, 0x07, 0x0f, 0xb6, 0x07, 0x83, 0xf0, 0x01, 0xc3, 0x31, 0xc0, 0xc3];
+
+// AArch64 scalar leaf: add x0, x0, x0; add x0, x0, x0; ret (x * 4)
+const ARM64_MUL4_ORIG = [0x00, 0x00, 0x00, 0x8b, 0x00, 0x00, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6];
+// Equivalent: lsl x0, x0, #2 (ubfm x0, x0, #62, #61 = 0xd37ef400); ret
+const ARM64_MUL4_GOOD = [0x00, 0xf4, 0x7e, 0xd3, 0xc0, 0x03, 0x5f, 0xd6];
+
+test("Phase 2.2: native-patch-fuzz enforces preregistered 1M floor, passes x86-64 scalar/buffer & AArch64 leaves with 100% block coverage", () => {
+  const dir = fresh();
+  try {
+    const elfPath = join(dir, "mul3.elf");
+    writeFileSync(elfPath, buildPieElf(62, "mul3", X64_MUL3_ORIG));
+
+    const chk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_GOOD)]);
+    assert.equal(chk.status, 0, chk.stdout + chk.stderr);
+    const chkObj = JSON.parse(chk.stdout) as { proposed_manifest: NativePatchManifest };
+    const manPath = join(dir, "mul3-manifest.json");
+    writeFileSync(manPath, JSON.stringify(chkObj.proposed_manifest, null, 2));
+
+    // 1. Missing --seed -> exit 2
+    const rNoSeed = runCli(["native-patch-fuzz", "--elf", elfPath, "--manifest", manPath, "--cases", "64", "--allow-reduced-cases"]);
+    assert.equal(rNoSeed.status, 2);
+
+    // 2. --cases < 1,000,000 without --allow-reduced-cases -> refused with fuzz-below-preregistered-floor
+    const rBelowFloor = runCli(["native-patch-fuzz", "--elf", elfPath, "--manifest", manPath, "--seed", "42", "--cases", "128"]);
+    assert.equal(rBelowFloor.status, 1);
+    assert.equal((JSON.parse(rBelowFloor.stdout) as { code: string }).code, "fuzz-below-preregistered-floor");
+
+    // 3. Reduced-case lab run passes differential check + 100% CFG block coverage, stays unsealed
+    const reducedEvPath = join(dir, "reduced-ev.json");
+    const rReduced = runCli([
+      "native-patch-fuzz", "--elf", elfPath, "--manifest", manPath,
+      "--seed", "42", "--cases", "128", "--allow-reduced-cases", "--out", reducedEvPath,
+    ]);
+    assert.equal(rReduced.status, 0, rReduced.stdout + rReduced.stderr);
+    const redObj = JSON.parse(rReduced.stdout) as {
+      ok: boolean;
+      code: string;
+      gate_passed: boolean;
+      preregistered_gate_met: boolean;
+      cases_executed: number;
+      mismatches: number;
+      total_blocks: number;
+      covered_blocks: number;
+      block_coverage_pct: number;
+      seal_hmac_sha256: string | null;
+    };
+    assert.equal(redObj.ok, true);
+    assert.equal(redObj.code, "fuzz-reduced-passed");
+    assert.equal(redObj.gate_passed, true);
+    assert.equal(redObj.preregistered_gate_met, false);
+    assert.equal(redObj.cases_executed, 128);
+    assert.equal(redObj.mismatches, 0);
+    assert.equal(redObj.covered_blocks, redObj.total_blocks);
+    assert.equal(redObj.block_coverage_pct, 100);
+    assert.equal(redObj.seal_hmac_sha256, null);
+    assert.equal(existsSync(reducedEvPath), true);
+
+    // 4. Buffer leaf (`buf-len-to-u64`) passes with 100% multi-block CFG coverage (empty + non-empty paths)
+    const bufElfPath = join(dir, "buf.elf");
+    writeFileSync(bufElfPath, buildPieElf(62, "first_byte", X64_BUF_ORIG));
+    const bufChk = runCli([
+      "native-patch-check", "--elf", bufElfPath, "--symbol", "first_byte",
+      "--hex", bytesToHexLower(X64_BUF_GOOD),
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "first_byte takes (const uint8_t *buf, size_t len)",
+    ]);
+    assert.equal(bufChk.status, 0, bufChk.stdout + bufChk.stderr);
+    const bufManPath = join(dir, "buf-manifest.json");
+    writeFileSync(bufManPath, JSON.stringify((JSON.parse(bufChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rBufFuzz = runCli([
+      "native-patch-fuzz", "--elf", bufElfPath, "--manifest", bufManPath,
+      "--seed", "99", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBufFuzz.status, 0, rBufFuzz.stdout + rBufFuzz.stderr);
+    const bufFuzzObj = JSON.parse(rBufFuzz.stdout) as { total_blocks: number; covered_blocks: number; block_coverage_pct: number; mismatches: number };
+    assert.ok(bufFuzzObj.total_blocks >= 2);
+    assert.equal(bufFuzzObj.covered_blocks, bufFuzzObj.total_blocks);
+    assert.equal(bufFuzzObj.block_coverage_pct, 100);
+    assert.equal(bufFuzzObj.mismatches, 0);
+
+    // 5. AArch64 leaf passes via built-in emulator with 100% block coverage
+    const armElfPath = join(dir, "arm-mul4.elf");
+    writeFileSync(armElfPath, buildPieElf(183, "mul4", ARM64_MUL4_ORIG));
+    const armChk = runCli(["native-patch-check", "--elf", armElfPath, "--symbol", "mul4", "--hex", bytesToHexLower(ARM64_MUL4_GOOD)]);
+    assert.equal(armChk.status, 0, armChk.stdout + armChk.stderr);
+    const armManPath = join(dir, "arm-man.json");
+    writeFileSync(armManPath, JSON.stringify((JSON.parse(armChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rArmFuzz = runCli([
+      "native-patch-fuzz", "--elf", armElfPath, "--manifest", armManPath,
+      "--seed", "7", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rArmFuzz.status, 0, rArmFuzz.stdout + rArmFuzz.stderr);
+    const armFuzzObj = JSON.parse(rArmFuzz.stdout) as { ok: boolean; mismatches: number; block_coverage_pct: number };
+    assert.equal(armFuzzObj.ok, true);
+    assert.equal(armFuzzObj.mismatches, 0);
+    assert.equal(armFuzzObj.block_coverage_pct, 100);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 2.2: 1-bit injected bug fails fuzz gate with minimized counterexample (scalar & buffer), and <100% block coverage fails closed", () => {
+  const dir = fresh();
+  try {
+    const elfPath = join(dir, "mul3.elf");
+    writeFileSync(elfPath, buildPieElf(62, "mul3", X64_MUL3_ORIG));
+
+    // 1. Always-off-by-1 scalar bug -> fuzz-mismatch at rdi=0
+    const bugChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_BUG)]);
+    assert.equal(bugChk.status, 0);
+    const bugManPath = join(dir, "bug-man.json");
+    writeFileSync(bugManPath, JSON.stringify((JSON.parse(bugChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rBug = runCli([
+      "native-patch-fuzz", "--elf", elfPath, "--manifest", bugManPath,
+      "--seed", "123", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBug.status, 1);
+    const bugObj = JSON.parse(rBug.stdout) as {
+      ok: boolean;
+      code: string;
+      mismatches: number;
+      counterexample: { input_regs: Record<string, string>; orig_result: string; new_result: string } | null;
+    };
+    assert.equal(bugObj.ok, false);
+    assert.equal(bugObj.code, "fuzz-mismatch");
+    assert.equal(bugObj.mismatches, 1);
+    assert.equal(bugObj.counterexample?.orig_result, "0x0");
+    assert.equal(bugObj.counterexample?.new_result, "0x1");
+
+    // 2. Conditional bug (only for rdi >= 8) -> detected & shrunk
+    const condChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_COND_BUG)]);
+    assert.equal(condChk.status, 0);
+    const condManPath = join(dir, "cond-man.json");
+    writeFileSync(condManPath, JSON.stringify((JSON.parse(condChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rCond = runCli([
+      "native-patch-fuzz", "--elf", elfPath, "--manifest", condManPath,
+      "--seed", "123", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rCond.status, 1);
+    const condObj = JSON.parse(rCond.stdout) as {
+      code: string;
+      counterexample: { input_regs: Record<string, string>; orig_result: string; new_result: string } | null;
+    };
+    assert.equal(condObj.code, "fuzz-mismatch");
+    assert.equal(condObj.counterexample?.input_regs.rdi, "0x8");
+
+    // 3. Buffer bug -> detected & shrunk to 1-byte buffer
+    const bufElfPath = join(dir, "buf.elf");
+    writeFileSync(bufElfPath, buildPieElf(62, "first_byte", X64_BUF_ORIG));
+    const bufBugChk = runCli([
+      "native-patch-check", "--elf", bufElfPath, "--symbol", "first_byte",
+      "--hex", bytesToHexLower(X64_BUF_BUG),
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "first_byte takes (const uint8_t *buf, size_t len)",
+    ]);
+    assert.equal(bufBugChk.status, 0);
+    const bufBugMan = join(dir, "buf-bug-man.json");
+    writeFileSync(bufBugMan, JSON.stringify((JSON.parse(bufBugChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rBufBug = runCli([
+      "native-patch-fuzz", "--elf", bufElfPath, "--manifest", bufBugMan,
+      "--seed", "77", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rBufBug.status, 1);
+    const bufBugObj = JSON.parse(rBufBug.stdout) as { code: string; counterexample: { input_hex: string } | null };
+    assert.equal(bufBugObj.code, "fuzz-mismatch");
+    assert.equal(bufBugObj.counterexample?.input_hex.length, 2); // minimized to 1 byte!
+
+    // 4. < 100% replacement basic-block coverage -> refused with fuzz-incomplete-block-coverage
+    const covChk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_UNCOVERED_BLOCK)]);
+    assert.equal(covChk.status, 0, covChk.stdout + covChk.stderr);
+    const covManPath = join(dir, "cov-man.json");
+    writeFileSync(covManPath, JSON.stringify((JSON.parse(covChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rUncov = runCli([
+      "native-patch-fuzz", "--elf", elfPath, "--manifest", covManPath,
+      "--seed", "55", "--cases", "64", "--allow-reduced-cases",
+    ]);
+    assert.equal(rUncov.status, 1);
+    const uncovObj = JSON.parse(rUncov.stdout) as {
+      code: string;
+      mismatches: number;
+      total_blocks: number;
+      covered_blocks: number;
+      block_coverage_pct: number;
+      uncovered_block_offsets: number[];
+    };
+    assert.equal(uncovObj.code, "fuzz-incomplete-block-coverage");
+    assert.equal(uncovObj.mismatches, 0);
+    assert.ok(uncovObj.covered_blocks < uncovObj.total_blocks);
+    assert.ok(uncovObj.block_coverage_pct < 100);
+    assert.deepEqual(uncovObj.uncovered_block_offsets, [14]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 2.2: strict 3-tier receipt enforcement (safety-only / differential-tested / proved-equivalent) with evaluator-keyed HMAC", () => {
+  const dir = fresh();
+  try {
+    const keyPath = join(dir, "eval.key");
+    const evalKey = "a".repeat(64);
+    writeFileSync(keyPath, evalKey + "\n", { mode: 0o600 });
+    const envWithKey = { ZEROLANG_KEY_FILE: keyPath };
+
+    const elfPath = join(dir, "mul3.elf");
+    writeFileSync(elfPath, buildPieElf(62, "mul3", X64_MUL3_ORIG));
+    const chk = runCli(["native-patch-check", "--elf", elfPath, "--symbol", "mul3", "--hex", bytesToHexLower(X64_MUL3_GOOD)], envWithKey);
+    assert.equal(chk.status, 0);
+    const chkObj = JSON.parse(chk.stdout) as {
+      proposed_manifest: NativePatchManifest;
+      verification_subject_digest: string;
+    };
+    const baseMan = chkObj.proposed_manifest;
+    const codeSplice = baseMan.splices.find((s) => s.kind === "code")!;
+    const codeSpliceSha = computeCodeSpliceSha256(
+      codeSplice.file_offset,
+      codeSplice.vaddr,
+      codeSplice.expected_hex,
+      codeSplice.new_hex,
+    );
+
+    const noOut = join(dir, "no-out.elf");
+
+    // Helper: create a sealed 1M-case fuzz evidence bound to baseMan
+    const makeFuzzEvidence = (overrides?: Partial<Record<string, unknown>>, keyForSeal: string | null = evalKey) => {
+      const ev = {
+        schema: "zerolang-native-patch-fuzz-v1" as const,
+        ok: true,
+        code: "fuzz-gate-passed",
+        message: "differential fuzz gate passed",
+        gate_passed: true,
+        preregistered_min_cases: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+        preregistered_gate_met: true,
+        target: baseMan.target,
+        target_symbol: baseMan.target_symbol,
+        target_vaddr: baseMan.target_vaddr,
+        input_binary_sha256: baseMan.input_binary_sha256,
+        expected_output_sha256: baseMan.expected_output_sha256,
+        code_splice_sha256: codeSpliceSha,
+        verification_subject_digest: chkObj.verification_subject_digest,
+        seed: 0x5eed1234,
+        cases_requested: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+        cases_executed: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
+        mismatches: 0,
+        total_blocks: 1,
+        covered_blocks: 1,
+        block_coverage_pct: 100,
+        uncovered_block_offsets: [] as number[],
+        counterexample: null,
+        ...overrides,
+      };
+      const evSha = computeFuzzEvidenceSha256(ev);
+      const seal = keyForSeal !== null ? sealEvidenceDigest(evSha, keyForSeal) : null;
+      return { ...ev, evidence_sha256: evSha, seal_hmac_sha256: seal };
+    };
+
+    // 1. Manifest claiming "differential-tested" WITHOUT --fuzz-evidence -> refused
+    const diffManPath = join(dir, "diff-man.json");
+    writeFileSync(diffManPath, JSON.stringify({ ...baseMan, assurance_tier: "differential-tested" }));
+    const rMissing = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--out", noOut], envWithKey);
+    assert.equal(rMissing.status, 1);
+    assert.equal((JSON.parse(rMissing.stdout) as { code: string }).code, "assurance-evidence-required");
+    assert.equal(existsSync(noOut), false);
+
+    // 2. Forged HMAC key -> refused with fuzz-evidence-unsealed-or-forged
+    const forgedEvPath = join(dir, "forged-ev.json");
+    writeFileSync(forgedEvPath, JSON.stringify(makeFuzzEvidence({}, "b".repeat(64))));
+    const rForged = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", forgedEvPath, "--out", noOut], envWithKey);
+    assert.equal(rForged.status, 1);
+    assert.equal((JSON.parse(rForged.stdout) as { code: string }).code, "fuzz-evidence-unsealed-or-forged");
+
+    // 3. Reduced cases (< 1,000,000) -> refused with fuzz-evidence-below-preregistered-floor
+    const lowCasesPath = join(dir, "low-cases-ev.json");
+    writeFileSync(lowCasesPath, JSON.stringify(makeFuzzEvidence({ cases_executed: 128, preregistered_gate_met: false })));
+    const rLowCases = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", lowCasesPath, "--out", noOut], envWithKey);
+    assert.equal(rLowCases.status, 1);
+    assert.equal((JSON.parse(rLowCases.stdout) as { code: string }).code, "fuzz-evidence-below-preregistered-floor");
+
+    // 4. Incomplete coverage -> refused with fuzz-evidence-incomplete-coverage
+    const lowCovPath = join(dir, "low-cov-ev.json");
+    writeFileSync(lowCovPath, JSON.stringify(makeFuzzEvidence({ total_blocks: 2, covered_blocks: 1, block_coverage_pct: 50, uncovered_block_offsets: [14] })));
+    const rLowCov = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", lowCovPath, "--out", noOut], envWithKey);
+    assert.equal(rLowCov.status, 1);
+    assert.equal((JSON.parse(rLowCov.stdout) as { code: string }).code, "fuzz-evidence-incomplete-coverage");
+
+    // 5. Tampered digest -> refused with fuzz-evidence-digest-mismatch
+    const tamperedEv = makeFuzzEvidence();
+    tamperedEv.seed = 999; // modified after evidence_sha256 computed
+    const tamperedPath = join(dir, "tampered-ev.json");
+    writeFileSync(tamperedPath, JSON.stringify(tamperedEv));
+    const rTampered = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", tamperedPath, "--out", noOut], envWithKey);
+    assert.equal(rTampered.status, 1);
+    assert.equal((JSON.parse(rTampered.stdout) as { code: string }).code, "fuzz-evidence-digest-mismatch");
+
+    // 6. Mismatched binary binding -> refused with fuzz-evidence-binding-mismatch
+    const wrongBinPath = join(dir, "wrong-bin-ev.json");
+    writeFileSync(wrongBinPath, JSON.stringify(makeFuzzEvidence({ input_binary_sha256: "sha256:" + "f".repeat(64) })));
+    const rWrongBin = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", wrongBinPath, "--out", noOut], envWithKey);
+    assert.equal(rWrongBin.status, 1);
+    assert.equal((JSON.parse(rWrongBin.stdout) as { code: string }).code, "fuzz-evidence-binding-mismatch");
+
+    // 7. Valid bound evaluator-sealed 1M-case evidence -> receipt promoted to "differential-tested"!
+    const goodFuzzPath = join(dir, "good-fuzz-ev.json");
+    const goodOut = join(dir, "patched-diff.elf");
+    const goodEv = makeFuzzEvidence();
+    writeFileSync(goodFuzzPath, JSON.stringify(goodEv));
+    const rDiffOk = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", goodFuzzPath, "--out", goodOut], envWithKey);
+    assert.equal(rDiffOk.status, 0, rDiffOk.stdout + rDiffOk.stderr);
+    const diffRes = JSON.parse(rDiffOk.stdout) as {
+      receipt: {
+        assurance_tier: string;
+        fuzz_evidence_sha256: string | null;
+        fuzz_summary: { cases_executed: number; mismatches: number; block_coverage_pct: number } | null;
+      };
+    };
+    assert.equal(diffRes.receipt.assurance_tier, "differential-tested");
+    assert.equal(diffRes.receipt.fuzz_evidence_sha256, goodEv.evidence_sha256);
+    assert.equal(diffRes.receipt.fuzz_summary?.cases_executed, PREREGISTERED_DIFF_FUZZ_MIN_CASES);
+    assert.equal(diffRes.receipt.fuzz_summary?.mismatches, 0);
+    assert.equal(diffRes.receipt.fuzz_summary?.block_coverage_pct, 100);
+
+    // 8. "safety-only" manifest rejecting unexpected --fuzz-evidence
+    const safetyManPath = join(dir, "safety-man.json");
+    writeFileSync(safetyManPath, JSON.stringify(baseMan));
+    const rUnexp = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", safetyManPath, "--fuzz-evidence", goodFuzzPath, "--out", noOut], envWithKey);
+    assert.equal(rUnexp.status, 1);
+    assert.equal((JSON.parse(rUnexp.stdout) as { code: string }).code, "unexpected-assurance-evidence");
+
+    // 9. "proved-equivalent" manifest enforcement (missing -> refused, forged -> refused, valid sealed -> promoted!)
+    const proofManPath = join(dir, "proof-man.json");
+    writeFileSync(proofManPath, JSON.stringify({ ...baseMan, assurance_tier: "proved-equivalent" }));
+    const rProofMissing = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", proofManPath, "--out", noOut], envWithKey);
+    assert.equal(rProofMissing.status, 1);
+    assert.equal((JSON.parse(rProofMissing.stdout) as { code: string }).code, "assurance-evidence-required");
+
+    const proofBase = {
+      schema: "zerolang-native-patch-proof-v1" as const,
+      ok: true,
+      verdict: "proved" as const,
+      solver: "z3-4.13.0",
+      prover_version: "zerolang-prove-v1",
+      target: baseMan.target,
+      target_symbol: baseMan.target_symbol,
+      target_vaddr: baseMan.target_vaddr,
+      input_binary_sha256: baseMan.input_binary_sha256,
+      expected_output_sha256: baseMan.expected_output_sha256,
+      code_splice_sha256: codeSpliceSha,
+      verification_subject_digest: chkObj.verification_subject_digest,
+    };
+    const proofSha = computeProofEvidenceSha256(proofBase);
+    const forgedProofPath = join(dir, "forged-proof.json");
+    writeFileSync(forgedProofPath, JSON.stringify({ ...proofBase, evidence_sha256: proofSha, seal_hmac_sha256: sealEvidenceDigest(proofSha, "c".repeat(64)) }));
+    const rProofForged = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", proofManPath, "--proof-evidence", forgedProofPath, "--out", noOut], envWithKey);
+    assert.equal(rProofForged.status, 1);
+    assert.equal((JSON.parse(rProofForged.stdout) as { code: string }).code, "proof-evidence-unsealed-or-forged");
+
+    const goodProofPath = join(dir, "good-proof.json");
+    const goodProofOut = join(dir, "patched-proof.elf");
+    writeFileSync(goodProofPath, JSON.stringify({ ...proofBase, evidence_sha256: proofSha, seal_hmac_sha256: sealEvidenceDigest(proofSha, evalKey) }));
+    const rProofOk = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", proofManPath, "--proof-evidence", goodProofPath, "--out", goodProofOut], envWithKey);
+    assert.equal(rProofOk.status, 0, rProofOk.stdout + rProofOk.stderr);
+    const proofRes = JSON.parse(rProofOk.stdout) as {
+      receipt: {
+        assurance_tier: string;
+        proof_evidence_sha256: string | null;
+        proof_summary: { verdict: string; solver: string } | null;
+      };
+    };
+    assert.equal(proofRes.receipt.assurance_tier, "proved-equivalent");
+    assert.equal(proofRes.receipt.proof_evidence_sha256, proofSha);
+    assert.equal(proofRes.receipt.proof_summary?.verdict, "proved");
+    assert.equal(proofRes.receipt.proof_summary?.solver, "z3-4.13.0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

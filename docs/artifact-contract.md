@@ -1687,6 +1687,27 @@ refused as `cov-empty-target`.
   - `native-patch-revert --elf <path> --manifest <path> --out <path>` verifies
     `expected_output_sha256` and every splice's `new_hex`, restores every `expected_hex`, verifies
     `sha256(reverted) === input_binary_sha256`, and writes atomically.
+  - Preregistered differential fuzz gate (`zero native-patch-fuzz`, schema
+    `zerolang-native-patch-fuzz-v1`) and strict 3-tier receipt assurance enforcement:
+    - `zero native-patch-fuzz --elf <path> --manifest <path> --seed <u32> [--cases <n>]
+      [--allow-reduced-cases] [--max-input <bytes>] [--require-namespaces] [--out <evidence.json>]`
+      executes both `orig` (`unverified: true`) and verified `new` bytes in isolated `guest-exec` /
+      AArch64 emulator runs on identical deterministic inputs derived from `--seed`, enforcing
+      preregistered floor `PREREGISTERED_DIFF_FUZZ_MIN_CASES = 1,000,000` (refusing `< 1,000,000`
+      with `fuzz-below-preregistered-floor` unless `--allow-reduced-cases` is passed, which leaves
+      `preregistered_gate_met: false` and `seal_hmac_sha256: null`), strict `0` mismatches
+      (shrinking any discrepancy to a minimized counterexample and exiting 1 with `fuzz-mismatch`),
+      and `100%` replacement CFG basic-block coverage (`fuzz-incomplete-block-coverage` otherwise).
+      Passing preregistered runs are sealed with `openEvaluatorKey()` (`seal_hmac_sha256`).
+    - `native-patch-apply` strictly enforces all three receipt tiers (`safety-only`,
+      `differential-tested`, `proved-equivalent`): `"differential-tested"` requires a bound,
+      evaluator-sealed `--fuzz-evidence <path>` meeting `cases_executed >= 1,000,000`,
+      `mismatches === 0`, and `100%` block coverage (`assurance-evidence-required`,
+      `fuzz-evidence-below-preregistered-floor`, `fuzz-evidence-binding-mismatch`,
+      `fuzz-evidence-unsealed-or-forged`, `fuzz-evidence-incomplete-coverage`);
+      `"proved-equivalent"` requires a bound, evaluator-sealed `--proof-evidence <path>`
+      (`zerolang-native-patch-proof-v1`, `verdict: "proved"`). Unsealed or forged evidence is
+      always rejected via constant-time `timingSafeEqual`.
 
 
 

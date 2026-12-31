@@ -167,10 +167,17 @@ const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<stri
     ],
   ],
   [
+    "native-patch-fuzz",
+    [
+      "  zero native-patch-fuzz --elf <path> --manifest <path> --seed <u32> [--cases <n>] [--allow-reduced-cases] [--max-input <bytes>] [--require-namespaces] [--out <evidence.json>] [--compact | --no-compact] [--json]",
+      "                                          run preregistered differential fuzz gate (orig vs new) and 100% CFG block-coverage check",
+    ],
+  ],
+  [
     "native-patch-apply",
     [
-      "  zero native-patch-apply --elf <path> --manifest <path> --out <path> [--receipt <path>] [--compact | --no-compact] [--json]",
-      "                                          apply an author-committed Phase 1 native patch manifest with byte-for-byte re-derivation",
+      "  zero native-patch-apply --elf <path> --manifest <path> --out <path> [--receipt <path>] [--fuzz-evidence <path>] [--proof-evidence <path>] [--compact | --no-compact] [--json]",
+      "                                          apply an author-committed native patch manifest with byte-for-byte re-derivation and 3-tier evidence enforcement",
     ],
   ],
   [
