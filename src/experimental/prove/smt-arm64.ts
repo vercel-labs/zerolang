@@ -66,6 +66,7 @@ const ABI_RET_REGS: readonly string[] = ["x0", "x1"];
 const MAX_ACYCLIC_STEPS = 256;
 const MAX_PATH_STATES = 64;
 const MAX_TERM_CHARS = 262_144;
+const MAX_TERM_CHARS_VEC = 8_388_608;
 const MAX_VC_CHARS = 1_048_576;
 const MAX_TOTAL_SMT_CHARS = 8_388_608;
 
@@ -3404,9 +3405,6 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
 function unrollForallGoals(expr: SpecExpr, stride: number): SpecExpr {
   switch (expr.op) {
     case "quant": {
-      if (expr.quant !== "forall") {
-        return { op: "quant", quant: expr.quant, varName: expr.varName, lo: expr.lo, hi: expr.hi, body: expr.body };
-      }
       const strideLit = u64Lit(stride);
       const prefixHi: SpecExpr = {
         op: "ite",
@@ -3414,6 +3412,34 @@ function unrollForallGoals(expr: SpecExpr, stride: number): SpecExpr {
         thenExpr: { op: "bin", binOp: "sub", a: expr.hi, b: strideLit },
         elseExpr: expr.lo,
       };
+      if (expr.quant === "exists") {
+        const prefix: SpecExpr = {
+          op: "quant",
+          quant: "exists",
+          varName: expr.varName,
+          lo: expr.lo,
+          hi: prefixHi,
+          body: unrollForallGoals(expr.body, stride),
+        };
+        const parts: SpecExpr[] = [prefix];
+        for (let k = 0; k < stride; k++) {
+          const at: SpecExpr = {
+            op: "bin",
+            binOp: "sub",
+            a: { op: "bin", binOp: "add", a: expr.hi, b: u64Lit(k) },
+            b: u64Lit(stride),
+          };
+          const inRange: SpecExpr = {
+            op: "and",
+            args: [
+              { op: "cmp", cmpOp: "ule", a: expr.lo, b: at },
+              { op: "cmp", cmpOp: "ult", a: at, b: expr.hi },
+            ],
+          };
+          parts.push({ op: "and", args: [inRange, substVar(expr.body, expr.varName, at)] });
+        }
+        return { op: "or", args: parts };
+      }
       const prefix: SpecExpr = {
         op: "quant",
         quant: "forall",
@@ -3868,11 +3894,59 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const t = readRegForSort(ctx.curState, expr.name, expr.sort);
       return t === null ? null : { term: t, safe: "true" };
     }
-    case "vec_broadcast_eq":
-    case "vec_eq":
-    case "vec_lane":
-    case "vec_lane_sum":
-      return null;
+    case "vec_broadcast_eq": {
+      const m = /^v(\d+)$/.exec(expr.reg);
+      if (m === null) return null;
+      const idx = Number.parseInt(m[1] as string, 10);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+      const vecTerm = readVecIdx(ctx.curState, idx);
+      if (vecTerm === null) return null;
+      const val = lowerExprChecked(expr.value, ctx);
+      if (val === null) return null;
+      const valSort = exprSort(expr.value, ctx);
+      const byteTerm = valSort === "u8" ? val.term : "((_ extract 7 0) " + val.term + ")";
+      const lanes: string[] = [];
+      for (let i = 0; i < 16; i++) lanes.push(byteTerm);
+      return { term: "(= " + vecTerm + " " + concatLanes(lanes, 128) + ")", safe: val.safe };
+    }
+    case "vec_eq": {
+      const m = /^v(\d+)$/.exec(expr.reg);
+      if (m === null || expr.hex.length !== 32) return null;
+      const idx = Number.parseInt(m[1] as string, 10);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+      const vecTerm = readVecIdx(ctx.curState, idx);
+      if (vecTerm === null) return null;
+      return { term: "(= " + vecTerm + " #x" + expr.hex.toLowerCase() + ")", safe: "true" };
+    }
+    case "vec_lane": {
+      const m = /^v(\d+)$/.exec(expr.reg);
+      if (m === null) return null;
+      const idx = Number.parseInt(m[1] as string, 10);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+      const maxLanes = 128 / expr.laneBits;
+      if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) return null;
+      const vecTerm = readVecIdx(ctx.curState, idx);
+      if (vecTerm === null) return null;
+      const raw = extractLane(vecTerm, expr.index, expr.laneBits);
+      if (expr.laneBits === 16) return { term: "((_ zero_extend 16) " + raw + ")", safe: "true" };
+      return { term: raw, safe: "true" };
+    }
+    case "vec_lane_sum": {
+      const m = /^v(\d+)$/.exec(expr.reg);
+      if (m === null) return null;
+      const idx = Number.parseInt(m[1] as string, 10);
+      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+      const vecTerm = readVecIdx(ctx.curState, idx);
+      if (vecTerm === null) return null;
+      const nLanes = 128 / expr.laneBits;
+      let sum = bv64Int(0);
+      for (let i = 0; i < nLanes; i++) {
+        const lane = extractLane(vecTerm, i, expr.laneBits);
+        const ext = expr.laneBits === 64 ? lane : "((_ zero_extend " + String(64 - expr.laneBits) + ") " + lane + ")";
+        sum = i === 0 ? ext : "(bvadd " + sum + " " + ext + ")";
+      }
+      return { term: sum, safe: "true" };
+    }
     case "fp_bin":
     case "fp_fma":
     case "fp_un":
@@ -4635,8 +4709,9 @@ export function emitArm64ProofVcs(
     spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
   const allowArm64Fp = fpModel === "ieee" || specHasFloat;
   const useNeon = routineUsesNeon(decoded.insns) || allowArm64Fp;
+  const termBudgetLimit = useNeon ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS;
   const nextSym = { n: 0 };
-  const termBudget = { remaining: MAX_TERM_CHARS };
+  const termBudget = { remaining: termBudgetLimit };
   const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   const entry = freshState("s0", 0, useNeon, nextSym, termBudget);
   entry.st.allowFp = allowArm64Fp;
@@ -4969,10 +5044,15 @@ export function emitArm64ProofVcs(
     if (!pushed.ok) return pushed;
   }
 
-  function lowerPost(curState: Arm64SymState): string | null {
+  function lowerPost(curState: Arm64SymState, strideOverride: number | null = null): string | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
-    const postStride = hints !== null && hints.forallStride !== undefined && hints.forallStride !== null ? hints.forallStride : null;
+    const postStride =
+      strideOverride !== null
+        ? strideOverride
+        : hints !== null && hints.forallStride !== undefined && hints.forallStride !== null
+          ? hints.forallStride
+          : null;
     if (!eraseOnly) {
       for (let i = 0; i < spec.ensures.length; i++) {
         const rawEnsure = spec.ensures[i] as SpecExpr;
@@ -5431,14 +5511,21 @@ export function emitArm64ProofVcs(
     }
   }
 
-  function lowerInv(inv: HintInvariant, curState: Arm64SymState, unrollGoals: boolean = false): LoweredExpr | null {
+  function lowerInv(
+    inv: HintInvariant,
+    curState: Arm64SymState,
+    unrollGoals: boolean = false,
+    strideOverride: number | null = null,
+  ): LoweredExpr | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const invStride =
-      inv.unroll !== undefined && inv.unroll !== null
-        ? inv.unroll
-        : hints !== null && hints.forallStride !== undefined && hints.forallStride !== null
-          ? hints.forallStride
-          : null;
+      strideOverride !== null
+        ? strideOverride
+        : inv.unroll !== undefined && inv.unroll !== null
+          ? inv.unroll
+          : hints !== null && hints.forallStride !== undefined && hints.forallStride !== null
+            ? hints.forallStride
+            : null;
     const exprToLower = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
     const lowered = lowerExprChecked(exprToLower, ctx);
     if (lowered === null) return null;
@@ -5569,13 +5656,14 @@ export function emitArm64ProofVcs(
         const ex = cr.exits[i] as Arm64SymState;
         let goal: string | null = null;
         let tag = "ret";
+        const edgeStride = inv.unroll !== undefined && inv.unroll !== null ? inv.unroll : null;
         if (ex.loc.kind === "returned") {
-          goal = lowerPost(ex);
+          goal = lowerPost(ex, edgeStride);
         } else {
           const dstOff = ex.loc.offset;
           const dstInv = invByOffset.get(dstOff);
           if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-          const postInvLowered = lowerInv(dstInv, ex, true);
+          const postInvLowered = lowerInv(dstInv, ex, true, edgeStride);
           if (postInvLowered === null) {
             return termBudget.remaining < 0
               ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${dstOff.toString(16)}` }

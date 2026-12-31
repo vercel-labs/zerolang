@@ -1372,3 +1372,150 @@ test("widening NEON ops (ushll/sshll/uxtl/sxtl/shll/uaddl/saddl/uaddw/saddw): or
     [0xff800000, 0x7fff0006, 0x00000000, 0x00000000],
   );
 });
+
+test("ZL-P1-5 ARM64 NEON vector-invariant ops (vec_broadcast_eq, vec_eq, vec_lane, vec_lane_sum) prove live under Z3 and reject invalid hints", () => {
+  // Hand-authored A64 routine:
+  //   0x00: movi v16.16b, #0x0a          (0x4f00e550)
+  //   0x04: movz x3, #0                  (0xd2800003)
+  //   0x08: cmp x3, x0                   (0xeb00007f)   <- loop cutpoint at 0x08
+  //   0x0c: b.hs +12 -> 0x18             (0x54000062)
+  //   0x10: add x3, x3, #1               (0x91000463)
+  //   0x14: b -12 -> 0x08                (0x17fffffd)
+  //   0x18: umov w0, v16.b[3]            (0x0e073e00)   -> returns 0x0a (10)
+  //   0x1c: ret                          (0xd65f03c0)
+  const words = [
+    0x4f00e550,
+    0xd2800003,
+    0xeb00007f,
+    0x54000062,
+    0x91000463,
+    0x17fffffd,
+    0x0e073e00,
+    0xd65f03c0,
+  ];
+  const bytes = wordsToBytes(words);
+
+  const specParsed = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "n", kind: "int", sort: "u64" }],
+      returns: [{ name: "out", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: 1024 } }],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "out" }, b: { op: "lit", sort: "u32", v: 10 } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(specParsed.ok, true);
+  if (!specParsed.ok) return;
+
+  // Positive: loop invariant uses all 4 NEON vector ops (`vec_broadcast_eq`, `vec_eq`, `vec_lane`, `vec_lane_sum`)
+  const goodHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      reg_bindings: { n: "x0" },
+      ret_bindings: { out: "w0" },
+      invariants: [
+        {
+          label: "vec_loop",
+          offset: "0x08",
+          expr: {
+            op: "and",
+            args: [
+              { op: "mem_unchanged_all" },
+              { op: "eq", a: { op: "reg", name: "x0", sort: "u64" }, b: { op: "param", name: "n" } },
+              { op: "ule", a: { op: "reg", name: "x3", sort: "u64" }, b: { op: "param", name: "n" } },
+              { op: "vec_broadcast_eq", reg: "v16", value: { op: "lit", sort: "u8", v: 10 } },
+              { op: "vec_eq", reg: "v16", hex: "0a".repeat(16) },
+              { op: "eq", a: { op: "vec_lane", reg: "v16", lane_bits: 8, index: 3 }, b: { op: "lit", sort: "u8", v: 10 } },
+              { op: "eq", a: { op: "vec_lane_sum", reg: "v16", lane_bits: 8 }, b: { op: "lit", sort: "u64", v: 160 } },
+            ],
+          },
+          ranking: { op: "sub", a: { op: "param", name: "n" }, b: { op: "reg", name: "x3", sort: "u64" } },
+        },
+      ],
+    }),
+    specParsed.spec,
+  );
+  assert.equal(goodHints.ok, true, goodHints.ok ? "" : goodHints.message);
+  if (!goodHints.ok) return;
+
+  const emitted = emitArm64ProofVcs(bytes, specParsed.spec, goodHints.hints);
+  assert.equal(emitted.ok, true, emitted.ok ? "" : emitted.message);
+  if (emitted.ok) {
+    assert.ok(emitted.vcs.length >= 3);
+    for (const vc of emitted.vcs) {
+      assertValidSmt2(vc.smt2, `vec-inv:${vc.name}`);
+      if (HAS_Z3) {
+        const want = vc.kind === "non_vacuity" ? "sat" : "unsat";
+        assert.equal(z3Status(vc.smt2), want, `vec-inv:${vc.name} expected ${want}`);
+      }
+    }
+  }
+
+  // Negative 1: wrong broadcast byte (`v16 == splat(11)`) MUST refute under Z3!
+  const wrongHints = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      reg_bindings: { n: "x0" },
+      ret_bindings: { out: "w0" },
+      invariants: [
+        {
+          label: "vec_loop",
+          offset: "0x08",
+          expr: {
+            op: "and",
+            args: [
+              { op: "mem_unchanged_all" },
+              { op: "eq", a: { op: "reg", name: "x0", sort: "u64" }, b: { op: "param", name: "n" } },
+              { op: "ule", a: { op: "reg", name: "x3", sort: "u64" }, b: { op: "param", name: "n" } },
+              { op: "vec_broadcast_eq", reg: "v16", value: { op: "lit", sort: "u8", v: 11 } },
+            ],
+          },
+          ranking: { op: "sub", a: { op: "param", name: "n" }, b: { op: "reg", name: "x3", sort: "u64" } },
+        },
+      ],
+    }),
+    specParsed.spec,
+  );
+  assert.equal(wrongHints.ok, true);
+  if (wrongHints.ok) {
+    const badEmitted = emitArm64ProofVcs(bytes, specParsed.spec, wrongHints.hints);
+    assert.equal(badEmitted.ok, true);
+    if (badEmitted.ok && HAS_Z3) {
+      const anySat = badEmitted.vcs.some((v) => v.kind === "proof" && z3Status(v.smt2) === "sat");
+      assert.equal(anySat, true, "wrong vec_broadcast_eq byte must produce counterexample");
+    }
+  }
+
+  // Negative 2: invalid aarch64 vec_eq hex length (16 chars != 32) and out-of-range vec_lane index (16 >= 16) refused by hints.ts
+  const badHex = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      invariants: [{ label: "l", offset: "0x08", expr: { op: "vec_eq", reg: "v16", hex: "0a".repeat(8) } }],
+    }),
+    specParsed.spec,
+  );
+  assert.equal(badHex.ok, false);
+
+  const badLane = parseProofHints(
+    JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      invariants: [
+        {
+          label: "l",
+          offset: "0x08",
+          expr: { op: "eq", a: { op: "vec_lane", reg: "v16", lane_bits: 8, index: 16 }, b: { op: "lit", sort: "u8", v: 0 } },
+        },
+      ],
+    }),
+    specParsed.spec,
+  );
+  assert.equal(badLane.ok, false);
+});
