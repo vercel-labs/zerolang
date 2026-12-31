@@ -1497,4 +1497,94 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(invStradArm.ok, true);
   assert.equal(invStradArm.unknown_count, 1);
   assert.equal(verifyForeignMachOContainer(straddleHdrArm, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 40. Adversarial pass — Path A (ordering): unsectioned RX code at 0x800 jumping INTO the
+  //     Mach-O header [0, cmds_end+15) MUST be caught by the post-Pass-1 fixed-point guard!
+  const unsecToHdr = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }],
+  });
+  // At 0x800 (VA 0x100000800), place `jmp 0x100000040` (`e9` rel32 = 0x40 - 0x805 = -0x7c5)!
+  unsecToHdr[0x800] = 0xe9;
+  new DataView(unsecToHdr.buffer).setInt32(0x801, 0x40 - 0x805, true);
+  const invUnsecToHdr = buildForeignMachOSyscallInventory(unsecToHdr);
+  assert.equal(invUnsecToHdr.ok, true);
+  assert.equal(invUnsecToHdr.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(unsecToHdr, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 41. Adversarial pass — Path B (VA ordering): executable segment `__LOW` at a LOWER VA
+  //     (0x100000000) than `__TEXT` (0x100010000, which maps the Mach-O header) where a header
+  //     `jmp rel32` in `__TEXT` jumps BACKWARD to `__LOW`'s `_helper + 5` (`syscall`) MUST be caught!
+  const lowVaSegMacho = new Uint8Array(0x2000);
+  const lvdv = new DataView(lowVaSegMacho.buffer);
+  const lvSeg1Sz = 72; // __TEXT (higher VA 0x100010000, file 0..0x1000, maps header)
+  const lvSeg2Sz = 72 + 80; // __LOW (lower VA 0x100000000, file 0x1000..0x2000, holds __text)
+  const lvSymSz = 24;
+  lvdv.setUint32(0, 0xfeedfacf, true);
+  lvdv.setUint32(4, CPU_TYPE_X86_64, true);
+  lvdv.setUint32(12, 2, true);
+  lvdv.setUint32(16, 3, true);
+  lvdv.setUint32(20, lvSeg1Sz + lvSeg2Sz + lvSymSz, true);
+  // Seg 1: __TEXT @ VA 0x100010000 (file 0..0x1000)
+  lvdv.setUint32(32, 0x19, true); lvdv.setUint32(36, lvSeg1Sz, true);
+  writeFixedStr(lowVaSegMacho, 40, "__TEXT", 16);
+  lvdv.setBigUint64(56, 0x100010000n, true); lvdv.setBigUint64(64, 0x1000n, true);
+  lvdv.setBigUint64(72, 0n, true); lvdv.setBigUint64(80, 0x1000n, true);
+  lvdv.setUint32(88, 5, true); lvdv.setUint32(92, 5, true);
+  // Seg 2: __LOW @ VA 0x100000000 (LOWER VA!, file 0x1000..0x2000) with __text @ 0x1000 (VA 0x100000000)
+  const lv2 = 32 + lvSeg1Sz;
+  lvdv.setUint32(lv2, 0x19, true); lvdv.setUint32(lv2 + 4, lvSeg2Sz, true);
+  writeFixedStr(lowVaSegMacho, lv2 + 8, "__LOW", 16);
+  lvdv.setBigUint64(lv2 + 24, 0x100000000n, true); lvdv.setBigUint64(lv2 + 32, 0x1000n, true);
+  lvdv.setBigUint64(lv2 + 40, 0x1000n, true); lvdv.setBigUint64(lv2 + 48, 0x1000n, true);
+  lvdv.setUint32(lv2 + 56, 5, true); lvdv.setUint32(lv2 + 60, 5, true); lvdv.setUint32(lv2 + 64, 1, true);
+  writeFixedStr(lowVaSegMacho, lv2 + 72, "__text", 16); writeFixedStr(lowVaSegMacho, lv2 + 88, "__LOW", 16);
+  lvdv.setBigUint64(lv2 + 104, 0x100000000n, true); lvdv.setBigUint64(lv2 + 112, 8n, true);
+  lvdv.setUint32(lv2 + 120, 0x1000, true); lvdv.setUint32(lv2 + 136, 0x80000400, true);
+  // LC_SYMTAB (1 symbol `_helper` @ 0x100000000)
+  const lvSym = lv2 + lvSeg2Sz;
+  lvdv.setUint32(lvSym, 0x02, true); lvdv.setUint32(lvSym + 4, lvSymSz, true);
+  lvdv.setUint32(lvSym + 8, 0x1800, true); lvdv.setUint32(lvSym + 12, 1, true);
+  lvdv.setUint32(lvSym + 16, 0x1900, true); lvdv.setUint32(lvSym + 20, 16, true);
+  lvdv.setUint32(0x1800, 1, true); lowVaSegMacho[0x1804] = 0x0f; lowVaSegMacho[0x1805] = 1;
+  lvdv.setBigUint64(0x1808, 0x100000000n, true);
+  writeFixedStr(lowVaSegMacho, 0x1901, "_helper", 8);
+  for (let i = 0; i < hjCode.length; i++) lowVaSegMacho[0x1000 + i] = hjCode[i]!;
+  // In __TEXT header padding (offset 48 -> VA 0x100010030), place `jmp` BACKWARD to 0x100000005 (`syscall`!):
+  //   rel32 = 0x100000005 - (0x100010030 + 5) = -0x10030!
+  lowVaSegMacho[48] = 0xe9;
+  lvdv.setInt32(49, -0x10030, true);
+  const invLowVa = buildForeignMachOSyscallInventory(lowVaSegMacho);
+  assert.equal(invLowVa.ok, true);
+  assert.equal(invLowVa.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(lowVaSegMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 42. Adversarial pass — Path C (partial header mapping `0 < fileoff < cmds_end`): executable
+  //     segment starting at fileoff = 32 (mapping load commands without mach_header_64) MUST STILL
+  //     be scanned by `scanHeaderPrefixBranches`!
+  const partHdrMacho = new Uint8Array(hdrJrcxz);
+  const phdv = new DataView(partHdrMacho.buffer);
+  // Shift __TEXT segment to start at fileoff = 32, vmaddr = 0x100000020 (so `e3 25` at 0xde stays at VA 0x1000000de!)
+  phdv.setBigUint64(56, 0x100000020n, true);
+  phdv.setBigUint64(64, 0xfe0n, true);
+  phdv.setBigUint64(72, 32n, true);
+  phdv.setBigUint64(80, 0xfe0n, true);
+  const invPartHdr = buildForeignMachOSyscallInventory(partHdrMacho);
+  assert.equal(invPartHdr.ok, true);
+  assert.equal(invPartHdr.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(partHdrMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 43. Adversarial pass — Path F (target outside all mapped executable segments): direct `jmp` to
+  //     unmapped VA alongside `_helper` MUST fail closed (`unknown_count === 1`, verify-macho refuses)!
+  const unmappedTgt = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_wild_jmp", bytes: [0xe9, 0x00, 0x00, 0x50, 0x00, 0xc3] }, // jmp +0x500000 (outside all exec segs!)
+      { name: "_helper", bytes: hjCode },
+    ],
+  });
+  const invUnmapped = buildForeignMachOSyscallInventory(unmappedTgt);
+  assert.equal(invUnmapped.ok, true);
+  assert.equal(invUnmapped.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(unmappedTgt, { allowedSyscalls: ["write"] }).ok, false);
 });

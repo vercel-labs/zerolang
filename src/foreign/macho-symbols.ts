@@ -35,6 +35,8 @@ const MH_DYLIB = 6;
 const MH_BUNDLE = 8;
 
 const LC_SYMTAB = 0x02;
+const LC_THREAD = 0x04;
+const LC_UNIXTHREAD = 0x05;
 const LC_DYSYMTAB = 0x0b;
 const LC_LOAD_DYLIB = 0x0c;
 const LC_LAZY_LOAD_DYLIB = 0x20;
@@ -141,6 +143,7 @@ export type ParsedForeignMachO = {
   readonly pie: boolean;
   readonly cmds_end: number;
   readonly entryoff: number | null;
+  readonly has_legacy_thread_entry: boolean;
   readonly segments: readonly MachOSegment64[];
   readonly sections: readonly MachOSection64[];
   readonly symbols: readonly MachOSymbolEntry[];
@@ -831,6 +834,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   let hasDyldInfo = false;
 
   let entryoff: number | null = null;
+  let hasLegacyThreadEntry = false;
   let codeSignature: MachOCodeSignatureInfo = {
     present: false,
     dataoff: 0,
@@ -1046,6 +1050,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       if (cmdsize >= 24) {
         entryoff = readU64LESafe(bytes, cmdOff + 8);
       }
+    } else if (cmd === LC_THREAD || cmd === LC_UNIXTHREAD) {
+      hasLegacyThreadEntry = true;
     } else if (cmd === LC_DYLD_CHAINED_FIXUPS) {
       if (cmdsize < 16) {
         return { ok: false, code: "macho-bind-truncated", message: "truncated LC_DYLD_CHAINED_FIXUPS" };
@@ -1416,6 +1422,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       pie: (flags & 0x200000) !== 0,
       cmds_end: cmdsEnd,
       entryoff,
+      has_legacy_thread_entry: hasLegacyThreadEntry,
       segments,
       sections,
       symbols,
