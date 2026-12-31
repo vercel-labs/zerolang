@@ -96,7 +96,7 @@ function buildElfWithSymbol(opts: {
   const shStr = addSh(".strtab");
   const shShstr = addSh(".shstrtab");
 
-  const symtabOff = 0x2000;
+  const symtabOff = codeFileOff + ((codeLen + 0xfff) & ~0xfff);
   const symtabSize = 2 * 24;
   const strtabOff = symtabOff + 64;
   const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
@@ -700,6 +700,196 @@ test("Phase 2.1: forbidden cpuid, syscall, extra stack, and conservative undecod
     assert.equal(undecObj.empirical_contract.orig_decoded, false);
     assert.deepEqual(undecObj.empirical_contract.extra_clobbers_used, ["rax"]);
     assert.ok(undecObj.assumptions.some((a) => a.startsWith("orig_contract:undecodable-conservative(")));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 2.1 security: oversized original symbol fails closed within budget (byte cap & instruction cap)", () => {
+  const dir = fresh();
+  try {
+    const simpleNew = [0x48, 0x8d, 0x04, 0x7f, 0xc3];
+
+    // 1. Over byte cap: 256 KiB original symbol (> 16 KiB MAX_ORIG_CONTRACT_DECODE_BYTES)
+    //    must fail closed quickly with patch-orig-too-large (no multi-million allocation).
+    const hugeSize = 262_144;
+    const hugeOrig = new Array<number>(hugeSize).fill(0x90);
+    hugeOrig[hugeSize - 1] = 0xc3;
+    const hugeElf = buildElfWithSymbol({ machine: 62, name: "huge_fn", binding: "global", bytes: hugeOrig });
+    const hugePath = join(dir, "huge.elf");
+    writeFileSync(hugePath, hugeElf);
+
+    const t0 = performance.now();
+    const rHuge = runCli([
+      "native-patch-check", "--elf", hugePath, "--symbol", "huge_fn",
+      "--hex", bytesToHexLower(simpleNew),
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "rax",
+      "--clobber-justification", "even with clobber_assumption oversized orig must fail closed",
+    ]);
+    const elapsedMs = performance.now() - t0;
+    assert.equal(rHuge.status, 1);
+    assert.equal((JSON.parse(rHuge.stdout) as { code: string }).code, "patch-orig-too-large");
+    assert.ok(elapsedMs < 5000, `expected fast fail-closed on 256 KiB symbol, took ${elapsedMs.toFixed(1)} ms`);
+
+    // 2. Over instruction-count cap: 5,000 1-byte NOPs + ret = 5,001 B (<= 16 KiB byte cap,
+    //    but > 4,096 MAX_ORIG_CONTRACT_DECODE_INSNS) -> refused in BOTH check & apply!
+    const manyInsnLen = 5_001;
+    const manyInsnOrig = new Array<number>(manyInsnLen).fill(0x90);
+    manyInsnOrig[manyInsnLen - 1] = 0xc3;
+    const manyElf = buildElfWithSymbol({ machine: 62, name: "many_insns_fn", binding: "global", bytes: manyInsnOrig });
+    const manyPath = join(dir, "many.elf");
+    const manyManPath = join(dir, "many-man.json");
+    const noOut = join(dir, "many-no-out.elf");
+    writeFileSync(manyPath, manyElf);
+
+    const rManyChk = runCli([
+      "native-patch-check", "--elf", manyPath, "--symbol", "many_insns_fn",
+      "--hex", bytesToHexLower(simpleNew),
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "rax",
+      "--clobber-justification", "testing instruction cap fails closed even with assumption",
+    ]);
+    assert.equal(rManyChk.status, 1);
+    assert.equal((JSON.parse(rManyChk.stdout) as { code: string }).code, "patch-orig-too-large");
+
+    writeFileSync(manyManPath, JSON.stringify(makeManualManifest({
+      elfBytes: manyElf,
+      target: "linux-x86_64",
+      symbol: "many_insns_fn",
+      origBytes: manyInsnOrig,
+      newBytes: simpleNew,
+      clobber_assumption: {
+        basis: "stb-global-sysv-c-abi",
+        extra_clobbers: ["rax"],
+        justification: "testing apply enforces instruction cap fail-closed",
+      },
+    })));
+    const rManyApp = runCli(["native-patch-apply", "--elf", manyPath, "--manifest", manyManPath, "--out", noOut]);
+    assert.equal(rManyApp.status, 1);
+    assert.equal((JSON.parse(rManyApp.stdout) as { code: string }).code, "patch-orig-too-large");
+    assert.equal(existsSync(noOut), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 2.1 review fixes: padded ret imm16, caller-saved push/pop, Go ABIInternal struct-bounds, and vzeroupper XMM lane preservation", () => {
+  const dir = fresh();
+  try {
+    // 1. r5104606264: `ret 8` followed by trailing NOP/INT3 padding -> refused as patch-return-abi-mismatch
+    const paddedRetImmOrig = [0x48, 0x8d, 0x04, 0x7f, 0xc2, 0x08, 0x00, 0x0f, 0x1f, 0x40, 0x00, 0x90, 0xcc];
+    const plainNew = [0x48, 0x8d, 0x04, 0x7f, 0xc3];
+    const padRetElf = buildElfWithSymbol({ machine: 62, name: "padded_retimm", binding: "global", bytes: paddedRetImmOrig });
+    const padRetPath = join(dir, "padded-retimm.elf");
+    writeFileSync(padRetPath, padRetElf);
+    const rPadRet = runCli([
+      "native-patch-check", "--elf", padRetPath, "--symbol", "padded_retimm",
+      "--hex", bytesToHexLower(plainNew),
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "rax",
+      "--clobber-justification", "testing padded ret imm16 refusal",
+    ]);
+    assert.equal(rPadRet.status, 1);
+    assert.equal((JSON.parse(rPadRet.stdout) as { code: string }).code, "patch-return-abi-mismatch");
+
+    // 2. r5104606269: orig saves & restores caller-saved r11 (`push r11; mov r11, rdi; lea rax, [r11+r11*2]; pop r11; ret`)
+    //    -> replacement clobbering r11 MUST be refused as patch-extra-clobber!
+    const origSavesR11 = [
+      0x41, 0x53,                   // push r11
+      0x49, 0x89, 0xfb,             // mov r11, rdi
+      0x4b, 0x8d, 0x04, 0x5b,       // lea rax, [r11 + r11*2]
+      0x41, 0x5b,                   // pop r11
+      0xc3,                         // ret
+    ];
+    const savesR11Elf = buildElfWithSymbol({ machine: 62, name: "saves_r11", binding: "global", bytes: origSavesR11 });
+    const savesR11Path = join(dir, "saves-r11.elf");
+    writeFileSync(savesR11Path, savesR11Elf);
+    const rSavesR11 = runCli([
+      "native-patch-check", "--elf", savesR11Path, "--symbol", "saves_r11",
+      "--hex", bytesToHexLower(X64_CLOBBER_R11),
+    ]);
+    assert.equal(rSavesR11.status, 1);
+    assert.equal((JSON.parse(rSavesR11.stdout) as { code: string }).code, "patch-extra-clobber");
+    // Meanwhile a replacement that touches only rax (preserving r11) passes!
+    const rSavesR11Ok = runCli([
+      "native-patch-check", "--elf", savesR11Path, "--symbol", "saves_r11",
+      "--hex", bytesToHexLower(plainNew),
+    ]);
+    assert.equal(rSavesR11Ok.status, 0, rSavesR11Ok.stdout + rSavesR11Ok.stderr);
+
+    // 3. r5104606272: Go ABIInternal argument registers (`rax`, `rbx`, `rcx`, ...) accepted for --struct-bounds,
+    //    and buffer-contract conflicts checked against Go ABIInternal's `rax`/`rbx` (not SysV `rdi`/`rsi`)!
+    //    orig: mov rax, [rax]; nop*8; ret (reads through Go arg0 `rax`!)
+    const goOrig = [0x48, 0x8b, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3];
+    const goNew = [0x48, 0x8b, 0x40, 0x08, 0xc3]; // mov rax, [rax + 8]; ret
+    const goElf = buildElfWithSymbol({ machine: 62, name: "go_hdr", binding: "global", bytes: goOrig });
+    const goPath = join(dir, "go-hdr.elf");
+    writeFileSync(goPath, goElf);
+
+    const sbGoRax = join(dir, "sb-go-rax.json");
+    writeFileSync(sbGoRax, JSON.stringify({
+      params: [{ reg: "rax", size: 16, access: "read", align: 8 }],
+      justification: "Go ABIInternal arg0 rax points to 16-byte struct",
+    }));
+    const rGoOk = runCli([
+      "native-patch-check", "--elf", goPath, "--symbol", "go_hdr",
+      "--abi", "go-internal",
+      "--hex", bytesToHexLower(goNew),
+      "--struct-bounds", sbGoRax,
+    ]);
+    assert.equal(rGoOk.status, 0, rGoOk.stdout + rGoOk.stderr);
+
+    // Conflict: --abi go-internal + --signature buf-len-to-u64 reserves `rax` and `rbx`
+    const rGoConflict = runCli([
+      "native-patch-check", "--elf", goPath, "--symbol", "go_hdr",
+      "--abi", "go-internal",
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "testing Go ABIInternal buffer conflict on rax",
+      "--hex", bytesToHexLower(goNew),
+      "--struct-bounds", sbGoRax,
+    ]);
+    assert.equal(rGoConflict.status, 1);
+    assert.equal((JSON.parse(rGoConflict.stdout) as { code: string }).code, "struct-bounds-arg-conflict");
+
+    // 4. r5104606278: orig executes `vpxor ymm0, ymm0, ymm0; vzeroupper; lea rax, [rdi+rdi*2]; ret`
+    //    -> replacement overwriting low XMM lane `xmm5` (`pxor xmm5, xmm5` = 66 0f ef ed) MUST be refused!
+    //    -> replacement writing `ymm0` + `vzeroupper` PASSES!
+    const origWithVzero = [
+      0xc5, 0xfd, 0xef, 0xc0, // vpxor ymm0, ymm0, ymm0
+      0xc5, 0xf8, 0x77,       // vzeroupper
+      0x48, 0x8d, 0x04, 0x7f, // lea rax, [rdi + rdi*2]
+      0x90, 0x90, 0xc3,       // nop; nop; ret
+    ];
+    const newClobbersXmm5 = [
+      0x66, 0x0f, 0xef, 0xed, // pxor xmm5, xmm5 (corrupts low 128 bits of xmm5!)
+      0x48, 0x8d, 0x04, 0x7f, // lea rax, [rdi + rdi*2]
+      0xc3,
+    ];
+    const newRespectsVzero = [
+      0xc5, 0xfd, 0xef, 0xc0, // vpxor ymm0, ymm0, ymm0
+      0xc5, 0xf8, 0x77,       // vzeroupper
+      0x48, 0x8d, 0x04, 0x7f, // lea rax, [rdi + rdi*2]
+      0xc3,
+    ];
+    const vzOrigElf = buildElfWithSymbol({ machine: 62, name: "orig_vzero", binding: "global", bytes: origWithVzero });
+    const vzOrigPath = join(dir, "orig-vzero.elf");
+    writeFileSync(vzOrigPath, vzOrigElf);
+
+    const rXmm5Refuse = runCli([
+      "native-patch-check", "--elf", vzOrigPath, "--symbol", "orig_vzero",
+      "--profile", "zerolang-avx2-v1",
+      "--hex", bytesToHexLower(newClobbersXmm5),
+    ]);
+    assert.equal(rXmm5Refuse.status, 1);
+    assert.equal((JSON.parse(rXmm5Refuse.stdout) as { code: string }).code, "patch-extra-clobber");
+
+    const rVzRespectOk = runCli([
+      "native-patch-check", "--elf", vzOrigPath, "--symbol", "orig_vzero",
+      "--profile", "zerolang-avx2-v1",
+      "--hex", bytesToHexLower(newRespectsVzero),
+    ]);
+    assert.equal(rVzRespectOk.status, 0, rVzRespectOk.stdout + rVzRespectOk.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

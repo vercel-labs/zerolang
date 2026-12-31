@@ -53,6 +53,7 @@ import {
   type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
 import {
+  MAX_ORIG_CONTRACT_DECODE_BYTES,
   validateClobberAssumption,
   validateStructBounds,
   verifyEmpiricalPatchContract,
@@ -238,6 +239,13 @@ export function applyNativePatch(
     return { ok: false, code: resolvedRes.code, message: resolvedRes.message };
   }
   const resolved = resolvedRes.resolved;
+  if (resolved.size > MAX_ORIG_CONTRACT_DECODE_BYTES) {
+    return {
+      ok: false,
+      code: "patch-orig-too-large",
+      message: `target symbol "${resolved.symbol}" is ${String(resolved.size)} bytes, exceeding the ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
+    };
+  }
 
   // 2b. Re-run target isolation checks inside apply (ICF aliases, tail sharing, sibling interior
   //     branches) so a hand-written manifest can never bypass check's isolation invariants.
@@ -284,7 +292,7 @@ export function applyNativePatch(
 
   let normalizedStructBounds: NativePatchStructBounds | null = null;
   if (manifest.struct_bounds !== undefined) {
-    const sbRes = validateStructBounds(manifest.struct_bounds, manifest.target, argContract);
+    const sbRes = validateStructBounds(manifest.struct_bounds, manifest.target, manifest.abi, argContract);
     if (sbRes.ok === false) {
       return { ok: false, code: sbRes.code, message: sbRes.message };
     }

@@ -1666,7 +1666,8 @@ refused as `cov-empty-target`.
     (`patch-not-frameless-leaf`, `patch-call-forbidden`, `patch-syscall-forbidden`,
     `patch-cpuid-forbidden`, `patch-indirect-jump-forbidden`, `capacity-overflow`,
     `arm64-alignment-invalid`), empirical non-platform-ABI contract compatibility against the target's
-    original bytes (`patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
+    original bytes (`patch-orig-too-large` when original exceeds the 16 KiB / 4,096-instruction
+    empirical decode budget, `patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
     `patch-return-abi-mismatch`, `patch-stack-exceeds-orig`, `patch-extra-memory-write` — never
     assuming platform ABI caller-saved clobbers on local/LTO/`-fipa-ra` targets; extra caller-saved
     clobbers require an explicit justified `clobber_assumption` via `--clobber-basis`,

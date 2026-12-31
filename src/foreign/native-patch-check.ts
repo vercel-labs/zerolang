@@ -43,6 +43,7 @@ import {
   type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
 import {
+  MAX_ORIG_CONTRACT_DECODE_BYTES,
   applyStructBoundsToVerifyContext,
   validateClobberAssumption,
   validateStructBounds,
@@ -803,6 +804,12 @@ export function checkNativePatch(
     });
   }
   const resolved = resolvedRes.resolved;
+  if (resolved.size > MAX_ORIG_CONTRACT_DECODE_BYTES) {
+    return failCheck(
+      "patch-orig-too-large",
+      `target symbol "${resolved.symbol}" is ${String(resolved.size)} bytes, exceeding the ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
+    );
+  }
 
   // 4. Single-entry target isolation checks (ICF, tail sharing, sibling interior branches).
   const iso = checkTargetSymbolIsolation(
@@ -861,7 +868,7 @@ export function checkNativePatch(
 
   let normalizedStructBounds: NativePatchStructBounds | null = null;
   if (options.structBounds !== undefined && options.structBounds !== null) {
-    const sbRes = validateStructBounds(options.structBounds, parsed.target, argContract);
+    const sbRes = validateStructBounds(options.structBounds, parsed.target, options.abi ?? null, argContract);
     if (sbRes.ok === false) {
       return failCheck(sbRes.code, sbRes.message);
     }

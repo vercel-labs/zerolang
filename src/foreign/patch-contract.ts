@@ -24,7 +24,9 @@ import { decodeForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "../catalog/json.ts";
 import { analyzeClobbers, defaultAbiForArchId, type ClobberAbiId } from "../verify/clobbers.ts";
+import { decodeOne as decodeOneX64 } from "../verify/decode-x64.ts";
 import { ptrVal, type ForeignAbiVerifyContext, type RegionState, type RegVal } from "../verify/domain.ts";
+import { foreignAbiSpecFor, isForeignAbiId } from "./abi.ts";
 import type { ForeignTargetId } from "./subject.ts";
 import {
   MAX_CONTRACT_JUSTIFICATION_CHARS,
@@ -40,9 +42,21 @@ import {
 export const MAX_STRUCT_BOUNDS_PARAMS = 8;
 export const MAX_STRUCT_BOUND_SIZE_BYTES = 65_536;
 export const MAX_EXTRA_CLOBBER_REGS = 64;
+/**
+ * Hard cap on original target symbol byte size decoded during empirical contract extraction.
+ * Prevents multi-megabyte ELF symbols from triggering millions of decoded-instruction
+ * allocations; symbols exceeding this cap fail closed (`patch-orig-too-large`).
+ */
+export const MAX_ORIG_CONTRACT_DECODE_BYTES = 16_384;
+/**
+ * Hard cap on decoded instruction count for the original target symbol during empirical
+ * contract extraction; symbols exceeding this cap fail closed (`patch-orig-too-large`).
+ */
+export const MAX_ORIG_CONTRACT_DECODE_INSNS = 4_096;
 
 export type EmpiricalOrigContract = {
   orig_decoded: boolean;
+  budget_exceeded: boolean;
   decode_reason: string | null;
   effective_clobbers: string[];
   callee_saved_restored: string[];
@@ -351,6 +365,7 @@ export function parseStructBoundsObject(
 export function validateStructBounds(
   raw: NativePatchStructBounds,
   target: ForeignTargetId,
+  abiArg: string | null,
   argContract: NativePatchArgContract,
 ): StructBoundsValidationResult {
   const just = raw.justification.trim();
@@ -368,18 +383,37 @@ export function validateStructBounds(
       message: `struct_bounds.params must contain 1..${String(MAX_STRUCT_BOUNDS_PARAMS)} entries`,
     };
   }
-  const argRegSet = target === "linux-aarch64" ? ARM64_AAPCS64_ARG_REGS : X64_SYSV_ARG_REGS;
+  const effectiveAbiRaw = abiArg ?? (target === "linux-aarch64" ? "aapcs64" : "sysv");
+  if (!isForeignAbiId(effectiveAbiRaw)) {
+    return {
+      ok: false,
+      code: "unsupported-foreign-abi",
+      message: `unknown ABI "${effectiveAbiRaw}" for struct_bounds validation`,
+    };
+  }
+  const abiSpec = foreignAbiSpecFor(effectiveAbiRaw, target);
+  if (abiSpec === null) {
+    return {
+      ok: false,
+      code: "unsupported-foreign-abi",
+      message: `ABI "${effectiveAbiRaw}" is not valid for target "${target}"`,
+    };
+  }
+  if (abiSpec.stackOnlyArgs || abiSpec.argRegs.length === 0) {
+    return {
+      ok: false,
+      code: "struct-bounds-invalid",
+      message: `ABI "${abiSpec.id}" passes arguments on the stack; register struct_bounds are not supported`,
+    };
+  }
+  const argRegSet = new Set<string>(abiSpec.argRegs);
   // Argument registers already claimed by an explicit buffer contract cannot be double-assigned.
   const reservedByArgContract = new Set<string>();
   if (argContract.kind !== "opaque-ints") {
-    if (target === "linux-aarch64") {
-      reservedByArgContract.add("x0");
-      reservedByArgContract.add("x1");
-      if (argContract.kind === "bytes-slice-to-u64") reservedByArgContract.add("x2");
-    } else {
-      reservedByArgContract.add("rdi");
-      reservedByArgContract.add("rsi");
-      if (argContract.kind === "bytes-slice-to-u64") reservedByArgContract.add("rdx");
+    const reservedCount = argContract.kind === "bytes-slice-to-u64" ? 3 : 2;
+    const limit = Math.min(reservedCount, abiSpec.argRegs.length);
+    for (let k = 0; k < limit; k++) {
+      reservedByArgContract.add(abiSpec.argRegs[k] as string);
     }
   }
 
@@ -392,7 +426,7 @@ export function validateStructBounds(
       return {
         ok: false,
         code: "struct-bounds-invalid",
-        message: `struct_bounds.params[${String(i)}].reg "${reg}" is not a valid argument register for ${target}`,
+        message: `struct_bounds.params[${String(i)}].reg "${reg}" is not a valid argument register for ${target} ABI "${abiSpec.id}"`,
       };
     }
     if (seen.has(reg)) {
@@ -682,11 +716,97 @@ function analyzeVzeroupperHygiene(
   return { required: true, dirtyAtRetOffset: null, dirtyAtRetHex: null };
 }
 
-function extractEffectiveClobbersFromReport(
-  writes: readonly string[],
+function isZeroRegName(arch: ArchDescriptor, norm: string): boolean {
+  return arch.id === "linux-aarch64" && (norm === "xzr" || norm === "wzr");
+}
+
+function extractLaneExactWrites(arch: ArchDescriptor, insns: readonly DecodedInsn[]): string[] {
+  const spName = arch.id === "linux-aarch64" ? "sp" : "rsp";
+  const out = new Set<string>();
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    // `vzeroupper` zeroes ONLY upper bits 255:128 of ymm0..ymm15 and preserves low xmm0..xmm15.
+    // Model it with distinct `ymmN_upper` tokens so an original `vzeroupper` never grants
+    // permission to overwrite low 128-bit XMM lanes.
+    if (arch.id === "linux-x86_64" && insn.opName === "vzeroupper") {
+      for (let v = 0; v < 16; v++) out.add("ymm" + String(v) + "_upper");
+      continue;
+    }
+    for (let w = 0; w < insn.writesRegs.length; w++) {
+      const n = archNormalizeReg(arch, insn.writesRegs[w] as string);
+      if (n !== spName && !isZeroRegName(arch, n)) out.add(n);
+    }
+  }
+  const arr: string[] = [];
+  for (const r of out) arr.push(r);
+  arr.sort();
+  return arr;
+}
+
+/**
+ * Finds registers saved on the stack before their first modification in `orig` (regardless of
+ * whether the selected platform ABI classifies them as callee-saved or caller-saved, so
+ * `-fipa-ra` / custom-ABI saves like `push r11; ...; pop r11` are never mistaken for
+ * permitted clobbers).
+ */
+function findOrigEntrySavedRegs(arch: ArchDescriptor, insns: readonly DecodedInsn[]): ReadonlySet<string> {
+  const spName = arch.id === "linux-aarch64" ? "sp" : "rsp";
+  const modified = new Set<string>();
+  const savedAtEntry = new Set<string>();
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    // Check if this instruction saves an unmodified register to a stack slot (`push`, `mov [rsp+d], reg`,
+    // AArch64 `stp`/`str` to `[sp, ...]`).
+    let writesToSpSlot = false;
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const acc = insn.memAccess[m]!;
+      if (
+        (acc.kind === "write" || acc.kind === "readwrite") &&
+        acc.base !== null &&
+        archNormalizeReg(arch, acc.base) === spName
+      ) {
+        writesToSpSlot = true;
+        break;
+      }
+    }
+    if (writesToSpSlot || insn.opName === "push") {
+      for (let r = 0; r < insn.readsRegs.length; r++) {
+        const rn = archNormalizeReg(arch, insn.readsRegs[r] as string);
+        if (rn !== spName && !modified.has(rn)) {
+          savedAtEntry.add(rn);
+        }
+      }
+      if (insn.srcReg !== null) {
+        const rn = archNormalizeReg(arch, insn.srcReg);
+        if (rn !== spName && !modified.has(rn)) {
+          savedAtEntry.add(rn);
+        }
+      }
+      if (insn.srcReg2 !== null) {
+        const rn = archNormalizeReg(arch, insn.srcReg2);
+        if (rn !== spName && !modified.has(rn)) {
+          savedAtEntry.add(rn);
+        }
+      }
+    }
+
+    for (let w = 0; w < insn.writesRegs.length; w++) {
+      const wn = archNormalizeReg(arch, insn.writesRegs[w] as string);
+      if (wn !== spName && !isZeroRegName(arch, wn)) modified.add(wn);
+    }
+  }
+  return savedAtEntry;
+}
+
+function extractEffectiveClobbersFromInsns(
+  arch: ArchDescriptor,
+  insns: readonly DecodedInsn[],
   calleeSavedTouched: readonly string[],
   calleeSavedRestored: readonly string[] | "unknown",
+  isOriginal: boolean,
 ): { effective: string[]; restored: string[] } {
+  const writes = extractLaneExactWrites(arch, insns);
   const excluded = new Set<string>();
   const restoredOut: string[] = [];
   if (calleeSavedRestored === "unknown") {
@@ -702,6 +822,15 @@ function extractEffectiveClobbersFromReport(
       restoredOut.push(r);
     }
   }
+  if (isOriginal) {
+    // Also exclude any register (even platform caller-saved!) that `orig` saves to the stack
+    // before modifying, since `-fipa-ra` / custom ABIs may save & restore non-standard regs.
+    const entrySaved = findOrigEntrySavedRegs(arch, insns);
+    for (const r of entrySaved) {
+      excluded.add(r);
+      if (restoredOut.indexOf(r) < 0) restoredOut.push(r);
+    }
+  }
   const effective: string[] = [];
   for (let i = 0; i < writes.length; i++) {
     const r = writes[i] as string;
@@ -715,8 +844,12 @@ function extractEffectiveClobbersFromReport(
 function isRegCoveredByAllowed(arch: ArchDescriptor, reg: string, allowed: ReadonlySet<string>): boolean {
   if (allowed.has(reg)) return true;
   if (arch.id === "linux-x86_64") {
-    if (reg.startsWith("xmm")) {
+    if (reg.endsWith("_upper") && reg.startsWith("ymm")) {
+      const idx = reg.slice(3, reg.length - 6);
+      if (allowed.has("ymm" + idx) || allowed.has("zmm" + idx)) return true;
+    } else if (reg.startsWith("xmm")) {
       const idx = reg.slice(3);
+      // Low 128-bit XMM lane is covered ONLY by full xmmN / ymmN / zmmN — NEVER by ymmN_upper!
       if (allowed.has("ymm" + idx) || allowed.has("zmm" + idx)) return true;
     } else if (reg.startsWith("ymm")) {
       const idx = reg.slice(3);
@@ -724,6 +857,122 @@ function isRegCoveredByAllowed(arch: ArchDescriptor, reg: string, allowed: Reado
     }
   }
   return false;
+}
+
+const X64_TRAILING_NOPS: readonly (readonly number[])[] = [
+  [0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+  [0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+  [0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00],
+  [0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00],
+  [0x0f, 0x1f, 0x44, 0x00, 0x00],
+  [0x0f, 0x1f, 0x40, 0x00],
+  [0x0f, 0x1f, 0x00],
+  [0x66, 0x90],
+  [0x90],
+  [0xcc],
+];
+
+function trimTrailingX64Padding(bytes: readonly number[]): number {
+  let end = bytes.length;
+  let changed = true;
+  while (changed && end > 0) {
+    changed = false;
+    for (let p = 0; p < X64_TRAILING_NOPS.length; p++) {
+      const pat = X64_TRAILING_NOPS[p]!;
+      if (end >= pat.length) {
+        let match = true;
+        for (let k = 0; k < pat.length; k++) {
+          if (bytes[end - pat.length + k] !== pat[k]) {
+            match = false;
+            break;
+          }
+        }
+        if (match) {
+          end -= pat.length;
+          changed = true;
+          break;
+        }
+      }
+    }
+  }
+  return end;
+}
+
+function detectUndecodableReturnKind(arch: ArchDescriptor, origBytes: readonly number[]): string {
+  if (arch.id === "linux-x86_64") {
+    const end = trimTrailingX64Padding(origBytes);
+    if (end === 0) return "unknown";
+    // Scan decoded prefix via decodeOneX64 so an interior `ret imm16` (0xc2) followed by other
+    // blocks or padding is detected fail-closed, not hidden behind a later plain `ret`.
+    let off = 0;
+    let sawPlainRet = false;
+    let sawRetImm: string | null = null;
+    while (off < end) {
+      const b0 = origBytes[off] as number;
+      if (b0 === 0xc2 && off + 2 < end) {
+        const imm = ((origBytes[off + 1] as number) | ((origBytes[off + 2] as number) << 8)) >>> 0;
+        const k = imm === 0 ? "ret" : "ret-imm:" + String(imm);
+        if (k === "ret") sawPlainRet = true;
+        else sawRetImm = k;
+        off += 3;
+        continue;
+      }
+      const dec = decodeOneX64(origBytes, off);
+      if ("ok" in dec) {
+        // Unsynchronized suffix after an undecodable opcode: stop prefix decode and inspect tail.
+        break;
+      }
+      if (isRetInsn(dec)) sawPlainRet = true;
+      off += dec.length;
+    }
+    if (sawRetImm !== null) return sawPlainRet ? "mixed" : sawRetImm;
+    // Inspect trimmed tail for `ret imm16` (`c2 lo hi`) or plain `ret` (`c3`).
+    if (end >= 3 && origBytes[end - 3] === 0xc2) {
+      const imm = ((origBytes[end - 2] as number) | ((origBytes[end - 1] as number) << 8)) >>> 0;
+      if (imm !== 0) return sawPlainRet ? "mixed" : "ret-imm:" + String(imm);
+      return "ret";
+    }
+    if (origBytes[end - 1] === 0xc3) {
+      // Also guard against a `c2 lo hi` immediately preceding trailing `c3` or after an undecodable byte.
+      return "ret";
+    }
+    return "unknown";
+  }
+
+  // AArch64: fixed 4-byte instructions; trim trailing NOP (`0xd503201f`) and BRK #0 (`0xd4200000`),
+  // and scan all words for `retaa` (`0xd65f0bff`) / `retab` (`0xd65f0fff`).
+  if (origBytes.length < 4 || origBytes.length % 4 !== 0) return "unknown";
+  let end = origBytes.length;
+  while (end >= 4) {
+    const w =
+      (((origBytes[end - 4] as number) |
+        ((origBytes[end - 3] as number) << 8) |
+        ((origBytes[end - 2] as number) << 16) |
+        ((origBytes[end - 1] as number) << 24)) >>> 0);
+    if (w === 0xd503201f || w === 0xd4200000) {
+      end -= 4;
+    } else {
+      break;
+    }
+  }
+  if (end < 4) return "unknown";
+  let found: string | null = null;
+  for (let i = 0; i < end; i += 4) {
+    const w =
+      (((origBytes[i] as number) |
+        ((origBytes[i + 1] as number) << 8) |
+        ((origBytes[i + 2] as number) << 16) |
+        ((origBytes[i + 3] as number) << 24)) >>> 0);
+    let rk: string | null = null;
+    if (w === 0xd65f0bff) rk = "retaa";
+    else if (w === 0xd65f0fff) rk = "retab";
+    else if ((w & 0xfffffc1f) === 0xd65f0000) rk = "ret";
+    if (rk !== null) {
+      if (found === null) found = rk;
+      else if (found !== rk) return "mixed";
+    }
+  }
+  return found ?? "unknown";
 }
 
 /**
@@ -736,25 +985,29 @@ export function extractEmpiricalOrigContract(
   origBytes: readonly number[],
   abiId: string | null,
 ): EmpiricalOrigContract {
-  const decoded = decodeForArch(arch, origBytes, origBytes.length);
-  if (decoded.ok === false) {
-    // Still detect raw trailing return-ABI variants (`ret imm16`, `retaa`, `retab`) so return-ABI mismatches fail closed.
-    let rawRetKind: string | null = null;
-    if (arch.id === "linux-x86_64" && origBytes.length >= 3 && origBytes[origBytes.length - 3] === 0xc2) {
-      const imm = ((origBytes[origBytes.length - 2] as number) | ((origBytes[origBytes.length - 1] as number) << 8)) >>> 0;
-      if (imm !== 0) rawRetKind = "ret-imm:" + String(imm);
-    } else if (arch.id === "linux-aarch64" && origBytes.length >= 4 && origBytes.length % 4 === 0) {
-      const n = origBytes.length;
-      const tailWord =
-        (((origBytes[n - 4] as number) |
-          ((origBytes[n - 3] as number) << 8) |
-          ((origBytes[n - 2] as number) << 16) |
-          ((origBytes[n - 1] as number) << 24)) >>> 0);
-      if (tailWord === 0xd65f0bff) rawRetKind = "retaa";
-      else if (tailWord === 0xd65f0fff) rawRetKind = "retab";
-    }
+  if (origBytes.length > MAX_ORIG_CONTRACT_DECODE_BYTES) {
     return {
       orig_decoded: false,
+      budget_exceeded: true,
+      decode_reason: `original symbol is ${String(origBytes.length)} bytes, exceeding ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
+      effective_clobbers: [],
+      callee_saved_restored: [],
+      return_kind: null,
+      max_stack_bytes: 0,
+      writes_non_stack_memory: false,
+      modifies_flags: false,
+      leaves_upper_vector_dirty: false,
+    };
+  }
+
+  const decoded = decodeForArch(arch, origBytes, MAX_ORIG_CONTRACT_DECODE_BYTES);
+  if (decoded.ok === false) {
+    // Detect return-ABI variants even across trailing padding or interior undecodable blocks,
+    // failing closed ("unknown" / "ret-imm:<N>" / "retaa" / "retab") when plain `ret` is not proven.
+    const rawRetKind = detectUndecodableReturnKind(arch, origBytes);
+    return {
+      orig_decoded: false,
+      budget_exceeded: false,
       decode_reason: `${decoded.code}: ${decoded.message}`,
       effective_clobbers: [],
       callee_saved_restored: [],
@@ -766,18 +1019,36 @@ export function extractEmpiricalOrigContract(
     };
   }
 
+  if (decoded.insns.length > MAX_ORIG_CONTRACT_DECODE_INSNS) {
+    return {
+      orig_decoded: false,
+      budget_exceeded: true,
+      decode_reason: `original symbol decoded ${String(decoded.insns.length)} instructions, exceeding ${String(MAX_ORIG_CONTRACT_DECODE_INSNS)}-instruction empirical decode cap`,
+      effective_clobbers: [],
+      callee_saved_restored: [],
+      return_kind: null,
+      max_stack_bytes: 0,
+      writes_non_stack_memory: false,
+      modifies_flags: false,
+      leaves_upper_vector_dirty: false,
+    };
+  }
+
   const clobberAbi = mapAbiToClobberAbi(arch, abiId);
   const report = analyzeClobbers(decoded.insns, arch, clobberAbi);
-  const { effective, restored } = extractEffectiveClobbersFromReport(
-    report.writes,
+  const { effective, restored } = extractEffectiveClobbersFromInsns(
+    arch,
+    decoded.insns,
     report.callee_saved_touched,
     report.callee_saved_restored,
+    true,
   );
   const retInfo = extractUniformReturnKind(arch, decoded.insns);
   const vzero = analyzeVzeroupperHygiene(arch, decoded.insns);
 
   return {
     orig_decoded: true,
+    budget_exceeded: false,
     decode_reason: null,
     effective_clobbers: effective,
     callee_saved_restored: restored,
@@ -809,8 +1080,15 @@ export type VerifyEmpiricalContractInput = {
 export function verifyEmpiricalPatchContract(
   input: VerifyEmpiricalContractInput,
 ): EmpiricalContractCheckResult {
-  const { arch, origBytes, replacementInsns, replacementByteLength, replacementStackBytes, abiId } = input;
+  const { arch, origBytes, replacementInsns, replacementStackBytes, abiId } = input;
   const orig = extractEmpiricalOrigContract(arch, origBytes, abiId);
+  if (orig.budget_exceeded) {
+    return {
+      ok: false,
+      code: "patch-orig-too-large",
+      message: orig.decode_reason ?? "original target symbol exceeds empirical contract decode budget",
+    };
+  }
   const clobberAbi = mapAbiToClobberAbi(arch, abiId);
   const newReport = analyzeClobbers(replacementInsns, arch, clobberAbi);
 
@@ -857,10 +1135,12 @@ export function verifyEmpiricalPatchContract(
   // 4. Register clobber subset: `Clobbers(new) ⊆ Clobbers(orig) ∪ clobber_assumption.extra_clobbers`.
   // Note: frameless leaf replacements have no stack frame so every register written by `new`
   // is effectively clobbered unless proven restored.
-  const newEffective = extractEffectiveClobbersFromReport(
-    newReport.writes,
+  const newEffective = extractEffectiveClobbersFromInsns(
+    arch,
+    replacementInsns,
     newReport.callee_saved_touched,
     newReport.callee_saved_restored,
+    false,
   ).effective;
 
   const origClobberSet = new Set<string>(orig.effective_clobbers);
