@@ -80,6 +80,7 @@ test("Stdlib Area (hash-wasm32-proofs): all 11 remaining catalog/hash/ wasm32 ob
         "--hints", join(dir, "wasm32", "proof.json"),
         "--solver", "z3",
         "--rlimit", "100000000",
+        "--timeout-ms", "60000",
         "--json",
       ]);
       const receipt = JSON.parse(out) as { ok: boolean; verdict: string };
