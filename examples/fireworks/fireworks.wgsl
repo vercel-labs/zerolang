@@ -3,8 +3,9 @@
 struct U { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 struct L { p: vec4<f32>, q: vec4<f32> };
 struct Seg { p: vec4<f32>, c: vec4<f32> };
-// The view, set by index.html. a: canvas size, scene pixels for each canvas pixel. b: where the 2240-pixel square starts in the scene, scene size.
-// c: where the 1080 square starts in the trails, trail texels for each unit. d: trails size.
+// The view, set by index.html. a: canvas size, scene pixels for each canvas pixel, frames to add to the clock. b: where the 2240-pixel square starts in
+// the scene, scene size. c: where the 1080 square starts in the trails, trail texels for each unit, how far the wind has pushed old smoke. d: trails size,
+// 1 when the city lights shimmer, how much smoke is left.
 struct V { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, d: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<uniform> lights: array<L, 16>;
@@ -39,7 +40,9 @@ const BASE = vec3<f32>(0.75, 0.80, 0.88);
 fn at(x: f32, y: f32, w: f32, h: f32) -> vec4<f32> {
   return vec4<f32>((x + 0.5) / w * 2.0 - 1.0, 1.0 - (y + 0.5) / h * 2.0, 0.0, 1.0);
 }
-fn frame() -> f32 { return f32(bitcast<i32>(u.c.w)); }
+// The clock runs on through the shows and the quiet between them, so the water never jumps.
+fn tick() -> i32 { return bitcast<i32>(u.c.w) + i32(view.a.w); }
+fn frame() -> f32 { return f32(tick()); }
 fn n3(x: i32, y: i32, z: i32) -> vec4<f32> { return textureLoad(noise, vec3<i32>(x & 127, y & 127, z & 63), 0); }
 fn tri(q: vec3<f32>) -> vec4<f32> {
   let p = q + 4096.0;
@@ -62,10 +65,14 @@ fn sky(y: f32) -> vec3<f32> {
 }
 
 // The smoke is simulated only inside the square. Where the view goes past an edge, the smoke thins out before it gets there.
+// After a show the wind takes what is left.
 fn reach(p: vec2<f32>) -> f32 {
-  if (SQUARE) { return 1.0; }
-  let side = select(1.0, smoothstep(4.0, 110.0, min(p.x, 559.0 - p.x)), origin().x > 0.0);
-  return side * select(1.0, smoothstep(6.0, 110.0, p.y), origin().y > 0.0);
+  var r = view.d.w;
+  if (view.c.w > 0.0) { r *= mix(1.0, smoothstep(0.0, 110.0, 559.0 - p.x - view.c.w * 1.084), min(view.c.w * 0.05, 1.0)); }
+  if (SQUARE) { return r; }
+  if (origin().x > 0.0) { r *= smoothstep(4.0, 110.0, min(p.x, 559.0 - p.x)); }
+  if (origin().y > 0.0) { r *= smoothstep(6.0, 110.0, p.y); }
+  return r;
 }
 
 // --- spark trails: fade the old light, then add 24 steps of a 2x2 brush for every star, or 12 of a soft 3x3 one in double-size trails
@@ -102,7 +109,8 @@ struct P { @builtin(position) p: vec4<f32>, @location(0) @interpolate(flat) c: v
   let w = reach(p);
   if (w <= 0.0) { return vec4<f32>(0.0, 0.0, 0.0, 1.0); }
   let t = frame() * 0.0035;
-  let sx = p.x * 1.8448 + 23.456; let sy = p.y * 1.8448 - 18.448;
+  var sx = p.x * 1.8448 + 23.456; let sy = p.y * 1.8448 - 18.448;
+  if (view.c.w > 0.0) { sx += view.c.w * 2.0; }
   var gx = sx * 0.234375; var gy = sy * 0.234375;
   var q = vec4<f32>(p.x * 0.022, p.y * 0.022, t, t);
   var v = tri(q.xyz) - 0.5;
@@ -113,8 +121,9 @@ struct P { @builtin(position) p: vec4<f32>, @location(0) @interpolate(flat) c: v
   n += abs(v.w) * 0.6;
   q = q * 2.17 + v; v = tri(q.xyz) - 0.5;
   n += abs(v.w) * 0.2; n += n;
-  let st = bil(layers, clamp(sx * 0.5, 0.0, 538.0), clamp(sy * 0.5, 0.0, 430.0)) * w;
-  var d = bil(grid, clamp(gx, 0.0, 254.0), clamp(gy, 0.0, 254.0)).x * w;
+  var st = bil(layers, clamp(sx * 0.5, 0.0, 538.0), clamp(sy * 0.5, 0.0, 430.0));
+  var d = bil(grid, clamp(gx, 0.0, 254.0), clamp(gy, 0.0, 254.0)).x;
+  if (w < 1.0) { st *= w; d *= w; }
   let g = 1.0 - n * 0.48;
   d = max(d * g - 0.02, 0.0) * 0.032;
   d += st.w * g * 1.5;
@@ -136,13 +145,15 @@ struct P { @builtin(position) p: vec4<f32>, @location(0) @interpolate(flat) c: v
   var q = vec4<f32>((t * 0.1735 + p.x) * 0.013, (t * 0.033 + p.y) * 0.013, t * 0.004, t * 0.004);
   var n = 0.0; var a = 1.0;
   for (var i = 0; i < 4; i++) { let v = tri(q.xyz) - 0.5; n += v.w * a; a *= 0.5; q = q * 2.17 + v; }
-  let sx = p.x * 0.9224 + 11.728 + n * 60.0; let sy = p.y * 0.9224 - 9.224 - n * 60.0;
+  var sx = p.x * 0.9224 + 11.728 + n * 60.0; let sy = p.y * 0.9224 - 9.224 - n * 60.0;
+  if (view.c.w > 0.0) { sx += view.c.w; }
   var ox = 16.0; var oy = 7.0; var d = 0.0;
   for (var i = 0; i < 4; i++) {
     d += bil(drift, clamp(sx + ox, 0.0, 538.0), clamp(sy + oy, 12.0, 430.0)).x;
     let o = -oy; oy = ox; ox = o;
   }
-  return vec4<f32>(max(d * w * 0.26 * (1.0 + n * 2.6) - 0.1, 0.0));
+  if (w < 1.0) { d *= w; }
+  return vec4<f32>(max(d * 0.26 * (1.0 + n * 2.6) - 0.1, 0.0));
 }
 
 // --- light the cloud: each lump is shaded by the smoke between it and the burst (tA haze, tB density)
@@ -208,7 +219,11 @@ struct D { @builtin(position) p: vec4<f32>, @location(0) @interpolate(flat) c: v
 // Past the ends of the painted skyline it runs on, mirrored.
 @fragment fn fs_strip(@builtin(position) fp: vec4<f32>) -> @location(0) vec4<f32> {
   let c = vec2<i32>(fp.xy) - vec2<i32>(origin()); let x = (c.x + 4480) % 4480;
-  return textureLoad(strip, vec2<i32>(select(x, 4479 - x, x >= 2240), c.y - 1584), 0);
+  let s = textureLoad(strip, vec2<i32>(select(x, 4479 - x, x >= 2240), c.y - 1584), 0);
+  if (view.d.z <= 0.0) { return s; }
+  // Far lights shimmer in the night air. Dark walls stay still.
+  let air = tri(vec3<f32>(f32(c.x) * 0.09, f32(c.y) * 0.13, frame() * 0.013)).x - 0.5;
+  return vec4<f32>(s.rgb * (1.0 + air * 1.5 * smoothstep(0.02, 0.3, max(max(s.r, s.g), s.b))), s.a);
 }
 
 // --- glow: quarter size, two smooth one-pole blurs (tA scene)
@@ -288,7 +303,7 @@ fn tap(x: f32, y: f32) -> vec3<f32> {
   var c: vec3<f32>;
   // On a dense screen a canvas pixel is about one scene pixel, so one sample is enough, and sharper.
   if (h < 0.8) { c = tap(x + h * 0.5, y + h * 0.5) * 4.0; } else { c = tap(x, y) + tap(x + h, y) + tap(x, y + h) + tap(x + h, y + h); }
-  let g = grain(p.y * wide + p.x + (bitcast<u32>(u.c.w) << 21u)) - 0.5;
+  let g = grain(p.y * wide + p.x + (u32(tick()) << 21u)) - 0.5;
   c = max(c * (g * 0.12 + 1.0) + g * 0.006, vec3<f32>(0.0));
   c = min(c * (c * 2.51 + 0.03) / (c * (c * 2.43 + 0.59) + 0.14), vec3<f32>(1.0));
   let a = sqrt(c); let b = sqrt(a);
