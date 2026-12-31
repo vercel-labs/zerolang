@@ -19,6 +19,8 @@ export const MAX_WASM_INVENTORY_BYTES = 16 * 1024 * 1024;
 const MAX_WASM_CALL_SITES = 4096;
 const MAX_WASM_IMPORTS_LISTED = 16384;
 const MAX_WASM_NAME_CHARS = 256;
+/** Fail-closed ceiling on raw import/module/export identifier length before matching. */
+export const MAX_WASM_RAW_NAME_CHARS = 16384;
 const MAX_WASM_SCAN_INSNS = 2_000_000;
 
 function sanitizeWasmName(raw: string): string {
@@ -191,22 +193,29 @@ export function buildForeignWasmSyscallInventory(
   const wasmSha256 = "sha256:" + createHash("sha256").update(bytes).digest("hex");
   const matchFilter = opts.matchFilter ?? null;
 
-  // Map imported function index -> classified import info
+  // Map imported function index -> classified import info (matching each distinct import ONCE).
   type ImportedFuncInfo = {
     readonly funcIndex: number;
-    readonly rawModule: string;
-    readonly rawName: string;
     readonly module: string;
     readonly name: string;
+    readonly matchesFilter: boolean;
     readonly wasiStandard: boolean;
     readonly tier: SyscallTier | "unknown";
     readonly permanentlyForbidden: boolean;
     callCount: number;
   };
+  const hasFilter = matchFilter !== null && matchFilter.length > 0;
   const importedFuncs: ImportedFuncInfo[] = [];
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     if (imp.desc.kind !== "func") continue;
+    if (imp.module.length > MAX_WASM_RAW_NAME_CHARS || imp.name.length > MAX_WASM_RAW_NAME_CHARS) {
+      return {
+        ok: false,
+        code: "wasm-name-too-long",
+        message: `WebAssembly import identifier exceeds ${String(MAX_WASM_RAW_NAME_CHARS)}-character ceiling`,
+      };
+    }
     const funcIndex = importedFuncs.length;
     const isWasiMod = isWasiPreview1Module(imp.module);
     const catalogEntry = isWasiMod ? lookupWasiSyscall(imp.name) : null;
@@ -217,12 +226,15 @@ export function buildForeignWasmSyscallInventory(
         ? "forbidden"
         : "unknown";
     const permanentlyForbidden = !isWasiMod;
+    const matchesFilter =
+      !hasFilter ||
+      imp.name.indexOf(matchFilter!) >= 0 ||
+      imp.module.indexOf(matchFilter!) >= 0;
     importedFuncs.push({
       funcIndex,
-      rawModule: imp.module,
-      rawName: imp.name,
       module: sanitizeWasmName(imp.module),
       name: sanitizeWasmName(imp.name),
+      matchesFilter,
       wasiStandard,
       tier,
       permanentlyForbidden,
@@ -230,11 +242,21 @@ export function buildForeignWasmSyscallInventory(
     });
   }
 
-  const exportByFunc = new Map<number, string>();
+  const exportByFunc = new Map<number, { readonly sanitized: string; readonly matchesFilter: boolean }>();
   for (let i = 0; i < mod.exports.length; i++) {
     const exp = mod.exports[i]!;
     if (exp.kind === "func" && !exportByFunc.has(exp.index)) {
-      exportByFunc.set(exp.index, exp.name);
+      if (exp.name.length > MAX_WASM_RAW_NAME_CHARS) {
+        return {
+          ok: false,
+          code: "wasm-name-too-long",
+          message: `WebAssembly export identifier exceeds ${String(MAX_WASM_RAW_NAME_CHARS)}-character ceiling`,
+        };
+      }
+      exportByFunc.set(exp.index, {
+        sanitized: sanitizeWasmName(exp.name),
+        matchesFilter: !hasFilter || exp.name.indexOf(matchFilter!) >= 0,
+      });
     }
   }
 
@@ -251,10 +273,13 @@ export function buildForeignWasmSyscallInventory(
     }
     const body = mod.codes[ci]!;
     const callerIdx = importedFuncCount + ci;
-    const rawCallerName = exportByFunc.get(callerIdx) ?? `func_${String(callerIdx)}`;
-    const callerName = sanitizeWasmName(rawCallerName);
+    const expInfo = exportByFunc.get(callerIdx);
+    const fallbackName = `func_${String(callerIdx)}`;
+    const callerName = expInfo !== undefined ? expInfo.sanitized : fallbackName;
     const callerMatches =
-      matchFilter === null || matchFilter.length === 0 || rawCallerName.indexOf(matchFilter) >= 0;
+      expInfo !== undefined
+        ? expInfo.matchesFilter
+        : !hasFilter || fallbackName.indexOf(matchFilter!) >= 0;
 
     for (let k = 0; k < body.insns.length; k++) {
       scannedInsns += 1;
@@ -272,12 +297,7 @@ export function buildForeignWasmSyscallInventory(
         const targetIdx = insn.imm.value;
         if (targetIdx < 0 || targetIdx >= importedFuncCount) continue;
         const target = importedFuncs[targetIdx]!;
-        const importMatches =
-          matchFilter === null ||
-          matchFilter.length === 0 ||
-          target.rawName.indexOf(matchFilter) >= 0 ||
-          target.rawModule.indexOf(matchFilter) >= 0;
-        if (!callerMatches && !importMatches) continue;
+        if (!callerMatches && !target.matchesFilter) continue;
         target.callCount += 1;
         if (callSites.length < MAX_WASM_CALL_SITES) {
           callSites.push({
@@ -307,13 +327,7 @@ export function buildForeignWasmSyscallInventory(
 
   for (let i = 0; i < importedFuncs.length; i++) {
     const info = importedFuncs[i]!;
-    if (
-      matchFilter !== null &&
-      matchFilter.length > 0 &&
-      info.callCount === 0 &&
-      info.rawName.indexOf(matchFilter) < 0 &&
-      info.rawModule.indexOf(matchFilter) < 0
-    ) {
+    if (hasFilter && info.callCount === 0 && !info.matchesFilter) {
       continue;
     }
     if (!info.wasiStandard) nonWasiCount += 1;

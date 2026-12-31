@@ -160,6 +160,31 @@ test("syscalls-inventory --wasm classifies WASI Preview 1 tiers, flags non-WASI 
     assert.equal(byCaller.ok, true);
     assert.equal(byCaller.call_site_count, 1);
 
+    // 3c. Security regression: 12 KiB import name called 50,000 times uses O(1) cached match per import (no DoS),
+    //     and >16 KiB raw import name is refused fail-closed (`wasm-name-too-long`).
+    const bigValidName = "x".repeat(12000) + "_TAIL_TOKEN";
+    const manyCalls = new Array<number>(50000).fill(0);
+    const stressWasm = buildWasmWithImports({
+      imports: [{ mod: "env", name: bigValidName }],
+      funcs: [{ exportName: "caller", callIndices: manyCalls }],
+    });
+    const t0 = Date.now();
+    const stressRep = buildForeignWasmSyscallInventory(stressWasm, { matchFilter: "TAIL_TOKEN" });
+    const elapsedMs = Date.now() - t0;
+    assert.equal(stressRep.ok, true);
+    assert.equal(stressRep.imports.length, 1);
+    assert.equal(stressRep.imports[0]!.call_count, 50000);
+    assert.equal(stressRep.truncated, true); // call_sites capped at 4096
+    assert.ok(elapsedMs < 5000, `expected O(1) cached match under 5s, took ${String(elapsedMs)}ms`);
+
+    const oversizedWasm = buildWasmWithImports({
+      imports: [{ mod: "env", name: "z".repeat(20000) }],
+      funcs: [{ exportName: "caller", callIndices: [0] }],
+    });
+    const overRep = buildForeignWasmSyscallInventory(oversizedWasm, { matchFilter: "z" });
+    assert.equal(overRep.ok, false);
+    assert.equal(overRep.code, "wasm-name-too-long");
+
     // 4. Negative controls: malformed wasm (exit 1), symlink (exit 2), conflicting --elf + --wasm (exit 2)
     const badPath = join(dir, "bad.wasm");
     writeFileSync(badPath, "not wasm");
