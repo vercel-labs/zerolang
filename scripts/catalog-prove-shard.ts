@@ -21,7 +21,7 @@ import { fileURLToPath } from "node:url";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "../src/catalog/json.ts";
 import { discoverCatalogBundleDirs, resolveBundleFileOnDisk, resolveV3BundleContext } from "../src/catalog/layout.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "../src/catalog/validate.ts";
-import { MAX_SOLVER_RLIMIT } from "../src/experimental/prove/solver.ts";
+import { MAX_SOLVER_RLIMIT, MAX_SOLVER_TIMEOUT_MS } from "../src/experimental/prove/solver.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { isWasmTarget } from "../src/wasm/targets.ts";
 import { ROOT } from "../test/harness.ts";
@@ -607,6 +607,30 @@ export function computeRetryRlimit(rlimit: number | undefined, explicitRetryRlim
   return candidate > rlimit ? candidate : null;
 }
 
+/**
+ * Scales the per-VC wall timeout proportionally when an rlimit-exhausted retry bumps
+ * `rlimit` (capped at `MAX_SOLVER_TIMEOUT_MS`), preventing slower runners from hitting
+ * the base 60 s wall limit before completing the higher deterministic step budget.
+ */
+export function computeRetryTimeoutMs(
+  baseTimeoutMs: number,
+  baseRlimit: number | undefined,
+  retryRlimit: number | undefined,
+): number {
+  if (
+    baseRlimit === undefined ||
+    retryRlimit === undefined ||
+    !Number.isFinite(baseRlimit) ||
+    !Number.isFinite(retryRlimit) ||
+    baseRlimit < 1 ||
+    retryRlimit <= baseRlimit
+  ) {
+    return baseTimeoutMs;
+  }
+  const scaled = Math.ceil(baseTimeoutMs * (retryRlimit / baseRlimit));
+  return Math.max(baseTimeoutMs, Math.min(scaled, MAX_SOLVER_TIMEOUT_MS));
+}
+
 function isSiblingCancellationDetail(detail: string | null): boolean {
   if (detail === null) return false;
   return /\bcancelled\b/i.test(detail) || detail.indexOf("pool closed") >= 0;
@@ -832,10 +856,6 @@ export function runCatalogProveShard(opts: {
       ? opts.maxRetries
       : DEFAULT_MAX_RETRIES;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_CATALOG_PROVE_TIMEOUT_MS;
-  // `--timeout-ms` bounds each individual VC inside `zero prove`; multi-VC obligations
-  // (30-40 VCs each proving in 2-10s) need a larger outer process watchdog so valid
-  // proofs are not killed mid-batch while still bounding any hung child process.
-  const cliWatchdogMs = Math.max(timeoutMs * 3, 60_000);
   const requireZ3 = opts.requireZ3 ?? process.env["ZERO_REQUIRE_Z3"] === "1";
 
   const z3Check = spawnSync("z3", ["--version"], { encoding: "utf8" });
@@ -874,17 +894,19 @@ export function runCatalogProveShard(opts: {
     ob: CatalogProofObligation,
     runRlimit: number | undefined,
     runSeed: number,
+    runTimeoutMs: number,
   ): { ok: boolean; verdict: string; message: string | null; repObj: JsonObject | null; attemptMs: number } => {
+    const attemptWatchdogMs = Math.max(runTimeoutMs * 3, 60_000);
     const argv = buildProveCliArgs(ob, {
       root: repoRoot,
       wasmTempDir,
       rlimit: runRlimit,
-      timeoutMs,
+      timeoutMs: runTimeoutMs,
       seed: runSeed,
       noCache: opts.noCache,
     });
     const aStart = Date.now();
-    const res = invokeZeroCli(argv, repoRoot, cliWatchdogMs);
+    const res = invokeZeroCli(argv, repoRoot, attemptWatchdogMs);
     const attemptMs = Date.now() - aStart;
     const killedByTimeout =
       (res.error !== undefined && res.error.message.indexOf("ETIMEDOUT") >= 0) ||
@@ -894,7 +916,7 @@ export function runCatalogProveShard(opts: {
       return {
         ok: false,
         verdict: "TIMEOUT",
-        message: `obligation process watchdog (${String(cliWatchdogMs)}ms) exceeded after ${String(attemptMs)}ms`,
+        message: `obligation process watchdog (${String(attemptWatchdogMs)}ms) exceeded after ${String(attemptMs)}ms`,
         repObj: null,
         attemptMs,
       };
@@ -905,11 +927,11 @@ export function runCatalogProveShard(opts: {
     const parsed = parseJson(res.stdout);
     const repObj = parsed.ok ? asObj(parsed.value) : null;
     if (repObj === null) {
-      if (attemptMs >= cliWatchdogMs) {
+      if (attemptMs >= attemptWatchdogMs) {
         return {
           ok: false,
           verdict: "TIMEOUT",
-          message: `obligation process watchdog (${String(cliWatchdogMs)}ms) exceeded after ${String(attemptMs)}ms`,
+          message: `obligation process watchdog (${String(attemptWatchdogMs)}ms) exceeded after ${String(attemptMs)}ms`,
           repObj: null,
           attemptMs,
         };
@@ -927,12 +949,12 @@ export function runCatalogProveShard(opts: {
     if (res.status === 0 && repOk && repVerdict === "PROVED") {
       return { ok: true, verdict: repVerdict, message: null, repObj, attemptMs };
     }
-    const classified = classifyNonProvedReceiptVerdict(repObj, repVerdict, attemptMs, cliWatchdogMs);
+    const classified = classifyNonProvedReceiptVerdict(repObj, repVerdict, attemptMs, attemptWatchdogMs);
     if (classified === "TIMEOUT") {
       return {
         ok: false,
         verdict: "TIMEOUT",
-        message: `obligation exceeded wall timeout (${String(timeoutMs)}ms/VC, elapsed ${String(attemptMs)}ms)`,
+        message: `obligation exceeded wall timeout (${String(runTimeoutMs)}ms/VC, elapsed ${String(attemptMs)}ms)`,
         repObj,
         attemptMs,
       };
@@ -961,7 +983,8 @@ export function runCatalogProveShard(opts: {
       const seedsTried: number[] = [0];
       try {
         let currentRlimit = rlimit;
-        let last = runOnce(ob, currentRlimit, 0);
+        let currentTimeoutMs = timeoutMs;
+        let last = runOnce(ob, currentRlimit, 0, currentTimeoutMs);
         ok = last.ok;
         verdict = last.verdict;
         message = last.message;
@@ -975,7 +998,8 @@ export function runCatalogProveShard(opts: {
 
         // Bounded fresh-seed retry on undecided UNKNOWN/TIMEOUT (never REFUTED/VACUOUS/ERROR,
         // and never retrying already-pinned known-failing entries). When UNKNOWN was caused
-        // solely by rlimit exhaustion, also bump rlimit to retryRlimit.
+        // solely by rlimit exhaustion, also bump rlimit to retryRlimit and scale wall timeout
+        // proportionally so slower runners finish the higher step budget deterministically.
         for (let attempt = 1; !ok && !isPinnedKnownEntry && attempt <= maxRetries; attempt++) {
           if (verdict !== "UNKNOWN" && verdict !== "TIMEOUT") break;
           if (
@@ -986,6 +1010,7 @@ export function runCatalogProveShard(opts: {
             last.repObj !== null &&
             isResourceExhaustionUnknown(last.repObj, currentRlimit)
           ) {
+            currentTimeoutMs = computeRetryTimeoutMs(timeoutMs, rlimit, retryRlimit);
             currentRlimit = retryRlimit;
             retriedWithRlimit = retryRlimit;
           } else if (verdict === "UNKNOWN" && opts.retryRlimit === 0) {
@@ -993,7 +1018,7 @@ export function runCatalogProveShard(opts: {
             break;
           }
           seedsTried.push(attempt);
-          last = runOnce(ob, currentRlimit, attempt);
+          last = runOnce(ob, currentRlimit, attempt, currentTimeoutMs);
           ok = last.ok;
           verdict = last.verdict;
           message = last.message;

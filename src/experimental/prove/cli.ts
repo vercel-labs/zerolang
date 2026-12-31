@@ -155,6 +155,7 @@ import {
   DEFAULT_SOLVER_SEED,
   MAX_SOLVER_RLIMIT,
   MAX_SOLVER_SEED,
+  MAX_SOLVER_TIMEOUT_MS,
   MIN_SOLVER_RLIMIT,
   normalizeSolverSeed,
   resolveSolverPlan,
@@ -2711,8 +2712,8 @@ function prepareProve(
   let timeoutMs = 15_000;
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
-    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > MAX_SOLVER_TIMEOUT_MS) {
+      return { kind: "done", result: usageError(`--timeout-ms must be in [100, ${String(MAX_SOLVER_TIMEOUT_MS)}]`) };
     }
     timeoutMs = clampSolverTimeout(parsedT);
   }
@@ -4868,8 +4869,8 @@ function prepareProveAll(
   const timeoutRaw = flagValue(flags, "timeout-ms");
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
-    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > MAX_SOLVER_TIMEOUT_MS) {
+      return { kind: "done", result: usageError(`--timeout-ms must be in [100, ${String(MAX_SOLVER_TIMEOUT_MS)}]`) };
     }
   }
   const rlimitRaw = flagValue(flags, "rlimit");

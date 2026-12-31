@@ -12,6 +12,7 @@ import {
   buildProveCliArgs,
   classifyNonProvedReceiptVerdict,
   computeRetryRlimit,
+  computeRetryTimeoutMs,
   discoverCatalogProofObligations,
   evaluateShardOutcomes,
   hasGenuineVcTimeout,
@@ -600,6 +601,10 @@ test("deterministic retry classifier handles rlimit exhaustion, cancelled siblin
   assert.equal(computeRetryRlimit(100_000_000, 0), null);
   assert.equal(computeRetryRlimit(MAX_SOLVER_RLIMIT), null);
   assert.equal(computeRetryRlimit(undefined), null);
+  assert.equal(computeRetryTimeoutMs(60_000, 100_000_000, 400_000_000), 180_000);
+  assert.equal(computeRetryTimeoutMs(60_000, 100_000_000, 200_000_000), 120_000);
+  assert.equal(computeRetryTimeoutMs(60_000, 100_000_000, 100_000_000), 60_000);
+  assert.equal(computeRetryTimeoutMs(60_000, undefined, 400_000_000), 60_000);
 
   // hasGenuineVcTimeout: genuine wall timeout returns true; waveAbort sibling cancellation returns false.
   assert.equal(
