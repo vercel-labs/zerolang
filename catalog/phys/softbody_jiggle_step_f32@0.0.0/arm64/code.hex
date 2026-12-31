@@ -1,0 +1,52 @@
+0000: 41 06 00 b4 ; cbz  x1, ret_zero
+0004: 3f 04 40 f1 ; cmp  x1, #4096
+0008: 08 06 00 54 ; b.hi ret_zero
+000c: 44 00 40 b9 ; ldr  w4, [x2]                ; dt bits
+0010: 90 0c 04 4e ; dup  v16.4s, w4              ; dt vec
+0014: 44 04 40 b9 ; ldr  w4, [x2, #4]            ; grav_y bits
+0018: 91 0c 04 4e ; dup  v17.4s, w4              ; grav_y vec (defines v17_hi!)
+001c: 52 08 40 bd ; ldr  s18, [x2, #8]           ; vol_coupling
+0020: 13 04 00 4f ; movi v19.4s, #0              ; 0.0f vec
+0024: e3 03 00 aa ; mov  x3, x0                  ; ptr = pieces_state
+0028: e4 03 01 aa ; mov  x4, x1                  ; rem = n_pieces
+002c: 60 00 c0 3d ; loop: ldr q0, [x3]           ; q = [qx, qy, qz, q_sq]
+0030: 61 04 c0 3d ; ldr  q1, [x3, #16]           ; v = [vx, vy, vz, v_sq]
+0034: 62 08 c0 3d ; ldr  q2, [x3, #32]           ; imp
+0038: 65 30 40 b9 ; ldr  w5, [x3, #48]           ; stiffness_k
+003c: b4 0c 04 4e ; dup  v20.4s, w5              ; k vec
+0040: 65 34 40 b9 ; ldr  w5, [x3, #52]           ; damping_c
+0044: b5 0c 04 4e ; dup  v21.4s, w5              ; c vec
+0048: 65 38 40 b9 ; ldr  w5, [x3, #56]           ; inv_mass
+004c: b6 0c 04 4e ; dup  v22.4s, w5              ; inv_mass vec
+0050: 65 3c 40 b9 ; ldr  w5, [x3, #60]           ; max_amp
+0054: b7 0c 04 4e ; dup  v23.4s, w5              ; max_amp vec
+0058: 42 dc 36 6e ; fmul v2.4s, v2.4s, v22.4s    ; imp * inv_mass
+005c: 21 d4 22 4e ; fadd v1.4s, v1.4s, v2.4s     ; v += imp * inv_mass
+0060: 73 08 80 3d ; str  q19, [x3, #32]          ; imp = 0
+0064: 02 dc 34 6e ; fmul v2.4s, v0.4s, v20.4s    ; k * q
+0068: 23 dc 35 6e ; fmul v3.4s, v1.4s, v21.4s    ; c * v
+006c: 42 d4 23 4e ; fadd v2.4s, v2.4s, v3.4s     ; k*q + c*v
+0070: 62 d6 a2 4e ; fsub v2.4s, v19.4s, v2.4s    ; a = -(k*q + c*v)
+0074: 03 20 00 6e ; ext  v3.16b, v0.16b, v0.16b, #4 ; s3 = qy
+0078: 63 08 32 1e ; fmul s3, s3, s18             ; vol_coupling * qy
+007c: 63 3a 23 1e ; fsub s3, s19, s3             ; -vol_coupling * qy
+0080: 18 04 00 4f ; movi v24.4s, #0              ; extra = [0, grav_y, 0, -vol*qy]
+0084: 38 06 0c 6e ; mov  v24.s[1], v17.s[0]      ; extra.y = grav_y
+0088: 78 04 1c 6e ; mov  v24.s[3], v3.s[0]       ; extra.w = -vol_coupling * qy
+008c: 42 d4 38 4e ; fadd v2.4s, v2.4s, v24.4s    ; a += extra
+0090: 42 dc 30 6e ; fmul v2.4s, v2.4s, v16.4s    ; a * dt
+0094: 21 d4 22 4e ; fadd v1.4s, v1.4s, v2.4s     ; v_new = v + a*dt
+0098: 22 dc 30 6e ; fmul v2.4s, v1.4s, v16.4s    ; v_new * dt
+009c: 00 d4 22 4e ; fadd v0.4s, v0.4s, v2.4s     ; q_new = q + v_new*dt
+00a0: 64 d6 b7 4e ; fsub v4.4s, v19.4s, v23.4s   ; -max_amp
+00a4: 00 f4 24 4e ; fmax v0.4s, v0.4s, v4.4s     ; clamp >= -max_amp
+00a8: 00 f4 b7 4e ; fmin v0.4s, v0.4s, v23.4s    ; clamp <= +max_amp
+00ac: 60 00 80 3d ; str  q0, [x3]                ; store q_new
+00b0: 61 04 80 3d ; str  q1, [x3, #16]           ; store v_new
+00b4: 63 00 01 91 ; add  x3, x3, #64             ; ptr += 64
+00b8: 84 04 00 d1 ; sub  x4, x4, #1              ; rem--
+00bc: 84 fb ff b5 ; cbnz x4, loop                ; -> 0x2c (-36 insns)
+00c0: e0 03 01 aa ; done: mov x0, x1             ; return n_pieces
+00c4: c0 03 5f d6 ; ret
+00c8: 00 00 80 d2 ; ret_zero: movz x0, #0        ; return 0
+00cc: c0 03 5f d6 ; ret

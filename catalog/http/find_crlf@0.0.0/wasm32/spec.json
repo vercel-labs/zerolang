@@ -76,15 +76,98 @@
           }
         },
         {
-          "op": "ule",
-          "a": {
-            "op": "result",
-            "name": "offset"
-          },
-          "b": {
-            "op": "param",
-            "name": "len"
-          }
+          "op": "and",
+          "args": [
+            {
+              "op": "ule",
+              "a": {
+                "op": "param",
+                "name": "buf"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 61440
+              }
+            },
+            {
+              "op": "ult",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "offset"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "len"
+                }
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "offset"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 13
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "buf",
+                "off": {
+                  "op": "add",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "result",
+                      "name": "offset"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 10
+              }
+            }
+          ]
         }
       ]
     }

@@ -28,9 +28,6 @@
         "op": "and",
         "args": [
           {
-            "op": "mem_unchanged_all"
-          },
-          {
             "op": "eq",
             "a": {
               "op": "reg",
@@ -55,20 +52,44 @@
             }
           },
           {
-            "op": "ule",
-            "a": {
-              "op": "reg",
-              "name": "x2",
-              "sort": "u64"
-            },
-            "b": {
-              "op": "param",
-              "name": "len"
-            }
-          },
-          {
-            "op": "or",
+            "op": "and",
             "args": [
+              {
+                "op": "mem_unchanged_all"
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "reg",
+                  "name": "x2",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "param",
+                  "name": "len"
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "fold_at",
+                    "name": "last_b",
+                    "index": {
+                      "op": "reg",
+                      "name": "x2",
+                      "sort": "u64"
+                    }
+                  }
+                }
+              },
               {
                 "op": "eq",
                 "a": {
@@ -77,23 +98,94 @@
                   "sort": "u64"
                 },
                 "b": {
-                  "op": "lit",
-                  "sort": "u64",
-                  "v": "0xffffffffffffffff"
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "fold_at",
+                      "name": "trail",
+                      "index": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0xffffffffffffffff"
+                    }
+                  },
+                  "then": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": "0xffffffffffffffff"
+                  },
+                  "else": {
+                    "op": "sub",
+                    "a": {
+                      "op": "sub",
+                      "a": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 1
+                      }
+                    },
+                    "b": {
+                      "op": "fold_at",
+                      "name": "trail",
+                      "index": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      }
+                    }
+                  }
                 }
               },
               {
-                "op": "ult",
-                "a": {
-                  "op": "reg",
-                  "name": "x3",
-                  "sort": "u64"
-                },
-                "b": {
-                  "op": "reg",
-                  "name": "x2",
-                  "sort": "u64"
-                }
+                "op": "or",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "fold_at",
+                      "name": "trail",
+                      "index": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0xffffffffffffffff"
+                    }
+                  },
+                  {
+                    "op": "ult",
+                    "a": {
+                      "op": "fold_at",
+                      "name": "trail",
+                      "index": {
+                        "op": "reg",
+                        "name": "x2",
+                        "sort": "u64"
+                      }
+                    },
+                    "b": {
+                      "op": "reg",
+                      "name": "x2",
+                      "sort": "u64"
+                    }
+                  }
+                ]
               }
             ]
           }
