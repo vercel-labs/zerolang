@@ -1,13 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-aarch64",
-  "reg_bindings": {
-    "key": "x0",
-    "len": "x1"
-  },
-  "ret_bindings": {
-    "valid": "x0"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -29,6 +22,18 @@
         "args": [
           {
             "op": "mem_unchanged_all"
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
           },
           {
             "op": "eq",
@@ -55,10 +60,11 @@
             }
           },
           {
-            "op": "ugt",
+            "op": "uge",
             "a": {
-              "op": "param",
-              "name": "len"
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
             },
             "b": {
               "op": "lit",
@@ -76,6 +82,96 @@
             "b": {
               "op": "param",
               "name": "len"
+            }
+          },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            },
+            "hi": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "body": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "ule",
+                  "a": {
+                    "op": "sub",
+                    "a": {
+                      "op": "zext",
+                      "target": "u64",
+                      "x": {
+                        "op": "load_u8",
+                        "mem": "pre",
+                        "ptr": "key",
+                        "off": {
+                          "op": "var",
+                          "name": "j"
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 33
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 93
+                  }
+                },
+                {
+                  "op": "ne",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "key",
+                      "off": {
+                        "op": "var",
+                        "name": "j"
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 61
+                  }
+                },
+                {
+                  "op": "ne",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "key",
+                      "off": {
+                        "op": "var",
+                        "name": "j"
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 34
+                  }
+                }
+              ]
             }
           }
         ]
