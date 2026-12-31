@@ -138,13 +138,10 @@ function buildPeInventoryFromParsed(
     iatSlotRvas.add(pe.imports[i]!.iat_rva);
   }
   const wholeImageTargetRvas = new Set<number>();
-  if (pe.entry_rva !== null && pe.entry_rva > 0) {
-    wholeImageTargetRvas.add(pe.entry_rva);
+  for (let i = 0; i < pe.callable_entry_rvas.length; i++) {
+    wholeImageTargetRvas.add(pe.callable_entry_rvas[i]!);
   }
-  for (let i = 0; i < pe.symbols.length; i++) {
-    if (pe.symbols[i]!.rva > 0) wholeImageTargetRvas.add(pe.symbols[i]!.rva);
-  }
-  let wholeImageHasUnverifiedJump = false;
+  let wholeImageHasUnverifiedJump = pe.has_unparseable_callable_table;
   const candidateEmbedded: {
     readonly fileOff: number;
     readonly trapRva: number;

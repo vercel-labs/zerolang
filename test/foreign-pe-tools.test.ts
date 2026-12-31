@@ -1073,4 +1073,74 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const ovPatchRes = checkAndApplyPeSymbolPatch(overlapPatchPe, parsedOv.pe, "outer_fn", [0x31, 0xc0, 0xc3]);
   assert.equal(ovPatchRes.ok, false);
   assert.equal(ovPatchRes.code, "pe-patch-overlapping-symbol");
+
+  // 26. Security regression: ordinal-only Export Address Table (EAT) entry (not in NumberOfNames!)
+  //     inside `outer_fn`'s span MUST be detected and refused (`pe-patch-overlapping-symbol`)!
+  const ordEatPe = new Uint8Array(overlapPatchPe);
+  const oedv = new DataView(ordEatPe.buffer);
+  // Set NumberOfNames = 1 (only `outer_fn` is named), keeping NumberOfFunctions = 2 where EAT[1] = 0x1004 (ordinal-only!)
+  oedv.setUint32(expOff + 20, 2, true);
+  oedv.setUint32(expOff + 24, 1, true);
+  const parsedOrdEat = parseForeignPe(ordEatPe);
+  assert.equal(parsedOrdEat.ok, true);
+  assert.equal(parsedOrdEat.pe.symbols.some((s) => s.rva === 0x1004), false); // not in named pe.symbols!
+  assert.equal(parsedOrdEat.pe.callable_entry_rvas.includes(0x1004), true); // caught in callable_entry_rvas!
+  const ordPatchRes = checkAndApplyPeSymbolPatch(ordEatPe, parsedOrdEat.pe, "outer_fn", [0x31, 0xc0, 0xc3]);
+  assert.equal(ordPatchRes.ok, false);
+  assert.equal(ordPatchRes.code, "pe-patch-overlapping-symbol");
+
+  // 27. Security regression: aliased second executable section mapping the patched file bytes at another
+  //     RVA (with AddressOfEntryPoint landing inside the patched file range!) MUST refuse patching!
+  const aliasedBase = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [{ name: "outer_fn", bytes: [0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90] }],
+  });
+  const parsedAliasedBase = parseForeignPe(aliasedBase);
+  assert.equal(parsedAliasedBase.ok, true);
+  const aliasedPatchPe = new Uint8Array(aliasedBase);
+  const apdv = new DataView(aliasedPatchPe.buffer);
+  const numSecsOrig = apdv.getUint16(0x46, true);
+  const textSecOrig = parsedAliasedBase.pe.sections[0]!;
+  // Append a new executable section header aliasing `.text`'s exact file bytes (`raw_ptr`/`raw_size`) at RVA 0x9000!
+  apdv.setUint16(0x46, numSecsOrig + 1, true);
+  const newSecOff = 0x58 + 240 + numSecsOrig * 40;
+  writeAscii(aliasedPatchPe, newSecOff, ".tx1");
+  apdv.setUint32(newSecOff + 8, textSecOrig.virtual_size, true);
+  apdv.setUint32(newSecOff + 12, 0x9000, true);
+  apdv.setUint32(newSecOff + 16, textSecOrig.raw_size, true);
+  apdv.setUint32(newSecOff + 20, textSecOrig.raw_ptr, true);
+  apdv.setUint32(newSecOff + 36, 0x60000020, true);
+  apdv.setUint32(0x58 + 16, 0x9002, true); // AddressOfEntryPoint = 0x9002 -> maps to file textSec.raw_ptr+2 inside `outer_fn`!
+  const parsedAliasedPatch = parseForeignPe(aliasedPatchPe);
+  assert.equal(parsedAliasedPatch.ok, true);
+  const apRes = checkAndApplyPeSymbolPatch(aliasedPatchPe, parsedAliasedPatch.pe, "outer_fn", [0x31, 0xc0, 0xc3]);
+  assert.equal(apRes.ok, false);
+  assert.equal(apRes.code, "pe-patch-overlapping-symbol");
+
+  // 28. Security regression: TLS callback (DataDirectory[9]) pointing inside `outer_fn`'s span MUST
+  //     refuse patching (`pe-patch-overlapping-symbol`)!
+  const tlsPatchPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [{ name: "outer_fn", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3] }],
+  });
+  const parsedTlsBase = parseForeignPe(tlsPatchPe);
+  assert.equal(parsedTlsBase.ok, true);
+  const tlsRdata = parsedTlsBase.pe.sections.find((s) => s.name === ".rdata")!;
+  const tdv = new DataView(tlsPatchPe.buffer);
+  // Place IMAGE_TLS_DIRECTORY64 @ rdataOff + 0x300 (RVA rdata.va + 0x300), callback array @ rdataOff + 0x340
+  const tlsDirOff = tlsRdata.raw_ptr + 0x300;
+  const tlsDirRva = tlsRdata.virtual_address + 0x300;
+  const cbArrOff = tlsRdata.raw_ptr + 0x340;
+  const cbArrVa = BigInt(parsedTlsBase.pe.image_base + tlsRdata.virtual_address + 0x340);
+  tdv.setUint32(0x58 + 112 + 9 * 8, tlsDirRva, true);
+  tdv.setUint32(0x58 + 112 + 9 * 8 + 4, 40, true);
+  tdv.setBigUint64(tlsDirOff + 24, cbArrVa, true); // AddressOfCallBacks
+  tdv.setBigUint64(cbArrOff, BigInt(parsedTlsBase.pe.image_base + 0x1004), true); // callback @ RVA 0x1004 inside outer_fn!
+  tdv.setBigUint64(cbArrOff + 8, 0n, true);
+  const parsedTls = parseForeignPe(tlsPatchPe);
+  assert.equal(parsedTls.ok, true);
+  assert.equal(parsedTls.pe.callable_entry_rvas.includes(0x1004), true);
+  const tlsPatchRes = checkAndApplyPeSymbolPatch(tlsPatchPe, parsedTls.pe, "outer_fn", [0x31, 0xc0, 0xc3]);
+  assert.equal(tlsPatchRes.ok, false);
+  assert.equal(tlsPatchRes.code, "pe-patch-overlapping-symbol");
 });

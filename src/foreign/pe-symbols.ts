@@ -94,6 +94,10 @@ export type ParsedForeignPe = {
   readonly imported_dlls: readonly string[];
   readonly pdata_count: number;
   readonly wx_violations: readonly string[];
+  /** Every independently callable entry RVA across EAT (incl. ordinals), entry point, TLS callbacks, .pdata/handlers, and COFF symbols. */
+  readonly callable_entry_rvas: readonly number[];
+  /** True when a non-empty DataDirectory (e.g. TLS callbacks) could not be fully parsed; patchers fail closed. */
+  readonly has_unparseable_callable_table: boolean;
 };
 
 export type PeParseResult =
@@ -418,6 +422,12 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     });
   }
 
+  const callableEntrySet = new Set<number>();
+  let hasUnparseableCallableTable = false;
+  if (entryRva !== null && entryRva > 0) {
+    callableEntrySet.add(entryRva);
+  }
+
   // Parse .pdata (DataDirectory[3]: Exception Directory) for exact function sizes on x64 and ARM64!
   const pdataSizeByBeginRva = new Map<number, number>();
   const pdataIntervals: { readonly begin: number; readonly end: number }[] = [];
@@ -427,7 +437,9 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     const excSize = readU32LE(bytes, dataDirOff + 3 * 8 + 4);
     if (excRva > 0 && excSize > 0) {
       const excOff = rvaToFileOffset(sections, excRva);
-      if (excOff !== null && excOff + excSize <= bytes.length) {
+      if (excOff === null || excOff + excSize > bytes.length) {
+        hasUnparseableCallableTable = true;
+      } else {
         if (target === "win32-x86_64") {
           const totalEntries = Math.floor(excSize / 12);
           if (totalEntries > MAX_PE_PDATA_ENTRIES) {
@@ -438,9 +450,27 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             const o = excOff + i * 12;
             const begin = readU32LE(bytes, o);
             const end = readU32LE(bytes, o + 4);
+            const unwindInfoRva = readU32LE(bytes, o + 8);
             if (begin > 0 && end > begin) {
               pdataSizeByBeginRva.set(begin, end - begin);
               pdataIntervals.push({ begin, end });
+              callableEntrySet.add(begin);
+            }
+            if (unwindInfoRva > 0) {
+              const xOff = rvaToFileOffset(sections, unwindInfoRva);
+              if (xOff !== null && xOff + 4 <= bytes.length) {
+                const verFlags = bytes[xOff]!;
+                const flags = (verFlags >>> 3) & 0x1f;
+                const countOfCodes = bytes[xOff + 2]!;
+                if ((flags & 0x03) !== 0) {
+                  const alignedCodes = (countOfCodes + 1) & ~1;
+                  const handlerRvaOff = xOff + 4 + alignedCodes * 2;
+                  if (handlerRvaOff + 4 <= bytes.length) {
+                    const handlerRva = readU32LE(bytes, handlerRvaOff);
+                    if (handlerRva > 0) callableEntrySet.add(handlerRva);
+                  }
+                }
+              }
             }
           }
         } else {
@@ -454,6 +484,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             const begin = readU32LE(bytes, o);
             const unwindData = readU32LE(bytes, o + 4);
             if (begin === 0) continue;
+            callableEntrySet.add(begin);
             const flag = unwindData & 3;
             let fnLen = 0;
             if (flag === 1 || flag === 2) {
@@ -463,6 +494,26 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
               if (xdataOff !== null && xdataOff + 4 <= bytes.length) {
                 const hdr = readU32LE(bytes, xdataOff);
                 fnLen = (hdr & 0x3ffff) * 4;
+                if ((hdr & (1 << 20)) !== 0) {
+                  const epilogCount = (hdr >>> 22) & 0x1f;
+                  const codeWords = (hdr >>> 27) & 0x1f;
+                  const eBit = (hdr & (1 << 21)) !== 0;
+                  let words = 1 + (epilogCount === 0 && codeWords === 0 ? 1 : 0);
+                  let effEpilogs = epilogCount;
+                  let effCodeWords = codeWords;
+                  if (epilogCount === 0 && codeWords === 0 && xdataOff + 8 <= bytes.length) {
+                    const ext = readU32LE(bytes, xdataOff + 4);
+                    effEpilogs = ext & 0xffff;
+                    effCodeWords = (ext >>> 16) & 0xff;
+                  }
+                  if (!eBit) words += effEpilogs;
+                  words += effCodeWords;
+                  const handlerOff = xdataOff + words * 4;
+                  if (handlerOff + 4 <= bytes.length) {
+                    const handlerRva = readU32LE(bytes, handlerOff);
+                    if (handlerRva > 0) callableEntrySet.add(handlerRva);
+                  }
+                }
               }
             }
             if (fnLen > 0) {
@@ -488,14 +539,19 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     }
   }
 
-  // Parse Export Directory (DataDirectory[0])
+  // Parse Export Directory (DataDirectory[0]) — collect BOTH named exports AND ALL ordinal-only EAT entries!
   const exportSyms: { readonly name: string; readonly rva: number }[] = [];
   if (!isCoffObj && numDataDirs > 0) {
     const expRva = readU32LE(bytes, dataDirOff);
     const expSize = readU32LE(bytes, dataDirOff + 4);
     if (expRva > 0 && expSize >= 40) {
       const expOff = rvaToFileOffset(sections, expRva);
-      if (expOff !== null && expOff + 40 <= bytes.length) {
+      if (expOff === null || expOff + 40 > bytes.length) {
+        hasUnparseableCallableTable = true;
+      } else {
+        const rawNumFunctions = readU32LE(bytes, expOff + 20);
+        const numFunctions = Math.min(MAX_PE_EXPORTS, rawNumFunctions);
+        if (rawNumFunctions > MAX_PE_EXPORTS) hasUnparseableCallableTable = true;
         const numNames = Math.min(MAX_PE_EXPORTS, readU32LE(bytes, expOff + 24));
         const addrTableRva = readU32LE(bytes, expOff + 28);
         const namePtrRva = readU32LE(bytes, expOff + 32);
@@ -503,6 +559,20 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
         const addrOff = rvaToFileOffset(sections, addrTableRva);
         const nameOff = rvaToFileOffset(sections, namePtrRva);
         const ordOff = rvaToFileOffset(sections, ordTableRva);
+        if (addrOff !== null) {
+          for (let i = 0; i < numFunctions; i++) {
+            if (addrOff + (i + 1) * 4 > bytes.length) {
+              hasUnparseableCallableTable = true;
+              break;
+            }
+            const fnRva = readU32LE(bytes, addrOff + i * 4);
+            if (fnRva === 0) continue;
+            if (fnRva >= expRva && fnRva < expRva + expSize) continue;
+            callableEntrySet.add(fnRva);
+          }
+        } else if (numFunctions > 0) {
+          hasUnparseableCallableTable = true;
+        }
         if (addrOff !== null && nameOff !== null && ordOff !== null) {
           for (let i = 0; i < numNames; i++) {
             if (nameOff + (i + 1) * 4 > bytes.length || ordOff + (i + 1) * 2 > bytes.length) break;
@@ -517,6 +587,44 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             if (name !== null && name.length > 0) {
               exportSyms.push({ name, rva: fnRva });
             }
+          }
+        }
+      }
+    }
+  }
+
+  // Parse TLS Directory (DataDirectory[9]: IMAGE_TLS_DIRECTORY64) to collect all TLS callback RVAs.
+  if (!isCoffObj && numDataDirs > 9) {
+    const tlsRva = readU32LE(bytes, dataDirOff + 9 * 8);
+    const tlsSize = readU32LE(bytes, dataDirOff + 9 * 8 + 4);
+    if (tlsRva > 0 && tlsSize > 0) {
+      const tlsOff = rvaToFileOffset(sections, tlsRva);
+      if (tlsOff === null || tlsOff + 32 > bytes.length) {
+        hasUnparseableCallableTable = true;
+      } else {
+        const cbArrayVa = readU64LESafe(bytes, tlsOff + 24);
+        if (cbArrayVa === null) {
+          hasUnparseableCallableTable = true;
+        } else if (cbArrayVa > 0) {
+          const cbArrayRva = cbArrayVa - imageBase;
+          const cbOff = cbArrayRva >= 0 ? rvaToFileOffset(sections, cbArrayRva) : null;
+          if (cbOff === null) {
+            hasUnparseableCallableTable = true;
+          } else {
+            const MAX_TLS_CALLBACKS = 256;
+            let cbIdx = 0;
+            while (cbIdx < MAX_TLS_CALLBACKS && cbOff + (cbIdx + 1) * 8 <= bytes.length) {
+              const fnVa = readU64LESafe(bytes, cbOff + cbIdx * 8);
+              if (fnVa === null) {
+                hasUnparseableCallableTable = true;
+                break;
+              }
+              if (fnVa === 0) break;
+              const fnRva = fnVa - imageBase;
+              if (fnRva > 0) callableEntrySet.add(fnRva);
+              cbIdx++;
+            }
+            if (cbIdx >= MAX_TLS_CALLBACKS) hasUnparseableCallableTable = true;
           }
         }
       }
@@ -830,6 +938,13 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     }
   }
 
+  for (let i = 0; i < symbols.length; i++) {
+    if (symbols[i]!.is_text && symbols[i]!.rva > 0) {
+      callableEntrySet.add(symbols[i]!.rva);
+    }
+  }
+  const callableEntryRvas = Array.from(callableEntrySet).sort((a, b) => a - b);
+
   return {
     ok: true,
     pe: {
@@ -853,6 +968,8 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       imported_dlls: Array.from(importedDllSet).sort(),
       pdata_count: pdataCount,
       wx_violations: wxViolations,
+      callable_entry_rvas: callableEntryRvas,
+      has_unparseable_callable_table: hasUnparseableCallableTable,
     },
   };
 }
@@ -1001,17 +1118,65 @@ export function checkAndApplyPeSymbolPatch(
   const resolved = resolvePeSymbol(image, pe, symbolName, symbolVa);
   if (resolved.ok === false) return resolved;
   const sym = resolved.symbol;
-  // Refuse patching a symbol whose byte span overlaps or contains another independently callable
-  // entry (export, .pdata entry, COFF symbol, or image entry point) so patching cannot silently
-  // break or bypass verification for mid-span/aliased callers.
+  // Refuse patching a symbol when any callable directory could not be parsed, OR when the patched
+  // file bytes are mapped executable more than once (an alias mapping could enter the patched bytes
+  // at another RVA!), OR when ANY callable entry (EAT incl. ordinal-only exports, AddressOfEntryPoint,
+  // TLS callbacks, .pdata/exception handlers, COFF symbols) falls inside the target's RVA OR file span!
   const symEndOff = sym.file_offset + sym.size;
   const symEndVa = sym.vaddr + sym.size;
-  if (pe.entry_rva !== null && pe.entry_rva > sym.rva && pe.entry_rva < sym.rva + sym.size) {
+  const symEndRva = sym.rva + sym.size;
+  if (pe.has_unparseable_callable_table) {
     return {
       ok: false,
       code: "pe-patch-overlapping-symbol",
-      message: `symbol "${sym.name}" span contains image AddressOfEntryPoint (0x${pe.entry_rva.toString(16)})`,
+      message: `refusing to patch "${sym.name}": PE image has an unparseable export/TLS/exception callable table`,
     };
+  }
+  let execSectionsOverlappingPatch = 0;
+  for (let s = 0; s < pe.sections.length; s++) {
+    const sec = pe.sections[s]!;
+    if (!sec.is_executable || sec.raw_size <= 0) continue;
+    const secEnd = sec.raw_ptr + sec.raw_size;
+    if (sec.raw_ptr < symEndOff && secEnd > sym.file_offset) {
+      execSectionsOverlappingPatch++;
+    }
+  }
+  if (execSectionsOverlappingPatch > 1) {
+    return {
+      ok: false,
+      code: "pe-patch-overlapping-symbol",
+      message: `symbol "${sym.name}" file range (0x${sym.file_offset.toString(16)}..0x${symEndOff.toString(16)}) is mapped executable by multiple PE sections`,
+    };
+  }
+  for (let i = 0; i < pe.callable_entry_rvas.length; i++) {
+    const entryRva = pe.callable_entry_rvas[i]!;
+    if (entryRva === sym.rva) continue;
+    if (entryRva > sym.rva && entryRva < symEndRva) {
+      return {
+        ok: false,
+        code: "pe-patch-overlapping-symbol",
+        message: `symbol "${sym.name}" RVA span contains independently callable entry at RVA 0x${entryRva.toString(16)}`,
+      };
+    }
+    // Map `entryRva` to EVERY section file offset covering it and reject if ANY lands inside [sym.file_offset, symEndOff)!
+    for (let s = 0; s < pe.sections.length; s++) {
+      const sec = pe.sections[s]!;
+      if (sec.raw_size <= 0) continue;
+      const span = Math.max(sec.virtual_size, sec.raw_size);
+      if (entryRva >= sec.virtual_address && entryRva < sec.virtual_address + span) {
+        const rel = entryRva - sec.virtual_address;
+        if (rel < sec.raw_size) {
+          const fOff = sec.raw_ptr + rel;
+          if (fOff >= sym.file_offset && fOff < symEndOff) {
+            return {
+              ok: false,
+              code: "pe-patch-overlapping-symbol",
+              message: `callable entry at RVA 0x${entryRva.toString(16)} maps to file offset 0x${fOff.toString(16)} inside "${sym.name}" patch span`,
+            };
+          }
+        }
+      }
+    }
   }
   for (let i = 0; i < pe.symbols.length; i++) {
     const other = pe.symbols[i]!;
