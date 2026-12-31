@@ -1,0 +1,64 @@
+; json/compact (linux-x86_64, zerolang-func-v2)
+; rdi = dst (writable >= len), rsi = src (readable >= len), rdx = len -> rax = written or -1
+0000: 31 c0                ; xor eax, eax
+0002: 45 31 c0             ; xor r8d, r8d
+0005: 45 31 c9             ; xor r9d, r9d
+0008: 49 39 d0             ; loop: cmp r8, rdx
+000b: 0f 83 8a 00 00 00    ; jae end_chk
+0011: 42 0f b6 0c 06       ; movzx ecx, byte ptr [rsi + r8]
+0016: 45 85 c9             ; test r9d, r9d
+0019: 75 1e                ; jne in_str
+001b: 83 f9 20             ; cmp ecx, 0x20
+001e: 74 73                ; je next
+0020: 83 f9 09             ; cmp ecx, 0x09
+0023: 74 6e                ; je next
+0025: 83 f9 0a             ; cmp ecx, 0x0a
+0028: 74 69                ; je next
+002a: 83 f9 0d             ; cmp ecx, 0x0d
+002d: 74 64                ; je next
+002f: 83 f9 22             ; cmp ecx, 0x22
+0032: 75 54                ; jne emit
+0034: 41 b1 01             ; mov r9b, 1
+0037: eb 4f                ; jmp emit
+0039: 41 83 f9 01          ; in_str: cmp r9d, 1
+003d: 75 19                ; jne in_esc
+003f: 83 f9 20             ; cmp ecx, 0x20
+0042: 72 5d                ; jb fail
+0044: 83 f9 22             ; cmp ecx, 0x22
+0047: 75 05                ; jne chk_bs
+0049: 45 31 c9             ; xor r9d, r9d
+004c: eb 3a                ; jmp emit
+004e: 83 f9 5c             ; chk_bs: cmp ecx, 0x5c
+0051: 75 35                ; jne emit
+0053: 41 b1 02             ; mov r9b, 2
+0056: eb 30                ; jmp emit
+0058: 83 f9 22             ; in_esc: cmp ecx, 0x22
+005b: 74 28                ; je esc_ok
+005d: 83 f9 5c             ; cmp ecx, 0x5c
+0060: 74 23                ; je esc_ok
+0062: 83 f9 2f             ; cmp ecx, 0x2f
+0065: 74 1e                ; je esc_ok
+0067: 83 f9 62             ; cmp ecx, 0x62
+006a: 74 19                ; je esc_ok
+006c: 83 f9 66             ; cmp ecx, 0x66
+006f: 74 14                ; je esc_ok
+0071: 83 f9 6e             ; cmp ecx, 0x6e
+0074: 74 0f                ; je esc_ok
+0076: 83 f9 72             ; cmp ecx, 0x72
+0079: 74 0a                ; je esc_ok
+007b: 83 f9 74             ; cmp ecx, 0x74
+007e: 74 05                ; je esc_ok
+0080: 83 f9 75             ; cmp ecx, 0x75
+0083: 75 1c                ; jne fail
+0085: 41 b1 01             ; esc_ok: mov r9b, 1
+0088: 48 39 d0             ; emit: cmp rax, rdx
+008b: 73 14                ; jae fail
+008d: 88 0c 07             ; mov byte ptr [rdi + rax], cl
+0090: 48 ff c0             ; inc rax
+0093: 49 ff c0             ; next: inc r8
+0096: e9 6d ff ff ff       ; jmp loop
+009b: 45 85 c9             ; end_chk: test r9d, r9d
+009e: 75 01                ; jne fail
+00a0: c3                   ; ret
+00a1: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+00a8: c3                   ; ret
