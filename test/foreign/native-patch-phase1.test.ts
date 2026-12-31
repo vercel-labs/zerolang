@@ -2113,3 +2113,122 @@ test("Isolation hardening (b): partially stripped PIE unsymbolized caller branch
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Isolation hardening DoS regression: 4,000 early symbol aliases + 500 executable PT_LOAD segments stay linear O(spans + segments)", () => {
+  // Craft a valid PIE with 4,000 sized symbol aliases at va 0x10000 and 500 distinct tiny
+  // executable PT_LOAD segments at 0x20000..0x20000 + 500 * 0x1000, with `fn_target` at
+  // the last segment. Old nested loop did 4,000 * 500 = 2,000,000 scans; merged two-pointer
+  // sweep collapses the 4,000 aliases into 1 merged span and sweeps once in O(spans + segments).
+  const numAliases = 4000;
+  const numExtraSegs = 500;
+  const totalPhdrs = 1 + numExtraSegs + 1; // PT_LOAD #0 + 500 extra PT_LOAD + PT_GNU_STACK
+  const phdrOff = 64;
+  const phdrBytes = totalPhdrs * 56;
+  const codeBaseOff = (phdrOff + phdrBytes + 0xfff) & ~0xfff;
+  const seg0Size = 0x20;
+  const extraCodeSize = numExtraSegs * 0x1000;
+  const totalCodeBytes = 0x1000 + extraCodeSize;
+  const symtabOff = (codeBaseOff + totalCodeBytes + 0xfff) & ~0xfff;
+
+  const strtab: number[] = [0];
+  const addStr = (s: string): number => {
+    const o = strtab.length;
+    for (let i = 0; i < s.length; i++) strtab.push(s.charCodeAt(i));
+    strtab.push(0);
+    return o;
+  };
+  const targetNameOff = addStr("fn_target");
+  const aliasNameOff = addStr("early_alias");
+
+  const shstrtab: number[] = [0];
+  const addSh = (s: string): number => {
+    const o = shstrtab.length;
+    for (let i = 0; i < s.length; i++) shstrtab.push(s.charCodeAt(i));
+    shstrtab.push(0);
+    return o;
+  };
+  const shText = addSh(".text");
+  const shSym = addSh(".symtab");
+  const shStr = addSh(".strtab");
+  const shShstr = addSh(".shstrtab");
+
+  const symCount = 1 + numAliases + 1;
+  const symtabSize = symCount * 24;
+  const strtabOff = symtabOff + ((symtabSize + 15) & ~15);
+  const shstrOff = strtabOff + ((strtab.length + 15) & ~15);
+  const shdrOff = shstrOff + ((shstrtab.length + 15) & ~15);
+  const buf = new Uint8Array(shdrOff + 5 * 64);
+
+  buf[0] = 0x7f; buf[1] = 0x45; buf[2] = 0x4c; buf[3] = 0x46;
+  buf[4] = 2; buf[5] = 1; buf[6] = 1;
+  w16(buf, 16, 3); w16(buf, 18, 62); w32(buf, 20, 1);
+  w64(buf, 24, 0x10000); w64(buf, 32, phdrOff); w64(buf, 40, shdrOff);
+  w16(buf, 52, 64); w16(buf, 54, 56); w16(buf, 56, totalPhdrs);
+  w16(buf, 58, 64); w16(buf, 60, 5); w16(buf, 62, 4);
+
+  // PT_LOAD #0 at va 0x10000 (holds 4,000 early symbol aliases)
+  w32(buf, phdrOff + 0, 1); w32(buf, phdrOff + 4, 5);
+  w64(buf, phdrOff + 8, codeBaseOff); w64(buf, phdrOff + 16, 0x10000); w64(buf, phdrOff + 24, 0x10000);
+  w64(buf, phdrOff + 32, seg0Size); w64(buf, phdrOff + 40, seg0Size); w64(buf, phdrOff + 48, 0x1000);
+  buf[codeBaseOff] = 0xc3;
+
+  // 500 distinct non-overlapping tiny executable PT_LOAD segments at 0x20000 + i * 0x1000
+  let lastSegVa = 0;
+  let lastSegOff = 0;
+  for (let i = 0; i < numExtraSegs; i++) {
+    const p = phdrOff + (1 + i) * 56;
+    const va = 0x20000 + i * 0x1000;
+    const foff = codeBaseOff + 0x1000 + i * 0x1000;
+    w32(buf, p + 0, 1); w32(buf, p + 4, 5);
+    w64(buf, p + 8, foff); w64(buf, p + 16, va); w64(buf, p + 24, va);
+    w64(buf, p + 32, 0x20); w64(buf, p + 40, 0x20); w64(buf, p + 48, 0x1000);
+    for (let k = 0; k < 0x20; k++) buf[foff + k] = 0x90;
+    buf[foff + 0x1f] = 0xc3;
+    lastSegVa = va;
+    lastSegOff = foff;
+  }
+  for (let k = 0; k < X64_ORIG.length; k++) buf[lastSegOff + k] = X64_ORIG[k] as number;
+
+  // PT_GNU_STACK RW
+  const stackPh = phdrOff + (1 + numExtraSegs) * 56;
+  w32(buf, stackPh + 0, 0x6474e551); w32(buf, stackPh + 4, 6); w64(buf, stackPh + 48, 0x10);
+
+  // 4,000 sized aliases at 0x10000 + fn_target at lastSegVa
+  for (let i = 0; i < numAliases; i++) {
+    const off = symtabOff + (1 + i) * 24;
+    w32(buf, off + 0, aliasNameOff);
+    buf[off + 4] = (1 << 4) | 2;
+    w16(buf, off + 6, 1);
+    w64(buf, off + 8, 0x10000);
+    w64(buf, off + 16, 1);
+  }
+  const tgtSymOff = symtabOff + (1 + numAliases) * 24;
+  w32(buf, tgtSymOff + 0, targetNameOff);
+  buf[tgtSymOff + 4] = (1 << 4) | 2;
+  w16(buf, tgtSymOff + 6, 1);
+  w64(buf, tgtSymOff + 8, lastSegVa);
+  w64(buf, tgtSymOff + 16, X64_ORIG.length);
+
+  for (let i = 0; i < strtab.length; i++) buf[strtabOff + i] = strtab[i] as number;
+  for (let i = 0; i < shstrtab.length; i++) buf[shstrOff + i] = shstrtab[i] as number;
+
+  const writeSh = (idx: number, name: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, entsize: number): void => {
+    const p = shdrOff + idx * 64;
+    w32(buf, p + 0, name); w32(buf, p + 4, type); w64(buf, p + 8, flags);
+    w64(buf, p + 16, addr); w64(buf, p + 24, off); w64(buf, p + 32, size);
+    w32(buf, p + 40, link); w32(buf, p + 44, info); w64(buf, p + 48, align); w64(buf, p + 56, entsize);
+  };
+  writeSh(1, shText, 1, 6, 0x10000, codeBaseOff, totalCodeBytes, 0, 0, 16, 0);
+  writeSh(2, shSym, 2, 0, 0, symtabOff, symtabSize, 3, 1, 8, 24);
+  writeSh(3, shStr, 3, 0, 0, strtabOff, strtab.length, 0, 0, 1, 0);
+  writeSh(4, shShstr, 3, 0, 0, shstrOff, shstrtab.length, 0, 0, 1, 0);
+
+  const t0 = performance.now();
+  const res = checkNativePatch(buf, {
+    symbol: "fn_target",
+    replacementBytes: [0x48, 0x8d, 0x04, 0x77, 0xc3],
+  });
+  const elapsedMs = performance.now() - t0;
+  assert.equal(res.ok, true, res.ok ? "" : res.message);
+  assert.ok(elapsedMs < 1500, `expected O(spans + segments) sweep < 1500 ms, took ${elapsedMs.toFixed(1)} ms`);
+});

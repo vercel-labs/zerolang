@@ -759,8 +759,11 @@ export function checkTargetSymbolIsolation(
   // 3. Scan every UNSYMBOLIZED gap in every executable `PT_LOAD` segment (all executable bytes
   //    not covered by `[targetVa, targetEnd)` or an already-scanned sized symbol from Step 2)
   //    so partially stripped PIEs with unsymbolized internal callers branching into
-  //    `(targetVa, targetEnd)` cannot evade isolation. Fail closed on truncated, unaligned
-  //    (AArch64), or over-budget executable segments.
+  //    `(targetVa, targetEnd)` cannot evade isolation. Sort & merge coverage intervals once
+  //    and sweep sorted executable segments with a single two-pointer pass (`O(spans + segments)`)
+  //    bounded by an explicit step cap so crafted ELFs with many aliases and many tiny segments
+  //    cannot trigger quadratic work.
+  const MAX_EXEC_GAP_WORK_STEPS = 250_000;
   const covered: { start: number; end: number }[] = [{ start: targetVa, end: targetEnd }];
   for (let i = 0; i < execSyms.length; i++) {
     const s = execSyms[i]!.sym;
@@ -768,12 +771,37 @@ export function checkTargetSymbolIsolation(
       covered.push({ start: s.vaddr, end: s.vaddr + s.size });
     }
   }
-  covered.sort((a, b) => a.start - b.start);
+  covered.sort((a, b) => a.start - b.start || a.end - b.end);
 
-  let execScannedBytes = 0;
+  const merged: { start: number; end: number }[] = [];
+  for (let i = 0; i < covered.length; i++) {
+    const iv = covered[i]!;
+    if (merged.length === 0) {
+      merged.push({ start: iv.start, end: iv.end });
+    } else {
+      const prev = merged[merged.length - 1]!;
+      if (iv.start <= prev.end) {
+        if (iv.end > prev.end) prev.end = iv.end;
+      } else {
+        merged.push({ start: iv.start, end: iv.end });
+      }
+    }
+  }
+
+  const execSegs: LoadSegment[] = [];
   for (let i = 0; i < parsed.loadSegments.length; i++) {
     const seg = parsed.loadSegments[i] as LoadSegment;
-    if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    if ((seg.flags & 1) !== 0 && seg.fileSize > 0) {
+      execSegs.push(seg);
+    }
+  }
+  execSegs.sort((a, b) => a.vaddr - b.vaddr);
+
+  let execScannedBytes = 0;
+  let gapWorkSteps = 0;
+  let mIdx = 0;
+  for (let i = 0; i < execSegs.length; i++) {
+    const seg = execSegs[i]!;
     if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
       return {
         ok: false,
@@ -792,10 +820,30 @@ export function checkTargetSymbolIsolation(
     const segEnd = seg.vaddr + seg.fileSize;
     const gaps: { va: number; fileOff: number; size: number }[] = [];
     let cursor = segStart;
-    for (let c = 0; c < covered.length; c++) {
-      const iv = covered[c]!;
-      if (iv.end <= cursor) continue;
-      if (iv.start >= segEnd) break;
+
+    while (mIdx < merged.length && merged[mIdx]!.end <= segStart) {
+      mIdx += 1;
+      gapWorkSteps += 1;
+      if (gapWorkSteps > MAX_EXEC_GAP_WORK_STEPS) {
+        return {
+          ok: false,
+          code: "sibling-scan-limit",
+          message: `executable segment gap analysis exceeded ${String(MAX_EXEC_GAP_WORK_STEPS)}-step isolation work cap`,
+        };
+      }
+    }
+
+    let k = mIdx;
+    while (k < merged.length && merged[k]!.start < segEnd) {
+      gapWorkSteps += 1;
+      if (gapWorkSteps > MAX_EXEC_GAP_WORK_STEPS) {
+        return {
+          ok: false,
+          code: "sibling-scan-limit",
+          message: `executable segment gap analysis exceeded ${String(MAX_EXEC_GAP_WORK_STEPS)}-step isolation work cap`,
+        };
+      }
+      const iv = merged[k]!;
       if (iv.start > cursor) {
         gaps.push({
           va: cursor,
@@ -804,6 +852,14 @@ export function checkTargetSymbolIsolation(
         });
       }
       if (iv.end > cursor) cursor = Math.min(iv.end, segEnd);
+      if (iv.end <= segEnd) {
+        // Interval ends at or before this segment's end: advance `mIdx` past it permanently.
+        k += 1;
+        mIdx = k;
+      } else {
+        // Interval continues past `segEnd`: keep `mIdx = k` for the next segment.
+        break;
+      }
     }
     if (cursor < segEnd) {
       gaps.push({
@@ -814,6 +870,14 @@ export function checkTargetSymbolIsolation(
     }
 
     for (let r = 0; r < gaps.length; r++) {
+      gapWorkSteps += 1;
+      if (gapWorkSteps > MAX_EXEC_GAP_WORK_STEPS) {
+        return {
+          ok: false,
+          code: "sibling-scan-limit",
+          message: `executable segment gap analysis exceeded ${String(MAX_EXEC_GAP_WORK_STEPS)}-step isolation work cap`,
+        };
+      }
       const sr = gaps[r]!;
       execScannedBytes += sr.size;
       if (execScannedBytes > MAX_SIBLING_SCAN_BYTES) {
