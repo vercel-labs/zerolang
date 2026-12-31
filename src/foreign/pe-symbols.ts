@@ -1001,6 +1001,35 @@ export function checkAndApplyPeSymbolPatch(
   const resolved = resolvePeSymbol(image, pe, symbolName, symbolVa);
   if (resolved.ok === false) return resolved;
   const sym = resolved.symbol;
+  // Refuse patching a symbol whose byte span overlaps or contains another independently callable
+  // entry (export, .pdata entry, COFF symbol, or image entry point) so patching cannot silently
+  // break or bypass verification for mid-span/aliased callers.
+  const symEndOff = sym.file_offset + sym.size;
+  const symEndVa = sym.vaddr + sym.size;
+  if (pe.entry_rva !== null && pe.entry_rva > sym.rva && pe.entry_rva < sym.rva + sym.size) {
+    return {
+      ok: false,
+      code: "pe-patch-overlapping-symbol",
+      message: `symbol "${sym.name}" span contains image AddressOfEntryPoint (0x${pe.entry_rva.toString(16)})`,
+    };
+  }
+  for (let i = 0; i < pe.symbols.length; i++) {
+    const other = pe.symbols[i]!;
+    if (!other.is_text) continue;
+    if (other.name === sym.name && other.vaddr === sym.vaddr) continue;
+    const otherEndOff = other.file_offset + other.size;
+    const otherEndVa = other.vaddr + other.size;
+    const vaOverlaps = other.vaddr < symEndVa && otherEndVa > sym.vaddr;
+    const offOverlaps = other.file_offset < symEndOff && otherEndOff > sym.file_offset;
+    const interiorEntry = other.vaddr > sym.vaddr && other.vaddr < symEndVa;
+    if (vaOverlaps || offOverlaps || interiorEntry) {
+      return {
+        ok: false,
+        code: "pe-patch-overlapping-symbol",
+        message: `symbol "${sym.name}" span overlaps independently callable symbol "${other.name}" at 0x${other.vaddr.toString(16)}`,
+      };
+    }
+  }
   if (replacementBytes.length === 0) {
     return { ok: false, code: "pe-patch-empty", message: "replacement byte sequence must not be empty" };
   }

@@ -424,7 +424,7 @@ export function resolveForeignAbiContext(input: ResolveForeignAbiInput): Resolve
     preservedRegs: spec.preservedRegs,
     entryStackResidue: spec.entryStackResidue,
     requireXmm15ZeroAtRet: spec.requireXmm15ZeroAtRet,
-    ...(spec.id === "win64" ? { preservedSimdRegs: WIN64_X64_PRESERVED_SIMD } : {}),
+    ...(spec.id === "win64" ? { preservedSimdRegs: WIN64_X64_PRESERVED_SIMD, redZoneBytes: 0 } : {}),
     callerStack,
     entryRegs,
     entryRegions,

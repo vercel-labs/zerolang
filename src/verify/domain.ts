@@ -245,6 +245,8 @@ export type ForeignAbiVerifyContext = {
   requireXmm15ZeroAtRet?: boolean;
   /** Callee-saved SIMD registers (e.g. Windows x64 `xmm6`..`xmm15`) that must not be clobbered. */
   preservedSimdRegs?: readonly string[];
+  /** Explicit red-zone override in bytes (e.g. `0` for Windows x64 which has no red zone). */
+  redZoneBytes?: number;
   callerStack: CallerStackWindow | null;
   entryRegs?: ReadonlyMap<string, RegVal>;
   entryRegions?: readonly RegionState[];

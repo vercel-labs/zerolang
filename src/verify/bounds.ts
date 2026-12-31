@@ -1096,7 +1096,11 @@ export function structureStates(
 
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   if (abiCtx !== null) {
-    profile = { ...profile, calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch) };
+    profile = {
+      ...profile,
+      calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch),
+      ...(abiCtx.redZoneBytes !== undefined ? { redZoneBytes: abiCtx.redZoneBytes } : {}),
+    };
   }
 
   // A contract decides what the routine enters with: which registers hold parameters,
@@ -1764,7 +1768,11 @@ function verifyStructureCore(
   const tailCallTargets = solved.tailCallTargets;
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   if (abiCtx !== null) {
-    profile = { ...profile, calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch) };
+    profile = {
+      ...profile,
+      calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch),
+      ...(abiCtx.redZoneBytes !== undefined ? { redZoneBytes: abiCtx.redZoneBytes } : {}),
+    };
   }
   let maxStackBytes = 0;
   let branches = 0;

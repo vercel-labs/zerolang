@@ -524,9 +524,26 @@ function buildPeInventoryFromParsed(
       }
       return lo < sortedTargets.length && sortedTargets[lo]! < endRva;
     };
+    const countExecSectionsCoveringFileOff = (fileOff: number): number => {
+      let count = 0;
+      for (let s = 0; s < pe.sections.length; s++) {
+        const sec = pe.sections[s]!;
+        if (!sec.is_executable || sec.raw_size <= 0) continue;
+        if (fileOff >= sec.raw_ptr && fileOff < sec.raw_ptr + sec.raw_size) {
+          count++;
+        }
+      }
+      return count;
+    };
     for (let i = 0; i < candidateEmbedded.length; i++) {
       const c = candidateEmbedded[i]!;
-      if (wholeImageHasUnverifiedJump || hasInteriorTarget(c.insStartRva, c.insEndRva)) {
+      // Fail closed if the file bytes are mapped executable in more than one section (an alias
+      // mapping at another RVA could reach the embedded trap directly!), OR if any target lands
+      // mid-instruction, OR if any unverified indirect jump/call/undecodable range exists.
+      const mappedMultipleExec =
+        countExecSectionsCoveringFileOff(c.fileOff) > 1 ||
+        countExecSectionsCoveringFileOff(c.fileOff + 1) > 1;
+      if (wholeImageHasUnverifiedJump || mappedMultipleExec || hasInteriorTarget(c.insStartRva, c.insEndRva)) {
         if (!reportedOffsets.has(c.fileOff)) {
           if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
             truncated = true;

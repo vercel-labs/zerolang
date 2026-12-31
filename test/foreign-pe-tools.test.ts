@@ -985,4 +985,92 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verSymAlias = verifyForeignPeContainer(symAliasPe);
   assert.equal(verSymAlias.ok, false);
   assert.equal(verSymAlias.code, "pe-policy-refused");
+
+  // 23. Security regression (Finding #1): embedded `0f 05` inside `.tx0` symbol `tricky` (RVA 0x1000)
+  //     whose file bytes are mapped executable a SECOND time at `.tx1` (RVA 0x2000) where AddressOfEntryPoint
+  //     targets 0x2003 MUST NOT be exempted -> verify-pe refuses fail-closed!
+  const multiMapEmb = new Uint8Array(0x2000);
+  const mmdv = new DataView(multiMapEmb.buffer);
+  multiMapEmb[0] = 0x4d; multiMapEmb[1] = 0x5a;
+  mmdv.setUint32(0x3c, 0x40, true);
+  multiMapEmb[0x40] = 0x50; multiMapEmb[0x41] = 0x45;
+  mmdv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  mmdv.setUint16(0x46, 2, true);
+  mmdv.setUint16(0x44 + 16, 240, true);
+  mmdv.setUint16(0x58, 0x20b, true);
+  mmdv.setUint32(0x58 + 16, 0x2003, true); // AddressOfEntryPoint = 0x2003 (in alias .tx1, right on `0f 05`!)
+  mmdv.setBigUint64(0x58 + 24, 0x140000000n, true);
+  mmdv.setUint32(0x58 + 108, 16, true);
+  mmdv.setUint32(0x58 + 112 + 3 * 8, 0x1200, true); // .pdata @ RVA 0x1200 (file 0x600)
+  mmdv.setUint32(0x58 + 112 + 3 * 8 + 4, 12, true);
+  const mmstbl = 0x58 + 240;
+  // .tx0: file 0x400..0x620 -> RVA 0x1000
+  writeAscii(multiMapEmb, mmstbl, ".tx0");
+  mmdv.setUint32(mmstbl + 8, 0x220, true);
+  mmdv.setUint32(mmstbl + 12, 0x1000, true);
+  mmdv.setUint32(mmstbl + 16, 0x220, true);
+  mmdv.setUint32(mmstbl + 20, 0x400, true);
+  mmdv.setUint32(mmstbl + 36, 0x60000020, true);
+  // .tx1: SAME file 0x400..0x410 -> RVA 0x2000 (second executable mapping of the same file bytes!)
+  writeAscii(multiMapEmb, mmstbl + 40, ".tx1");
+  mmdv.setUint32(mmstbl + 40 + 8, 0x10, true);
+  mmdv.setUint32(mmstbl + 40 + 12, 0x2000, true);
+  mmdv.setUint32(mmstbl + 40 + 16, 0x10, true);
+  mmdv.setUint32(mmstbl + 40 + 20, 0x400, true);
+  mmdv.setUint32(mmstbl + 40 + 36, 0x60000020, true);
+  // `mov eax, 0x050f9090; ret` at file 0x400 (0f 05 at offset +3!)
+  const embTrap = [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3];
+  for (let i = 0; i < embTrap.length; i++) multiMapEmb[0x400 + i] = embTrap[i]!;
+  // .pdata @ file 0x600: symbol at RVA 0x1000..0x1006
+  mmdv.setUint32(0x600, 0x1000, true);
+  mmdv.setUint32(0x604, 0x1006, true);
+  const verMultiMap = verifyForeignPeContainer(multiMapEmb);
+  assert.equal(verMultiMap.ok, false);
+  assert.equal(verMultiMap.code, "pe-policy-refused");
+
+  // 24. Security regression (Finding #2): Win64 ABI has NO red zone (`redZoneBytes: 0`), so accessing
+  //     below RSP (`mov [rsp - 8], rcx; mov rax, [rsp - 8]; ret`) MUST be rejected under `--abi win64`!
+  const redZoneWin64 = runCli([
+    "verify-leaf", "--abi", "win64", "--signature", "u64-to-u64",
+    "--hex", "48 89 4c 24 f8 48 8b 44 24 f8 c3",
+  ]);
+  assert.equal(redZoneWin64.status, 1);
+  assert.equal(JSON.parse(redZoneWin64.stdout).ok, false);
+  assert.equal(JSON.parse(redZoneWin64.stdout).code, "illegal-memory-access");
+
+  // 25. Security regression (Finding #3): checkAndApplyPeSymbolPatch MUST refuse patching a symbol whose
+  //     byte span contains another independently callable export/entry (`pe-patch-overlapping-symbol`)!
+  const overlapPatchPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "outer_fn", bytes: [0x90, 0x90, 0x90, 0x90, 0x48, 0x8d, 0x41, 0x01, 0xc3] },
+      { name: "inner_fn", bytes: [0x31, 0xc0, 0xc3] },
+    ],
+  });
+  // Patch export address table entry for `inner_fn` (second export) to point strictly INSIDE `outer_fn` (+4 = RVA 0x1004)
+  const parsedOrigOv = parseForeignPe(overlapPatchPe);
+  assert.equal(parsedOrigOv.ok, true);
+  // Point `.pdata` entry 0 (`outer_fn`) end past `inner_fn`? No, .pdata rejects overlaps; instead move
+  // `inner_fn`'s Export Address Table RVA inside `outer_fn` (0x1004) while keeping `.pdata` non-overlapping!
+  const ovDv = new DataView(overlapPatchPe.buffer);
+  // In buildSyntheticPeImage, .pdata is 1 entry per fn; make `outer_fn` span 0x1000..0x1009 and move
+  // `inner_fn`'s export RVA (Export EAT[1] at rdataOff + 0x40 + 4) to 0x1004 (strictly inside outer_fn!)
+  const expDirRva = ovDv.getUint32(0x58 + 112, true);
+  const rdataSec = parsedOrigOv.pe.sections.find((s) => s.name === ".rdata")!;
+  const expOff = rdataSec.raw_ptr + (expDirRva - rdataSec.virtual_address);
+  const eatRva = ovDv.getUint32(expOff + 28, true);
+  const eatOff = rdataSec.raw_ptr + (eatRva - rdataSec.virtual_address);
+  // Move second export (`inner_fn`) RVA to 0x1004 (strictly inside `outer_fn` 0x1000..0x1009!)
+  ovDv.setUint32(eatOff + 4, 0x1004, true);
+  // Clear second .pdata entry so .pdata itself doesn't overlap
+  const pdataDirRva = ovDv.getUint32(0x58 + 112 + 3 * 8, true);
+  const pdataSec = parsedOrigOv.pe.sections.find((s) => s.name === ".pdata")!;
+  const pdataFileOff = pdataSec.raw_ptr + (pdataDirRva - pdataSec.virtual_address);
+  ovDv.setUint32(0x58 + 112 + 3 * 8 + 4, 12, true); // only 1 .pdata entry (outer_fn: 0x1000..0x1009)
+  assert.equal(pdataFileOff > 0, true);
+  const parsedOv = parseForeignPe(overlapPatchPe);
+  assert.equal(parsedOv.ok, true);
+  const ovPatchRes = checkAndApplyPeSymbolPatch(overlapPatchPe, parsedOv.pe, "outer_fn", [0x31, 0xc0, 0xc3]);
+  assert.equal(ovPatchRes.ok, false);
+  assert.equal(ovPatchRes.code, "pe-patch-overlapping-symbol");
 });
