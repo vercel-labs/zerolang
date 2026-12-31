@@ -781,6 +781,151 @@ test("Phase 3.1: fail-closed security matrix (.bss overlap, page misalignment, W
     const rFakeSite = applyNativePatch(dataFakeElf, fakeCallMan);
     assert.equal(rFakeSite.ok, false);
     if (rFakeSite.ok === false) assert.equal(rFakeSite.code, "call-site-unverified");
+
+    // 10. Security Review on c9b8e71 (1): impure write BEFORE an internal unconditional `jmp`
+    //     that jumps to the fallback `jmp orig_va` MUST be refused in BOTH check and apply!
+    //     0..3:   cmp rdi, 16 (48 83 ff 10 -> 4 B, offset 0..4)
+    //     4..6:   jb +4 -> offset 10 (72 04)
+    //     6..8:   xor edi, edi (31 ff -> corrupts arg reg rdi!)
+    //     8..10:  jmp +5 -> offset 15 (eb 05 -> internal unconditional jmp to fallback!)
+    //     10..14: lea rax, [rdi + rdi*2] (48 8d 04 7f)
+    //     14..15: ret (c3)
+    //     15..20: jmp orig_va (e9 <rel32>)
+    const impureViaJmp = [
+      0x48, 0x83, 0xff, 0x10,
+      0x72, 0x04,
+      0x31, 0xff,
+      0xeb, 0x05,
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+      0xe9, ...encodeI32LE(0x1000 - (fastVa + 15 + 5)),
+    ];
+    const rImpJmpChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(impureViaJmp),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rdi,rflags",
+      "--clobber-justification", "testing impure write before internal jmp to fallback",
+    ]);
+    assert.equal(rImpJmpChk.status, 1, "check must refuse impure write before internal jmp to fallback");
+    assert.equal((JSON.parse(rImpJmpChk.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // Also verify apply refuses a hand-crafted manifest containing `impureViaJmp`!
+    const impJmpLayout = readElf64LayoutForNewSegment(elfBytes, "linux-x86_64");
+    assert.equal(impJmpLayout.ok, true);
+    const impJmpMan: NativePatchManifest = {
+      ...validMan,
+      clobber_assumption: {
+        basis: "verified-callers-dead",
+        extra_clobbers: ["rdi", "rflags"],
+        justification: "testing impure write before internal jmp to fallback",
+      },
+      append_pages: validMan.append_pages!.map((p) => {
+        if (p.kind === "code_rx") return { ...p, length: impureViaJmp.length, hex: bytesToHexLower(impureViaJmp) };
+        // Update pht_ro's rxCodeSize field to match impureViaJmp.length
+        const ph = new Uint8Array(p.hex.length / 2);
+        for (let b = 0; b < ph.length; b++) ph[b] = parseInt(p.hex.slice(b * 2, b * 2 + 2), 16);
+        w64(ph, ph.length - 24, impureViaJmp.length);
+        w64(ph, ph.length - 16, impureViaJmp.length);
+        return { ...p, hex: bytesToHexLower(ph) };
+      }),
+    };
+    const impJmpDigest = computeExpectedOutputDigest(elfBytes, impJmpMan.splices, impJmpMan.append_pages);
+    assert.equal(impJmpDigest.ok, true);
+    impJmpMan.expected_output_sha256 = impJmpDigest.sha256;
+    impJmpMan.expected_output_bytes = impJmpDigest.outputBytes;
+    const rImpJmpApp = applyNativePatch(elfBytes, impJmpMan);
+    assert.equal(rImpJmpApp.ok, false, "apply must refuse impure write before internal jmp to fallback");
+    if (rImpJmpApp.ok === false) assert.equal(rImpJmpApp.code, "patch-fallback-guard-impure");
+
+    // 10b. AArch64 equivalent of Finding (1): write `x0` before internal unconditional `b` to fallback `b orig_va`
+    const armCode = [
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6,
+      0xfe, 0xff, 0xff, 0x97, 0xc0, 0x03, 0x5f, 0xd6,
+    ];
+    const armElf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: armCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 8, binding: "global" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+      bssMemsz: 0x12000, // rxVaddr = 0x50000
+    });
+    const armElfPath = join(dir, "arm-impure-b.elf");
+    writeFileSync(armElfPath, armElf);
+    // 0:  cbnz x0, +12 -> offset 12 (fast)       (0x35000060? use 64-bit cbnz x0, +12 = 0xb5000060)
+    // 4:  movz x0, #0 (0xd2800000) -> corrupts x0!
+    // 8:  b +12 -> offset 20 (0x14000003 -> internal unconditional b to fallback!)
+    // 12: add x0, x0, x0, lsl #1 (0x8b000400)
+    // 16: ret (0xd65f03c0)
+    // 20: b 0x10000 (from 0x50014: delta = 0x10000 - 0x50014 = -0x40014)
+    const armFbDelta = 0x10000 - (0x50000 + 20);
+    const armFbW = (0x14000000 | (((armFbDelta / 4) | 0) & 0x03ffffff)) >>> 0;
+    const armImpureViaB = [
+      0x60, 0x00, 0x00, 0xb5, // 0:  cbnz x0, +12
+      0x00, 0x00, 0x80, 0xd2, // 4:  movz x0, #0 (impure!)
+      0x03, 0x00, 0x00, 0x14, // 8:  b +12 -> 20 (internal unconditional b!)
+      0x00, 0x04, 0x00, 0x8b, // 12: add x0, x0, x0, lsl #1
+      0xc0, 0x03, 0x5f, 0xd6, // 16: ret
+      armFbW & 0xff, (armFbW >>> 8) & 0xff, (armFbW >>> 16) & 0xff, (armFbW >>> 24) & 0xff,
+    ];
+    const rArmImpB = runCli([
+      "native-patch-check", "--elf", armElfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(armImpureViaB),
+    ]);
+    assert.equal(rArmImpB.status, 1, "AArch64 check must refuse impure write before internal b to fallback");
+    assert.equal((JSON.parse(rArmImpB.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // 11. Security Review on c9b8e71 (2): branching into the operand/displacement bytes of a
+    //     5-byte `jmp orig_va` (`e9 <rel32>`) MUST be refused with `patch-mid-instruction-branch`
+    //     in BOTH check and apply (even when offset 13 is ALSO reachable from offset 11 so all
+    //     bytes of the synthetic `nop*4; ret` would otherwise pass `verifyLeaf`!).
+    //     0..4:   cmp rdi, 16 (48 83 ff 10)
+    //     4..6:   je +9 -> offset 15 (74 09 -> lands INSIDE `e9`'s displacement bytes at 13..18!)
+    //     6..8:   ja +5 -> offset 13 (77 05 -> reaches offset 13!)
+    //     8..12:  lea rax, [rdi + rdi*2] (48 8d 04 7f)
+    //     12..13: ret (c3)
+    //     13..18: jmp orig_va (e9 <rel32>)  <-- offset 15 is byte +2 of `e9`!
+    const midInsnRepl = [
+      0x48, 0x83, 0xff, 0x10,
+      0x74, 0x09, // 6 + 9 = 15 (inside 5-byte `e9` at 13..18!)
+      0x77, 0x05, // 8 + 5 = 13 (fallback start!)
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+      0xe9, ...encodeI32LE(0x1000 - (fastVa + 13 + 5)),
+    ];
+    const rMidChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", bytesToHexLower(midInsnRepl),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rflags",
+      "--clobber-justification", "testing branch into fallback jmp displacement refusal",
+    ]);
+    assert.equal(rMidChk.status, 1, "check must refuse branch targeting displacement bytes of fallback jmp");
+    assert.equal((JSON.parse(rMidChk.stdout) as { code: string }).code, "patch-mid-instruction-branch");
+
+    const midMan: NativePatchManifest = {
+      ...validMan,
+      clobber_assumption: {
+        basis: "verified-callers-dead",
+        extra_clobbers: ["rflags"],
+        justification: "testing branch into fallback jmp displacement refusal",
+      },
+      append_pages: validMan.append_pages!.map((p) => {
+        if (p.kind === "code_rx") return { ...p, length: midInsnRepl.length, hex: bytesToHexLower(midInsnRepl) };
+        const ph = new Uint8Array(p.hex.length / 2);
+        for (let b = 0; b < ph.length; b++) ph[b] = parseInt(p.hex.slice(b * 2, b * 2 + 2), 16);
+        w64(ph, ph.length - 24, midInsnRepl.length);
+        w64(ph, ph.length - 16, midInsnRepl.length);
+        return { ...p, hex: bytesToHexLower(ph) };
+      }),
+    };
+    const midDigest = computeExpectedOutputDigest(elfBytes, midMan.splices, midMan.append_pages);
+    assert.equal(midDigest.ok, true);
+    midMan.expected_output_sha256 = midDigest.sha256;
+    midMan.expected_output_bytes = midDigest.outputBytes;
+    const rMidApp = applyNativePatch(elfBytes, midMan);
+    assert.equal(rMidApp.ok, false, "apply must refuse branch targeting displacement bytes of fallback jmp");
+    if (rMidApp.ok === false) assert.equal(rMidApp.code, "patch-mid-instruction-branch");
     void computeExpectedOutputDigest;
     void formatHexVa;
     void existsSync;

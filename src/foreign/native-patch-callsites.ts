@@ -1236,11 +1236,15 @@ export function validateNewSegmentReplacementAndFallback(
   }
 
   // Decode all instructions and locate any unconditional tail jumps targeting exact `origVa`.
+  // Track `trueInsnStarts` from the real `replacementBytes` so operand bytes of a 5-byte
+  // fallback `jmp rel32` (or 4-byte AArch64 `b imm26`) can NEVER act as branch targets.
   const fallbackOffsets = new Set<number>();
+  const trueInsnStarts = new Set<number>();
   const analysisBytes = replacementBytes.slice();
 
   if (arch.id === "linux-aarch64") {
     for (let off = 0; off + 4 <= replacementBytes.length; off += 4) {
+      trueInsnStarts.add(off);
       const w = readU32LE(new Uint8Array(replacementBytes), off);
       if (((w & 0xfc000000) >>> 0) === 0x14000000) {
         const dest = fastVa + off + signExtendBits(w & 0x03ffffff, 26) * 4;
@@ -1257,6 +1261,7 @@ export function validateNewSegmentReplacementAndFallback(
   } else {
     let off = 0;
     while (off < replacementBytes.length) {
+      trueInsnStarts.add(off);
       const b0 = replacementBytes[off] as number;
       if (b0 === 0xe9 && off + 5 <= replacementBytes.length) {
         const disp = readI32LE(new Uint8Array(replacementBytes), off + 1);
@@ -1264,7 +1269,8 @@ export function validateNewSegmentReplacementAndFallback(
         if (dest === origVa) {
           fallbackOffsets.add(off);
           // In-memory verification copy only: replace fallback `jmp orig_va` with `nop*4; ret`
-          // so all 5 bytes remain reachable for `verifyLeaf` without shifting any subsequent offset.
+          // so all 5 bytes remain reachable for `verifyLeaf` without shifting any subsequent offset;
+          // `trueInsnStarts` strictly excludes `off+1..off+4` from valid branch targets.
           analysisBytes[off] = 0x90;
           analysisBytes[off + 1] = 0x90;
           analysisBytes[off + 2] = 0x90;
@@ -1307,6 +1313,24 @@ export function validateNewSegmentReplacementAndFallback(
   }
   const verifyCtx = applyStructBoundsToVerifyContext(abiCtxRes.verifyCtx, structBounds);
 
+  const decoded = decodeForArch(arch, analysisBytes, effectiveProfile.maxLeafBytes);
+  if (decoded.ok === false) {
+    return { ok: false, code: decoded.code, message: decoded.message };
+  }
+
+  // Reject any branch whose target is NOT a real instruction start in `replacementBytes`
+  // (e.g. a jump landing inside the 4 displacement bytes of a 5-byte `jmp rel32` fallback).
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i]!;
+    if (ins.branchTarget !== null && !trueInsnStarts.has(ins.branchTarget)) {
+      return {
+        ok: false,
+        code: "patch-mid-instruction-branch",
+        message: `branch "${ins.opName}" at +${String(ins.offset)} targets +${String(ins.branchTarget)}, which is not a real instruction start in replacement bytes`,
+      };
+    }
+  }
+
   const verified = verifyLeaf(
     analysisBytes,
     effectiveProfile,
@@ -1333,11 +1357,6 @@ export function validateNewSegmentReplacementAndFallback(
     };
   }
 
-  const decoded = decodeForArch(arch, analysisBytes, effectiveProfile.maxLeafBytes);
-  if (decoded.ok === false) {
-    return { ok: false, code: decoded.code, message: decoded.message };
-  }
-
   // Enforce strict read-only guard discipline on every CFG path reaching any fallback tail-jump:
   // backward reachability from every fallback offset to offset 0; every instruction strictly
   // before a fallback jump must NOT write memory, perform atomics/calls, alter SP, or write GPRs/vectors.
@@ -1350,8 +1369,10 @@ export function validateNewSegmentReplacementAndFallback(
     for (let i = 0; i < insns.length; i++) preds.push([]);
     for (let i = 0; i < insns.length; i++) {
       const ins = insns[i]!;
-      if (fallbackOffsets.has(ins.offset)) continue;
-      if (ins.branchKind === "ret" || ins.terminates) continue;
+      if (fallbackOffsets.has(ins.offset) || !trueInsnStarts.has(ins.offset)) continue;
+      if (ins.branchKind === "ret") continue;
+      // Follow direct unconditional internal jumps (`jmp`/`b`) BEFORE checking `ins.terminates`
+      // (decoders mark unconditional `jmp`/`b` as `terminates: true`!).
       if (ins.branchKind === "jmp") {
         if (ins.branchTarget !== null) {
           const t = offToIdx.get(ins.branchTarget);
@@ -1359,6 +1380,7 @@ export function validateNewSegmentReplacementAndFallback(
         }
         continue;
       }
+      if (ins.terminates) continue;
       if (ins.branchKind === "jcc") {
         if (ins.branchTarget !== null) {
           const t = offToIdx.get(ins.branchTarget);
