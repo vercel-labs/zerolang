@@ -439,11 +439,19 @@ function buildNeonCases(): Arm64InputCase[] {
 
 function buildNeonFormSpecs(): Arm64FormSpec[] {
   const NEON: readonly Arm64FeatureName[] = ["aarch64", "asimd"];
+  const DOTPROD: readonly Arm64FeatureName[] = ["aarch64", "asimd", "dotprod"];
   const n = (formId: string, word: number): Arm64FormSpec => ({
     formId,
     word,
     mode: "linear",
     requiredFeatures: NEON,
+    buildCases: buildNeonCases,
+  });
+  const dp = (formId: string, word: number): Arm64FormSpec => ({
+    formId,
+    word,
+    mode: "linear",
+    requiredFeatures: DOTPROD,
     buildCases: buildNeonCases,
   });
   return [
@@ -489,6 +497,20 @@ function buildNeonFormSpecs(): Arm64FormSpec[] {
     n("neon/saddw2", 0x4e621020),  // saddw2 v0.4s, v1.4s, v2.8h
     n("neon/uaddw", 0x2ea21020),   // uaddw v0.2d, v1.2d, v2.2s
     n("neon/uaddw2", 0x6ea21020),  // uaddw2 v0.2d, v1.2d, v2.4s
+    n("neon/smull", 0x0e22c020),   // smull v0.8h, v1.8b, v2.8b
+    n("neon/smull2", 0x4e62c020),  // smull2 v0.4s, v1.8h, v2.8h
+    n("neon/umull", 0x2ea2c020),   // umull v0.2d, v1.2s, v2.2s
+    n("neon/umull2", 0x6ea2c020),  // umull2 v0.2d, v1.4s, v2.4s
+    n("neon/smlal", 0x0e228020),   // smlal v0.8h, v1.8b, v2.8b
+    n("neon/smlal2", 0x4e628020),  // smlal2 v0.4s, v1.8h, v2.8h
+    n("neon/umlal", 0x2ea28020),   // umlal v0.2d, v1.2s, v2.2s
+    n("neon/umlal2", 0x6ea28020),  // umlal2 v0.2d, v1.4s, v2.4s
+    n("neon/smlsl", 0x0e22a020),   // smlsl v0.8h, v1.8b, v2.8b
+    n("neon/smlsl2", 0x4e62a020),  // smlsl2 v0.4s, v1.8h, v2.8h
+    n("neon/umlsl", 0x2ea2a020),   // umlsl v0.2d, v1.2s, v2.2s
+    n("neon/umlsl2", 0x6ea2a020),  // umlsl2 v0.2d, v1.4s, v2.4s
+    dp("neon/sdot", 0x4e829420),   // sdot v0.4s, v1.16b, v2.16b
+    dp("neon/udot", 0x6e829420),   // udot v0.4s, v1.16b, v2.16b
     n("neon/mul", 0x4ea29c20),     // mul v0.4s, v1.4s, v2.4s
     n("neon/mla", 0x4ea29420),     // mla v0.4s, v1.4s, v2.4s
     n("neon/mls", 0x6ea29420),     // mls v0.4s, v1.4s, v2.4s

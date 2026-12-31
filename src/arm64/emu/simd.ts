@@ -13,7 +13,7 @@ import {
   numToF32Bits,
   numToF64Bits,
 } from "../../wasm/interp/float.ts";
-import { I64_OUT, i64Add, i64Sub, i64ToDecimal, popcnt32 } from "../../wasm/interp/i64.ts";
+import { I64_OUT, i64Add, i64Mul, i64Sub, i64ToDecimal, popcnt32 } from "../../wasm/interp/i64.ts";
 import { FLAG_C, FLAG_N, FLAG_V, FLAG_Z, evalCond, rev16_32, rev32_32 } from "./arith.ts";
 import { BUS_ADRALN, EmuMemory, SIGBUS } from "./memory.ts";
 import { Arm64Cpu, FPCR_FZ, SIGILL, STEP_FAULT, STEP_ILL, STEP_OK } from "./state.ts";
@@ -843,9 +843,11 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
     return STEP_OK;
   }
 
-  // NEON across-lanes (ADDV, SMAXV, UMAXV, SMINV, UMINV): [28:24]=01110, [21:17]=11000, [11:10]=10
+  // NEON across-lanes (SADDLV, UADDLV, ADDV, SMAXV, UMAXV, SMINV, UMINV): [28:24]=01110, [21:17]=11000, [11:10]=10
   if (((word & 0x9f3e0c00) >>> 0) === 0x0e300800) {
     const opcode: number = (word >>> 12) & 0x1f;
+    const intValid: boolean = size === 0 || size === 1 || (size === 2 && q === 1);
+    if (!intValid) return ill(cpu);
     readVecBytes(cpu.v, rn, VEC_BYTES_A);
     const lanes: number = totalBytes >>> size;
     if (opcode === 0x03) {
@@ -1398,7 +1400,77 @@ export function execSimdFp(word: number, cpu: Arm64Cpu): number {
       writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
       return STEP_OK;
     }
+    if ((opcode === 8 || opcode === 10 || opcode === 12) && size <= 2) {
+      readVecBytes(cpu.v, rn, VEC_BYTES_A);
+      readVecBytes(cpu.v, rm, VEC_BYTES_B);
+      const isAdd: boolean = opcode === 8;
+      const isSub: boolean = opcode === 10;
+      if (isAdd || isSub) readVecBytes(cpu.v, rd, VEC_BYTES_R);
+      const signed: boolean = u === 0;
+      const srcElemBytes: number = 1 << size;
+      const nLanes: number = 8 / srcElemBytes;
+      const baseLane: number = q === 1 ? nLanes : 0;
+      if (size === 2) {
+        for (let i = 0; i < nLanes; i++) {
+          const aLo: number = readLane(VEC_BYTES_A, baseLane + i, 2);
+          const aHi: number = signed && (aLo & 0x80000000) !== 0 ? 0xffffffff : 0;
+          const bLo: number = readLane(VEC_BYTES_B, baseLane + i, 2);
+          const bHi: number = signed && (bLo & 0x80000000) !== 0 ? 0xffffffff : 0;
+          i64Mul(aLo, aHi, bLo, bHi);
+          let rLo: number = I64_OUT[0] as number;
+          let rHi: number = I64_OUT[1] as number;
+          if (isAdd || isSub) {
+            const accLo: number = readLane(VEC_BYTES_R, i * 2, 2);
+            const accHi: number = readLane(VEC_BYTES_R, i * 2 + 1, 2);
+            if (isAdd) i64Add(accLo, accHi, rLo, rHi);
+            else i64Sub(accLo, accHi, rLo, rHi);
+            rLo = I64_OUT[0] as number;
+            rHi = I64_OUT[1] as number;
+          }
+          writeLane(VEC_BYTES_R, i * 2, 2, rLo);
+          writeLane(VEC_BYTES_R, i * 2 + 1, 2, rHi);
+        }
+      } else {
+        const dstSize: number = size + 1;
+        for (let i = 0; i < nLanes; i++) {
+          const rawA: number = readLane(VEC_BYTES_A, baseLane + i, size);
+          const rawB: number = readLane(VEC_BYTES_B, baseLane + i, size);
+          const va: number = signed ? signExtLane(rawA, size) : rawA;
+          const vb: number = signed ? signExtLane(rawB, size) : rawB;
+          let res: number = Math.imul(va, vb) >>> 0;
+          if (isAdd || isSub) {
+            const acc: number = readLane(VEC_BYTES_R, i, dstSize);
+            res = isAdd ? ((acc + res) >>> 0) : ((acc - res) >>> 0);
+          }
+          writeLane(VEC_BYTES_R, i, dstSize, res);
+        }
+      }
+      writeVecBytes(cpu.v, rd, VEC_BYTES_R, 1);
+      return STEP_OK;
+    }
     return ill(cpu);
+  }
+
+  // ARMv8.2-A DotProd vector (`sdot`/`udot`): [31]=0, [28:24]=01110, [23:22]=10, [21]=0, [15:10]=100101
+  if (((word & 0x9fe0fc00) >>> 0) === 0x0e809400) {
+    readVecBytes(cpu.v, rn, VEC_BYTES_A);
+    readVecBytes(cpu.v, rm, VEC_BYTES_B);
+    readVecBytes(cpu.v, rd, VEC_BYTES_R);
+    const lanes: number = q !== 0 ? 4 : 2;
+    const signed: boolean = u === 0;
+    for (let i = 0; i < lanes; i++) {
+      let sum: number = readLane(VEC_BYTES_R, i, 2);
+      for (let k = 0; k < 4; k++) {
+        const rawA: number = VEC_BYTES_A[i * 4 + k] as number;
+        const rawB: number = VEC_BYTES_B[i * 4 + k] as number;
+        const va: number = signed ? ((rawA << 24) >> 24) : rawA;
+        const vb: number = signed ? ((rawB << 24) >> 24) : rawB;
+        sum = (sum + Math.imul(va, vb)) >>> 0;
+      }
+      writeLane(VEC_BYTES_R, i, 2, sum);
+    }
+    writeVecBytes(cpu.v, rd, VEC_BYTES_R, q);
+    return STEP_OK;
   }
 
   // NEON three same: [28:24]=01110, [21]=1, [10]=1
