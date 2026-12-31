@@ -224,7 +224,6 @@ export function classifyRawSpecMemoryCoupling(
 
   const readPtrs: string[] = [];
   const writePtrs: string[] = [];
-  const intAddrParams: string[] = [];
   const specParams = asArr(objGet(root, "params"));
   let paramItems = specParams;
   if (paramItems === null && contractObj !== null) {
@@ -242,18 +241,7 @@ export function classifyRawSpecMemoryCoupling(
         objGet(p, "span_bytes") !== null ||
         objGet(p, "span_param") !== null ||
         objGet(p, "fixed_span") !== null;
-      if (kind !== "ptr" && !hasSpan) {
-        const sort = asString(objGet(p, "sort"));
-        const wasmType = asString(objGet(p, "type"));
-        if (
-          (kind === "int" && (sort === "u32" || sort === "u64")) ||
-          wasmType === "i32" ||
-          wasmType === "i64"
-        ) {
-          intAddrParams.push(name);
-        }
-        continue;
-      }
+      if (kind !== "ptr" && !hasSpan) continue;
       const access = asString(objGet(p, "access")) ?? "";
       if (access === "write" || access === "readwrite") writePtrs.push(name);
       if (access === "read" || access === "readwrite" || access === "") readPtrs.push(name);
@@ -373,8 +361,7 @@ export function classifyRawSpecMemoryCoupling(
 
   const readBlind = readPtrs.some((p) => !prePtrs.has(p) && !postPtrs.has(p));
   const writeBlind =
-    writePtrs.some((p) => !postPtrs.has(p)) ||
-    (contractWritesMem && postPtrs.size === 0 && (intAddrParams.length > 0 || writePtrs.length === 0));
+    writePtrs.some((p) => !postPtrs.has(p)) || (contractWritesMem && writePtrs.length === 0);
   return { readBlind, writeBlind, safetyOnly: readBlind || writeBlind };
 }
 

@@ -735,6 +735,75 @@ test("S3 classifies a return-code-only Wasm writer with integer address params a
     );
     assert.notEqual(threadedMismatch.status, 0, "spec-check --target wasm32-threads must reject non-threaded wasm32-browser contract");
     assert.equal((JSON.parse(threadedMismatch.stdout) as { code: string }).code, "spec-target-mismatch");
+
+    // Reject test: post-memory reference through a read-only pointer must NOT bypass the contract-write fallback
+    // when destination is still integer-typed (no declared writable pointer), and determinacy must cover linear memory.
+    const readonlyPostBypassSpec = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "dst", kind: "int", sort: "u32" },
+        { name: "src", kind: "ptr", elem: "u8", access: "read", span_param: "count" },
+        { name: "count", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "rc", sort: "u32" }],
+      requires: [{ op: "ugt", a: { op: "param", name: "count" }, b: { op: "lit", sort: "u32", v: 0 } }],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u32", v: 0 } },
+        {
+          op: "eq",
+          a: { op: "load_u8", mem: "post", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+          b: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+        },
+      ],
+    };
+
+    const rawBypass = classifyRawSpecMemoryCoupling(JSON.stringify(readonlyPostBypassSpec), rawContractObj);
+    assert.equal(rawBypass.writeBlind, true, "post load on read-only ptr must not satisfy mem_write coupling");
+    assert.equal(rawBypass.safetyOnly, true, "writer without declared writable ptr must be safety-only");
+
+    const parsedBypass = mustParseSpec(readonlyPostBypassSpec);
+    const bypassCoupling = classifySpecMemoryCoupling(parsedBypass, null, "mem_write");
+    assert.equal(bypassCoupling.safetyOnly, true);
+    assert.ok(bypassCoupling.unreferencedWritePtrs.includes("dst"), "integer dst param must be flagged as unreferenced");
+
+    const bypassQueries = buildSpecStrengthQueries(parsedBypass, undefined, "mem_write");
+    assert.equal(bypassQueries.ok, true);
+    if (bypassQueries.ok) {
+      assert.ok(
+        bypassQueries.queries.some((q) => q.name === "spec_determinacy_mem_linear_memory"),
+        "determinacy must emit linear-memory output query when contract writes memory with no declared write pointer",
+      );
+      const detQ = bypassQueries.queries.find((q) => q.name === "spec_determinacy");
+      assert.ok(detQ !== undefined && detQ.smt2.includes("diff_addr_linear_memory"));
+    }
+
+    const bypassStrength = evaluateSpecStrength({
+      spec: parsedBypass,
+      solver: HAS_Z3 ? "z3" : "none",
+      contractSideEffectClass: "mem_write",
+    });
+    assert.equal(bypassStrength.ok, false);
+    assert.equal(bypassStrength.code, "spec-write-blind");
+    assert.equal(bypassStrength.classification, "safety-only");
+    if (HAS_Z3) {
+      const memDet = bypassStrength.queries.find((q) => q.name === "spec_determinacy_mem_linear_memory");
+      assert.ok(memDet !== undefined, "live Z3 run must execute spec_determinacy_mem_linear_memory");
+      assert.equal(memDet.status, "sat", "unconstrained linear memory output must be nondeterministic (sat)");
+      assert.equal(memDet.ok, false);
+    }
+
+    const bypassSpecFile = join(cliDir, "readonly-post-bypass-spec.json");
+    writeFileSync(bypassSpecFile, JSON.stringify(readonlyPostBypassSpec, null, 2), "utf8");
+    const bypassCli = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-strength", "--spec", bypassSpecFile, "--contract", contractFile, "--solver", "none", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.notEqual(bypassCli.status, 0, "CLI spec-strength must refuse read-only-ptr post-memory bypass");
+    const bypassCliParsed = JSON.parse(bypassCli.stdout) as SpecStrengthReport;
+    assert.equal(bypassCliParsed.ok, false);
+    assert.equal(bypassCliParsed.code, "spec-write-blind");
+    assert.equal(bypassCliParsed.classification, "safety-only");
   } finally {
     rmSync(cliDir, { recursive: true, force: true });
   }

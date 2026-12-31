@@ -565,6 +565,7 @@ export function classifySpecMemoryCoupling(
       unreferencedReadPtrs.push(name);
     }
   }
+  const declaredWritePtrCount = writePtrs.length;
   const unreferencedWritePtrs: string[] = [];
   for (let i = 0; i < writePtrs.length; i++) {
     const name = writePtrs[i]!;
@@ -572,7 +573,7 @@ export function classifySpecMemoryCoupling(
       unreferencedWritePtrs.push(name);
     }
   }
-  if (contractWritesMem && postPtrsUsed.size === 0 && unreferencedWritePtrs.length === 0) {
+  if (contractWritesMem && declaredWritePtrCount === 0) {
     if (intAddrParams.length > 0) {
       for (let i = 0; i < intAddrParams.length; i++) {
         writePtrs.push(intAddrParams[i]!);
@@ -1104,6 +1105,7 @@ function buildBasePreamble(
 export function buildSpecStrengthQueries(
   spec: RoutineSpec,
   budgetLimits?: { readonly maxSteps?: number; readonly maxChars?: number },
+  contractSideEffectClass?: string | null,
 ):
   | { readonly ok: true; readonly queries: readonly SpecStrengthQuery[] }
   | { readonly ok: false; readonly code: string; readonly message: string } {
@@ -1252,6 +1254,12 @@ export function buildSpecStrengthQueries(
       writePtrs.push(p);
     }
   }
+  const contractWritesMem =
+    contractSideEffectClass === "mem_write" ||
+    contractSideEffectClass === "stateful_arena" ||
+    contractSideEffectClass === "atomic_wait";
+  const hasUndeclaredMemOutput = contractWritesMem && writePtrs.length === 0;
+  const totalOutputs = spec.returns.length + writePtrs.length + (hasUndeclaredMemOutput ? 1 : 0);
 
   const twoOutPreamble = [
     ...base.lines,
@@ -1268,7 +1276,7 @@ export function buildSpecStrengthQueries(
     const r = spec.returns[i]!;
     const d = `(distinct ${retSym("r1_", r.name)} ${retSym("r2_", r.name)})`;
     diffDisjuncts.push(d);
-    if (spec.returns.length + writePtrs.length > 1) {
+    if (totalOutputs > 1) {
       if (
         !pushQ(`spec_determinacy_ret_${r.name}`, "determinacy_output", "unsat", [
           ...twoOutPreamble,
@@ -1292,9 +1300,28 @@ export function buildSpecStrengthQueries(
         : "true";
     const d = `(and ${inSpan} (distinct (select mem_post_1 ${addrVar}) (select mem_post_2 ${addrVar})))`;
     diffDisjuncts.push(d);
-    if (spec.returns.length + writePtrs.length > 1) {
+    if (totalOutputs > 1) {
       if (
         !pushQ(`spec_determinacy_mem_${wp.name}`, "determinacy_output", "unsat", [
+          ...twoOutPreamble,
+          `(declare-const ${addrVar} (_ BitVec 64))`,
+          `(assert ${d})`,
+        ])
+      ) {
+        return { ok: false, code: "spec-strength-budget-exceeded", message: budget.exceededReason ?? "budget exceeded" };
+      }
+    }
+  }
+
+  // Contract-declared memory output with no declared writable pointer (e.g., Wasm integer-typed address params)
+  if (hasUndeclaredMemOutput) {
+    const addrVar = "diff_addr_linear_memory";
+    diffDecls.push(`(declare-const ${addrVar} (_ BitVec 64))`);
+    const d = `(distinct (select mem_post_1 ${addrVar}) (select mem_post_2 ${addrVar}))`;
+    diffDisjuncts.push(d);
+    if (totalOutputs > 1) {
+      if (
+        !pushQ("spec_determinacy_mem_linear_memory", "determinacy_output", "unsat", [
           ...twoOutPreamble,
           `(declare-const ${addrVar} (_ BitVec 64))`,
           `(assert ${d})`,
@@ -1380,7 +1407,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
     };
   }
 
-  const built = buildSpecStrengthQueries(opts.spec);
+  const built = buildSpecStrengthQueries(opts.spec, undefined, opts.contractSideEffectClass);
   if (!built.ok) {
     // Budget overflows MUST fail closed even with --solver none.
     if (built.code === "spec-strength-budget-exceeded" || solverChoice !== "none") {
