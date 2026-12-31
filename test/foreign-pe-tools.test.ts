@@ -558,4 +558,49 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verSlack = verifyForeignPeContainer(slackPe);
   assert.equal(verSlack.ok, false);
   assert.equal(verSlack.code, "pe-policy-refused");
+
+  // 8. Security regression: overlapping .pdata unwind entries MUST be rejected fail-closed (`pe-overlapping-pdata`).
+  const overlapPdata = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "fn_a", bytes: [0x48, 0xb8, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0x00, 0x00, 0xc3] },
+      { name: "fn_b", bytes: [0x31, 0xc0, 0xc3] },
+    ],
+  });
+  // Make fn_a's .pdata unwind end overlap fn_b's begin (begin=0x1000, end=0x100e overlaps fn_b @ 0x100b)
+  const opdv = new DataView(overlapPdata.buffer);
+  opdv.setUint32(0x2400 + 4, 0x100e, true);
+  const parsedOverlapPdata = parseForeignPe(overlapPdata);
+  assert.equal(parsedOverlapPdata.ok, false);
+  assert.equal(parsedOverlapPdata.code, "pe-overlapping-pdata");
+
+  // 9. Security regression: overlapping executable sections are merged into disjoint ranges so scan work stays O(image).
+  const manySecPe = new Uint8Array(0x8000);
+  const mdv = new DataView(manySecPe.buffer);
+  manySecPe[0] = 0x4d; manySecPe[1] = 0x5a;
+  mdv.setUint32(0x3c, 0x40, true);
+  manySecPe[0x40] = 0x50; manySecPe[0x41] = 0x45;
+  mdv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  const numOverlapSecs = 128;
+  mdv.setUint16(0x46, numOverlapSecs, true);
+  mdv.setUint16(0x44 + 16, 240, true);
+  mdv.setUint16(0x58, 0x20b, true);
+  mdv.setUint32(0x58 + 108, 16, true);
+  const stbl = 0x58 + 240;
+  for (let i = 0; i < numOverlapSecs; i++) {
+    const o = stbl + i * 40;
+    writeAscii(manySecPe, o, `.tx${String(i)}`);
+    mdv.setUint32(o + 8, 0x4000, true);
+    mdv.setUint32(o + 12, 0x10000 + i * 0x1000, true);
+    mdv.setUint32(o + 16, 0x4000 - i * 16, true); // distinct endpoints overlapping same raw file bytes!
+    mdv.setUint32(o + 20, 0x3000 + i * 16, true);
+    mdv.setUint32(o + 36, 0x60000020, true);
+  }
+  // Place one raw `syscall` at offset 0x4000 inside the merged overlapping range
+  manySecPe[0x4000] = 0x0f;
+  manySecPe[0x4001] = 0x05;
+  const invOverlap = buildForeignPeSyscallInventory(manySecPe);
+  assert.equal(invOverlap.ok, true);
+  assert.equal(invOverlap.raw_syscall_count, 1);
+  assert.equal(verifyForeignPeContainer(manySecPe).ok, false);
 });

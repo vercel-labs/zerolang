@@ -419,6 +419,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
 
   // Parse .pdata (DataDirectory[3]: Exception Directory) for exact function sizes on x64 and ARM64!
   const pdataSizeByBeginRva = new Map<number, number>();
+  const pdataIntervals: { readonly begin: number; readonly end: number }[] = [];
   let pdataCount = 0;
   if (!isCoffObj && numDataDirs > 3) {
     const excRva = readU32LE(bytes, dataDirOff + 3 * 8);
@@ -427,20 +428,27 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       const excOff = rvaToFileOffset(sections, excRva);
       if (excOff !== null && excOff + excSize <= bytes.length) {
         if (target === "win32-x86_64") {
-          const count = Math.min(MAX_PE_PDATA_ENTRIES, Math.floor(excSize / 12));
-          pdataCount = count;
-          for (let i = 0; i < count; i++) {
+          const totalEntries = Math.floor(excSize / 12);
+          if (totalEntries > MAX_PE_PDATA_ENTRIES) {
+            return { ok: false, code: "pe-too-many-pdata", message: "PE32+ .pdata entry count exceeds fail-closed limit" };
+          }
+          pdataCount = totalEntries;
+          for (let i = 0; i < totalEntries; i++) {
             const o = excOff + i * 12;
             const begin = readU32LE(bytes, o);
             const end = readU32LE(bytes, o + 4);
             if (begin > 0 && end > begin) {
               pdataSizeByBeginRva.set(begin, end - begin);
+              pdataIntervals.push({ begin, end });
             }
           }
         } else {
-          const count = Math.min(MAX_PE_PDATA_ENTRIES, Math.floor(excSize / 8));
-          pdataCount = count;
-          for (let i = 0; i < count; i++) {
+          const totalEntries = Math.floor(excSize / 8);
+          if (totalEntries > MAX_PE_PDATA_ENTRIES) {
+            return { ok: false, code: "pe-too-many-pdata", message: "PE32+ ARM64 .pdata entry count exceeds fail-closed limit" };
+          }
+          pdataCount = totalEntries;
+          for (let i = 0; i < totalEntries; i++) {
             const o = excOff + i * 8;
             const begin = readU32LE(bytes, o);
             const unwindData = readU32LE(bytes, o + 4);
@@ -458,7 +466,21 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             }
             if (fnLen > 0) {
               pdataSizeByBeginRva.set(begin, fnLen);
+              pdataIntervals.push({ begin, end: begin + fnLen });
             }
+          }
+        }
+        // Fail closed on overlapping .pdata unwind spans so a decoy unwind entry cannot shadow real code.
+        pdataIntervals.sort((a, b) => (a.begin !== b.begin ? a.begin - b.begin : a.end - b.end));
+        for (let i = 1; i < pdataIntervals.length; i++) {
+          const prev = pdataIntervals[i - 1]!;
+          const cur = pdataIntervals[i]!;
+          if (cur.begin < prev.end) {
+            return {
+              ok: false,
+              code: "pe-overlapping-pdata",
+              message: `PE32+ .pdata unwind ranges overlap (0x${prev.begin.toString(16)}..0x${prev.end.toString(16)} and 0x${cur.begin.toString(16)}..0x${cur.end.toString(16)})`,
+            };
           }
         }
       }

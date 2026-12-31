@@ -24,6 +24,7 @@ const MAX_PE_RAW_SITES = 4096;
 const MAX_PE_SCAN_RANGES = 32768;
 const MAX_SYMBOL_DECODE_BYTES = 131072;
 const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
+const MAX_CONTIG_SCAN_BYTES = 16 * 1024 * 1024;
 
 export type PeRawSyscallEncoding = "syscall" | "sysenter" | "int2e" | "int80" | "svc" | "hvc" | "smc";
 
@@ -143,7 +144,33 @@ function buildPeInventoryFromParsed(
     textSymbols.push(sym);
   }
 
-  const scanRange = (symName: string | null, startRva: number, startVa: number, fileOff: number, size: number): void => {
+  // Identify any overlapping symbol spans so a decoy symbol cannot exempt a trap split across other symbols.
+  const sortedTextSyms = textSymbols
+    .map((s, idx) => ({ s, idx, start: s.file_offset, end: s.file_offset + s.size }))
+    .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+  const overlappingSymIdx = new Set<number>();
+  let maxEnd = -1;
+  let maxEndIdx = -1;
+  for (let i = 0; i < sortedTextSyms.length; i++) {
+    const cur = sortedTextSyms[i]!;
+    if (cur.start < maxEnd) {
+      overlappingSymIdx.add(cur.idx);
+      if (maxEndIdx >= 0) overlappingSymIdx.add(maxEndIdx);
+    }
+    if (cur.end > maxEnd) {
+      maxEnd = cur.end;
+      maxEndIdx = cur.idx;
+    }
+  }
+
+  const scanRange = (
+    symName: string | null,
+    startRva: number,
+    startVa: number,
+    fileOff: number,
+    size: number,
+    allowInteriorExemption: boolean,
+  ): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
     if (symName === null) {
       const gapKey = `${String(fileOff)}:${String(size)}`;
@@ -238,10 +265,9 @@ function buildPeInventoryFromParsed(
       const ins = dec.insns[i]!;
       const enc = classifyRawEncoding(pe.target, ins);
       if (enc === null) {
-        // Record any x86-64 raw trap byte pair strictly interior to ONE cleanly decoded non-trap
-        // instruction (e.g. `0f 05` inside a `movabs` immediate) so the contiguous section scan
-        // filters proven false positives while STILL catching any trap split across symbol spans.
-        if (pe.target === "win32-x86_64" && ins.length >= 2) {
+        // Only exempt x86-64 raw trap byte pairs strictly interior to ONE cleanly decoded non-trap
+        // instruction inside a non-overlapping validated symbol span (never from overlapping/decoy spans).
+        if (allowInteriorExemption && pe.target === "win32-x86_64" && ins.length >= 2) {
           const insEnd = ins.offset + ins.length;
           for (let p = ins.offset; p + 2 <= insEnd; p++) {
             const b0 = slice[p]!;
@@ -279,54 +305,87 @@ function buildPeInventoryFromParsed(
     }
   };
 
-  const coveredBySec = new Map<number, { start: number; end: number }[]>();
+  const allCoveredSpans: { readonly start: number; readonly end: number }[] = [];
   for (let i = 0; i < textSymbols.length; i++) {
     const s = textSymbols[i]!;
-    scanRange(s.name, s.rva, s.vaddr, s.file_offset, s.size);
-    let list = coveredBySec.get(s.section_index);
-    if (list === undefined) {
-      list = [];
-      coveredBySec.set(s.section_index, list);
-    }
-    list.push({ start: s.file_offset, end: s.file_offset + s.size });
+    scanRange(s.name, s.rva, s.vaddr, s.file_offset, s.size, !overlappingSymIdx.has(i));
+    allCoveredSpans.push({ start: s.file_offset, end: s.file_offset + s.size });
   }
   // When scanning the whole image (no --match filter):
-  //   1. Scan every uncovered executable byte gap across the FULL file-backed `raw_size` of every
-  //      executable section (Windows maps page-aligned raw bytes even when VirtualSize < SizeOfRawData).
-  //   2. Run a contiguous byte-literal trap sweep across each executable section ignoring all symbol
-  //      boundaries so a trap split across two symbols (e.g. `0f | 05` or `01 00 | 00 d4`) is always caught!
+  //   1. Merge all executable section file ranges into DISJOINT sorted intervals (covering full
+  //      file-backed `raw_size` so slack past VirtualSize is never missed and overlapping sections
+  //      are never scanned repeatedly).
+  //   2. Sweep uncovered gaps over the disjoint executable intervals with the global decode budget.
+  //   3. Run ONE global-budgeted contiguous byte-literal trap sweep over the disjoint executable
+  //      intervals, stopping immediately once truncated!
   if (matchFilter === null || matchFilter.length === 0) {
-    const seenContigRanges = new Set<string>();
+    const rawExecSpans: { readonly start: number; readonly end: number; readonly rvaBase: number }[] = [];
     for (let i = 0; i < pe.sections.length; i++) {
       const sec = pe.sections[i]!;
-      // Scan full file-backed extent (up to max(VirtualSize, SizeOfRawData), bounded by SizeOfRawData on disk).
       const scanBytes = sec.raw_size;
       if (!sec.is_executable || scanBytes <= 0) continue;
       const secStart = sec.raw_ptr;
       const secEnd = Math.min(bytes.length, secStart + scanBytes);
-      const intervals = coveredBySec.get(sec.index) ?? [];
-      intervals.sort((a, b) => a.start - b.start);
-      let cursor = secStart;
-      for (let k = 0; k < intervals.length; k++) {
-        const iv = intervals[k]!;
-        if (iv.start > cursor) {
-          const gapLen = Math.min(iv.start, secEnd) - cursor;
-          const rel = cursor - secStart;
-          scanRange(null, sec.virtual_address + rel, pe.image_base + sec.virtual_address + rel, cursor, gapLen);
-        }
-        if (iv.end > cursor) cursor = Math.min(iv.end, secEnd);
-      }
-      if (cursor < secEnd) {
-        const rel = cursor - secStart;
-        scanRange(null, sec.virtual_address + rel, pe.image_base + sec.virtual_address + rel, cursor, secEnd - cursor);
-      }
+      if (secEnd <= secStart) continue;
+      rawExecSpans.push({ start: secStart, end: secEnd, rvaBase: sec.virtual_address });
+    }
 
-      // Contiguous raw trap sweep ignoring symbol splits (O(section bytes), deduplicated).
-      const contigKey = `${String(secStart)}:${String(secEnd)}`;
-      if (seenContigRanges.has(contigKey)) continue;
-      seenContigRanges.add(contigKey);
+    // Merge executable file ranges into disjoint intervals so overlapping sections are scanned ONCE.
+    rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    const disjointExec: { start: number; end: number; rvaBase: number }[] = [];
+    for (let i = 0; i < rawExecSpans.length; i++) {
+      const sp = rawExecSpans[i]!;
+      if (disjointExec.length === 0) {
+        disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+      } else {
+        const prev = disjointExec[disjointExec.length - 1]!;
+        if (sp.start <= prev.end) {
+          if (sp.end > prev.end) prev.end = sp.end;
+        } else {
+          disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+        }
+      }
+    }
+
+    allCoveredSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    let covIdx = 0;
+    for (let i = 0; i < disjointExec.length; i++) {
+      if (truncated) break;
+      const iv = disjointExec[i]!;
+      let cursor = iv.start;
+      while (covIdx < allCoveredSpans.length && allCoveredSpans[covIdx]!.end <= iv.start) {
+        covIdx++;
+      }
+      let k = covIdx;
+      while (k < allCoveredSpans.length && allCoveredSpans[k]!.start < iv.end) {
+        if (truncated) break;
+        const cov = allCoveredSpans[k]!;
+        if (cov.start > cursor) {
+          const gapEnd = Math.min(cov.start, iv.end);
+          const rel = cursor - iv.start;
+          scanRange(null, iv.rvaBase + rel, pe.image_base + iv.rvaBase + rel, cursor, gapEnd - cursor, false);
+        }
+        if (cov.end > cursor) cursor = Math.min(cov.end, iv.end);
+        k++;
+      }
+      if (!truncated && cursor < iv.end) {
+        const rel = cursor - iv.start;
+        scanRange(null, iv.rvaBase + rel, pe.image_base + iv.rvaBase + rel, cursor, iv.end - cursor, false);
+      }
+    }
+
+    let contigBytesScanned = 0;
+    for (let i = 0; i < disjointExec.length; i++) {
+      if (truncated) break;
+      const iv = disjointExec[i]!;
+      const ivLen = iv.end - iv.start;
+      if (contigBytesScanned + ivLen > MAX_CONTIG_SCAN_BYTES) {
+        truncated = true;
+        break;
+      }
+      contigBytesScanned += ivLen;
       if (pe.target === "win32-x86_64") {
-        for (let pos = secStart; pos + 1 < secEnd; pos++) {
+        for (let pos = iv.start; pos + 1 < iv.end; pos++) {
           const b0 = bytes[pos]!;
           const b1 = bytes[pos + 1]!;
           let enc: PeRawSyscallEncoding | null = null;
@@ -341,10 +400,10 @@ function buildPeInventoryFromParsed(
             break;
           }
           reportedOffsets.add(pos);
-          const rel = pos - secStart;
+          const rel = pos - iv.start;
           rawSyscalls.push({
-            vaddr: "0x" + (pe.image_base + sec.virtual_address + rel).toString(16),
-            rva: "0x" + (sec.virtual_address + rel).toString(16),
+            vaddr: "0x" + (pe.image_base + iv.rvaBase + rel).toString(16),
+            rva: "0x" + (iv.rvaBase + rel).toString(16),
             file_offset: pos,
             encoding: enc,
             bytes_hex: toHex([b0, b1]),
@@ -355,7 +414,7 @@ function buildPeInventoryFromParsed(
           });
         }
       } else {
-        for (let pos = secStart; pos + 3 < secEnd; pos += 4) {
+        for (let pos = iv.start; pos + 3 < iv.end; pos += 4) {
           const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
           if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
           const ll = word & 3;
@@ -367,10 +426,10 @@ function buildPeInventoryFromParsed(
             break;
           }
           reportedOffsets.add(pos);
-          const rel = pos - secStart;
+          const rel = pos - iv.start;
           rawSyscalls.push({
-            vaddr: "0x" + (pe.image_base + sec.virtual_address + rel).toString(16),
-            rva: "0x" + (sec.virtual_address + rel).toString(16),
+            vaddr: "0x" + (pe.image_base + iv.rvaBase + rel).toString(16),
+            rva: "0x" + (iv.rvaBase + rel).toString(16),
             file_offset: pos,
             encoding: enc,
             bytes_hex: toHex([bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]),
