@@ -4,7 +4,7 @@
   "invariants": [
     {
       "label": "loop",
-      "offset": "0x40",
+      "offset": "0xc",
       "ranking": {
         "op": "sub",
         "a": {
@@ -30,6 +30,18 @@
         "args": [
           {
             "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "val"
+            }
           },
           {
             "op": "eq",
@@ -80,27 +92,26 @@
             }
           },
           {
-            "op": "ult",
+            "op": "eq",
             "a": {
-              "op": "zext",
-              "target": "u64",
-              "x": {
-                "op": "reg",
-                "name": "local3",
-                "sort": "u32"
-              }
+              "op": "reg",
+              "name": "local3",
+              "sort": "u32"
             },
             "b": {
-              "op": "shl",
+              "op": "lshr",
               "a": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 1
+                "op": "let",
+                "name": "r15"
               },
               "b": {
-                "op": "zext",
-                "target": "u64",
-                "x": {
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 15
+                },
+                "b": {
                   "op": "reg",
                   "name": "local2",
                   "sort": "u32"

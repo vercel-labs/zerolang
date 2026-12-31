@@ -1,0 +1,9 @@
+; json/write_null (linux-x86_64, zerolang-leaf-v1)
+; rdi = dst, rsi = cap -> rax = 4 on success, -1 if cap < 4
+0000: 48 83 fe 04          ; cmp rsi, 4
+0004: 72 0c                ; jb fail
+0006: c7 07 6e 75 6c 6c    ; mov dword ptr [rdi], 0x6c6c756e
+000c: b8 04 00 00 00       ; mov eax, 4
+0011: c3                   ; ret
+0012: 48 c7 c0 ff ff ff ff ; fail: mov rax, -1
+0019: c3                   ; ret
