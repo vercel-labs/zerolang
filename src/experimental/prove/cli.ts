@@ -153,8 +153,12 @@ import {
   clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
+  DEFAULT_SOLVER_SEED,
   MAX_SOLVER_RLIMIT,
+  MAX_SOLVER_SEED,
+  MAX_SOLVER_TIMEOUT_MS,
   MIN_SOLVER_RLIMIT,
+  normalizeSolverSeed,
   resolveSolverPlan,
   SOLVER_INSTALL_HINT,
   solveVcBatchWithEvidence,
@@ -2252,6 +2256,7 @@ type PreparedProve =
       crosscheckSolver: boolean;
       timeoutMs: number;
       rlimit: number | null;
+      seed: number;
       cacheEnabled: boolean;
       cacheDir: string;
       cacheMaxBytes: number;
@@ -2760,8 +2765,8 @@ function prepareProve(
   let timeoutMs = 15_000;
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
-    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > MAX_SOLVER_TIMEOUT_MS) {
+      return { kind: "done", result: usageError(`--timeout-ms must be in [100, ${String(MAX_SOLVER_TIMEOUT_MS)}]`) };
     }
     timeoutMs = clampSolverTimeout(parsedT);
   }
@@ -2777,6 +2782,19 @@ function prepareProve(
       return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
     }
     rlimit = clampSolverRlimit(parsedR);
+  }
+
+  const seedRaw = flagValue(flags, "seed");
+  let seed = DEFAULT_SOLVER_SEED;
+  if (seedRaw !== null) {
+    if (!/^[0-9]+$/.test(seedRaw)) {
+      return { kind: "done", result: usageError(`--seed must be an integer in [0, ${String(MAX_SOLVER_SEED)}]`) };
+    }
+    const parsedSeed = Number(seedRaw);
+    if (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0 || parsedSeed > MAX_SOLVER_SEED) {
+      return { kind: "done", result: usageError(`--seed must be an integer in [0, ${String(MAX_SOLVER_SEED)}]`) };
+    }
+    seed = normalizeSolverSeed(parsedSeed);
   }
 
   const jobsRaw = flagValue(flags, "jobs");
@@ -4263,6 +4281,7 @@ function prepareProve(
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
+    seed,
     fpModel: isWasmTarget ? fpModel : null,
     wasmFeatures: isWasmTarget && hasAnyWasmFeature(wasmFeatures) ? wasmFeatureList(wasmFeatures) : null,
     relaxedDivergenceSha256: emitted.relaxedDivergencePlan?.planSha256 ?? null,
@@ -4398,6 +4417,7 @@ function prepareProve(
     crosscheckSolver,
     timeoutMs,
     rlimit,
+    seed,
     cacheEnabled,
     cacheDir,
     cacheMaxBytes,
@@ -4679,6 +4699,7 @@ export function runProveReadOnly(
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4729,6 +4750,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4786,6 +4808,7 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4899,8 +4922,8 @@ function prepareProveAll(
   const timeoutRaw = flagValue(flags, "timeout-ms");
   if (timeoutRaw !== null) {
     const parsedT = Number(timeoutRaw);
-    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
-      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > MAX_SOLVER_TIMEOUT_MS) {
+      return { kind: "done", result: usageError(`--timeout-ms must be in [100, ${String(MAX_SOLVER_TIMEOUT_MS)}]`) };
     }
   }
   const rlimitRaw = flagValue(flags, "rlimit");
