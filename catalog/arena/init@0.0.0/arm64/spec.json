@@ -4,12 +4,47 @@
     "ok": {
       "op": "and",
       "args": [
-        { "op": "ne", "a": { "op": "param", "name": "base" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
-        { "op": "ult", "a": { "op": "param", "name": "base" }, "b": { "op": "lit", "sort": "u64", "v": "0xfffffffffffff001" } },
+        {
+          "op": "ne",
+          "a": {
+            "op": "param",
+            "name": "base"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        {
+          "op": "ult",
+          "a": {
+            "op": "param",
+            "name": "base"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xfffffffffffff001"
+          }
+        },
         {
           "op": "uge",
-          "a": { "op": "add", "a": { "op": "param", "name": "base" }, "b": { "op": "param", "name": "capacity" } },
-          "b": { "op": "param", "name": "base" }
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "base"
+            },
+            "b": {
+              "op": "param",
+              "name": "capacity"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "base"
+          }
         }
       ]
     }
@@ -17,43 +52,231 @@
   "requires": [],
   "ensures": [
     {
-      "op": "eq",
-      "a": { "op": "result", "name": "status" },
-      "b": {
-        "op": "ite",
-        "cond": { "op": "let", "name": "ok" },
-        "then": { "op": "lit", "sort": "u64", "v": 0 },
-        "else": { "op": "lit", "sort": "u64", "v": "0xffffffffffffffea" }
+      "op": "frame_outside",
+      "ptr": "arena",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 24
       }
     },
     {
       "op": "eq",
-      "a": { "op": "load_u64", "mem": "post", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 0 } },
+      "a": {
+        "op": "result",
+        "name": "status"
+      },
       "b": {
         "op": "ite",
-        "cond": { "op": "let", "name": "ok" },
-        "then": { "op": "param", "name": "base" },
-        "else": { "op": "lit", "sort": "u64", "v": 0 }
+        "cond": {
+          "op": "let",
+          "name": "ok"
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffea"
+        }
       }
     },
     {
       "op": "eq",
-      "a": { "op": "load_u64", "mem": "post", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 8 } },
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "arena",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
       "b": {
         "op": "ite",
-        "cond": { "op": "let", "name": "ok" },
-        "then": { "op": "param", "name": "base" },
-        "else": { "op": "lit", "sort": "u64", "v": 0 }
+        "cond": {
+          "op": "let",
+          "name": "ok"
+        },
+        "then": {
+          "op": "param",
+          "name": "base"
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
       }
     },
     {
       "op": "eq",
-      "a": { "op": "load_u64", "mem": "post", "ptr": "arena", "off": { "op": "lit", "sort": "u64", "v": 16 } },
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "arena",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
       "b": {
         "op": "ite",
-        "cond": { "op": "let", "name": "ok" },
-        "then": { "op": "add", "a": { "op": "param", "name": "base" }, "b": { "op": "param", "name": "capacity" } },
-        "else": { "op": "lit", "sort": "u64", "v": 0 }
+        "cond": {
+          "op": "let",
+          "name": "ok"
+        },
+        "then": {
+          "op": "param",
+          "name": "base"
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "arena",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "let",
+          "name": "ok"
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "base"
+            },
+            "b": {
+              "op": "param",
+              "name": "capacity"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffff"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "j",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "capacity"
+      },
+      "body": {
+        "op": "or",
+        "args": [
+          {
+            "op": "and",
+            "args": [
+              {
+                "op": "uge",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "base"
+                  },
+                  "b": {
+                    "op": "var",
+                    "name": "j"
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "arena"
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "base"
+                  },
+                  "b": {
+                    "op": "var",
+                    "name": "j"
+                  }
+                },
+                "b": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "arena"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 24
+                  }
+                }
+              }
+            ]
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "base",
+              "off": {
+                "op": "var",
+                "name": "j"
+              }
+            },
+            "b": {
+              "op": "load_u8",
+              "mem": "pre",
+              "ptr": "base",
+              "off": {
+                "op": "var",
+                "name": "j"
+              }
+            }
+          }
+        ]
       }
     }
   ]

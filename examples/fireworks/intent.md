@@ -19,7 +19,7 @@ The AArch64 program (`src/aarch64/fireworks.hex`) is static, uses no libc and dr
 2. The picture follows the sound. When a device falls behind, the page skips drawing but never skips a simulation step
 3. Sound starts only after the visitor presses the start button
 4. The smoke is lit by the bursts. After the last burst it fades to a faint glow from the city
-5. The full square picture is always visible, whatever the shape of the window
+5. The picture fills the window at any shape with no bars and no stretching, framed as in `ocean-wasm`, and is drawn in device pixels up to 2 for each CSS pixel. At 1080x1080 it is the original square, pixel for pixel
 6. The threaded module gives the same result as the single-threaded one with any number of workers
 7. The page works on one thread without the cross-origin headers, and shows a message without WebGPU
 8. Every function in both modules passes `zero verify-wasm-leaf`, and the AArch64 program passes `zero verify-elf`
@@ -35,6 +35,8 @@ The AArch64 program (`src/aarch64/fireworks.hex`) is static, uses no libc and dr
 
 ## Trade-offs
 
+- Smoke is simulated only inside the square, so in wider or taller views it thins out near those edges
+- The page does not lower its resolution on a slow GPU. It skips drawn frames instead
 - Memory is fixed at 16 MiB. The sound, the skyline and the smoke use the same memory one after another
 - The modules do not use relaxed SIMD, so the smoke can differ from the AArch64 program by rounding
 - The AArch64 program holds its pages of tables and code apart, which costs 2,764 bytes of zeros

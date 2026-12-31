@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "inside_blade_center",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000000"
+        },
+        {
+          "offset": 64,
+          "hex": "000000400000003fcdcccc3d0ad7a33b0ad7a33b000000000000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "608e6abd"
+        }
+      ]
+    },
+    {
+      "name": "at_sharp_cutting_edge",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000bf0ad7233c00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "000000400000003fcdcccc3d0ad7a33b0ad7a33b000000000000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "00febbb7"
+        }
+      ]
+    },
+    {
+      "name": "outside_spine_side",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000000000000003f9a99193f00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "000000400000003fcdcccc3d0ad7a33b0ad7a33b000000000000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "e74afc3e"
+        }
+      ]
+    },
+    {
+      "name": "outside_blade_tip_xyz",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000040400000803f0000003f00000000"
+        },
+        {
+          "offset": 64,
+          "hex": "000000400000003fcdcccc3d0ad7a33b0ad7a33b000000000000000000000000"
+        },
+        {
+          "offset": 128,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:64",
+            "i32:128"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 128,
+          "hex": "9bab963f"
+        }
+      ]
+    }
+  ]
+}

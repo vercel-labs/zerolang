@@ -1,0 +1,183 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 0c                                                             ; type section (12 bytes)
+000a: 01 60 07 7f 7f 7f 7f 7f 7f 7d 01 7f                               ; (i32 bvh_nodes, i32 ray, i32 hit_out, i32 tris, i32 stack_buf, i32 n_tris, f32 tmax) -> i32 hit
+0016: 03 02                                                             ; function section
+0018: 01 00                                                             ; 1 func: type 0
+001a: 05 04                                                             ; memory section
+001c: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+0020: 07 19                                                             ; export section (25 bytes)
+0022: 02                                                                ; 2 exports
+0023: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+002c: 0c 62 76 68 5f 74 72 61 76 65 72 73 65 00 00                      ; export "bvh_traverse" func 0
+003b: 0a 91 09                                                          ; code section (1169 bytes)
+003e: 01                                                                ; 1 body
+003f: 8e 09                                                             ; body size (1166 bytes)
+0041: 02 0e 7f 1e 7d                                                    ; locals: 14 i32 (7..20), 30 f32 (21..50)
+; --- entry guards ---
+0046: 20 05 45 04 40 41 00 0f 0b                                        ; if n_tris == 0 -> 0
+004f: 20 05 41 80 02 4b 04 40 41 00 0f 0b                               ; if n_tris >u 256 -> 0
+005b: 20 01 41 d0 ff 03 4b 04 40 41 00 0f 0b                            ; if ray >u 65488 -> 0
+0068: 20 02 41 e0 ff 03 4b 04 40 41 00 0f 0b                            ; if hit_out >u 65504 -> 0
+0075: 20 04 41 80 fe 03 4b 04 40 41 00 0f 0b                            ; if stack_buf >u 65280 -> 0
+0082: 20 00 41 e0 ff 03 4b 04 40 41 00 0f 0b                            ; if bvh_nodes >u 65504 -> 0
+008f: 20 03 41 d0 ff 03 4b 04 40 41 00 0f 0b                            ; if tris >u 65488 -> 0
+; --- init state ---
+009c: 20 05 41 01 74 21 07                                              ; max_nodes (7) = n_tris << 1
+00a3: 20 05 41 02 74 21 08                                              ; budget (8) = n_tris << 2 (<= 1024)
+00aa: 20 06 21 15                                                       ; best_t (21) = tmax
+00ae: 20 01 2a 00 00 21 18                                              ; ox (24) = ray[0]
+00b5: 20 01 2a 00 04 21 19                                              ; oy (25) = ray[4]
+00bc: 20 01 2a 00 08 21 1a                                              ; oz (26) = ray[8]
+00c3: 20 01 2a 00 10 21 1b                                              ; dx (27) = ray[16]
+00ca: 20 01 2a 00 14 21 1c                                              ; dy (28) = ray[20]
+00d1: 20 01 2a 00 18 21 1d                                              ; dz (29) = ray[24]
+00d8: 20 01 2a 00 20 21 1e                                              ; ix (30) = ray[32]
+00df: 20 01 2a 00 24 21 1f                                              ; iy (31) = ray[36]
+00e6: 20 01 2a 00 28 21 20                                              ; iz (32) = ray[40]
+; push root node 0 onto stack_buf[0], sp = 1
+00ed: 20 04 41 00 36 00 00                                              ; stack_buf[0] = 0
+00f4: 41 01 21 09                                                       ; sp (9) = 1
+; --- traversal loop: block $done (outer) -> loop $trav ---
+00f8: 02 40                                                             ; block $done
+00fa: 03 40                                                             ; loop $trav
+00fc: 02 40                                                             ; block $next
+00fe: 20 09 45 0d 02                                                    ; if sp == 0 -> br $done
+0103: 20 08 45 0d 02                                                    ; if budget == 0 -> br $done
+0108: 20 09 41 01 6b 22 09                                              ; sp--
+010f: 41 02 74 20 04 6a 22 13                                           ; sp_addr (19) = stack_buf + (sp << 2)
+0117: 41 fc ff 03 4b 0d 02                                              ; if sp_addr >u 65532 -> br $done
+011e: 20 08 41 01 6b 21 08                                              ; budget--
+0125: 20 13 28 00 00 22 0c                                              ; node_idx (12) = stack_buf[sp]
+012c: 20 07 4f 0d 00                                                    ; if node_idx >=u max_nodes -> continue $trav
+0131: 20 0c 41 05 74 20 00 6a 22 0d                                     ; np (13) = bvh_nodes + (node_idx << 5)
+013b: 41 e0 ff 03 4b 0d 00                                              ; if np >u 65504 -> continue $trav
+0142: 20 0d 20 00 49 0d 00                                              ; if np <u bvh_nodes -> continue $trav
+; --- Kay-Kajiya NaN-safe AABB slab test ---
+; tmin (33) = 0.0, tmax_s (34) = best_t (21)
+0149: 43 00 00 00 00 21 21                                              ; tmin = 0.0
+0150: 20 15 21 22                                                       ; tmax_s = best_t
+; axis X: t1 (35) = (np[0] - ox) * ix, t2 (36) = (np[16] - ox) * ix
+0154: 20 0d 2a 00 00 20 18 93 20 1e 94 21 23                            ; t1 (35)
+0161: 20 0d 2a 00 10 20 18 93 20 1e 94 21 24                            ; t2 (36)
+016e: 20 23 20 24 96 22 32                                              ; lo (50) = f32.min(t1, t2)
+0175: 20 21 5e 04 40 20 32 21 21 0b                                     ; if lo > tmin: tmin = lo (NaN -> false!)
+017f: 20 23 20 24 97 22 32                                              ; hi (50) = f32.max(t1, t2)
+0186: 20 22 5d 04 40 20 32 21 22 0b                                     ; if hi < tmax_s: tmax_s = hi (NaN -> false!)
+; axis Y:
+0190: 20 0d 2a 00 04 20 19 93 20 1f 94 21 23                            ; t1
+019d: 20 0d 2a 00 14 20 19 93 20 1f 94 21 24                            ; t2
+01aa: 20 23 20 24 96 22 32                                              ; lo
+01b1: 20 21 5e 04 40 20 32 21 21 0b                                     ; if lo > tmin: tmin = lo
+01bb: 20 23 20 24 97 22 32                                              ; hi
+01c2: 20 22 5d 04 40 20 32 21 22 0b                                     ; if hi < tmax_s: tmax_s = hi
+; axis Z:
+01cc: 20 0d 2a 00 08 20 1a 93 20 20 94 21 23                            ; t1
+01d9: 20 0d 2a 00 18 20 1a 93 20 20 94 21 24                            ; t2
+01e6: 20 23 20 24 96 22 32                                              ; lo
+01ed: 20 21 5e 04 40 20 32 21 21 0b                                     ; if lo > tmin: tmin = lo
+01f7: 20 23 20 24 97 22 32                                              ; hi
+01fe: 20 22 5d 04 40 20 32 21 22 0b                                     ; if hi < tmax_s: tmax_s = hi
+; check tmax_s * 1.0000004768371582 (0x3f800004) < tmin (or unordered) -> continue
+0208: 20 22 43 04 00 80 3f 94 20 21 60 45 0d 00                         ; if !(tmax_s * 0x3f800004 >= tmin) -> continue $trav
+; read count = np[28], first = np[12]
+0216: 20 0d 28 00 1c 21 0e                                              ; count (14) = np[28]
+021d: 20 0d 28 00 0c 21 0f                                              ; first (15) = np[12]
+; --- internal node (count == 0) ---
+0224: 20 0e 45 04 40                                                    ; if count == 0
+0229: 20 09 41 3e 4b 0d 01                                              ; if sp >u 62 -> continue $trav
+0230: 20 0f 41 01 6a 22 10                                              ; right (16) = first + 1
+0237: 20 07 4f 0d 01                                                    ; if right >=u max_nodes -> continue $trav
+023c: 20 0f 20 10 4f 0d 01                                              ; if first >=u right -> continue $trav
+; push right at sp, first at sp+1
+0243: 20 09 41 02 74 20 04 6a 22 13                                     ; sp_addr = stack_buf + (sp << 2)
+024d: 41 f8 ff 03 4b 0d 01                                              ; if sp_addr >u 65528 -> continue $trav
+0254: 20 13 20 10 36 00 00                                              ; stack_buf[sp] = right
+025b: 20 13 20 0f 36 00 04                                              ; stack_buf[sp+1] = first
+0262: 20 09 41 02 6a 21 09                                              ; sp += 2
+0269: 0c 01                                                             ; br $next
+026b: 0b                                                                ; end if count == 0
+; --- leaf node (count > 0) ---
+026c: 20 0f 20 05 4f 0d 00                                              ; if first >=u n_tris -> continue $trav
+0273: 20 0e 20 05 20 0f 6b 4b 0d 00                                     ; if count >u (n_tris - first) -> continue $trav
+027d: 20 0f 20 0e 6a 21 10                                              ; end_t (16) = first + count
+0284: 20 0f 21 11                                                       ; ti (17) = first
+0288: 03 40                                                             ; loop $leaf
+028a: 20 11 20 10 4f 0d 01                                              ; if ti >=u end_t -> continue $trav
+0291: 20 08 45 0d 03                                                    ; if budget == 0 -> br $done
+0296: 20 08 41 01 6b 21 08                                              ; budget--
+029d: 20 11 41 30 6c 20 03 6a 22 12                                     ; tp (18) = tris + ti * 48
+02a7: 41 d0 ff 03 4b 0d 01                                              ; if tp >u 65488 -> continue $trav
+02ae: 20 12 20 03 49 0d 01                                              ; if tp <u tris -> continue $trav
+; load e1 (37..39) = tp[16..28], e2 (40..42) = tp[32..44]
+02b5: 20 12 2a 00 10 21 25                                              ; e1x (37)
+02bc: 20 12 2a 00 14 21 26                                              ; e1y (38)
+02c3: 20 12 2a 00 18 21 27                                              ; e1z (39)
+02ca: 20 12 2a 00 20 21 28                                              ; e2x (40)
+02d1: 20 12 2a 00 24 21 29                                              ; e2y (41)
+02d8: 20 12 2a 00 28 21 2a                                              ; e2z (42)
+; pvec (43..45) = cross(dir, e2)
+02df: 20 1c 20 2a 94 20 1d 20 29 94 93 21 2b                            ; px = dy*e2z - dz*e2y
+02ec: 20 1d 20 28 94 20 1b 20 2a 94 93 21 2c                            ; py = dz*e2x - dx*e2z
+02f9: 20 1b 20 29 94 20 1c 20 28 94 93 21 2d                            ; pz = dx*e2y - dy*e2x
+; det (46) = dot(e1, pvec)
+0306: 20 25 20 2b 94 20 26 20 2c 94 92 20 27 20 2d 94 92 22 2e          ; det (46)
+; if !(abs(det) >= 1e-8) -> next tri
+0319: 8b 43 77 cc 2b 32 60 04 40                                        ; if abs(det) >= 1e-8
+0322: 43 00 00 80 3f 20 2e 95 21 2e                                     ; inv_det (46) = 1.0 / det
+; tvec (47..49) = orig - v0
+032c: 20 18 20 12 2a 00 00 93 21 2f                                     ; tx = ox - tp[0]
+0336: 20 19 20 12 2a 00 04 93 21 30                                     ; ty = oy - tp[4]
+0340: 20 1a 20 12 2a 00 08 93 21 31                                     ; tz = oz - tp[8]
+; u (35) = dot(tvec, pvec) * inv_det
+034a: 20 2f 20 2b 94 20 30 20 2c 94 92 20 31 20 2d 94 92 20 2e 94 22 23 ; u (35)
+0360: 43 00 00 00 00 60 04 40                                           ; if u >= 0.0
+0368: 20 23 43 00 00 80 3f 5f 04 40                                     ; if u <= 1.0
+; qvec (43..45) = cross(tvec, e1)
+0372: 20 30 20 27 94 20 31 20 26 94 93 21 2b                            ; qx = ty*e1z - tz*e1y
+037f: 20 31 20 25 94 20 2f 20 27 94 93 21 2c                            ; qy = tz*e1x - tx*e1z
+038c: 20 2f 20 26 94 20 30 20 25 94 93 21 2d                            ; qz = tx*e1y - ty*e1x
+; v (36) = dot(dir, qvec) * inv_det
+0399: 20 1b 20 2b 94 20 1c 20 2c 94 92 20 1d 20 2d 94 92 20 2e 94 22 24 ; v (36)
+03af: 43 00 00 00 00 60 04 40                                           ; if v >= 0.0
+03b7: 20 23 20 24 92 43 00 00 80 3f 5f 04 40                            ; if u + v <= 1.0
+; t (50) = dot(e2, qvec) * inv_det
+03c4: 20 28 20 2b 94 20 29 20 2c 94 92 20 2a 20 2d 94 92 20 2e 94 22 32 ; t (50)
+03da: 43 00 00 00 00 60 04 40                                           ; if t >= 0.0
+03e2: 20 32 20 15 5f 04 40                                              ; if t <= best_t
+03e9: 20 32 21 15                                                       ; best_t = t
+03ed: 20 23 21 16                                                       ; best_u = u
+03f1: 20 24 21 17                                                       ; best_v = v
+03f5: 20 11 21 0b                                                       ; best_prim = ti
+03f9: 41 01 21 0a                                                       ; hit = 1
+03fd: 0b 0b 0b 0b 0b 0b 0b                                              ; end 7 ifs
+0404: 20 11 41 01 6a 22 11                                              ; ti++
+040b: 20 10 49 0d 00                                                    ; br_if $leaf (ti <u end_t)
+0410: 0b                                                                ; end loop $leaf
+0411: 0b                                                                ; end block $next
+0412: 20 14 41 01 6a 21 14                                              ; outer_i++ (single unconditional step)
+0419: 20 14 41 80 08 49 0d 00                                           ; br_if $trav (outer_i <u 1024)
+0421: 0b                                                                ; end loop $trav
+0422: 0b                                                                ; end block $done
+; --- finalize hit_out ---
+0423: 20 0a 45 04 40 41 00 0f 0b                                        ; if hit == 0 -> return 0
+042c: 20 02 20 15 38 00 00                                              ; hit_out[0] = best_t
+0433: 20 02 20 16 38 00 04                                              ; hit_out[4] = best_u
+043a: 20 02 20 17 38 00 08                                              ; hit_out[8] = best_v
+0441: 20 02 20 0b 36 00 0c                                              ; hit_out[12] = best_prim
+0448: 20 0b 41 30 6c 20 03 6a 22 12                                     ; tp = tris + best_prim * 48
+0452: 41 d0 ff 03 4b 04 40 41 00 0f 0b                                  ; if tp >u 65488 -> 0
+045d: 20 12 20 03 49 04 40 41 00 0f 0b                                  ; if tp <u tris -> 0
+; load e1, e2 of best_prim and compute normal = cross(e1, e2)
+0468: 20 12 2a 00 10 21 25                                              ; e1x
+046f: 20 12 2a 00 14 21 26                                              ; e1y
+0476: 20 12 2a 00 18 21 27                                              ; e1z
+047d: 20 12 2a 00 20 21 28                                              ; e2x
+0484: 20 12 2a 00 24 21 29                                              ; e2y
+048b: 20 12 2a 00 28 21 2a                                              ; e2z
+0492: 20 02 20 26 20 2a 94 20 27 20 29 94 93 38 00 10                   ; hit_out[16] = e1y*e2z - e1z*e2y
+04a2: 20 02 20 27 20 28 94 20 25 20 2a 94 93 38 00 14                   ; hit_out[20] = e1z*e2x - e1x*e2z
+04b2: 20 02 20 25 20 29 94 20 26 20 28 94 93 38 00 18                   ; hit_out[24] = e1x*e2y - e1y*e2x
+04c2: 20 02 43 00 00 00 00 38 00 1c                                     ; hit_out[28] = 0.0
+04cc: 41 01                                                             ; result = 1
+04ce: 0b                                                                ; end func
