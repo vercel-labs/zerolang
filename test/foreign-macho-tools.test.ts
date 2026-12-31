@@ -1448,4 +1448,53 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const parsedManySegs = parseForeignMachO(manySegBuf);
   assert.equal(parsedManySegs.ok, false);
   assert.equal(parsedManySegs.code, "macho-too-many-segments");
+
+  // 39. Security regression (straddling `cmds_end` boundary, x86-64 AND ARM64):
+  //     (a) x86-64 `jmp rel32` (`e9` at `cmds_end - 1`, 4-byte displacement at `cmds_end..cmds_end+3`)
+  //         straddling the Mach-O header/code boundary straight onto `_helper`'s `syscall` MUST be caught!
+  const straddleHdrX64 = new Uint8Array(hdrJrcxz);
+  // Clear earlier `e3 25` at 0xde and place `e9` at cmds_end - 1 = 247 (0xf7), displacement at 248..251 (0xf8..0xfb):
+  //   VA = 0x1000000f7, nextIp = 0x1000000fc, target = 0x100000105 (`syscall`) -> rel32 = 0x105 - 0xfc = 9!
+  straddleHdrX64[0xde] = 0;
+  straddleHdrX64[0xdf] = 0;
+  straddleHdrX64[247] = 0xe9;
+  new DataView(straddleHdrX64.buffer).setInt32(248, 0x105 - 252, true);
+  const invStradX64 = buildForeignMachOSyscallInventory(straddleHdrX64);
+  assert.equal(invStradX64.ok, true);
+  assert.equal(invStradX64.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(straddleHdrX64, { allowedSyscalls: ["write"] }).ok, false);
+
+  //     (b) ARM64 `b` straddling `cmds_end` (`cmds_end - 2..cmds_end + 1`) targeting `_helper`'s `svc #0x80`
+  //         (and ARM64 `b` placed right at `cmds_end - 4` targeting `_helper + 4`) MUST be caught!
+  const straddleHdrArm = new Uint8Array(0x1000);
+  const shadv = new DataView(straddleHdrArm.buffer);
+  shadv.setUint32(0, 0xfeedfacf, true);
+  shadv.setUint32(4, CPU_TYPE_ARM64, true);
+  shadv.setUint32(12, 2, true);
+  shadv.setUint32(16, 2, true);
+  shadv.setUint32(20, hjSegSz + hjSymSz + 40, true); // cmds_end = 248 (0xf8)
+  shadv.setUint32(32, 0x19, true); shadv.setUint32(36, hjSegSz, true);
+  writeFixedStr(straddleHdrArm, 40, "__TEXT", 16);
+  shadv.setBigUint64(56, 0x100000000n, true); shadv.setBigUint64(64, 0x1000n, true);
+  shadv.setBigUint64(72, 0n, true); shadv.setBigUint64(80, 0x1000n, true);
+  shadv.setUint32(88, 5, true); shadv.setUint32(92, 5, true); shadv.setUint32(96, 1, true);
+  writeFixedStr(straddleHdrArm, 104, "__text", 16); writeFixedStr(straddleHdrArm, 120, "__TEXT", 16);
+  shadv.setBigUint64(136, 0x100000100n, true); shadv.setBigUint64(144, 12n, true);
+  shadv.setUint32(152, 0x100, true); shadv.setUint32(168, 0x80000400, true);
+  shadv.setUint32(184, 0x02, true); shadv.setUint32(188, hjSymSz + 40, true);
+  shadv.setUint32(192, 0x400, true); shadv.setUint32(196, 1, true);
+  shadv.setUint32(200, 0x500, true); shadv.setUint32(204, 16, true);
+  // Write `_helper` @ 0x100: `movz x16, #4; svc #0x80; ret`
+  for (let i = 0; i < armHelperBytes.length; i++) straddleHdrArm[0x100 + i] = armHelperBytes[i]!;
+  shadv.setUint32(0x400, 1, true); straddleHdrArm[0x404] = 0x0f; straddleHdrArm[0x405] = 1;
+  shadv.setBigUint64(0x408, 0x100000100n, true);
+  writeFixedStr(straddleHdrArm, 0x501, "_helper", 8);
+  // Place ARM64 `b` straddling `cmds_end = 248` at bytes 246..249 targeting 0x100000104 (actually delta = +18 -> unaligned,
+  // OR place `b` at 246..249 with imm26 = +4 -> 246+16 = 262 inside `_helper` + `svc #0x80` at 260..264!):
+  // Specifically, 246 + 4*4 = 262 = 0x106 (mid-instruction inside `_helper`'s `svc #0x80` 0x104..0x108 -> fails closed!)
+  shadv.setUint32(246, 0x14000004, true);
+  const invStradArm = buildForeignMachOSyscallInventory(straddleHdrArm);
+  assert.equal(invStradArm.ok, true);
+  assert.equal(invStradArm.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(straddleHdrArm, { allowedSyscalls: ["write"] }).ok, false);
 });
