@@ -38,6 +38,7 @@ import {
 
 export const FOREIGN_MACHO_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-macho-syscall-inventory-v1";
 const MAX_MACHO_INVENTORY_SITES = 4096;
+const MAX_MACHO_SCAN_RANGES = 32768;
 const MAX_SYMBOL_DECODE_BYTES = 131072;
 const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
 
@@ -289,7 +290,9 @@ function buildInventoryFromParsed(
   const stubCallCounts = new Map<string, number>();
   let falsePositivesFiltered = 0;
   let totalDecodedBytes = 0;
+  let scanRangeCount = 0;
   let truncated = false;
+  const seenGapRanges = new Set<string>();
 
   const textSymbols: MachOSymbolEntry[] = [];
   for (let i = 0; i < macho.symbols.length; i++) {
@@ -305,7 +308,13 @@ function buildInventoryFromParsed(
 
   const scanRange = (symName: string | null, startVa: number, fileOff: number, size: number): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
-    if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+    if (symName === null) {
+      const gapKey = `${String(fileOff)}:${String(size)}`;
+      if (seenGapRanges.has(gapKey)) return;
+      seenGapRanges.add(gapKey);
+    }
+    scanRangeCount += 1;
+    if (scanRangeCount > MAX_MACHO_SCAN_RANGES || sites.length >= MAX_MACHO_INVENTORY_SITES) {
       truncated = true;
       return;
     }

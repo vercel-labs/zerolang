@@ -203,6 +203,33 @@ function readCStringBounded(b: Uint8Array, start: number, limit: number, maxChar
   return out;
 }
 
+function upperBound(sorted: readonly number[], target: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid]! <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function findSectionForAddrSorted(
+  sectionsByAddr: readonly MachOSection64[],
+  addr: number,
+): MachOSection64 | null {
+  let lo = 0;
+  let hi = sectionsByAddr.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sectionsByAddr[mid]!.addr <= addr) lo = mid + 1;
+    else hi = mid;
+  }
+  if (lo === 0) return null;
+  const cand = sectionsByAddr[lo - 1]!;
+  return addr >= cand.addr && addr < cand.addr + cand.size ? cand : null;
+}
+
 /** Reads a regular Mach-O binary without following symlinks and enforcing `maxBytes`. */
 export function readForeignMachOFileBounded(path: string, maxBytes: number = MAX_FOREIGN_MACHO_BYTES): ReadMachOResult {
   if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
@@ -626,19 +653,17 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
     list.push(d.vaddr);
   }
+  const sectionsByAddr = sections.slice().sort((a, b) => a.addr - b.addr);
   for (let i = 0; i < funcStartAddrs.length; i++) {
     const a = funcStartAddrs[i]!;
-    for (let s = 0; s < sections.length; s++) {
-      const sec = sections[s]!;
-      if (a >= sec.addr && a < sec.addr + sec.size) {
-        let list = boundsBySection.get(sec.index);
-        if (list === undefined) {
-          list = [];
-          boundsBySection.set(sec.index, list);
-        }
-        list.push(a);
-        break;
+    const sec = findSectionForAddrSorted(sectionsByAddr, a);
+    if (sec !== null) {
+      let list = boundsBySection.get(sec.index);
+      if (list === undefined) {
+        list = [];
+        boundsBySection.set(sec.index, list);
       }
+      list.push(a);
     }
   }
   for (const [, list] of boundsBySection) {
@@ -653,14 +678,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     const rel = d.vaddr - sec.addr;
     const fileOffset = sec.isZeroFill ? 0 : sec.offset + rel;
     const sortedStarts = boundsBySection.get(d.sectionIndex) ?? [];
-    let nextAddr = sec.addr + sec.size;
-    for (let k = 0; k < sortedStarts.length; k++) {
-      const cand = sortedStarts[k]!;
-      if (cand > d.vaddr) {
-        nextAddr = cand;
-        break;
-      }
-    }
+    const nextIdx = upperBound(sortedStarts, d.vaddr);
+    const nextAddr = nextIdx < sortedStarts.length ? sortedStarts[nextIdx]! : sec.addr + sec.size;
     const size = Math.max(0, nextAddr - d.vaddr);
     const unprefixed = d.name.startsWith("_") ? d.name.slice(1) : d.name;
     symbols.push({
