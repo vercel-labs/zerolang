@@ -1,0 +1,50 @@
+0000: 48 85 d2                    ; test rdx, rdx               ; dst_w == 0?
+0003: 0f 84 b1 00 00 00           ; jz ret_zero                 ; -> 0x00ba
+0009: 48 85 c9                    ; test rcx, rcx               ; dst_h == 0?
+000c: 0f 84 a8 00 00 00           ; jz ret_zero                 ; -> 0x00ba
+0012: 48 81 fa 00 08 00 00        ; cmp rdx, 2048               ; dst_w > 2048?
+0019: 0f 87 9b 00 00 00           ; ja ret_zero                 ; -> 0x00ba
+001f: 48 81 f9 00 08 00 00        ; cmp rcx, 2048               ; dst_h > 2048?
+0026: 0f 87 8e 00 00 00           ; ja ret_zero                 ; -> 0x00ba
+002c: b8 00 00 80 3e              ; mov eax, 0x3e800000         ; 0.25f bits
+0031: 66 0f 6e e0                 ; movd xmm4, eax              ; 0.25f
+0035: 0f c6 e4 00                 ; shufps xmm4, xmm4, 0        ; broadcast 0.25f
+0039: 4c 8d 04 12                 ; lea r8, [rdx+rdx]           ; src_w = 2 * dst_w
+003d: 45 31 c9                    ; xor r9d, r9d                ; y = 0
+0040: 49 39 c9                    ; yloop: cmp r9, rcx          ; y >= dst_h?
+0043: 73 6d                       ; jae done                    ; -> 0x00b2
+0045: 45 31 d2                    ; xor r10d, r10d              ; x = 0
+0048: 49 39 d2                    ; xloop: cmp r10, rdx         ; x >= dst_w?
+004b: 73 60                       ; jae ynext                   ; -> 0x00ad
+004d: 4b 8d 04 09                 ; lea rax, [r9+r9]            ; 2*y
+0051: 49 0f af c0                 ; imul rax, r8                ; row0 = 2*y * src_w
+0055: 4f 8d 1c 12                 ; lea r11, [r10+r10]          ; 2*x
+0059: 49 01 c3                    ; add r11, rax                ; idx00 = row0 + 2*x
+005c: 49 c1 e3 04                 ; shl r11, 4                  ; byte off00
+0060: 42 0f 10 04 1f              ; movups xmm0, [rdi+r11]      ; p00
+0065: 42 0f 10 4c 1f 10           ; movups xmm1, [rdi+r11+16]   ; p10
+006b: 0f 58 c1                    ; addps xmm0, xmm1
+006e: 4b 8d 44 09 01              ; lea rax, [r9+r9+1]          ; 2*y + 1
+0073: 49 0f af c0                 ; imul rax, r8                ; row1 = (2*y+1) * src_w
+0077: 4f 8d 1c 12                 ; lea r11, [r10+r10]          ; 2*x
+007b: 49 01 c3                    ; add r11, rax                ; idx01 = row1 + 2*x
+007e: 49 c1 e3 04                 ; shl r11, 4                  ; byte off01
+0082: 42 0f 10 0c 1f              ; movups xmm1, [rdi+r11]      ; p01
+0087: 42 0f 10 54 1f 10           ; movups xmm2, [rdi+r11+16]   ; p11
+008d: 0f 58 c1                    ; addps xmm0, xmm1
+0090: 0f 58 c2                    ; addps xmm0, xmm2
+0093: 0f 59 c4                    ; mulps xmm0, xmm4            ; * 0.25f
+0096: 4c 89 c8                    ; mov rax, r9                 ; y
+0099: 48 0f af c2                 ; imul rax, rdx               ; y * dst_w
+009d: 4c 01 d0                    ; add rax, r10                ; dst_idx = y*dst_w + x
+00a0: 48 c1 e0 04                 ; shl rax, 4
+00a4: 0f 11 04 06                 ; movups [rsi+rax], xmm0      ; dst[dst_idx] = avg
+00a8: 49 ff c2                    ; inc r10                     ; x++
+00ab: eb 9b                       ; jmp xloop                   ; -> 0x0048
+00ad: 49 ff c1                    ; ynext: inc r9               ; y++
+00b0: eb 8e                       ; jmp yloop                   ; -> 0x0040
+00b2: 48 89 d0                    ; done: mov rax, rdx          ; dst_w
+00b5: 48 0f af c1                 ; imul rax, rcx               ; return dst_w * dst_h
+00b9: c3                          ; ret
+00ba: 31 c0                       ; ret_zero: xor eax, eax      ; return 0
+00bc: c3                          ; ret

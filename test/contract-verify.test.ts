@@ -1072,6 +1072,18 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
+  // Wave 1A PR-12a (linear float32 HDR pipeline: `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` spans on AArch64);
+  // all verified under their own profiles by `zero catalog verify --dir`.
+  { id: "tex/sample_bilinear_f32", code: "capacity-overflow" },
+  { id: "tex-arm64/sample_bilinear_f32", code: "illegal-memory-access" },
+  { id: "img/hdr_downsample_box_f32", code: "capacity-overflow" },
+  { id: "img-arm64/hdr_downsample_box_f32", code: "illegal-memory-access" },
+  { id: "img/bloom_hdr_f32", code: "capacity-overflow" },
+  { id: "img-arm64/bloom_hdr_f32", code: "illegal-memory-access" },
+  { id: "img/tonemap_hdr_camera_f32", code: "capacity-overflow" },
+  { id: "img-arm64/tonemap_hdr_camera_f32", code: "illegal-memory-access" },
+  { id: "gfx2d/splat_streak_hdr_f32", code: "capacity-overflow" },
+  { id: "gfx2d-arm64/splat_streak_hdr_f32", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
