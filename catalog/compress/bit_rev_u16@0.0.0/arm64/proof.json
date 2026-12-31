@@ -1,13 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-aarch64",
-  "reg_bindings": {
-    "val": "x0",
-    "nbits": "x1"
-  },
-  "ret_bindings": {
-    "reversed": "x0"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -79,23 +72,50 @@
             }
           },
           {
-            "op": "ult",
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "param",
+                "name": "val"
+              },
+              "b": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              }
+            }
+          },
+          {
+            "op": "eq",
             "a": {
               "op": "reg",
               "name": "x2",
               "sort": "u64"
             },
             "b": {
-              "op": "shl",
+              "op": "lshr",
               "a": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 1
+                "op": "let",
+                "name": "r15"
               },
               "b": {
-                "op": "reg",
-                "name": "x3",
-                "sort": "u64"
+                "op": "sub",
+                "a": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 15
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "x3",
+                  "sort": "u64"
+                }
               }
             }
           }

@@ -1,0 +1,72 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "src": "rdi",
+    "len": "esi",
+    "pos": "edx"
+  },
+  "ret_bindings": {
+    "packed": "rax"
+  },
+  "invariants": [
+    {
+      "label": "ws_loop",
+      "offset": "0x5",
+      "ranking": {
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "reg",
+            "name": "rdx",
+            "sort": "u64"
+          },
+          "b": {
+            "op": "reg",
+            "name": "rsi",
+            "sort": "u64"
+          }
+        },
+        "then": {
+          "op": "sub",
+          "a": {
+            "op": "reg",
+            "name": "rsi",
+            "sort": "u64"
+          },
+          "b": {
+            "op": "reg",
+            "name": "rdx",
+            "sort": "u64"
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "src"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+; json-arm64/write_null (linux-aarch64, zerolang-leaf-arm64-v1)
+; x0 = dst, x1 = cap -> x0 = 4 on success, -1 if cap < 4
+0000: 3f 10 00 f1 ; cmp x1, #4
+0004: 43 01 00 54 ; b.lo fail
+0008: c2 0d 80 52 ; movz w2, #0x6e
+000c: 02 00 00 39 ; strb w2, [x0, #0]
+0010: a2 0e 80 52 ; movz w2, #0x75
+0014: 02 04 00 39 ; strb w2, [x0, #1]
+0018: 82 0d 80 52 ; movz w2, #0x6c
+001c: 02 08 00 39 ; strb w2, [x0, #2]
+0020: 02 0c 00 39 ; strb w2, [x0, #3]
+0024: 80 00 80 d2 ; movz x0, #4
+0028: c0 03 5f d6 ; ret
+002c: 00 00 80 92 ; fail: movn x0, #0
+0030: c0 03 5f d6 ; ret

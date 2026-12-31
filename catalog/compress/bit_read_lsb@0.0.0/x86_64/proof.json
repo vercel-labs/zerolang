@@ -1,15 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-x86_64",
-  "reg_bindings": {
-    "src": "rdi",
-    "src_len": "rsi",
-    "bit_pos": "rdx",
-    "nbits": "rcx"
-  },
-  "ret_bindings": {
-    "bits": "rax"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -17,9 +8,8 @@
       "ranking": {
         "op": "sub",
         "a": {
-          "op": "reg",
-          "name": "r8",
-          "sort": "u64"
+          "op": "param",
+          "name": "nbits"
         },
         "b": {
           "op": "reg",
@@ -32,6 +22,67 @@
         "args": [
           {
             "op": "mem_unchanged_all"
+          },
+          {
+            "op": "and",
+            "args": [
+              {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "nbits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 24
+                }
+              },
+              {
+                "op": "uge",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "bit_pos"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "nbits"
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "bit_pos"
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "bit_pos"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "nbits"
+                  }
+                },
+                "b": {
+                  "op": "shl",
+                  "a": {
+                    "op": "param",
+                    "name": "src_len"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              }
+            ]
           },
           {
             "op": "eq",
@@ -84,18 +135,6 @@
           {
             "op": "ule",
             "a": {
-              "op": "param",
-              "name": "nbits"
-            },
-            "b": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 24
-            }
-          },
-          {
-            "op": "ule",
-            "a": {
               "op": "reg",
               "name": "r9",
               "sort": "u64"
@@ -106,23 +145,338 @@
             }
           },
           {
-            "op": "ult",
+            "op": "eq",
             "a": {
               "op": "reg",
               "name": "rax",
               "sort": "u64"
             },
             "b": {
-              "op": "shl",
+              "op": "bitand",
               "a": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 1
+                "op": "lshr",
+                "a": {
+                  "op": "bitor",
+                  "a": {
+                    "op": "bitor",
+                    "a": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "ult",
+                        "a": {
+                          "op": "add",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "param",
+                              "name": "bit_pos"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 3
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 0
+                          }
+                        },
+                        "b": {
+                          "op": "param",
+                          "name": "src_len"
+                        }
+                      },
+                      "then": {
+                        "op": "zext",
+                        "target": "u64",
+                        "x": {
+                          "op": "load_u8",
+                          "mem": "pre",
+                          "ptr": "src",
+                          "off": {
+                            "op": "add",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "bit_pos"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 3
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 0
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 0
+                      }
+                    },
+                    "b": {
+                      "op": "shl",
+                      "a": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "ult",
+                          "a": {
+                            "op": "add",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "bit_pos"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 3
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "src_len"
+                          }
+                        },
+                        "then": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "load_u8",
+                            "mem": "pre",
+                            "ptr": "src",
+                            "off": {
+                              "op": "add",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "param",
+                                  "name": "bit_pos"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 3
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 1
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 0
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 8
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "bitor",
+                    "a": {
+                      "op": "shl",
+                      "a": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "ult",
+                          "a": {
+                            "op": "add",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "bit_pos"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 3
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 2
+                            }
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "src_len"
+                          }
+                        },
+                        "then": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "load_u8",
+                            "mem": "pre",
+                            "ptr": "src",
+                            "off": {
+                              "op": "add",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "param",
+                                  "name": "bit_pos"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 3
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 2
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 0
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 16
+                      }
+                    },
+                    "b": {
+                      "op": "shl",
+                      "a": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "ult",
+                          "a": {
+                            "op": "add",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "param",
+                                "name": "bit_pos"
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 3
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 3
+                            }
+                          },
+                          "b": {
+                            "op": "param",
+                            "name": "src_len"
+                          }
+                        },
+                        "then": {
+                          "op": "zext",
+                          "target": "u64",
+                          "x": {
+                            "op": "load_u8",
+                            "mem": "pre",
+                            "ptr": "src",
+                            "off": {
+                              "op": "add",
+                              "a": {
+                                "op": "lshr",
+                                "a": {
+                                  "op": "param",
+                                  "name": "bit_pos"
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u64",
+                                  "v": 3
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u64",
+                                "v": 3
+                              }
+                            }
+                          }
+                        },
+                        "else": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 0
+                        }
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 24
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "bitand",
+                  "a": {
+                    "op": "param",
+                    "name": "bit_pos"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 7
+                  }
+                }
               },
               "b": {
-                "op": "reg",
-                "name": "r9",
-                "sort": "u64"
+                "op": "sub",
+                "a": {
+                  "op": "shl",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
               }
             }
           }
