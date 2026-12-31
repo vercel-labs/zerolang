@@ -998,18 +998,20 @@ export function runCatalogProveShard(opts: {
 
         // Bounded fresh-seed retry on undecided UNKNOWN/TIMEOUT (never REFUTED/VACUOUS/ERROR,
         // and never retrying already-pinned known-failing entries). When UNKNOWN was caused
-        // solely by rlimit exhaustion, also bump rlimit to retryRlimit and scale wall timeout
-        // proportionally so slower runners finish the higher step budget deterministically.
+        // solely by rlimit exhaustion — or when a slow runner hit TIMEOUT before finishing the
+        // base rlimit — bump rlimit to retryRlimit and scale wall timeout proportionally so
+        // fast and slow runners execute the exact same deterministic retry budget.
         for (let attempt = 1; !ok && !isPinnedKnownEntry && attempt <= maxRetries; attempt++) {
           if (verdict !== "UNKNOWN" && verdict !== "TIMEOUT") break;
-          if (
-            verdict === "UNKNOWN" &&
+          const canBumpBudget =
             retryRlimit !== null &&
             currentRlimit !== undefined &&
             retryRlimit > currentRlimit &&
-            last.repObj !== null &&
-            isResourceExhaustionUnknown(last.repObj, currentRlimit)
-          ) {
+            (verdict === "TIMEOUT" ||
+              (verdict === "UNKNOWN" &&
+                last.repObj !== null &&
+                isResourceExhaustionUnknown(last.repObj, currentRlimit)));
+          if (canBumpBudget) {
             currentTimeoutMs = computeRetryTimeoutMs(timeoutMs, rlimit, retryRlimit);
             currentRlimit = retryRlimit;
             retriedWithRlimit = retryRlimit;
