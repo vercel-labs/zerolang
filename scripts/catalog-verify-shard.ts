@@ -7,15 +7,16 @@
  * bundle's manifest seal on every run (`validateBundleDir`) before consulting the cache, and
  * verifies uncached bundles in-process via `verifyCatalogBundle`.
  *
- * `--paths-from FILE` narrows the target set to the bundles that contain one of the
- * repo-relative paths listed in FILE (one per line), which is how a pull-request run
- * verifies only the bundles the pull request touches. `--reconcile` still checks the
- * whole catalog layout.
+ * `--paths-json FILE` (a JSON array of paths) and `--paths-from FILE` (one path per line)
+ * narrow the target set to the bundles that contain one of the repo-relative paths, which is
+ * how a pull-request run verifies only the bundles the pull request touches. A path is
+ * pull-request-controlled text, so JSON is the form CI uses and a path holding a control
+ * character is refused either way. `--reconcile` still checks the whole catalog layout.
  *
  * Usage:
  *   node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile]
  *     [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR]
- *     [--paths-from FILE]
+ *     [--paths-from FILE] [--paths-json FILE]
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
@@ -695,7 +696,41 @@ function readPathsFile(path: string | undefined): readonly string[] | null {
   } catch (err) {
     throw new Error(`--paths-from ${path}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+  return assertSafePaths(text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0), "--paths-from");
+}
+
+/**
+ * Reads the JSON array the CI classification publishes. JSON escapes every control character,
+ * so this is the form that may carry paths a pull request controls; a path that still holds one
+ * after decoding is refused rather than verified.
+ */
+function readPathsJson(path: string | undefined): readonly string[] | null {
+  if (path === undefined || path.length === 0) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (err) {
+    throw new Error(`--paths-json ${path}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  if (!Array.isArray(parsed)) throw new Error(`--paths-json ${path}: expected a JSON array of paths`);
+  const paths: string[] = [];
+  for (let i = 0; i < parsed.length; i++) {
+    const value: unknown = parsed[i];
+    if (typeof value !== "string") throw new Error(`--paths-json ${path}: entry ${String(i)} is not a string`);
+    if (value.length > 0) paths.push(value);
+  }
+  return assertSafePaths(paths, "--paths-json");
+}
+
+function assertSafePaths(paths: readonly string[], source: string): readonly string[] {
+  for (let i = 0; i < paths.length; i++) {
+    // Control characters (newline, carriage return, NUL, escape, ...) have no business in a
+    // repository path; a path that carries one is refused rather than passed to git or a log.
+    if (/[\u0000-\u001f\u007f]/.test(paths[i]!)) {
+      throw new Error(`${source}: refusing a path with a control character`);
+    }
+  }
+  return paths;
 }
 
 function runCli(argv: readonly string[]): number {
@@ -708,7 +743,7 @@ function runCli(argv: readonly string[]): number {
 
   if (has("--help") || has("-h")) {
     process.stdout.write(
-      "Usage: node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile] [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR] [--paths-from FILE]\n",
+      "Usage: node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile] [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR] [--paths-from FILE] [--paths-json FILE]\n",
     );
     return 0;
   }
@@ -779,7 +814,7 @@ function runCli(argv: readonly string[]): number {
       cacheDir: flag("--cache-dir") ?? null,
       noCache: has("--no-cache"),
       runCases: !has("--static-only"),
-      pathsFrom: readPathsFile(flag("--paths-from")),
+      pathsFrom: readPathsJson(flag("--paths-json")) ?? readPathsFile(flag("--paths-from")),
     });
   } catch (err) {
     process.stderr.write((err instanceof Error ? err.message : String(err)) + "\n");

@@ -374,3 +374,58 @@ test("catalog-verify-shard refuses in-repo cache directories and forged unauthen
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("catalog-verify-shard --paths-json decodes the list CI publishes and refuses unsafe paths", () => {
+  const all = discoverCatalogBundles(join(ROOT, "catalog"));
+  const target = all[0]!;
+  const relFile = `${relative(ROOT, target.bundleDir).split("\\").join("/")}/manifest.json`;
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-paths-json-"));
+  try {
+    const jsonFile = join(tmp, "changed.json");
+    writeFileSync(jsonFile, JSON.stringify([relFile]), "utf8");
+    const run = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", jsonFile, "--static-only", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stderr || run.stdout);
+    const parsed = JSON.parse(run.stdout) as { ok: boolean; selectedBundles: number; selectionPaths: string[] | null };
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.selectionPaths, [relFile]);
+    assert.ok(parsed.selectedBundles !== null && parsed.selectedBundles >= 1);
+
+    // A path a pull request controls may not reach git or a log with a control character in it.
+    const controlFile = join(tmp, "control.json");
+    writeFileSync(controlFile, JSON.stringify([`catalog/evil\nrun_ci=false`]), "utf8");
+    const control = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", controlFile, "--static-only", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(control.status, 2, control.stdout);
+    assert.match(control.stderr, /control character/);
+
+    // Negative controls: malformed JSON and a non-string entry fail closed.
+    const badJson = join(tmp, "bad.json");
+    writeFileSync(badJson, "{not json", "utf8");
+    const malformed = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", badJson],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(malformed.status, 2);
+
+    const badEntry = join(tmp, "entry.json");
+    writeFileSync(badEntry, JSON.stringify([7]), "utf8");
+    const entry = spawnSync(
+      process.execPath,
+      ["scripts/catalog-verify-shard.ts", "--paths-json", badEntry],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(entry.status, 2);
+    assert.match(entry.stderr, /not a string/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

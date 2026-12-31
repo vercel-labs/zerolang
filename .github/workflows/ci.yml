@@ -48,7 +48,7 @@ jobs:
       docs_only: ${{ steps.filter.outputs.docs_only }}
       heavy: ${{ steps.tier.outputs.heavy }}
       catalog_changed: ${{ steps.filter.outputs.catalog_changed }}
-      catalog_paths: ${{ steps.filter.outputs.catalog_paths }}
+      catalog_paths_json: ${{ steps.filter.outputs.catalog_paths_json }}
     steps:
       - name: Check out PR commits for diff
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
@@ -64,24 +64,51 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          catalog_file="$RUNNER_TEMP/catalog-changed-paths.txt"
+          # A changed path is attacker-controlled text: a pull request may add a file with any
+          # name, newlines and the output-file delimiters included. So the path list never goes
+          # into $GITHUB_OUTPUT as text. It leaves as one line of JSON, which escapes every
+          # control character, and the classification outputs (run_ci, docs_only,
+          # catalog_changed) are written separately from the path data and never derived from it.
+          # A path holding a newline or any other control character fails the whole run first.
+          catalog_file="$RUNNER_TEMP/catalog-changed-paths.nul"
           : > "$catalog_file"
-          emit_catalog_paths() {
-            echo "catalog_changed=$1" >> "$GITHUB_OUTPUT"
-            {
-              echo "catalog_paths<<ZEROLANG_CATALOG_PATHS"
-              cat "$catalog_file"
-              echo "ZEROLANG_CATALOG_PATHS"
-            } >> "$GITHUB_OUTPUT"
+          write_output() {
+            # Single token values only; no value is ever read from a filename.
+            printf '%s=%s\n' "$1" "$2" >> "$GITHUB_OUTPUT"
+          }
+          emit_catalog_paths_json() {
+            node -e '
+              const fs = require("node:fs");
+              const raw = fs.readFileSync(process.argv[1], "utf8");
+              const paths = raw.split("\u0000").filter((p) => p.length > 0);
+              process.stdout.write(JSON.stringify(paths));
+            ' "$catalog_file"
           }
           if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "merge_group" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            emit_catalog_paths "true"
+            write_output run_ci "true"
+            write_output docs_only "false"
+            write_output catalog_changed "true"
+            write_output catalog_paths_json "[]"
             echo "Non-pull-request event ($EVENT_NAME): the heavy tier runs, nothing to narrow."
             exit 0
           fi
-          if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+          if [ "$EVENT_NAME" = "merge_group" ]; then
+            # A merge group's HEAD is a merge commit, but its first parent is not necessarily
+            # the group's base: with several queued pull requests, earlier group entries sit in
+            # HEAD's first-parent history. Diffing against the group's base_sha therefore covers
+            # every change the group carries, so a documentation-only final pull request can
+            # never hide the queued code changes in front of it.
+            if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "cannot diff this merge_group run: no base commit" >&2
+              exit 1
+            fi
+            if ! git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            diff_args=("$BASE_SHA" HEAD)
+          elif git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
+            # A pull_request HEAD is the ephemeral merge of the pull request onto its base, so
+            # its first parent is exactly the base the pull request is measured against.
             diff_args=(HEAD^1 HEAD)
           else
             if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
@@ -96,6 +123,22 @@ jobs:
           diff_file="$(mktemp)"
           trap 'rm -f "$diff_file"' EXIT
           git -c core.quotepath=false diff --no-renames --name-only -z "${diff_args[@]}" > "$diff_file"
+          # Fail closed before writing any output: a path with a newline, a carriage return, an
+          # escape, or any other control character is either a mistake or an attempt to forge
+          # outputs, and either way the run stops here without publishing a classification.
+          bad_paths=0
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              *[[:cntrl:]]*)
+                printf 'changed path rejected (control character): %q\n' "$file" >&2
+                bad_paths=$((bad_paths + 1))
+                ;;
+            esac
+          done < "$diff_file"
+          if [ "$bad_paths" -ne 0 ]; then
+            echo "refusing to classify a diff with $bad_paths path(s) holding control characters" >&2
+            exit 1
+          fi
           seen_any="false"
           docs_only="true"
           while IFS= read -r -d '' file; do
@@ -117,30 +160,39 @@ jobs:
           done < "$diff_file"
           while IFS= read -r -d '' file; do
             case "$file" in
-              catalog/*) printf '%s\n' "$file" >> "$catalog_file" ;;
+              catalog/*) printf '%s\0' "$file" >> "$catalog_file" ;;
             esac
           done < "$diff_file"
           if [ -s "$catalog_file" ]; then
-            emit_catalog_paths "true"
-            echo "Catalog paths touched: $(wc -l < "$catalog_file")"
+            write_output catalog_changed "true"
+            echo "Catalog paths touched: $(node -e 'process.stdout.write(String(require("node:fs").readFileSync(process.argv[1], "utf8").split("\u0000").filter((p) => p.length > 0).length))' "$catalog_file")"
           else
-            emit_catalog_paths "false"
+            write_output catalog_changed "false"
+          fi
+          catalog_json="$(emit_catalog_paths_json)"
+          if [ "${#catalog_json}" -gt 524288 ]; then
+            # One step output is limited to 1 MiB. Failing here is deliberate: a truncated list
+            # would verify a subset of the bundles while the gate reported a pass.
+            echo "the changed catalog path list is too large for one step output (${#catalog_json} bytes); split the change" >&2
+            exit 1
           fi
           if [ "$seen_any" != "true" ]; then
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Empty PR diff: failing closed and running full CI."
+            write_output run_ci "true"
+            write_output docs_only "false"
+            write_output catalog_paths_json "$catalog_json"
+            echo "Empty PR diff: failing closed and running the checks."
             exit 0
           fi
           if [ "$docs_only" = "true" ]; then
-            echo "run_ci=false" >> "$GITHUB_OUTPUT"
-            echo "docs_only=true" >> "$GITHUB_OUTPUT"
+            write_output run_ci "false"
+            write_output docs_only "true"
             echo "Docs/CHANGELOG-only PR: skipping every check job."
           else
-            echo "run_ci=true" >> "$GITHUB_OUTPUT"
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            write_output run_ci "true"
+            write_output docs_only "false"
             echo "Non-doc changes detected: running the light tier (the heavy shards run after merge)."
           fi
+          write_output catalog_paths_json "$catalog_json"
 
       - name: Choose CI tier
         id: tier
@@ -237,7 +289,11 @@ jobs:
         run: |
           set -euo pipefail
           LIVE_BASE_SHA=""
-          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
+          if [ "$EVENT_NAME" = "merge_group" ] && [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            # As in the diff above: a merge group's first parent may be an earlier queued
+            # entry, so the ratchet is measured against the group's base.
+            LIVE_BASE_SHA="$BASE_SHA"
+          elif [ "$EVENT_NAME" = "pull_request" ]; then
             mapfile -t MERGE_PARENTS < <(git cat-file -p HEAD | awk '/^parent /{print $2}')
             if [ "${#MERGE_PARENTS[@]}" -ge 2 ] && [[ "${MERGE_PARENTS[0]}" =~ ^[0-9a-f]{40}$ ]]; then
               LIVE_BASE_SHA="${MERGE_PARENTS[0]}"
@@ -1239,13 +1295,18 @@ jobs:
       - name: Run in-process catalog verification on the changed bundles
         env:
           CATALOG_CHANGED: ${{ needs.changes.outputs.catalog_changed }}
-          CATALOG_PATHS: ${{ needs.changes.outputs.catalog_paths }}
+          CATALOG_PATHS_JSON: ${{ needs.changes.outputs.catalog_paths_json }}
         run: |
           set -euo pipefail
-          paths_file="$RUNNER_TEMP/catalog-changed-paths.txt"
-          printf '%s\n' "$CATALOG_PATHS" > "$paths_file"
-          echo "catalog_changed=$CATALOG_CHANGED; $(grep -c . "$paths_file" || true) changed catalog path(s)"
-          node scripts/catalog-verify-shard.ts --no-cache --paths-from "$paths_file" --json > /tmp/catalog-verify-changed.json
+          paths_file="$RUNNER_TEMP/catalog-changed-paths.json"
+          if [ -z "${CATALOG_PATHS_JSON:-}" ]; then
+            echo "the changed-path list is missing from the classification" >&2
+            exit 1
+          fi
+          # The list is JSON, so it is decoded here and never split, joined, or echoed as text.
+          printf '%s' "$CATALOG_PATHS_JSON" > "$paths_file"
+          echo "catalog_changed=$CATALOG_CHANGED; $(node -e 'process.stdout.write(String(JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8")).length))' "$paths_file") changed catalog path(s)"
+          node scripts/catalog-verify-shard.ts --no-cache --paths-json "$paths_file" --json > /tmp/catalog-verify-changed.json
           node -e '
             const fs = require("node:fs");
             const r = JSON.parse(fs.readFileSync("/tmp/catalog-verify-changed.json", "utf8"));
@@ -1299,9 +1360,18 @@ jobs:
           node -e '
             const needs = JSON.parse(process.env.NEEDS_JSON);
             const eventName = process.env.EVENT_NAME;
-            const heavy = process.env.HEAVY === "true";
             const runCi = process.env.RUN_CI;
             const docsOnly = process.env.DOCS_ONLY;
+            const heavyOutput = process.env.HEAVY;
+            // The tier decision must be a boolean the classification wrote itself. A missing or
+            // unreadable value fails the gate instead of falling through to a permissive branch.
+            for (const [name, value] of [["run_ci", runCi], ["docs_only", docsOnly], ["heavy", heavyOutput]]) {
+              if (value !== "true" && value !== "false") {
+                console.error(`classification output ${name} is missing or not a boolean: ${JSON.stringify(value ?? null)}`);
+                process.exit(1);
+              }
+            }
+            const heavy = heavyOutput === "true";
             // Every job ci-gate waits on belongs to exactly one tier. A job in neither set is a
             // wiring bug, so it fails the gate rather than passing unnoticed.
             const LIGHT = [
