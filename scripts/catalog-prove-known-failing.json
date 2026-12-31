@@ -16,20 +16,6 @@
       "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 6)"
     },
     {
-      "id": "arena/slab_alloc@0.0.0:linux-x86_64",
-      "allowedVerdict": "UNKNOWN",
-      "codeSha256": "sha256:5fdf4c7db923f676d8f4efbb0bcb73e5023c69a31cc0ba229d45ca395897df8b",
-      "specSha256": "sha256:6de586b1ed74f32b1a280a7f62e0748d19adbd91106546c3431941c968bc0ac0",
-      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 5)"
-    },
-    {
-      "id": "arena/slab_free@0.0.0:linux-x86_64",
-      "allowedVerdict": "UNKNOWN",
-      "codeSha256": "sha256:428ca26460bec1589f613b53b46ff9834b53a8a2794499597aa0cb5ff7d0d23e",
-      "specSha256": "sha256:e658cf231dacdd2978feec236f08c6f9164f3ff448865e9c1f4402adfbc91bd0",
-      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 6)"
-    },
-    {
       "id": "audio-arm64/multiband_comp_2band_f32@0.0.0:linux-aarch64",
       "allowedVerdict": "UNKNOWN",
       "codeSha256": "sha256:16d9d6874c140781f5ace4820814f413aebc104b5459c80869086088f6050984",
