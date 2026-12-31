@@ -147,6 +147,17 @@ function readCStringBounded(b: Uint8Array, start: number, limit: number, maxChar
   return out;
 }
 
+function upperBound(sorted: readonly number[], target: number): number {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid]! <= target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 /** Reads a regular PE/COFF file without following symlinks and enforcing `maxBytes`. */
 export function readForeignPeFileBounded(path: string, maxBytes: number = MAX_FOREIGN_PE_BYTES): ReadPeResult {
   if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
@@ -577,14 +588,8 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     let size = pdataSizeByBeginRva.get(m.rva) ?? 0;
     if (size <= 0) {
       const sorted = startsBySection.get(m.sectionIndex) ?? [];
-      let nextRva = secEndRva;
-      for (let k = 0; k < sorted.length; k++) {
-        const cand = sorted[k]!;
-        if (cand > m.rva) {
-          nextRva = cand;
-          break;
-        }
-      }
+      const nextIdx = upperBound(sorted, m.rva);
+      const nextRva = nextIdx < sorted.length ? sorted[nextIdx]! : secEndRva;
       size = Math.max(0, nextRva - m.rva);
     }
     if (m.fileOffset + size > bytes.length) {

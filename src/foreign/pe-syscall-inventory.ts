@@ -21,6 +21,7 @@ import {
 
 export const FOREIGN_PE_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-pe-syscall-inventory-v1";
 const MAX_PE_RAW_SITES = 4096;
+const MAX_PE_SCAN_RANGES = 32768;
 const MAX_SYMBOL_DECODE_BYTES = 131072;
 const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
 
@@ -126,7 +127,9 @@ function buildPeInventoryFromParsed(
   const rawSyscalls: PeRawSyscallSite[] = [];
   let falsePositivesFiltered = 0;
   let totalDecodedBytes = 0;
+  let scanRangeCount = 0;
   let truncated = false;
+  const seenGapRanges = new Set<string>();
 
   const textSymbols: PeSymbolEntry[] = [];
   for (let i = 0; i < pe.symbols.length; i++) {
@@ -140,7 +143,13 @@ function buildPeInventoryFromParsed(
 
   const scanRange = (symName: string | null, startRva: number, startVa: number, fileOff: number, size: number): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
-    if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
+    if (symName === null) {
+      const gapKey = `${String(fileOff)}:${String(size)}`;
+      if (seenGapRanges.has(gapKey)) return;
+      seenGapRanges.add(gapKey);
+    }
+    scanRangeCount += 1;
+    if (scanRangeCount > MAX_PE_SCAN_RANGES || rawSyscalls.length >= MAX_PE_RAW_SITES) {
       truncated = true;
       return;
     }
