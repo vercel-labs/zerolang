@@ -303,8 +303,6 @@ export function patchPinnedPeAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64", verifyOpts);
-  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
@@ -323,6 +321,18 @@ export function patchPinnedPeAppImage(
   ) {
     return { ok: false, code: "app-image-pe-bad-magic", message: "template missing valid PE signature" };
   }
+
+  const machine = dv.getUint16(peOff + 4, true);
+  const peIsa = machine === 0x8664 ? "x86_64" : machine === 0xaa64 ? "aarch64" : null;
+  if (peIsa === null) {
+    return {
+      ok: false,
+      code: "app-image-pe-unsupported-arch",
+      message: `unsupported PE32+ template Machine 0x${machine.toString(16)} (expected AMD64 0x8664 or ARM64 0xaa64)`,
+    };
+  }
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, peIsa, verifyOpts);
+  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const numSections = dv.getUint16(peOff + 6, true);
   const optSize = dv.getUint16(peOff + 20, true);

@@ -25,7 +25,7 @@ function sha256Prefixed(bytes: Uint8Array): string {
   return "sha256:" + createHash("sha256").update(bytes).digest("hex");
 }
 
-function buildSyntheticPe32Plus(payCapacity: number, overlap = false): Uint8Array {
+function buildSyntheticPe32Plus(payCapacity: number, overlap = false, machine = 0x8664): Uint8Array {
   // Minimal valid PE32+ with 3 sections: .zlpin (32 B @ 0x200), .zlmeta (8 B @ 0x240), .zlpay (payCapacity @ 0x280)
   const pinOff = 0x200;
   const metaOff = overlap ? 0x210 : 0x240;
@@ -35,6 +35,7 @@ function buildSyntheticPe32Plus(payCapacity: number, overlap = false): Uint8Arra
   buf[0] = 0x4d; buf[1] = 0x5a; // MZ
   dv.setUint32(0x3c, 0x40, true); // e_lfanew = 0x40
   buf[0x40] = 0x50; buf[0x41] = 0x45; // PE\0\0
+  dv.setUint16(0x40 + 4, machine, true); // COFF Machine (0x8664 AMD64 or 0xAA64 ARM64)
   dv.setUint16(0x40 + 6, 3, true); // NumberOfSections = 3
   dv.setUint16(0x40 + 20, 0x70, true); // SizeOfOptionalHeader = 112
   dv.setUint16(0x40 + 24, 0x20b, true); // PE32+ magic
