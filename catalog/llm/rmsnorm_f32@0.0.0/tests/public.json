@@ -1,232 +1,136 @@
 {
-  "schema": "zerolang-tests-v1",
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "empty_n0",
-      "args": {
+      "buffers": {
+        "x": "deadbeef",
+        "w": "deadbeef",
+        "out": "deadbeef"
+      },
+      "params": {
         "x": {
-          "bytes": []
+          "buffer": "x",
+          "offset": 0,
+          "len": 0
         },
         "w": {
-          "bytes": []
+          "buffer": "w",
+          "offset": 0,
+          "len": 0
         },
         "out": {
-          "bytes": []
+          "buffer": "out",
+          "offset": 0,
+          "len": 0
         },
         "n": 0,
         "eps_bits": 0
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": []
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "deadbeef"
       }
     },
     {
       "name": "single_pos",
-      "args": {
+      "buffers": {
+        "x": "00004040",
+        "w": "00000040",
+        "out": "00000000"
+      },
+      "params": {
         "x": {
-          "bytes": [
-            0,
-            0,
-            64,
-            64
-          ]
+          "buffer": "x",
+          "offset": 0,
+          "len": 4
         },
         "w": {
-          "bytes": [
-            0,
-            0,
-            0,
-            64
-          ]
+          "buffer": "w",
+          "offset": 0,
+          "len": 4
         },
         "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0
-          ]
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
         },
         "n": 1,
         "eps_bits": 0
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            64
-          ]
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "00000040"
       }
     },
     {
       "name": "two_3_4",
-      "args": {
+      "buffers": {
+        "x": "0000404000008040",
+        "w": "0000803f00000040",
+        "out": "0000000000000000"
+      },
+      "params": {
         "x": {
-          "bytes": [
-            0,
-            0,
-            64,
-            64,
-            0,
-            0,
-            128,
-            64
-          ]
+          "buffer": "x",
+          "offset": 0,
+          "len": 8
         },
         "w": {
-          "bytes": [
-            0,
-            0,
-            128,
-            63,
-            0,
-            0,
-            0,
-            64
-          ]
+          "buffer": "w",
+          "offset": 0,
+          "len": 8
         },
         "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ]
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
         },
         "n": 2,
         "eps_bits": 0
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": [
-            36,
-            57,
-            89,
-            63,
-            195,
-            208,
-            16,
-            64
-          ]
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "2439593fc3d01040"
       }
     },
     {
       "name": "five_mixed_eps",
-      "args": {
+      "buffers": {
+        "x": "0000803f000080bf00000040000040c00000003f",
+        "w": "0000803f000000400000003f000080bf00004040",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
         "x": {
-          "bytes": [
-            0,
-            0,
-            128,
-            63,
-            0,
-            0,
-            128,
-            191,
-            0,
-            0,
-            0,
-            64,
-            0,
-            0,
-            64,
-            192,
-            0,
-            0,
-            0,
-            63
-          ]
+          "buffer": "x",
+          "offset": 0,
+          "len": 20
         },
         "w": {
-          "bytes": [
-            0,
-            0,
-            128,
-            63,
-            0,
-            0,
-            0,
-            64,
-            0,
-            0,
-            0,
-            63,
-            0,
-            0,
-            128,
-            191,
-            0,
-            0,
-            64,
-            64
-          ]
+          "buffer": "w",
+          "offset": 0,
+          "len": 20
         },
         "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ]
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
         },
         "n": 5,
         "eps_bits": 925353388
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": [
-            190,
-            149,
-            18,
-            63,
-            190,
-            149,
-            146,
-            191,
-            190,
-            149,
-            18,
-            63,
-            157,
-            224,
-            219,
-            63,
-            157,
-            224,
-            91,
-            63
-          ]
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "be95123fbe9592bfbe95123f9de0db3f9de05b3f"
       }
     }
   ]

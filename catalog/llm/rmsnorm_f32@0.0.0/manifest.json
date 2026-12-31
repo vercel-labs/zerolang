@@ -196,13 +196,13 @@
       "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact two-rounding RNE RMSNorm outputs across n=1 (positive, negative, zero+eps) and n=2 multi-element reduction.",
       "files": {
         "intent.md": "sha256:b2657ea0cab84166074ab3a3a8cc6f80db021fa9b79acab567a5a31d7b1c1f3e",
-        "tests/public.json": "sha256:3b50894915fdc4c81cd89becbb6e0c3781f36154d0acfc67d23c98dc918036c2",
+        "tests/public.json": "sha256:7b5c1b20ba7bfb196da106f60da7dca7abe74e3373eeae493bb3d282cc930931",
         "x86_64/code.hex": "sha256:e6840c0b011693867d26924866413f58e34b459393b6c64cacc6839a31ad7c5d",
         "x86_64/proof.json": "sha256:2334c863fd8f5d5901ed1de73118ffd550925ac3aec879b39c9f5ec482c8dd43",
         "x86_64/spec.json": "sha256:b617eb3eaef7e932ec17e8f8b8f41f3896137348277e67b5885b85af28a2ddc8"
       },
       "bundle_digest": "sha256:820c131c9700bfca1e1807060ffe88baaa9f1a896ceb0da27092e5ee4864415c",
-      "tests_digest": "sha256:8f05c04865627f543e9672896d68c2c5cd80b91466bfd229277df1d5eb0c4a21"
+      "tests_digest": "sha256:70f7e0e67e8875b1d9613cc6a8ea6c1aba68780f3f675db6559c13433956970a"
     },
     "arm64": {
       "id": "llm-arm64/rmsnorm_f32",
@@ -430,10 +430,10 @@
         "arm64/proof.json": "sha256:ad16d825b6af6b1500ce0f26e634eb80fd4832cbfac91b007c0a20071e8d958c",
         "arm64/spec.json": "sha256:6ff3a378ef9ed6833090dc8d81c5f5359dfd00b29bb1d48b001d49171a36be20",
         "intent.md": "sha256:b2657ea0cab84166074ab3a3a8cc6f80db021fa9b79acab567a5a31d7b1c1f3e",
-        "tests/public.json": "sha256:3b50894915fdc4c81cd89becbb6e0c3781f36154d0acfc67d23c98dc918036c2"
+        "tests/public.json": "sha256:7b5c1b20ba7bfb196da106f60da7dca7abe74e3373eeae493bb3d282cc930931"
       },
       "bundle_digest": "sha256:821bc463ba85c4a8cb91c6b10dd7655c0c624281877cdbbcb4f4b510f1b2508e",
-      "tests_digest": "sha256:8f05c04865627f543e9672896d68c2c5cd80b91466bfd229277df1d5eb0c4a21"
+      "tests_digest": "sha256:70f7e0e67e8875b1d9613cc6a8ea6c1aba68780f3f675db6559c13433956970a"
     },
     "wasm32": {
       "id": "llm-wasm/rmsnorm_f32",

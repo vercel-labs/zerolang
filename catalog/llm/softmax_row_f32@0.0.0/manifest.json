@@ -156,13 +156,13 @@
       "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact 3-pass softmax outputs across n=1 ([5.0]->[1.0]) and n=2 ([0,0]->[0.5,0.5], [1,-1], and overflow-free [100,100]->[0.5,0.5]).",
       "files": {
         "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
-        "tests/public.json": "sha256:89a960f24b0b470061661f494caf70f09047c2210f544b8f2c49636365d06184",
+        "tests/public.json": "sha256:3324aa73e7a4abaae2082ba8b284658a32c8c424b4cc570260eae45dc0f2c627",
         "x86_64/code.hex": "sha256:44cfb3429f559e211c565c77711b44bcb196e9bad5b014f91492ba36fb06afaa",
         "x86_64/proof.json": "sha256:e7802c61a22756f7be6156996e5f5b3fc1e24f421ab5798a538ce0a11d7cb580",
         "x86_64/spec.json": "sha256:d5d97b449bb66359d7165c76cce62ffa37829fe76b94184e87db0885e2cf1f04"
       },
       "bundle_digest": "sha256:e87576b595c1e7dfe01e20882855de43731f6d362a9ca567f12f0eca42ce147e",
-      "tests_digest": "sha256:97d3c2786d770eecc3fdfdd37341c3337100090830c37d28a7840172afc10212"
+      "tests_digest": "sha256:1593303552762b8911fc40979f3e5a961096acd777de31a2d86978225abf399e"
     },
     "arm64": {
       "id": "llm-arm64/softmax_row_f32",
@@ -350,10 +350,10 @@
         "arm64/proof.json": "sha256:788ffa147d6655c59b517c15ce03c7f074b378d6bbfe690b3575d62c9d703360",
         "arm64/spec.json": "sha256:93b19264af83fca7e3a458dc9deca22bc040ada2a85f1cac54f282d5e834d4a1",
         "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
-        "tests/public.json": "sha256:89a960f24b0b470061661f494caf70f09047c2210f544b8f2c49636365d06184"
+        "tests/public.json": "sha256:3324aa73e7a4abaae2082ba8b284658a32c8c424b4cc570260eae45dc0f2c627"
       },
       "bundle_digest": "sha256:d160cc616b74c59d107f1f3209b2548ecb5a25e3907d950e69b3a3fd1cbbdb10",
-      "tests_digest": "sha256:97d3c2786d770eecc3fdfdd37341c3337100090830c37d28a7840172afc10212"
+      "tests_digest": "sha256:1593303552762b8911fc40979f3e5a961096acd777de31a2d86978225abf399e"
     },
     "wasm32": {
       "id": "llm-wasm/softmax_row_f32",
