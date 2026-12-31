@@ -389,12 +389,12 @@
       "proof_notes": "Verified arm64 Botsch-Kobbelt isotropic remeshing edge classifier (Tier 2).",
       "files": {
         "arm64/code.hex": "sha256:cf8b0976809f1b9d9225cabea073face780f1170564c19ad32f94879de30aadd",
-        "arm64/proof.json": "sha256:bd0d84564840028b95dcbfbc6f204d1110ed2c8d9c2689e800f704f3f6a44e65",
-        "arm64/spec.json": "sha256:2445b8b7e5e373aa4195e0ebfd8e7badba27e1303577de9490a3441315bf4bfb",
+        "arm64/proof.json": "sha256:5e446e4164136ca6a40127f1af42caafb15076d65a7a84dce760fb430a3779c2",
+        "arm64/spec.json": "sha256:4db085c598f5df47c37ce546b99ddda32c05df4c2d649abd00ea1705ff0cfe2c",
         "intent.md": "sha256:ac0070bbdf803a5035a12487dd23c3ab81016e16291b988e52c4ec828d011c83",
         "tests/public.json": "sha256:2aa6f0eb18727085609be136fb41ab83cbde7ba6e5f84348643eeb97c607807b"
       },
-      "bundle_digest": "sha256:812f9ed5a4c82fa7aa1fc3eb1d1a7cbe255b63c1cb57b426818a3f49d90a86b2",
+      "bundle_digest": "sha256:aa435ae870222159dbbed3ff971f540829a3ff93a4e73166a464e8f810aab29d",
       "tests_digest": "sha256:0f23a06f58ec2da5fdacf65431fdfe41ba7fee420e64c53e17da0d6821ceeea1"
     },
     "wasm32": {
