@@ -13,6 +13,7 @@ import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_MACHO_BYTES = 16 * 1024 * 1024;
+export const MAX_RESOLVE_MACHO_SYMBOL_BYTES = 1 * 1024 * 1024;
 const MAX_MACHO_LOAD_CMDS = 4096;
 const MAX_MACHO_SEGMENTS = 256;
 const MAX_MACHO_SECTIONS = 4096;
@@ -1760,6 +1761,13 @@ export function resolveMachOSymbol(
       message: `symbol "${sym.name}" has invalid byte range (${String(sym.file_offset)}..${String(sym.file_offset + sym.size)})`,
     };
   }
+  if (sym.size > MAX_RESOLVE_MACHO_SYMBOL_BYTES) {
+    return {
+      ok: false,
+      code: "macho-symbol-too-large",
+      message: `symbol "${sym.name}" is ${String(sym.size)} bytes, past the ${String(MAX_RESOLVE_MACHO_SYMBOL_BYTES)}-byte resolve cap`,
+    };
+  }
   const out: number[] = [];
   for (let i = 0; i < sym.size; i++) {
     out.push(image[sym.file_offset + i]!);
@@ -1770,18 +1778,20 @@ export function resolveMachOSymbol(
   // `verify-leaf` / `disassemble` inspect the exact function body while `symbol.size`
   // keeps the full slot capacity for `macho-patch-check`.
   let trimmed = out;
-  const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, out);
-  if (dec.ok && dec.insns.length > 0) {
-    let lastReal = dec.insns.length - 1;
-    while (lastReal > 0) {
-      const ins = dec.insns[lastReal]!;
-      const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
-      if (!isPad) break;
-      lastReal--;
-    }
-    if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
-      const endOff = dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length;
-      trimmed = out.slice(0, endOff);
+  if (out.length <= 65536) {
+    const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, out);
+    if (dec.ok && dec.insns.length > 0) {
+      let lastReal = dec.insns.length - 1;
+      while (lastReal > 0) {
+        const ins = dec.insns[lastReal]!;
+        const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
+        if (!isPad) break;
+        lastReal--;
+      }
+      if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
+        const endOff = dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length;
+        trimmed = out.slice(0, endOff);
+      }
     }
   }
   return {

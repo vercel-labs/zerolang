@@ -2820,6 +2820,8 @@ function inferContractCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
   const elfArg = flagValue(args, "--elf");
+  const peArg = flagValue(args, "--pe");
+  const machoArg = flagValue(args, "--macho");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const abiArg = flagValue(args, "--abi");
@@ -2832,25 +2834,128 @@ function inferContractCommand(args: readonly string[]): number {
   const callsArg = flagValue(args, "--calls");
   const callerVaArg = flagValue(args, "--caller-va");
 
-  const inputCount = (hexArg !== null ? 1 : 0) + (fileArg !== null ? 1 : 0) + (elfArg !== null ? 1 : 0);
+  const inputCount =
+    (hexArg !== null ? 1 : 0) +
+    (fileArg !== null ? 1 : 0) +
+    (elfArg !== null ? 1 : 0) +
+    (peArg !== null ? 1 : 0) +
+    (machoArg !== null ? 1 : 0);
   if (inputCount > 1) {
-    return usageError("pass only one of --hex, --file, or --elf");
+    return usageError("pass only one of --hex, --file, --elf, --pe, or --macho");
   }
   if (inputCount === 0) {
-    return usageError("infer-contract needs --hex \"<bytes>\", --file <path>, or --elf <path> --symbol <name>");
+    return usageError(
+      "infer-contract needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, --pe <path> --symbol <name>, or --macho <path> --symbol <name>",
+    );
   }
-  if (elfArg === null && (symbolArg !== null || symbolVaArg !== null)) {
-    return usageError("--symbol and --symbol-va require --elf <path>");
+  if (elfArg === null && peArg === null && machoArg === null && (symbolArg !== null || symbolVaArg !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>, --pe <path>, or --macho <path>");
   }
 
   let resolvedSymbol: ResolvedElfSymbol | null = null;
+  let resolvedPeSymbol: ResolvedPeSymbol | null = null;
+  let resolvedParsedPe: ParsedForeignPe | null = null;
+  let resolvedMachOSymbol: ResolvedMachOSymbol | null = null;
+  let resolvedParsedMachO: ParsedForeignMachO | null = null;
   if (elfArg !== null) {
     const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
     if (res.ok === false) return res.status;
     resolvedSymbol = res.resolved;
+  } else if (peArg !== null) {
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("infer-contract --pe requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaArg !== null) {
+      const n = parseNonNegativeInt(symbolVaArg);
+      if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+      symbolVa = n;
+    }
+    const read = readForeignPeFileBounded(peArg, MAX_FOREIGN_PE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: "pe-too-large",
+            message: `${peArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+          }) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedP = parseForeignPe(read.bytes);
+    if (parsedP.ok === false) {
+      process.stdout.write(JSON.stringify(parsedP, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedP.pe.target && targetArg !== parsedP.pe.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with PE target "${parsedP.pe.target}"`);
+    }
+    const symP = resolvePeSymbol(read.bytes, parsedP.pe, symbolArg, symbolVa);
+    if (symP.ok === false) {
+      process.stdout.write(JSON.stringify(symP, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    resolvedPeSymbol = symP;
+    resolvedParsedPe = parsedP.pe;
+  } else if (machoArg !== null) {
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("infer-contract --macho requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaArg !== null) {
+      const n = parseNonNegativeInt(symbolVaArg);
+      if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+      symbolVa = n;
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: "macho-too-large",
+            message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+          }) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedM = parseForeignMachO(read.bytes);
+    if (parsedM.ok === false) {
+      process.stdout.write(JSON.stringify(parsedM, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedM.macho.target && targetArg !== parsedM.macho.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with Mach-O target "${parsedM.macho.target}"`);
+    }
+    const symM = resolveMachOSymbol(read.bytes, parsedM.macho, symbolArg, symbolVa);
+    if (symM.ok === false) {
+      process.stdout.write(JSON.stringify(symM, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    resolvedMachOSymbol = symM;
+    resolvedParsedMachO = parsedM.macho;
   }
 
-  const target = targetArg ?? (resolvedSymbol !== null ? resolvedSymbol.target : TARGET);
+  const effectiveTargetArg =
+    resolvedMachOSymbol !== null && targetArg === resolvedMachOSymbol.target
+      ? resolvedMachOSymbol.arch_id
+      : resolvedPeSymbol !== null && targetArg === resolvedPeSymbol.target
+        ? resolvedPeSymbol.arch_id
+        : targetArg;
+  const target =
+    effectiveTargetArg ??
+    (resolvedSymbol !== null
+      ? resolvedSymbol.target
+      : resolvedMachOSymbol !== null
+        ? resolvedMachOSymbol.arch_id
+        : resolvedPeSymbol !== null
+          ? resolvedPeSymbol.arch_id
+          : TARGET);
   if (isKnownTarget(target) === false || isWasmTarget(target)) {
     return usageError(`infer-contract does not support target "${target}"`);
   }
@@ -2867,6 +2972,10 @@ function inferContractCommand(args: readonly string[]): number {
   let bytesToInfer: readonly number[];
   if (resolvedSymbol !== null) {
     bytesToInfer = resolvedSymbol.codeBytes;
+  } else if (resolvedMachOSymbol !== null) {
+    bytesToInfer = resolvedMachOSymbol.bytes;
+  } else if (resolvedPeSymbol !== null) {
+    bytesToInfer = resolvedPeSymbol.bytes;
   } else {
     let text = hexArg ?? "";
     if (fileArg !== null) {
@@ -2894,7 +3003,14 @@ function inferContractCommand(args: readonly string[]): number {
     bytesToInfer = parsed.bytes;
   }
 
-  let callerVa: number | null = resolvedSymbol !== null ? resolvedSymbol.vaddr : null;
+  let callerVa: number | null =
+    resolvedSymbol !== null
+      ? resolvedSymbol.vaddr
+      : resolvedMachOSymbol !== null
+        ? resolvedMachOSymbol.symbol.vaddr
+        : resolvedPeSymbol !== null
+          ? resolvedPeSymbol.symbol.vaddr
+          : null;
   if (callerVaArg !== null) {
     callerVa = parseNonNegativeInt(callerVaArg);
     if (callerVa === null) {
@@ -2929,11 +3045,33 @@ function inferContractCommand(args: readonly string[]): number {
     overrides = parsedOv.overrides;
   }
 
+  // Enforce native ABI rules fail-closed for PE and Mach-O inputs:
+  if (resolvedPeSymbol !== null) {
+    const requiredPeAbi = resolvedPeSymbol.target === "win32-aarch64" ? "aapcs64" : "win64";
+    if (abiArg !== null && abiArg !== requiredPeAbi) {
+      return usageError(`infer-contract --pe on ${resolvedPeSymbol.target} requires --abi ${requiredPeAbi} (got "${abiArg}")`);
+    }
+  }
+  if (resolvedMachOSymbol !== null) {
+    const requiredMachOAbi = resolvedMachOSymbol.target === "darwin-aarch64" ? "aapcs64" : "sysv";
+    if (abiArg !== null && abiArg !== requiredMachOAbi) {
+      return usageError(`infer-contract --macho on ${resolvedMachOSymbol.target} requires --abi ${requiredMachOAbi} (got "${abiArg}")`);
+    }
+  }
+  const effectiveInferAbiArg =
+    abiArg !== null
+      ? abiArg
+      : resolvedPeSymbol !== null
+        ? (resolvedPeSymbol.target === "win32-aarch64" ? "aapcs64" : "win64")
+        : resolvedMachOSymbol !== null
+          ? (resolvedMachOSymbol.target === "darwin-aarch64" ? "aapcs64" : "sysv")
+          : null;
+
   let abiCtx: ForeignAbiVerifyContext | null = null;
   let effectiveAbiId: string = profile.abi;
   let effectiveSignatureId: string | null = null;
   let effectiveCallerStackBytes = 0;
-  if (abiArg !== null || signatureArg !== null || callerStackBytesArg !== null) {
+  if (effectiveInferAbiArg !== null || signatureArg !== null || callerStackBytesArg !== null) {
     let parsedCallerStack = 0;
     if (callerStackBytesArg !== null) {
       const n = parseNonNegativeInt(callerStackBytesArg);
@@ -2946,7 +3084,7 @@ function inferContractCommand(args: readonly string[]): number {
       return usageError(`--abi / --signature / --caller-stack-bytes require linux-x86_64 or linux-aarch64 target`);
     }
     const resolvedAbi = resolveForeignAbiContext({
-      abi: abiArg,
+      abi: effectiveInferAbiArg,
       target,
       signature: signatureArg,
       callerStackBytes: parsedCallerStack,
@@ -2979,6 +3117,39 @@ function inferContractCommand(args: readonly string[]): number {
     jumpTableCtx: elfJumpTableCtx,
     abiCtx,
   });
+  if (resolvedPeSymbol !== null && resolvedParsedPe !== null) {
+    const peProv = {
+      pe_sha256: resolvedParsedPe.pe_sha256,
+      target: resolvedPeSymbol.target,
+      kind: resolvedParsedPe.kind,
+      symbol: resolvedPeSymbol.symbol.name,
+      rva: "0x" + resolvedPeSymbol.symbol.rva.toString(16),
+      vaddr: "0x" + resolvedPeSymbol.symbol.vaddr.toString(16),
+      file_offset: resolvedPeSymbol.symbol.file_offset,
+      size: resolvedPeSymbol.bytes.length,
+      code_sha256: resolvedPeSymbol.code_sha256,
+      abi: effectiveAbiId,
+      signature: effectiveSignatureId,
+    };
+    process.stdout.write(JSON.stringify({ ...inferred, pe_symbol: peProv }, null, 2) + "\n");
+    return inferred.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (resolvedMachOSymbol !== null && resolvedParsedMachO !== null) {
+    const machoProv = {
+      macho_sha256: resolvedParsedMachO.macho_sha256,
+      target: resolvedMachOSymbol.target,
+      filetype: resolvedParsedMachO.filetype,
+      symbol: resolvedMachOSymbol.symbol.name,
+      vaddr: "0x" + resolvedMachOSymbol.symbol.vaddr.toString(16),
+      file_offset: resolvedMachOSymbol.symbol.file_offset,
+      size: resolvedMachOSymbol.bytes.length,
+      code_sha256: resolvedMachOSymbol.code_sha256,
+      abi: effectiveAbiId,
+      signature: effectiveSignatureId,
+    };
+    process.stdout.write(JSON.stringify({ ...inferred, macho_symbol: machoProv }, null, 2) + "\n");
+    return inferred.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,

@@ -200,6 +200,22 @@ import {
   type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "../../foreign/elf-symbols.ts";
+import {
+  MAX_FOREIGN_PE_BYTES,
+  parseForeignPe,
+  readForeignPeFileBounded,
+  resolvePeSymbol,
+  type ParsedForeignPe,
+  type ResolvedPeSymbol,
+} from "../../foreign/pe-symbols.ts";
+import {
+  MAX_FOREIGN_MACHO_BYTES,
+  parseForeignMachO,
+  readForeignMachOFileBounded,
+  resolveMachOSymbol,
+  type ParsedForeignMachO,
+  type ResolvedMachOSymbol,
+} from "../../foreign/macho-symbols.ts";
 import { archById, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { defaultProfileForArch } from "../../arch/dispatch.ts";
 import { defaultForeignProveBindings, foreignAbiSpecFor, isForeignAbiId, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
@@ -2195,6 +2211,33 @@ function replayHavocCounterexampleTrap(
   return false;
 }
 
+type PeSymbolProvenance = {
+  readonly pe_sha256: string;
+  readonly target: string;
+  readonly kind: string;
+  readonly symbol: string;
+  readonly rva: string;
+  readonly vaddr: string;
+  readonly file_offset: number;
+  readonly size: number;
+  readonly code_sha256: string;
+  readonly abi: string;
+  readonly signature: string | null;
+};
+
+type MachOSymbolProvenance = {
+  readonly macho_sha256: string;
+  readonly target: string;
+  readonly filetype: string;
+  readonly symbol: string;
+  readonly vaddr: string;
+  readonly file_offset: number;
+  readonly size: number;
+  readonly code_sha256: string;
+  readonly abi: string;
+  readonly signature: string | null;
+};
+
 type PreparedProve =
   | { kind: "done"; result: ExperimentalResult }
   | {
@@ -2244,6 +2287,8 @@ type PreparedProve =
       solverProvenance: SolverProvenance;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
       elfSymbol: ElfSymbolProvenance | null;
+      peSymbol: PeSymbolProvenance | null;
+      machoSymbol: MachOSymbolProvenance | null;
       assumedCallees: readonly AssumedCalleeReceipt[] | null;
     };
 
@@ -2309,6 +2354,8 @@ function prepareProve(
   let cacheEnabled = !noCacheFlag;
 
   const elfPath = flagValue(flags, "elf");
+  const pePath = flagValue(flags, "pe");
+  const machoPath = flagValue(flags, "macho");
   const symbolName = flagValue(flags, "symbol");
   const symbolVaRaw = flagValue(flags, "symbol-va");
   const abiFlag = flagValue(flags, "abi");
@@ -2316,12 +2363,26 @@ function prepareProve(
   const callerStackBytesFlag = flagValue(flags, "caller-stack-bytes");
   const explicitTargetFlag = flagValue(flags, "target");
 
-  if (elfPath === null && (symbolName !== null || symbolVaRaw !== null)) {
-    return donePrep(usageError("--symbol and --symbol-va require --elf <path>"));
+  const hasElf = elfPath !== null && elfPath.length > 0;
+  const hasPe = pePath !== null && pePath.length > 0;
+  const hasMachO = machoPath !== null && machoPath.length > 0;
+  if ((elfPath !== null && !hasElf) || (pePath !== null && !hasPe) || (machoPath !== null && !hasMachO)) {
+    return donePrep(usageError("--elf, --pe, and --macho require a non-empty file path"));
+  }
+  const nativeContainerCount = (hasElf ? 1 : 0) + (hasPe ? 1 : 0) + (hasMachO ? 1 : 0);
+  if (nativeContainerCount > 1) {
+    return donePrep(usageError("pass only one of --elf, --pe, or --macho"));
+  }
+  if (nativeContainerCount === 0 && (symbolName !== null || symbolVaRaw !== null)) {
+    return donePrep(usageError("--symbol and --symbol-va require --elf <path>, --pe <path>, or --macho <path>"));
   }
   let resolvedElfSymbol: ResolvedElfSymbol | null = null;
   let elfCalleeCtx: ElfCalleeContext | null = null;
-  if (elfPath !== null && elfPath.length > 0) {
+  let resolvedPeSymbol: ResolvedPeSymbol | null = null;
+  let resolvedParsedPe: ParsedForeignPe | null = null;
+  let resolvedMachOSymbol: ResolvedMachOSymbol | null = null;
+  let resolvedParsedMachO: ParsedForeignMachO | null = null;
+  if (hasElf && elfPath !== null) {
     if (flagValue(flags, "hex") !== null || flagValue(flags, "dir") !== null || flagValue(flags, "wasm") !== null) {
       return donePrep(usageError("--elf cannot be combined with --hex, --dir, or --wasm"));
     }
@@ -2361,9 +2422,107 @@ function prepareProve(
     }
     resolvedElfSymbol = symRes.resolved;
     elfCalleeCtx = { bytes: elfRead.bytes, elf: parsedElf.elf };
+  } else if (hasPe && pePath !== null) {
+    if (flagValue(flags, "hex") !== null || flagValue(flags, "dir") !== null || flagValue(flags, "wasm") !== null) {
+      return donePrep(usageError("--pe cannot be combined with --hex, --dir, or --wasm"));
+    }
+    if (symbolName === null || symbolName.length === 0) {
+      return donePrep(usageError("--pe requires --symbol <name>"));
+    }
+    const vaRes = parseNonNegIntFlag(symbolVaRaw, "symbol-va");
+    if (!vaRes.ok) return donePrep(vaRes.result);
+    const peRead = readForeignPeFileBounded(pePath, MAX_FOREIGN_PE_BYTES);
+    if (peRead.ok === false) {
+      if (peRead.kind === "too-large") {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "pe-too-large",
+              message: `${pePath} is ${String(peRead.size)} bytes, past the ${String(MAX_FOREIGN_PE_BYTES)}-byte limit`,
+            }),
+          ),
+        );
+      }
+      return donePrep(usageError(peRead.detail));
+    }
+    const parsedPe = parseForeignPe(peRead.bytes);
+    if (parsedPe.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedPe.code, message: parsedPe.message })));
+    }
+    if (explicitTargetFlag !== null && explicitTargetFlag !== parsedPe.pe.target && explicitTargetFlag !== parsedPe.pe.arch_id) {
+      return donePrep(
+        usageError(`--target "${explicitTargetFlag}" conflicts with PE target "${parsedPe.pe.target}"`),
+      );
+    }
+    const symRes = resolvePeSymbol(peRead.bytes, parsedPe.pe, symbolName, vaRes.value);
+    if (symRes.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(symRes)));
+    }
+    resolvedPeSymbol = symRes;
+    resolvedParsedPe = parsedPe.pe;
+  } else if (hasMachO && machoPath !== null) {
+    if (flagValue(flags, "hex") !== null || flagValue(flags, "dir") !== null || flagValue(flags, "wasm") !== null) {
+      return donePrep(usageError("--macho cannot be combined with --hex, --dir, or --wasm"));
+    }
+    if (symbolName === null || symbolName.length === 0) {
+      return donePrep(usageError("--macho requires --symbol <name>"));
+    }
+    const vaRes = parseNonNegIntFlag(symbolVaRaw, "symbol-va");
+    if (!vaRes.ok) return donePrep(vaRes.result);
+    const machoRead = readForeignMachOFileBounded(machoPath, MAX_FOREIGN_MACHO_BYTES);
+    if (machoRead.ok === false) {
+      if (machoRead.kind === "too-large") {
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "macho-too-large",
+              message: `${machoPath} is ${String(machoRead.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+            }),
+          ),
+        );
+      }
+      return donePrep(usageError(machoRead.detail));
+    }
+    const parsedMachO = parseForeignMachO(machoRead.bytes);
+    if (parsedMachO.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: parsedMachO.code, message: parsedMachO.message })));
+    }
+    if (
+      explicitTargetFlag !== null &&
+      explicitTargetFlag !== parsedMachO.macho.target &&
+      explicitTargetFlag !== parsedMachO.macho.arch_id
+    ) {
+      return donePrep(
+        usageError(`--target "${explicitTargetFlag}" conflicts with Mach-O target "${parsedMachO.macho.target}"`),
+      );
+    }
+    const symRes = resolveMachOSymbol(machoRead.bytes, parsedMachO.macho, symbolName, vaRes.value);
+    if (symRes.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(symRes)));
+    }
+    resolvedMachOSymbol = symRes;
+    resolvedParsedMachO = parsedMachO.macho;
   }
 
-  const targetRaw = explicitTargetFlag ?? (resolvedElfSymbol !== null ? resolvedElfSymbol.target : "linux-x86_64");
+  const normalizedExplicitTarget =
+    resolvedPeSymbol !== null && explicitTargetFlag === resolvedPeSymbol.target
+      ? resolvedPeSymbol.arch_id
+      : resolvedMachOSymbol !== null && explicitTargetFlag === resolvedMachOSymbol.target
+        ? resolvedMachOSymbol.arch_id
+        : explicitTargetFlag;
+  const targetRaw =
+    normalizedExplicitTarget ??
+    (resolvedElfSymbol !== null
+      ? resolvedElfSymbol.target
+      : resolvedPeSymbol !== null
+        ? resolvedPeSymbol.arch_id
+        : resolvedMachOSymbol !== null
+          ? resolvedMachOSymbol.arch_id
+          : "linux-x86_64");
   if (!isProofTarget(targetRaw)) {
     return donePrep(
       usageError(
@@ -2472,7 +2631,7 @@ function prepareProve(
   let specPath: string;
   let contractPath: string | null = null;
   let hintsPath: string | null = null;
-  if (resolvedElfSymbol !== null) {
+  if (resolvedElfSymbol !== null || resolvedPeSymbol !== null || resolvedMachOSymbol !== null) {
     const rawSpec = flagValue(flags, "spec");
     if (rawSpec === null || rawSpec.length === 0) {
       return donePrep(usageError("missing required --spec <path>"));
@@ -2584,20 +2743,65 @@ function prepareProve(
     return donePrep(usageError(`unknown --profile "${String(profileRaw)}" for target "${target}"`));
   }
 
+  // Enforce native ABI rules fail-closed for PE and Mach-O symbol proofs:
+  // - Windows x64 PE requires Win64 ABI (`win64`: rcx/rdx/r8/r9, xmm6..15 preserved, 0-byte red zone);
+  // - Windows ARM64 PE & macOS ARM64 Mach-O require `aapcs64`;
+  // - macOS x86-64 Mach-O requires `sysv`.
+  // Refuses `zerolang-leaf-v1` or missing `--signature`/`--contract` so native symbols never inherit
+  // implicit zerolang buffer preconditions that native callers do not promise.
+  if (resolvedPeSymbol !== null) {
+    const requiredPeAbi = resolvedPeSymbol.target === "win32-aarch64" ? "aapcs64" : "win64";
+    if (abiFlag !== null && abiFlag !== requiredPeAbi) {
+      return donePrep(
+        usageError(`prove --pe on ${resolvedPeSymbol.target} requires --abi ${requiredPeAbi} (got "${abiFlag}")`),
+      );
+    }
+    if (signatureFlag === null && parsedContract === null) {
+      return donePrep(
+        usageError(
+          `prove --pe on ${resolvedPeSymbol.target} requires --signature <id> or --contract <path> (with native --abi ${requiredPeAbi})`,
+        ),
+      );
+    }
+  }
+  if (resolvedMachOSymbol !== null) {
+    const requiredMachOAbi = resolvedMachOSymbol.target === "darwin-aarch64" ? "aapcs64" : "sysv";
+    if (abiFlag !== null && abiFlag !== requiredMachOAbi) {
+      return donePrep(
+        usageError(`prove --macho on ${resolvedMachOSymbol.target} requires --abi ${requiredMachOAbi} (got "${abiFlag}")`),
+      );
+    }
+    if (signatureFlag === null && parsedContract === null) {
+      return donePrep(
+        usageError(
+          `prove --macho on ${resolvedMachOSymbol.target} requires --signature <id> or --contract <path> (with native --abi ${requiredMachOAbi})`,
+        ),
+      );
+    }
+  }
+  const effectiveProveAbiFlag: string | null =
+    abiFlag !== null
+      ? abiFlag
+      : resolvedPeSymbol !== null
+        ? (resolvedPeSymbol.target === "win32-aarch64" ? "aapcs64" : "win64")
+        : resolvedMachOSymbol !== null
+          ? (resolvedMachOSymbol.target === "darwin-aarch64" ? "aapcs64" : "sysv")
+          : null;
+
   let foreignAbiCtx: ForeignAbiVerifyContext | null = null;
   let proveCallerStackWindow: ProveCallerStackWindow | null = null;
   let effectiveAbiId: string = profile.abi;
   let effectiveSignatureId: string | null = null;
   let effectiveCallerStackBytes = 0;
   let defaultForeignBindings: ForeignProveDefaults | null = null;
-  if (abiFlag !== null || signatureFlag !== null || callerStackBytesFlag !== null) {
+  if (effectiveProveAbiFlag !== null || signatureFlag !== null || callerStackBytesFlag !== null) {
     if (target !== "linux-x86_64" && target !== "linux-aarch64") {
       return donePrep(usageError("--abi, --signature, and --caller-stack-bytes require linux-x86_64 or linux-aarch64"));
     }
     const csRes = parseNonNegIntFlag(callerStackBytesFlag, "caller-stack-bytes");
     if (!csRes.ok) return donePrep(csRes.result);
     const resolvedAbi = resolveForeignAbiContext({
-      abi: abiFlag,
+      abi: effectiveProveAbiFlag,
       target,
       signature: signatureFlag,
       callerStackBytes: csRes.value ?? 0,
@@ -2658,6 +2862,16 @@ function prepareProve(
     imageBytes = [];
     sliceOffset = resolvedElfSymbol.fileOffset;
     linkedImageSha256 = resolvedElfSymbol.elfSha256;
+  } else if (resolvedPeSymbol !== null && resolvedParsedPe !== null) {
+    routineBytes = resolvedPeSymbol.bytes.slice();
+    imageBytes = [];
+    sliceOffset = resolvedPeSymbol.symbol.file_offset;
+    linkedImageSha256 = resolvedParsedPe.pe_sha256;
+  } else if (resolvedMachOSymbol !== null && resolvedParsedMachO !== null) {
+    routineBytes = resolvedMachOSymbol.bytes.slice();
+    imageBytes = [];
+    sliceOffset = resolvedMachOSymbol.symbol.file_offset;
+    linkedImageSha256 = resolvedParsedMachO.macho_sha256;
   } else if (isWasmTarget) {
     if (wasmPath !== null && wasmPath.length > 0) {
       const wf = readBoundedBytes(wasmPath, "wasm");
@@ -3637,7 +3851,14 @@ function prepareProve(
 
   const calleeArgs = flagValues(flags, "callee");
   const calleeTailArgs = flagValues(flags, "callee-tail");
-  const calleeBaseOffset = resolvedElfSymbol !== null ? resolvedElfSymbol.vaddr : sliceOffset;
+  const calleeBaseOffset =
+    resolvedElfSymbol !== null
+      ? resolvedElfSymbol.vaddr
+      : resolvedPeSymbol !== null
+        ? resolvedPeSymbol.symbol.vaddr
+        : resolvedMachOSymbol !== null
+          ? resolvedMachOSymbol.symbol.vaddr
+          : sliceOffset;
   const calleeEvidence: SolvedQueryRecord[] = [];
   const assumedCalleesList: AssumedCalleeReceipt[] = [];
   if (calleeTailArgs.length > 0 && isWasmTarget) {
@@ -3976,6 +4197,37 @@ function prepareProve(
           specSha256,
         }).provenance
       : null;
+  const peSymbolProvenance: PeSymbolProvenance | null =
+    resolvedPeSymbol !== null && resolvedParsedPe !== null
+      ? {
+          pe_sha256: resolvedParsedPe.pe_sha256,
+          target: resolvedPeSymbol.target,
+          kind: resolvedParsedPe.kind,
+          symbol: resolvedPeSymbol.symbol.name,
+          rva: "0x" + resolvedPeSymbol.symbol.rva.toString(16),
+          vaddr: "0x" + resolvedPeSymbol.symbol.vaddr.toString(16),
+          file_offset: resolvedPeSymbol.symbol.file_offset,
+          size: resolvedPeSymbol.bytes.length,
+          code_sha256: resolvedPeSymbol.code_sha256,
+          abi: effectiveAbiId,
+          signature: effectiveSignatureId,
+        }
+      : null;
+  const machoSymbolProvenance: MachOSymbolProvenance | null =
+    resolvedMachOSymbol !== null && resolvedParsedMachO !== null
+      ? {
+          macho_sha256: resolvedParsedMachO.macho_sha256,
+          target: resolvedMachOSymbol.target,
+          filetype: resolvedParsedMachO.filetype,
+          symbol: resolvedMachOSymbol.symbol.name,
+          vaddr: "0x" + resolvedMachOSymbol.symbol.vaddr.toString(16),
+          file_offset: resolvedMachOSymbol.symbol.file_offset,
+          size: resolvedMachOSymbol.bytes.length,
+          code_sha256: resolvedMachOSymbol.code_sha256,
+          abi: effectiveAbiId,
+          signature: effectiveSignatureId,
+        }
+      : null;
 
   if (emitted.vcs.length === 0) {
     return donePrep(
@@ -4060,6 +4312,8 @@ function prepareProve(
           seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
           ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
+          ...(peSymbolProvenance !== null ? { pe_symbol: peSymbolProvenance } : {}),
+          ...(machoSymbolProvenance !== null ? { macho_symbol: machoSymbolProvenance } : {}),
           ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
         }),
       ),
@@ -4333,6 +4587,8 @@ function prepareProve(
             seal: null,
             ...(threadsReceipt !== null ? threadsReceipt : {}),
             ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
+            ...(peSymbolProvenance !== null ? { pe_symbol: peSymbolProvenance } : {}),
+            ...(machoSymbolProvenance !== null ? { macho_symbol: machoSymbolProvenance } : {}),
             ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
             ...(emitted.relaxedDivergencePlan !== undefined && emitted.relaxedDivergencePlan !== null
               ? {
@@ -4405,6 +4661,8 @@ function prepareProve(
     solverProvenance: solverAttest.provenance,
     buildSideChannelReceipt,
     elfSymbol: elfSymbolProvenance,
+    peSymbol: peSymbolProvenance,
+    machoSymbol: machoSymbolProvenance,
     assumedCallees: assumedCalleesReceipt,
   };
 }
@@ -4616,6 +4874,8 @@ function formatProveBatch(
       seal: freshSeal,
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
+      ...(prep.peSymbol !== null ? { pe_symbol: prep.peSymbol } : {}),
+      ...(prep.machoSymbol !== null ? { macho_symbol: prep.machoSymbol } : {}),
       ...(prep.assumedCallees !== null ? { assumed_callees: prep.assumedCallees } : {}),
       ...(relaxedDivergence !== null ? { relaxed_divergence: relaxedDivergence.report } : {}),
     }),
