@@ -59,9 +59,13 @@ export type LinkedCallEdge = {
 
 export type CheckedLinkingInput = {
   readonly entry_range_id: string;
+  /** Optional explicit entry range IDs for multi-entry images (avoids synthetic root names). */
+  readonly entry_range_ids?: readonly string[];
   readonly root_abi: string;
   readonly ranges: readonly LinkedRangeSummary[];
   readonly edges: readonly LinkedCallEdge[];
+  /** Structured extraction errors kept separate from user `range_id` strings so names cannot collide. */
+  readonly extraction_violations?: readonly CheckedLinkingViolation[];
 };
 
 export type CheckedLinkingViolation = {
@@ -113,6 +117,11 @@ function applyCrossAxisCaps(axes: Set<LinkingAxis>): void {
 
 export function evaluateCheckedImageLinking(input: CheckedLinkingInput): CheckedLinkingResult {
   const violations: CheckedLinkingViolation[] = [];
+  if (input.extraction_violations !== undefined) {
+    for (let i = 0; i < input.extraction_violations.length; i++) {
+      violations.push(input.extraction_violations[i]!);
+    }
+  }
   const byId = new Map<string, LinkedRangeSummary>();
 
   for (let i = 0; i < input.ranges.length; i++) {
@@ -148,19 +157,37 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
     }
   }
 
-  const entry = byId.get(input.entry_range_id);
-  if (entry === undefined) {
-    violations.push({
-      code: "missing-entry-range",
-      range_id: input.entry_range_id,
-      message: `root entry range '${input.entry_range_id}' not found in image`,
-    });
-  } else if (entry.abi !== input.root_abi) {
-    violations.push({
-      code: "entry-abi-mismatch",
-      range_id: entry.range_id,
-      message: `entry range ABI '${entry.abi}' does not match root ABI '${input.root_abi}'`,
-    });
+  const entryIds: readonly string[] =
+    input.entry_range_ids !== undefined ? input.entry_range_ids : [input.entry_range_id];
+  const resolvedEntries: LinkedRangeSummary[] = [];
+  if (entryIds.length === 0) {
+    if (!violations.some((v) => v.code === "missing-entry-range")) {
+      violations.push({
+        code: "missing-entry-range",
+        range_id: input.entry_range_id,
+        message: "root entry range not resolved in image",
+      });
+    }
+  } else {
+    for (let i = 0; i < entryIds.length; i++) {
+      const eid = entryIds[i]!;
+      const entry = byId.get(eid);
+      if (entry === undefined) {
+        violations.push({
+          code: "missing-entry-range",
+          range_id: eid,
+          message: `root entry range '${eid}' not found in image`,
+        });
+      } else if (entry.abi !== input.root_abi) {
+        violations.push({
+          code: "entry-abi-mismatch",
+          range_id: entry.range_id,
+          message: `entry range ABI '${entry.abi}' does not match root ABI '${input.root_abi}'`,
+        });
+      } else {
+        resolvedEntries.push(entry);
+      }
+    }
   }
 
   const outgoing = new Map<string, LinkedCallEdge[]>();
@@ -318,7 +345,21 @@ export function evaluateCheckedImageLinking(input: CheckedLinkingInput): Checked
   }
 
   const ok = violations.length === 0;
-  const entryAxes = ok && entry !== undefined ? perRangeAxes.get(entry.range_id)! : new Set<LinkingAxis>();
+  const entryAxes = new Set<LinkingAxis>();
+  if (ok && resolvedEntries.length > 0) {
+    const firstSet = perRangeAxes.get(resolvedEntries[0]!.range_id)!;
+    for (const ax of firstSet) {
+      let inAll = true;
+      for (let i = 1; i < resolvedEntries.length; i++) {
+        const s = perRangeAxes.get(resolvedEntries[i]!.range_id)!;
+        if (!s.has(ax)) {
+          inAll = false;
+          break;
+        }
+      }
+      if (inAll) entryAxes.add(ax);
+    }
+  }
   const effectiveImageAxes = ALL_LINKING_AXES.filter((a) => entryAxes.has(a));
   const invalidatedAxes = ALL_LINKING_AXES.filter((a) => !entryAxes.has(a));
 

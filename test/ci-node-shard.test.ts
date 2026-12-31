@@ -36,8 +36,8 @@ test("ci.yml shards test:node 4 ways with matching globs and runs parity once af
   );
   assert.match(
     ci,
-    /^\s*verify:\s*\n\s*name:[^\n]*\n\s*needs:\s*\[build-zero,\s*verify-node\]/m,
-    "verify parity job must depend on [build-zero, verify-node]",
+    /^\s*verify:\s*\n\s*name:[^\n]*\n\s*needs:\s*\[changes,\s*build-zero,\s*verify-node\]/m,
+    "verify parity job must depend on [changes, build-zero, verify-node]",
   );
   assert.ok(ci.includes("pnpm run test:parity"), "verify job must run pnpm run test:parity");
 });

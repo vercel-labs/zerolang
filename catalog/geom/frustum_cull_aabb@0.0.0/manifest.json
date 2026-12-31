@@ -129,10 +129,10 @@
         "intent.md": "sha256:68284f3ee8ad29d2dccc7a5078481c640d6d5b558f3823699c184de8a1d37832",
         "tests/public.json": "sha256:616d715c5a32439caad78ad48dd7b454e611e97a40f918619042387b452cf0d0",
         "x86_64/code.hex": "sha256:dddf8a841db3bcf409cc9a27581fd4772352a8369804eeed2b7c4ee1c92079e0",
-        "x86_64/proof.json": "sha256:677ef95aadc02cbbca2bdf7651c4e164b967d3f99f72aef2e85a6510c6a28fc2",
+        "x86_64/proof.json": "sha256:0ce3d4cdc6dddec9c287e14da2764d43714db5454a08d5dd1b415e8e6402b721",
         "x86_64/spec.json": "sha256:15a32d6dcbabc6bc5cdf67fc114e4b087926fa56310046ffe738b96b78d21de7"
       },
-      "bundle_digest": "sha256:d85ae470e8e8deddb023313a58d73f8b6002eae924a8473569c74cc96ff32549",
+      "bundle_digest": "sha256:8cb10abbf455b5ad091d35e2830b2841e10f419f07feb1bd2ac1333d533218a3",
       "tests_digest": "sha256:ebe014b4550a18fc397fe3e969101cb2b184c19689108e9701b9e35aec57286a"
     },
     "arm64": {
