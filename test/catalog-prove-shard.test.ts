@@ -10,6 +10,7 @@ import {
   CATALOG_PROVE_KNOWN_FAILING_SCHEMA,
   CATALOG_PROVE_SHARD_SCHEMA,
   buildProveCliArgs,
+  classifyNonProvedReceiptVerdict,
   computeRetryRlimit,
   discoverCatalogProofObligations,
   evaluateShardOutcomes,
@@ -612,6 +613,32 @@ test("deterministic retry classifier handles rlimit exhaustion, cancelled siblin
     true,
   );
   assert.equal(hasGenuineVcTimeout(exhaustedWithCancelledSiblings), false);
+
+  // Soundness guard: a REFUTED receipt with a genuinely timed-out sibling VC MUST remain REFUTED (never masked as TIMEOUT!).
+  const refutedWithTimedOutSibling = mustObj({
+    verdict: "REFUTED",
+    vcs: [
+      { name: "vc_bad", kind: "proof", status: "sat" },
+      { name: "vc_slow", kind: "proof", status: "timeout" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_bad", role: "original", status: "sat", steps: 100 },
+      { vc_name: "vc_slow", role: "original", status: "timeout", detail: "z3 timed out after 60000ms" },
+    ],
+  });
+  assert.equal(
+    classifyNonProvedReceiptVerdict(refutedWithTimedOutSibling, "REFUTED", 65_000, 60_000),
+    "REFUTED",
+    "REFUTED receipt must never be converted to TIMEOUT even when a sibling VC timed out or wall budget elapsed",
+  );
+  assert.equal(
+    classifyNonProvedReceiptVerdict(refutedWithTimedOutSibling, "VACUOUS", 65_000, 60_000),
+    "VACUOUS",
+  );
+  assert.equal(
+    classifyNonProvedReceiptVerdict(refutedWithTimedOutSibling, "UNKNOWN", 10_000, 60_000),
+    "TIMEOUT",
+  );
 
   // buildProveCliArgs: passes --rlimit, --timeout-ms, and --seed when provided.
   const all = discoverCatalogProofObligations();

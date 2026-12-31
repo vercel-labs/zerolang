@@ -24,6 +24,8 @@ import {
   parseBitwuzlaStatsOutput,
   parseZ3StatsOutput,
   resolveSolver,
+  sha256Smt,
+  solveVcBatchWithEvidence,
   type ProofCacheKeyInputs,
   type SolvedQueryRecord,
 } from "../../src/experimental/prove/index.ts";
@@ -261,6 +263,20 @@ test("CLI --rlimit flag validates usage and produces deterministic Z3 and Bitwuz
     };
     assert.equal(j1.verdict, "PROVED");
     assert.equal(j1.rlimit, 1_000_000);
+
+    // Sync batch with explicit seed must preserve default counterexample extraction on REFUTED VCs.
+    const refutableSmt2 = "(set-logic QF_BV)\n(declare-const p_x (_ BitVec 64))\n(assert (= p_x #x000000000000002a))\n(check-sat)\n";
+    const ceSink: SolvedQueryRecord[] = [];
+    const syncRefuted = solveVcBatchWithEvidence({
+      solver: "z3",
+      vcs: [{ name: "vc_ce_sync", kind: "proof", smt2: refutableSmt2, sha256: sha256Smt(refutableSmt2) }],
+      timeoutMs: 5_000,
+      rlimit: 1_000_000,
+      seed: 1,
+      evidenceSink: ceSink,
+    });
+    assert.equal(syncRefuted.verdict, "REFUTED");
+    assert.ok(syncRefuted.counterexample !== null && syncRefuted.counterexample !== undefined, "sync REFUTED batch must extract default counterexample");
     assert.ok(j1.solved_queries.length > 0);
     for (const q of j1.solved_queries) {
       assert.equal(typeof q.steps, "number", `missing steps on ${q.vc_name}`);

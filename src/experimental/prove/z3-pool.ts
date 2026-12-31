@@ -19,8 +19,6 @@ import { tmpdir } from "node:os";
 
 import { parseSmtScript, type SExpr } from "./reduction-check.ts";
 import {
-  DEFAULT_SOLVER_SEED,
-  normalizeSolverSeed,
   resolveSolverExecutable,
   solverSpawnEnv,
   type ActiveSolver,
@@ -31,9 +29,18 @@ import {
 
 const SOFT_TIMEOUT_SLACK_MS = 150;
 const HOST_WATCHDOG_GRACE_MS = 1_000;
+const POOL_MAX_SEED = 2_147_483_647;
+
+function clampPoolSeed(seed: number | null | undefined): number {
+  if (seed === undefined || seed === null || !Number.isFinite(seed)) return 0;
+  const rounded = Math.floor(seed);
+  if (rounded < 0) return 0;
+  if (rounded > POOL_MAX_SEED) return POOL_MAX_SEED;
+  return rounded;
+}
 
 function z3PoolDeterministicOptions(seed: number): string {
-  const s = String(normalizeSolverSeed(seed));
+  const s = String(clampPoolSeed(seed));
   return (
     `(set-option :smt.random_seed ${s})\n` +
     `(set-option :sat.random_seed ${s})\n` +
@@ -453,7 +460,7 @@ class PersistentZ3Slot {
         ? Math.floor(rawRlimit)
         : null;
     const effectiveMs = Math.max(1, Math.floor(timeoutMs));
-    const seedOpts = z3PoolDeterministicOptions(rawSeed ?? DEFAULT_SOLVER_SEED);
+    const seedOpts = z3PoolDeterministicOptions(rawSeed ?? 0);
     const startedAt = Date.now();
     this.seq += 1;
     const sentinel = `__ZL_Z3_DONE_${String(process.pid)}_${String(this.slotId)}_${String(this.seq)}__`;
@@ -549,9 +556,9 @@ export class PersistentZ3Pool {
   private respawns = 0;
   private fallbackQueries = 0;
 
-  constructor(maxSlots: number, seed: number = DEFAULT_SOLVER_SEED) {
+  constructor(maxSlots: number, seed: number = 0) {
     this.maxSlots = Math.max(1, Math.min(32, Math.floor(maxSlots)));
-    this.seed = normalizeSolverSeed(seed);
+    this.seed = clampPoolSeed(seed);
   }
 
   stats(): PersistentZ3PoolStats {

@@ -178,6 +178,7 @@ export type SolveVcOptions = {
   vc: VcSolveInput;
   timeoutMs: number;
   rlimit?: number | null;
+  seed?: number;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   disableLiaFastpath?: boolean;
@@ -1596,7 +1597,9 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const scope = opts.roleScope ?? "main";
   const calleeTarget = opts.calleeTarget ?? null;
   const rlimit = normalizeRlimit(opts.rlimit);
-  const runner: QueryRunner = opts.runQuery ?? runSmt2ExactBudget;
+  const seed = normalizeSolverSeed(opts.seed);
+  const runner: QueryRunner =
+    opts.runQuery ?? ((solver, smt2, remMs, rl) => runSmt2ExactBudget(solver, smt2, remMs, rl, seed));
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
 
@@ -2378,9 +2381,6 @@ export function solveVcBatchWithEvidence(opts: {
   nowMs?: () => number;
 }): BatchVcOutcome {
   const seed = normalizeSolverSeed(opts.seed);
-  const runner: QueryRunner =
-    opts.runQuery ??
-    ((solver, smt2, remMs, rl) => runSmt2ExactBudget(solver, smt2, remMs, rl, seed));
   const vcResults: BatchVcOutcome["vcResults"] = [];
   let verdict: BatchVcOutcome["verdict"] = "PROVED";
   let code = "ok";
@@ -2393,10 +2393,11 @@ export function solveVcBatchWithEvidence(opts: {
       vc,
       timeoutMs: opts.timeoutMs,
       rlimit: opts.rlimit,
+      seed,
       roleScope: opts.roleScope,
       calleeTarget: opts.calleeTarget,
       evidenceSink: opts.evidenceSink,
-      runQuery: runner,
+      runQuery: opts.runQuery,
       nowMs: opts.nowMs,
     });
     vcResults.push({ name: vc.name, kind: vc.kind, sha256: vc.sha256, result });

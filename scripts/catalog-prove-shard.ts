@@ -711,6 +711,26 @@ export function hasGenuineVcTimeout(repObj: JsonObject): boolean {
   return false;
 }
 
+/**
+ * Classifies a non-`PROVED` `zero prove --json` receipt verdict, promoting only undecided
+ * (`UNKNOWN` / `TIMEOUT`) outcomes to `"TIMEOUT"` when wall budget was exceeded or a VC
+ * genuinely timed out. Never masks `REFUTED`, `VACUOUS`, or `ERROR` as `TIMEOUT`.
+ */
+export function classifyNonProvedReceiptVerdict(
+  repObj: JsonObject,
+  repVerdict: string,
+  attemptMs: number,
+  timeoutMs: number,
+): string {
+  if (
+    (repVerdict === "UNKNOWN" || repVerdict === "TIMEOUT") &&
+    (attemptMs >= timeoutMs || hasGenuineVcTimeout(repObj))
+  ) {
+    return "TIMEOUT";
+  }
+  return repVerdict;
+}
+
 export function buildProveCliArgs(
   obligation: CatalogProofObligation,
   opts: {
@@ -903,8 +923,8 @@ export function runCatalogProveShard(opts: {
     if (res.status === 0 && repOk && repVerdict === "PROVED") {
       return { ok: true, verdict: repVerdict, message: null, repObj, attemptMs };
     }
-    // Classify over-budget or genuinely wall-timed-out non-PROVED results as TIMEOUT, never UNKNOWN.
-    if (attemptMs >= timeoutMs || hasGenuineVcTimeout(repObj)) {
+    const classified = classifyNonProvedReceiptVerdict(repObj, repVerdict, attemptMs, timeoutMs);
+    if (classified === "TIMEOUT") {
       return {
         ok: false,
         verdict: "TIMEOUT",
@@ -915,8 +935,8 @@ export function runCatalogProveShard(opts: {
     }
     return {
       ok: false,
-      verdict: repVerdict,
-      message: asString(objGet(repObj, "message")) ?? `exit=${String(res.status)} verdict=${repVerdict}`,
+      verdict: classified,
+      message: asString(objGet(repObj, "message")) ?? `exit=${String(res.status)} verdict=${classified}`,
       repObj,
       attemptMs,
     };
