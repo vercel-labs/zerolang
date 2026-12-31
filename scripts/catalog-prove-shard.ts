@@ -12,6 +12,7 @@
  *     [--catalog-dir DIR]
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
@@ -28,8 +29,13 @@ export const CATALOG_PROVE_SHARD_SCHEMA = "zerolang-catalog-prove-shard-v1";
 export const CATALOG_PROVE_KNOWN_FAILING_SCHEMA = "zerolang-catalog-prove-known-failing-v1";
 export const DEFAULT_CATALOG_PROVE_TIMEOUT_MS = 60_000;
 
+export type KnownFailingAllowedVerdict = "UNKNOWN" | "TIMEOUT";
+
 export type KnownFailingEntry = {
   readonly id: string;
+  readonly allowedVerdict: KnownFailingAllowedVerdict;
+  readonly codeSha256: string;
+  readonly specSha256: string;
   readonly reason: string;
 };
 
@@ -70,6 +76,8 @@ export type CatalogObligationOutcome = {
   readonly verdict: string;
   readonly elapsedMs: number;
   readonly message: string | null;
+  readonly codeSha256?: string;
+  readonly specSha256?: string;
 };
 
 export type CatalogProveShardReport = {
@@ -443,10 +451,31 @@ export function reconcileCatalogInventory(
  * Parses and validates a shrink-only `zerolang-catalog-prove-known-failing-v1` ledger.
  * Enforces sorted unique IDs and non-empty reasons; rejects stale IDs when `knownIds` is supplied.
  */
+export function sha256File(filePath: string): string {
+  return "sha256:" + createHash("sha256").update(readFileSync(filePath)).digest("hex");
+}
+
+function isSha256Digest(s: string | null): s is string {
+  return s !== null && /^sha256:[0-9a-f]{64}$/.test(s);
+}
+
+/**
+ * Validates and loads a shrink-only known-failing catalog ledger.
+ * Every entry MUST pin `allowedVerdict` (`"UNKNOWN"` or `"TIMEOUT"` only — NEVER `"REFUTED"`,
+ * `"VACUOUS"`, or `"ERROR"`) plus exact `codeSha256` and `specSha256` digests so any change
+ * to a listed routine or any counterexample / error fails CI closed immediately.
+ */
 export function parseKnownFailingLedger(
   rawJson: string,
   knownIds?: ReadonlySet<string>,
-): { readonly ok: true; readonly ledger: KnownFailingLedger; readonly idSet: ReadonlySet<string> } | { readonly ok: false; readonly message: string } {
+):
+  | {
+      readonly ok: true;
+      readonly ledger: KnownFailingLedger;
+      readonly idSet: ReadonlySet<string>;
+      readonly entryMap: ReadonlyMap<string, KnownFailingEntry>;
+    }
+  | { readonly ok: false; readonly message: string } {
   const parsed = parseJson(rawJson, MAX_JSON_CHARS);
   if (!parsed.ok) return { ok: false, message: `known-failing JSON parse error: ${parsed.message}` };
   const root = asObj(parsed.value);
@@ -460,14 +489,30 @@ export function parseKnownFailingLedger(
 
   const entries: KnownFailingEntry[] = [];
   const idSet = new Set<string>();
+  const entryMap = new Map<string, KnownFailingEntry>();
   let prevId = "";
   for (let i = 0; i < rawEntries.length; i++) {
     const item = asObj(rawEntries[i] ?? null);
     if (item === null) return { ok: false, message: `known-failing entries[${String(i)}] must be an object` };
     const id = asString(objGet(item, "id"));
+    const allowedVerdict = asString(objGet(item, "allowedVerdict"));
+    const codeSha256 = asString(objGet(item, "codeSha256"));
+    const specSha256 = asString(objGet(item, "specSha256"));
     const reason = asString(objGet(item, "reason"));
     if (id === null || id.trim().length === 0) {
       return { ok: false, message: `known-failing entries[${String(i)}].id must be a non-empty string` };
+    }
+    if (allowedVerdict !== "UNKNOWN" && allowedVerdict !== "TIMEOUT") {
+      return {
+        ok: false,
+        message: `known-failing entries[${String(i)}].allowedVerdict must be 'UNKNOWN' or 'TIMEOUT' (got '${String(allowedVerdict)}'; REFUTED/VACUOUS/ERROR may never be exempted)`,
+      };
+    }
+    if (!isSha256Digest(codeSha256)) {
+      return { ok: false, message: `known-failing entries[${String(i)}].codeSha256 must be sha256:<64 hex>` };
+    }
+    if (!isSha256Digest(specSha256)) {
+      return { ok: false, message: `known-failing entries[${String(i)}].specSha256 must be sha256:<64 hex>` };
     }
     if (reason === null || reason.trim().length === 0) {
       return { ok: false, message: `known-failing entries[${String(i)}].reason must be a non-empty string` };
@@ -483,15 +528,24 @@ export function parseKnownFailingLedger(
     }
     prevId = id;
     idSet.add(id);
-    entries.push({ id, reason });
+    const entry: KnownFailingEntry = { id, allowedVerdict, codeSha256, specSha256, reason };
+    entries.push(entry);
+    entryMap.set(id, entry);
   }
-  return { ok: true, ledger: { schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries }, idSet };
+  return { ok: true, ledger: { schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries }, idSet, entryMap };
 }
 
-/** Evaluates shard outcomes against an optional shrink-only known-failing ID set. */
+/**
+ * Evaluates shard outcomes against an optional shrink-only known-failing entry map.
+ * An exemption applies ONLY when ALL of the following match:
+ *   1. `obligationId` is listed in `knownFailing`
+ *   2. `r.verdict === entry.allowedVerdict` (`"UNKNOWN"` or `"TIMEOUT"` — NEVER `"REFUTED"`, `"VACUOUS"`, or `"ERROR"`)
+ *   3. `r.codeSha256 === entry.codeSha256` and `r.specSha256 === entry.specSha256`
+ * Any counterexample (`REFUTED`), vacuity, error, or code/spec change immediately fails the shard.
+ */
 export function evaluateShardOutcomes(
   results: readonly CatalogObligationOutcome[],
-  knownFailingIds: ReadonlySet<string> | null,
+  knownFailing: ReadonlyMap<string, KnownFailingEntry> | null,
 ): {
   readonly ok: boolean;
   readonly proved: number;
@@ -508,13 +562,23 @@ export function evaluateShardOutcomes(
 
   for (let i = 0; i < results.length; i++) {
     const r = results[i] as CatalogObligationOutcome;
-    const isKnown = knownFailingIds !== null && knownFailingIds.has(r.obligationId);
+    const entry = knownFailing !== null ? knownFailing.get(r.obligationId) : undefined;
     if (r.ok) {
       proved += 1;
-      if (isKnown) unexpectedlyProved.push(r.obligationId);
+      if (entry !== undefined) unexpectedlyProved.push(r.obligationId);
     } else {
       failed += 1;
-      if (isKnown) knownFailed += 1;
+      const verdictMatches =
+        entry !== undefined &&
+        (entry.allowedVerdict === "UNKNOWN" || entry.allowedVerdict === "TIMEOUT") &&
+        r.verdict === entry.allowedVerdict;
+      const hashesMatch =
+        entry !== undefined &&
+        r.codeSha256 !== undefined &&
+        r.specSha256 !== undefined &&
+        r.codeSha256 === entry.codeSha256 &&
+        r.specSha256 === entry.specSha256;
+      if (verdictMatches && hashesMatch) knownFailed += 1;
       else unexpectedFailed += 1;
     }
   }
@@ -629,14 +693,14 @@ export function runCatalogProveShard(opts: {
   if (!rec.ok) {
     throw new Error(`obligation shard reconciliation failed: ${rec.message}`);
   }
-  let knownFailingIds: ReadonlySet<string> | null = null;
+  let knownFailingMap: ReadonlyMap<string, KnownFailingEntry> | null = null;
   if (opts.knownFailingPath !== undefined && opts.knownFailingPath.length > 0) {
     const allIds = new Set(all.map((o) => o.obligationId));
     const parsedKf = parseKnownFailingLedger(readFileSync(resolve(opts.knownFailingPath), "utf8"), allIds);
     if (!parsedKf.ok) {
       throw new Error(`invalid --known-failing ledger: ${parsedKf.message}`);
     }
-    knownFailingIds = parsedKf.idSet;
+    knownFailingMap = parsedKf.entryMap;
   }
   const slice = shardObligations(all, opts.shard, opts.shards);
 
@@ -647,6 +711,9 @@ export function runCatalogProveShard(opts: {
   try {
     for (let i = 0; i < slice.length; i++) {
       const ob = slice[i] as CatalogProofObligation;
+      const bdir = resolve(repoRoot, ob.bundleDir);
+      const codeSha256 = sha256File(join(bdir, ob.codeHexRel));
+      const specSha256 = sha256File(join(bdir, ob.specRel));
       const t0 = Date.now();
       let ok = false;
       let verdict = "ERROR";
@@ -669,7 +736,7 @@ export function runCatalogProveShard(opts: {
             message = `non-JSON output (exit ${String(res.status)}): ${(res.stderr || res.stdout).slice(0, 200)}`;
           } else {
             const repOk = asBool(objGet(repObj, "ok")) === true;
-            const repVerdict = asString(objGet(repObj, "verdict")) ?? "UNKNOWN";
+            const repVerdict = asString(objGet(repObj, "verdict")) ?? "ERROR";
             verdict = repVerdict;
             if (res.status === 0 && repOk && repVerdict === "PROVED") {
               ok = true;
@@ -688,13 +755,15 @@ export function runCatalogProveShard(opts: {
         verdict,
         elapsedMs: Date.now() - t0,
         message,
+        codeSha256,
+        specSha256,
       });
     }
   } finally {
     rmSync(wasmTempDir, { recursive: true, force: true });
   }
 
-  const evalSummary = evaluateShardOutcomes(results, knownFailingIds);
+  const evalSummary = evaluateShardOutcomes(results, knownFailingMap);
   return {
     schema: CATALOG_PROVE_SHARD_SCHEMA,
     ok: evalSummary.ok,

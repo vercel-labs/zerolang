@@ -14,8 +14,10 @@ import {
   parseKnownFailingLedger,
   reconcileCatalogInventory,
   reconcileObligationShards,
+  sha256File,
   shardObligations,
   type CatalogProveShardReport,
+  type KnownFailingEntry,
 } from "../scripts/catalog-prove-shard.ts";
 import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { ROOT, copyCatalogBundle } from "./harness.ts";
@@ -261,16 +263,38 @@ test("catalog-prove-shard --list flushes every obligation line cleanly over a pi
   assert.equal(lines[lines.length - 1], all[all.length - 1]!.obligationId);
 });
 
-test("known-failing ledger validates checked-in file and enforces shrink-only fail-closed rules", () => {
+test("known-failing ledger validates checked-in file and enforces verdict+hash-pinned shrink-only rules", () => {
   const all = discoverCatalogProofObligations();
   const allIds = new Set(all.map((o) => o.obligationId));
+  const obMap = new Map(all.map((o) => [o.obligationId, o]));
   const rawCheckedIn = readFileSync(join(ROOT, "scripts/catalog-prove-known-failing.json"), "utf8");
   const checkedIn = parseKnownFailingLedger(rawCheckedIn, allIds);
   assert.equal(checkedIn.ok, true, checkedIn.ok ? "" : checkedIn.message);
+  if (checkedIn.ok) {
+    // Every checked-in entry must match the live code.hex and spec.json SHA-256 on disk.
+    for (const e of checkedIn.ledger.entries) {
+      const ob = obMap.get(e.id);
+      assert.ok(ob !== undefined, `missing obligation ${e.id}`);
+      const bdir = join(ROOT, ob.bundleDir);
+      assert.equal(e.codeSha256, sha256File(join(bdir, ob.codeHexRel)), `codeSha256 mismatch for ${e.id}`);
+      assert.equal(e.specSha256, sha256File(join(bdir, ob.specRel)), `specSha256 mismatch for ${e.id}`);
+    }
+  }
 
-  // Negative: stale ID, duplicate ID, unsorted IDs.
+  const fakeHashA = "sha256:" + "a".repeat(64);
+  const fakeHashB = "sha256:" + "b".repeat(64);
+  const fakeHashC = "sha256:" + "c".repeat(64);
+  const mkEntry = (id: string, allowedVerdict = "UNKNOWN") => ({
+    id,
+    allowedVerdict,
+    codeSha256: fakeHashA,
+    specSha256: fakeHashB,
+    reason: "test",
+  });
+
+  // Negative: stale ID, duplicate ID, unsorted IDs, forbidden verdicts (REFUTED/VACUOUS/ERROR), bad hashes.
   const stale = parseKnownFailingLedger(
-    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: "no/such@0.0.0:linux-x86_64", reason: "test" }] }),
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [mkEntry("no/such@0.0.0:linux-x86_64")] }),
     allIds,
   );
   assert.equal(stale.ok, false);
@@ -278,40 +302,166 @@ test("known-failing ledger validates checked-in file and enforces shrink-only fa
   const idA = all[0]!.obligationId;
   const idB = all[1]!.obligationId;
   const unsorted = parseKnownFailingLedger(
-    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: idB, reason: "b" }, { id: idA, reason: "a" }] }),
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [mkEntry(idB), mkEntry(idA)] }),
     allIds,
   );
   assert.equal(unsorted.ok, false);
 
   const dup = parseKnownFailingLedger(
-    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: idA, reason: "a" }, { id: idA, reason: "a2" }] }),
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [mkEntry(idA), mkEntry(idA)] }),
     allIds,
   );
   assert.equal(dup.ok, false);
 
-  // Outcome evaluation: known failure passes; unexpected failure fails; unexpectedly proved fails (shrink-only).
-  const kfSet = new Set([idA]);
+  for (const badVerdict of ["REFUTED", "VACUOUS", "ERROR", "PROVED"]) {
+    const res = parseKnownFailingLedger(
+      JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [mkEntry(idA, badVerdict)] }),
+      allIds,
+    );
+    assert.equal(res.ok, false, `expected parseKnownFailingLedger to reject allowedVerdict=${badVerdict}`);
+  }
+
+  const missingHash = parseKnownFailingLedger(
+    JSON.stringify({ schema: CATALOG_PROVE_KNOWN_FAILING_SCHEMA, entries: [{ id: idA, allowedVerdict: "UNKNOWN", reason: "test" }] }),
+    allIds,
+  );
+  assert.equal(missingHash.ok, false);
+
+  // Outcome evaluation: exact UNKNOWN + matching hashes passes; REFUTED/ERROR/VACUOUS/hash-drift ALL FAIL!
+  const kfMap = new Map<string, KnownFailingEntry>([
+    [
+      idA,
+      { id: idA, allowedVerdict: "UNKNOWN", codeSha256: fakeHashA, specSha256: fakeHashB, reason: "test" },
+    ],
+  ]);
   const knownOnly = evaluateShardOutcomes(
     [
-      { obligationId: idA, target: "linux-x86_64", ok: false, verdict: "TIMEOUT", elapsedMs: 1, message: "timeout" },
+      {
+        obligationId: idA,
+        target: "linux-x86_64",
+        ok: false,
+        verdict: "UNKNOWN",
+        elapsedMs: 1,
+        message: "rlimit",
+        codeSha256: fakeHashA,
+        specSha256: fakeHashB,
+      },
       { obligationId: idB, target: "linux-x86_64", ok: true, verdict: "PROVED", elapsedMs: 1, message: null },
     ],
-    kfSet,
+    kfMap,
   );
   assert.equal(knownOnly.ok, true);
   assert.equal(knownOnly.knownFailed, 1);
   assert.equal(knownOnly.unexpectedFailed, 0);
 
+  // Listed ID returning REFUTED MUST FAIL!
+  const listedRefuted = evaluateShardOutcomes(
+    [
+      {
+        obligationId: idA,
+        target: "linux-x86_64",
+        ok: false,
+        verdict: "REFUTED",
+        elapsedMs: 1,
+        message: "counterexample",
+        codeSha256: fakeHashA,
+        specSha256: fakeHashB,
+      },
+    ],
+    kfMap,
+  );
+  assert.equal(listedRefuted.ok, false, "listed ID returning REFUTED must fail the gate");
+  assert.equal(listedRefuted.knownFailed, 0);
+  assert.equal(listedRefuted.unexpectedFailed, 1);
+
+  // Listed ID returning ERROR MUST FAIL!
+  const listedError = evaluateShardOutcomes(
+    [
+      {
+        obligationId: idA,
+        target: "linux-x86_64",
+        ok: false,
+        verdict: "ERROR",
+        elapsedMs: 1,
+        message: "runner error",
+        codeSha256: fakeHashA,
+        specSha256: fakeHashB,
+      },
+    ],
+    kfMap,
+  );
+  assert.equal(listedError.ok, false, "listed ID returning ERROR must fail the gate");
+  assert.equal(listedError.knownFailed, 0);
+  assert.equal(listedError.unexpectedFailed, 1);
+
+  // Listed ID returning VACUOUS MUST FAIL!
+  const listedVacuous = evaluateShardOutcomes(
+    [
+      {
+        obligationId: idA,
+        target: "linux-x86_64",
+        ok: false,
+        verdict: "VACUOUS",
+        elapsedMs: 1,
+        message: "vacuous",
+        codeSha256: fakeHashA,
+        specSha256: fakeHashB,
+      },
+    ],
+    kfMap,
+  );
+  assert.equal(listedVacuous.ok, false, "listed ID returning VACUOUS must fail the gate");
+  assert.equal(listedVacuous.knownFailed, 0);
+  assert.equal(listedVacuous.unexpectedFailed, 1);
+
+  // Listed ID returning UNKNOWN after code change (codeSha256 drift) MUST FAIL!
+  const codeChanged = evaluateShardOutcomes(
+    [
+      {
+        obligationId: idA,
+        target: "linux-x86_64",
+        ok: false,
+        verdict: "UNKNOWN",
+        elapsedMs: 1,
+        message: "rlimit",
+        codeSha256: fakeHashC,
+        specSha256: fakeHashB,
+      },
+    ],
+    kfMap,
+  );
+  assert.equal(codeChanged.ok, false, "editing code.hex of a listed routine must drop its exemption");
+  assert.equal(codeChanged.unexpectedFailed, 1);
+
+  // Listed ID returning UNKNOWN after spec change (specSha256 drift) MUST FAIL!
+  const specChanged = evaluateShardOutcomes(
+    [
+      {
+        obligationId: idA,
+        target: "linux-x86_64",
+        ok: false,
+        verdict: "UNKNOWN",
+        elapsedMs: 1,
+        message: "rlimit",
+        codeSha256: fakeHashA,
+        specSha256: fakeHashC,
+      },
+    ],
+    kfMap,
+  );
+  assert.equal(specChanged.ok, false, "editing spec.json of a listed routine must drop its exemption");
+  assert.equal(specChanged.unexpectedFailed, 1);
+
   const unexpectedFail = evaluateShardOutcomes(
     [{ obligationId: idB, target: "linux-x86_64", ok: false, verdict: "REFUTED", elapsedMs: 1, message: "bad" }],
-    kfSet,
+    kfMap,
   );
   assert.equal(unexpectedFail.ok, false);
   assert.equal(unexpectedFail.unexpectedFailed, 1);
 
   const shrinkRequired = evaluateShardOutcomes(
     [{ obligationId: idA, target: "linux-x86_64", ok: true, verdict: "PROVED", elapsedMs: 1, message: null }],
-    kfSet,
+    kfMap,
   );
   assert.equal(shrinkRequired.ok, false);
   assert.deepEqual(shrinkRequired.unexpectedlyProved, [idA]);
