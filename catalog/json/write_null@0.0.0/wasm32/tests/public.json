@@ -1,0 +1,162 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "exact_4",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "6e756c6c"
+        }
+      ]
+    },
+    {
+      "name": "larger_8",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a5a5a5a5a5a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "6e756c6ca5a5a5a5"
+        }
+      ]
+    },
+    {
+      "name": "offset_2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "1122a5a5a5a533"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:18",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "11226e756c6c33"
+        }
+      ]
+    },
+    {
+      "name": "cap_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "cap_1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "a5"
+        }
+      ]
+    },
+    {
+      "name": "cap_2",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "a5a5"
+        }
+      ]
+    },
+    {
+      "name": "cap_3",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "a5a5a5"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "a5a5a5"
+        }
+      ]
+    }
+  ]
+}
