@@ -36,12 +36,23 @@ import {
   formatHexVa,
   hashBinaryBytes,
   inspectEhFrameFdeForTarget,
+  type NativePatchAppendPage,
   type NativePatchArgContract,
   type NativePatchClobberAssumption,
   type NativePatchManifest,
+  type NativePatchPlacement,
   type NativePatchSplice,
   type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
+import {
+  auditTargetAddressTaken,
+  buildElfHeaderPhdrSplices,
+  buildRelocatedPhtBytes,
+  enumerateDirectCallSites,
+  readElf64LayoutForNewSegment,
+  validateNewSegmentReplacementAndFallback,
+  type AddressTakenRef,
+} from "./native-patch-callsites.ts";
 import {
   MAX_ORIG_CONTRACT_DECODE_BYTES,
   applyStructBoundsToVerifyContext,
@@ -52,13 +63,15 @@ import {
 } from "./patch-contract.ts";
 import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
 
-const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
+export const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
 
 export type NativePatchCheckOptions = {
   symbol: string;
   symbolVa?: number | null;
   replacementBytes: readonly number[];
   expectedTarget?: ForeignTargetId | null;
+  placement?: NativePatchPlacement;
+  allowDirectCallersOnly?: boolean;
   abi?: string | null;
   profile?: LeafProfile | null;
   argContract?: NativePatchArgContract;
@@ -103,6 +116,10 @@ export type NativePatchCheckSuccess = {
     cfa_updated: boolean;
   };
   verification_subject_digest: string;
+  fast_vaddr?: string;
+  direct_call_sites?: number;
+  fallback_jumps?: number;
+  address_taken_refs?: AddressTakenRef[];
   proposed_manifest: NativePatchManifest;
 };
 
@@ -1011,6 +1028,255 @@ export function checkNativePatch(
       "patch-orig-too-large",
       `target symbol "${resolved.symbol}" is ${String(resolved.size)} bytes, exceeding the ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
     );
+  }
+
+  const placement: NativePatchPlacement = options.placement ?? "in-place";
+
+  if (placement === "new-segment") {
+    // Phase 3 PR 3.1: keep `orig_va` 100% untouched, place replacement at `fast_va` in a new
+    // `PF_R|PF_X` `PT_LOAD` past `.bss` (with relocated PHT in a new `PF_R` `PT_LOAD`), audit
+    // address-taken references fail-closed unless `--allow-direct-callers-only` is set, and
+    // retarget every verified direct call/tail-jump site from `orig_va` to `fast_va`.
+    const layoutRes = readElf64LayoutForNewSegment(elfBytes, parsed.target);
+    if (layoutRes.ok === false) {
+      return failCheck(layoutRes.code, layoutRes.message);
+    }
+    const layout = layoutRes.layout;
+
+    // Entry landing-pad preservation (if `orig_va` starts with endbr64/bti, require it on `fast_va`).
+    const padCheckNs = checkEntryLandingPad(arch, resolved.codeBytes, options.replacementBytes);
+    if (padCheckNs.ok === false) {
+      return failCheck(padCheckNs.code, padCheckNs.message, {
+        offset: padCheckNs.offset,
+        bytes_hex: padCheckNs.bytes_hex,
+      });
+    }
+
+    let symbolBindingNs: "local" | "global" | "weak" | "other" = "other";
+    for (let i = 0; i < parsed.symbols.length; i++) {
+      const s = parsed.symbols[i] as ElfSymbolEntry;
+      if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+        symbolBindingNs = s.binding;
+        break;
+      }
+    }
+
+    const argContractNs: NativePatchArgContract = options.argContract ?? { kind: "opaque-ints" };
+    let normalizedClobberNs: NativePatchClobberAssumption | null = null;
+    if (options.clobberAssumption !== undefined && options.clobberAssumption !== null) {
+      const caRes = validateClobberAssumption(options.clobberAssumption, parsed.target, symbolBindingNs);
+      if (caRes.ok === false) return failCheck(caRes.code, caRes.message);
+      normalizedClobberNs = caRes.normalized;
+    }
+
+    const abiIdNs = options.abi ?? (arch.id === "linux-aarch64" ? "aapcs64" : "sysv");
+    const profileNs = options.profile ?? defaultProfileForArch(arch);
+
+    let normalizedStructNs: NativePatchStructBounds | null = null;
+    if (options.structBounds !== undefined && options.structBounds !== null) {
+      const sbRes = validateStructBounds(options.structBounds, parsed.target, abiIdNs, argContractNs);
+      if (sbRes.ok === false) return failCheck(sbRes.code, sbRes.message);
+      normalizedStructNs = sbRes.normalized;
+    }
+
+    const addrRes = auditTargetAddressTaken(
+      elfBytes,
+      parsed,
+      arch,
+      resolved.vaddr,
+      resolved.vaddr + resolved.size,
+    );
+    if (addrRes.ok === false) {
+      return failCheck(addrRes.code, addrRes.message);
+    }
+    const allowDirectOnly = options.allowDirectCallersOnly === true;
+    if (addrRes.refs.length > 0 && !allowDirectOnly) {
+      const firstRef = addrRes.refs[0]!;
+      return failCheck(
+        "target-address-taken",
+        `target "${resolved.symbol}" at ${formatHexVa(resolved.vaddr)} is address-taken or exported (${firstRef.kind} at ${firstRef.vaddr}: ${firstRef.detail}); pass --allow-direct-callers-only to retarget only verified direct callers`,
+      );
+    }
+
+    const replRes = validateNewSegmentReplacementAndFallback(
+      arch,
+      options.replacementBytes,
+      layout.rxVaddr,
+      resolved.vaddr,
+      profileNs,
+      abiIdNs,
+      argContractNs,
+      normalizedStructNs,
+    );
+    if (replRes.ok === false) {
+      return failCheck(replRes.code, replRes.message);
+    }
+
+    const empiricalResNs = verifyEmpiricalPatchContract({
+      arch,
+      origBytes: resolved.codeBytes,
+      replacementInsns: replRes.decodedInsns,
+      replacementByteLength: options.replacementBytes.length,
+      replacementStackBytes: 0,
+      abiId: abiIdNs,
+      argContract: argContractNs,
+      clobberAssumption: normalizedClobberNs,
+      structBounds: normalizedStructNs,
+    });
+    if (empiricalResNs.ok === false) {
+      return failCheck(empiricalResNs.code, empiricalResNs.message);
+    }
+
+    const sitesRes = enumerateDirectCallSites(
+      elfBytes,
+      parsed,
+      arch,
+      layout,
+      resolved.vaddr,
+      resolved.vaddr + resolved.size,
+      layout.rxVaddr,
+    );
+    if (sitesRes.ok === false) {
+      return failCheck(sitesRes.code, sitesRes.message);
+    }
+
+    const hdrSplices = buildElfHeaderPhdrSplices(elfBytes, layout);
+    const allSplices: NativePatchSplice[] = [];
+    for (let i = 0; i < hdrSplices.length; i++) allSplices.push(hdrSplices[i]!);
+    for (let i = 0; i < sitesRes.sites.length; i++) {
+      const st = sitesRes.sites[i]!;
+      allSplices.push({
+        label: st.label,
+        kind: "call_site",
+        file_offset: st.fileOffset,
+        vaddr: formatHexVa(st.vaddr),
+        length: st.length,
+        expected_hex: bytesToHexLower(st.expectedBytes),
+        new_hex: bytesToHexLower(st.newBytes),
+      });
+    }
+
+    const phtBytes = buildRelocatedPhtBytes(elfBytes, layout, options.replacementBytes.length);
+    const appendPages: NativePatchAppendPage[] = [
+      {
+        label: "relocated_pht_ro",
+        kind: "pht_ro",
+        file_offset: layout.roFileOffset,
+        vaddr: formatHexVa(layout.roVaddr),
+        flags: 4,
+        length: phtBytes.length,
+        hex: bytesToHexLower(phtBytes),
+      },
+      {
+        label: "fast_path_rx",
+        kind: "code_rx",
+        file_offset: layout.rxFileOffset,
+        vaddr: formatHexVa(layout.rxVaddr),
+        flags: 5,
+        length: options.replacementBytes.length,
+        hex: bytesToHexLower(options.replacementBytes),
+      },
+    ];
+
+    const inputShaNs = hashBinaryBytes(elfBytes);
+    const outDigestNs = computeExpectedOutputDigest(elfBytes, allSplices, appendPages);
+    if (outDigestNs.ok === false) {
+      return failCheck("manifest-proposal-failed", outDigestNs.message);
+    }
+
+    const proposedManifestNs: NativePatchManifest = {
+      schema: NATIVE_PATCH_MANIFEST_SCHEMA,
+      target: parsed.target,
+      container: "elf64",
+      placement: "new-segment",
+      target_symbol: resolved.symbol,
+      target_vaddr: formatHexVa(resolved.vaddr),
+      fast_vaddr: formatHexVa(layout.rxVaddr),
+      profile: profileNs.id,
+      abi: abiIdNs,
+      arg_contract: argContractNs,
+      assurance_tier: "safety-only",
+      input_binary_sha256: inputShaNs,
+      input_binary_bytes: elfBytes.length,
+      expected_output_sha256: outDigestNs.sha256,
+      expected_output_bytes: outDigestNs.outputBytes,
+      splices: allSplices,
+      append_pages: appendPages,
+    };
+    if (allowDirectOnly) proposedManifestNs.direct_callers_only = true;
+    if (normalizedClobberNs !== null) proposedManifestNs.clobber_assumption = normalizedClobberNs;
+    if (normalizedStructNs !== null) proposedManifestNs.struct_bounds = normalizedStructNs;
+
+    const combinedContractShaNs =
+      normalizedClobberNs === null && normalizedStructNs === null
+        ? computeArgContractSha256(argContractNs)
+        : sha256TextHex(
+            computeArgContractSha256(argContractNs) +
+              "\n" +
+              computeExtraContractsSha256(normalizedClobberNs, normalizedStructNs),
+          );
+    const provenanceNs = buildSymbolSubjectAndProvenance(resolved, {
+      profileId: profileNs.id,
+      abiId: abiIdNs,
+      signatureId: argContractNs.kind === "opaque-ints" ? "u64-to-u64" : argContractNs.kind,
+      callerStackBytes: 0,
+      contractSha256: combinedContractShaNs,
+      verifiedCallees: [],
+    });
+
+    const assumptionsNs = empiricalResNs.assumptions.slice();
+    assumptionsNs.push(
+      `placement:new-segment fast_va=${formatHexVa(layout.rxVaddr)} call_sites=${String(sitesRes.sites.length)} fallback_jumps=${String(replRes.fallbackCount)}`,
+    );
+    if (allowDirectOnly && addrRes.refs.length > 0) {
+      assumptionsNs.push(
+        `direct_callers_only:true address_taken_refs=${String(addrRes.refs.length)} (untouched orig_va serves indirect callers)`,
+      );
+    }
+
+    return {
+      schema: NATIVE_PATCH_CHECK_SCHEMA,
+      ok: true,
+      code: "checked",
+      message: `verified Phase 3 new-segment replacement for "${resolved.symbol}" at ${formatHexVa(layout.rxVaddr)} (${String(sitesRes.sites.length)} direct call site(s), ${String(replRes.fallbackCount)} fallback jump(s); orig_va untouched)`,
+      whole_image_verified: false,
+      pre_hardening_ok: true,
+      assurance_tier: "safety-only",
+      target: parsed.target,
+      elf_type: "ET_DYN",
+      input_binary_sha256: inputShaNs,
+      input_binary_bytes: elfBytes.length,
+      expected_output_sha256: outDigestNs.sha256,
+      target_symbol: {
+        name: resolved.symbol,
+        vaddr: formatHexVa(resolved.vaddr),
+        file_offset: resolved.fileOffset,
+        size: resolved.size,
+        binding: symbolBindingNs,
+      },
+      replacement: {
+        bytes: options.replacementBytes.length,
+        pad_bytes: 0,
+        instruction_count: replRes.decodedInsns.length,
+        profile: profileNs.id,
+        abi: abiIdNs,
+        arg_contract: argContractNs,
+        stack_bytes: 0,
+        calls: 0,
+      },
+      eh_frame: {
+        fde_found: false,
+        cfa_updated: false,
+      },
+      empirical_contract: empiricalResNs.summary,
+      assumptions: assumptionsNs,
+      verification_subject_digest: provenanceNs.subject.verification_subject_digest,
+      fast_vaddr: formatHexVa(layout.rxVaddr),
+      direct_call_sites: sitesRes.sites.length,
+      fallback_jumps: replRes.fallbackCount,
+      address_taken_refs: addrRes.refs,
+      proposed_manifest: proposedManifestNs,
+    };
   }
 
   // 4. Single-entry target isolation checks (ICF, tail sharing, sibling interior branches).

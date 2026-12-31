@@ -162,8 +162,8 @@ const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<stri
   [
     "native-patch-check",
     [
-      "  zero native-patch-check --elf <path> --symbol <name> (--replacement <hex-file> | --hex \"<bytes>\") [--symbol-va <va>] [--target <id>] [--profile <id>] [--abi <id>] [--signature <kind> --contract-justification \"<text>\"] [--clobber-basis <basis> --extra-clobbers <r1,r2,...> --clobber-justification \"<text>\"] [--struct-bounds <file.json>] [--compact | --no-compact] [--json]",
-      "                                          read-only same-slot in-place ELF64 leaf check, empirical contract check, and manifest proposal",
+      "  zero native-patch-check --elf <path> --symbol <name> (--replacement <hex-file> | --hex \"<bytes>\") [--placement in-place|new-segment] [--allow-direct-callers-only] [--symbol-va <va>] [--target <id>] [--profile <id>] [--abi <id>] [--signature <kind> --contract-justification \"<text>\"] [--clobber-basis <basis> --extra-clobbers <r1,r2,...> --clobber-justification \"<text>\"] [--struct-bounds <file.json>] [--compact | --no-compact] [--json]",
+      "                                          read-only ELF64 leaf check (in-place or new-segment call-site retarget), empirical contract check, and manifest proposal",
     ],
   ],
   [
