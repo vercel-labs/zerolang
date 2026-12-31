@@ -197,7 +197,7 @@ import {
 } from "../../foreign/elf-symbols.ts";
 import { archById, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { defaultProfileForArch } from "../../arch/dispatch.ts";
-import { defaultForeignProveBindings, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
+import { defaultForeignProveBindings, foreignAbiSpecFor, isForeignAbiId, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
 import { writeBytesAtomic } from "../../foreign/native-patch-apply.ts";
 import { verifyFramelessLeafReplacement } from "../../foreign/native-patch-check.ts";
 import {
@@ -4720,7 +4720,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
   const solverArg = flagValue(flags, "solver");
   const timeoutArg = flagValue(flags, "timeout-ms");
   const rlimitArg = flagValue(flags, "rlimit");
-  const maxLenArg = flagValue(flags, "max-len");
+  const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
 
   if (elfArg === null || elfArg.length === 0) {
     return usageError("--equiv-orig requires --elf <path>");
@@ -4735,6 +4735,39 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
       return usageError(`--solver must be auto, z3, or bitwuzla (got "${solverArg}")`);
     }
     solverChoice = solverArg;
+  }
+
+  // Enforce `--require-trusted-solver` BEFORE spawning any solver subprocess (including --version).
+  if (requireTrustedSolver) {
+    if (solverChoice === "z3" || solverChoice === "bitwuzla") {
+      const preAttest = attestSolverBinary(solverChoice, null, null);
+      if (preAttest.error !== null) {
+        return equivErr("prove-solver-attestation-failed", preAttest.error);
+      }
+      if (!preAttest.trusted) {
+        return equivErr(
+          "prove-untrusted-solver",
+          "refusing to run or seal equivalence proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+        );
+      }
+    } else {
+      const z3Pre = attestSolverBinary("z3", null, null);
+      const bwPre = attestSolverBinary("bitwuzla", null, null);
+      const preErr = z3Pre.error ?? bwPre.error;
+      if (preErr !== null) {
+        return equivErr("prove-solver-attestation-failed", preErr);
+      }
+      if (z3Pre.trusted) {
+        solverChoice = "z3";
+      } else if (bwPre.trusted) {
+        solverChoice = "bitwuzla";
+      } else {
+        return equivErr(
+          "prove-untrusted-solver",
+          "refusing to run or seal equivalence proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+        );
+      }
+    }
   }
 
   let timeoutMs = 15_000;
@@ -4753,15 +4786,6 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
       return usageError(`invalid --rlimit value: ${rlimitArg}`);
     }
     rlimit = parsed;
-  }
-
-  let maxInputBytes = 65_536;
-  if (maxLenArg !== null) {
-    const parsed = Number(maxLenArg);
-    if (!Number.isInteger(parsed) || parsed <= 0) {
-      return usageError(`invalid --max-len value: ${maxLenArg}`);
-    }
-    maxInputBytes = parsed;
   }
 
   const elfRead = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
@@ -4806,6 +4830,28 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
   if (arch === null) {
     return equivErr("unsupported-target", `unsupported target "${parsedElf.target}"`);
   }
+  if (!isForeignAbiId(manifest.abi)) {
+    return equivErr("unsupported-foreign-abi", `unknown manifest ABI "${manifest.abi}"`);
+  }
+  const abiSpec = foreignAbiSpecFor(manifest.abi, parsedElf.target);
+  if (abiSpec === null) {
+    return equivErr("unsupported-foreign-abi", `ABI "${manifest.abi}" is not valid for target "${parsedElf.target}"`);
+  }
+  if (abiSpec.stackOnlyArgs || abiSpec.argRegs.length === 0) {
+    return equivErr(
+      "prove-equiv-unsupported-abi",
+      `ABI "${abiSpec.id}" passes arguments on the stack and is not supported by --equiv-orig`,
+    );
+  }
+  const spRegName = parsedElf.target === "linux-aarch64" ? "sp" : "rsp";
+  const equivPreservedRegs: string[] = [spRegName];
+  for (let i = 0; i < abiSpec.preservedRegs.length; i++) {
+    const r = abiSpec.preservedRegs[i] as string;
+    if (equivPreservedRegs.indexOf(r) < 0) equivPreservedRegs.push(r);
+  }
+  const equivWatchRegs: string[] = abiSpec.argRegs.slice(0, 6);
+  const ptrReg = abiSpec.argRegs.length >= 1 ? (abiSpec.argRegs[0] as string) : undefined;
+  const lenReg = abiSpec.argRegs.length >= 2 ? (abiSpec.argRegs[1] as string) : undefined;
   const targetVa = parseHexVa(manifest.target_vaddr);
   if (targetVa === null) {
     return equivErr("manifest-invalid", "invalid manifest target_vaddr");
@@ -4892,6 +4938,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
 
   const report = proveEquivOrig({
     target: parsedElf.target,
+    abi: manifest.abi,
     targetSymbol: resolved.symbol,
     targetVaddr: formatHexVa(resolved.vaddr),
     inputBinarySha256: manifest.input_binary_sha256,
@@ -4901,7 +4948,11 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     origBytes: resolved.codeBytes,
     newBytes,
     argContractKind: argContract.kind,
-    maxInputBytes,
+    ptrReg,
+    lenReg,
+    preservedRegs: equivPreservedRegs,
+    watchInputRegs: equivWatchRegs,
+    requireXmm15Zero: abiSpec.requireXmm15ZeroAtRet,
     solverChoice,
     timeoutMs,
     rlimit,

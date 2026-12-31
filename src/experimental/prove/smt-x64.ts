@@ -11754,7 +11754,11 @@ export function emitX64EquivOrigSmt2(
   newBytes: readonly number[],
   opts: {
     argContractKind?: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64";
-    maxInputBytes?: number;
+    ptrReg?: string;
+    lenReg?: string;
+    preservedRegs?: readonly string[];
+    watchInputRegs?: readonly string[];
+    requireXmm15Zero?: boolean;
   } = {},
 ): EquivOrigEmitResult {
   const decOrig = decodeLeaf(origBytes);
@@ -11840,22 +11844,38 @@ export function emitX64EquivOrigSmt2(
     };
   }
 
-  // Optional ABI preconditions for buffer contracts (ensuring buffer does not wrap address space
-  // or overlap the callee's own stack frame below s0_rsp).
+  // ABI preconditions for buffer contracts: derived from manifest ABI (`ptrReg`/`lenReg`),
+  // over ALL 64-bit buffer lengths (no silent max-len cap), and excluding ONLY the callee's own
+  // downward-growing stack frame below `s0_rsp` (caller-stack buffers at `ptr >= s0_rsp` ARE valid!).
   const preAsserts: string[] = [];
   const argKind = opts.argContractKind ?? "opaque-ints";
+  const ptrRegName = opts.ptrReg ?? "rdi";
+  const lenRegName = opts.lenReg ?? "rsi";
+  const preservedRegs = opts.preservedRegs ?? X64_EQUIV_PRESERVED_REGS;
+  const watchInputRegs = opts.watchInputRegs ?? ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
   if (argKind !== "opaque-ints") {
-    const maxLen = Math.min(Math.max(opts.maxInputBytes ?? 65_536, 1), 16_777_216);
-    const s0Rdi = entry.st.regs.get("rdi") as string;
-    const s0Rsi = entry.st.regs.get("rsi") as string;
+    const s0Ptr = entry.st.regs.get(ptrRegName);
+    const s0Len = entry.st.regs.get(lenRegName);
     const s0Rsp = entry.st.regs.get("rsp") as string;
-    preAsserts.push(`(assert (bvule ${s0Rsi} ${bv64Int(maxLen)}))`);
-    preAsserts.push(`(assert (bvule ${s0Rdi} (bvsub #xffffffffffffffff ${s0Rsi})))`);
+    if (s0Ptr === undefined || s0Len === undefined) {
+      return {
+        ok: false,
+        code: "prove-equiv-unsupported-abi",
+        message: `unsupported x86-64 buffer registers ptr="${ptrRegName}", len="${lenRegName}"`,
+      };
+    }
+    preAsserts.push(`(assert (bvule ${s0Ptr} (bvsub #xffffffffffffffff ${s0Len})))`);
     preAsserts.push(`(assert (bvugt ${s0Rsp} #x0000000000010000))`);
-    preAsserts.push(`(assert (bvult ${s0Rsp} #xffffffffffff0000))`);
+    // Callee local frame lies strictly below `s0_rsp`; caller-stack buffers (`ptr >= s0_rsp`) are valid inputs!
     preAsserts.push(
-      `(assert (or (bvule (bvadd ${s0Rdi} ${s0Rsi}) (bvsub ${s0Rsp} #x0000000000001000)) (bvuge ${s0Rdi} (bvadd ${s0Rsp} #x0000000000001000))))`,
+      `(assert (or (= ${s0Len} #x0000000000000000) (bvule (bvadd ${s0Ptr} ${s0Len}) (bvsub ${s0Rsp} #x0000000000001000)) (bvuge ${s0Ptr} ${s0Rsp})))`,
     );
+  }
+  if (opts.requireXmm15Zero === true && entry.st.vecs !== null) {
+    const s0Xmm15 = entry.st.vecs.get("ymm15") ?? entry.st.vecs.get("zmm15");
+    if (s0Xmm15 !== undefined) {
+      preAsserts.push(`(assert (= ((_ extract 127 0) ${s0Xmm15}) #x00000000000000000000000000000000))`);
+    }
   }
 
   const pairQueries: EquivOrigPairQuery[] = [];
@@ -11868,10 +11888,16 @@ export function emitX64EquivOrigSmt2(
     if (oEx.loc.kind !== "returned") {
       return { ok: false, code: "prove-equiv-non-return", message: "original exited without ret" };
     }
+    if (oEx.overApproximated) {
+      return { ok: false, code: "prove-equiv-overapproximated", message: "original symbolic execution over-approximated an instruction" };
+    }
     for (let ni = 0; ni < newRun.exits.length; ni++) {
       const nEx = newRun.exits[ni]!;
       if (nEx.loc.kind !== "returned") {
         return { ok: false, code: "prove-equiv-non-return", message: "replacement exited without ret" };
+      }
+      if (nEx.overApproximated) {
+        return { ok: false, code: "prove-equiv-overapproximated", message: "replacement symbolic execution over-approximated an instruction" };
       }
 
       const declSet = new Set<string>(entry.decls);
@@ -11894,24 +11920,36 @@ export function emitX64EquivOrigSmt2(
       const oRax = oEx.regs.get("rax") as string;
       const nRax = nEx.regs.get("rax") as string;
       const eqTerms: string[] = [`(= ${oRax} ${nRax})`];
-      for (let p = 0; p < X64_EQUIV_PRESERVED_REGS.length; p++) {
-        const regName = X64_EQUIV_PRESERVED_REGS[p]!;
-        eqTerms.push(`(= ${oEx.regs.get(regName) as string} ${nEx.regs.get(regName) as string})`);
+      for (let p = 0; p < preservedRegs.length; p++) {
+        const regName = preservedRegs[p]!;
+        const oReg = oEx.regs.get(regName);
+        const nReg = nEx.regs.get(regName);
+        if (oReg !== undefined && nReg !== undefined) {
+          eqTerms.push(`(= ${oReg} ${nReg})`);
+        }
+      }
+      if (opts.requireXmm15Zero === true && nEx.vecs !== null) {
+        const nXmm15 = nEx.vecs.get("ymm15") ?? nEx.vecs.get("zmm15");
+        if (nXmm15 !== undefined) {
+          eqTerms.push(`(= ((_ extract 127 0) ${nXmm15}) #x00000000000000000000000000000000)`);
+        }
+      }
+      // Enforce ALL symbolic safety obligations (e.g. non-zero divisor, no signed IDIV overflow)
+      // on both original and replacement so a faulting original cannot be certified equivalent to
+      // a non-faulting replacement.
+      for (let s = 0; s < oEx.safetyObligations.length; s++) {
+        eqTerms.push(oEx.safetyObligations[s]!);
+      }
+      for (let s = 0; s < nEx.safetyObligations.length; s++) {
+        eqTerms.push(nEx.safetyObligations[s]!);
       }
       const postEq = eqTerms.length === 1 ? eqTerms[0]! : "(and " + eqTerms.join(" ") + ")";
 
-      const watchVars = [
-        "s0_rdi",
-        "s0_rsi",
-        "s0_rdx",
-        "s0_rcx",
-        "s0_r8",
-        "s0_r9",
-        "equiv_orig_rax",
-        "equiv_new_rax",
-        "equiv_orig_rsp",
-        "equiv_new_rsp",
-      ];
+      const watchVars: string[] = [];
+      for (let w = 0; w < watchInputRegs.length; w++) {
+        watchVars.push("s0_" + (watchInputRegs[w] as string));
+      }
+      watchVars.push("s0_rsp", "equiv_orig_rax", "equiv_new_rax", "equiv_orig_rsp", "equiv_new_rsp");
       const bodyLines: string[] = [
         ...declLines,
         "(declare-const equiv_orig_rax (_ BitVec 64))",

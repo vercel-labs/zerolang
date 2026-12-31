@@ -18,8 +18,11 @@ import {
   bytesToHexLower,
   type NativePatchManifest,
 } from "../../src/foreign/native-patch-manifest.ts";
+import { resolveSolver } from "../../src/experimental/prove/solver.ts";
 
 const ZERO_BIN = process.env.ZERO_BIN;
+const HAS_SOLVER = resolveSolver("auto").ok;
+const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
 
 function runCli(
   args: readonly string[],
@@ -182,7 +185,8 @@ const ARM64_MUL4_NEW = [0x00, 0xf4, 0x7e, 0xd3, 0xc0, 0x03, 0x5f, 0xd6];
 // AArch64 1-bit bug: `lsl x0, x8, #2` (wrong source register rn=x8 instead of x0!)
 const ARM64_MUL4_BUG = [0x00, 0xf5, 0x7e, 0xd3, 0xc0, 0x03, 0x5f, 0xd6];
 
-test("Phase 2.3: Z3 proves x86-64 algebraic & branching buffer equivalence and emits evaluator-sealed zerolang-native-patch-proof-v1", () => {
+test("Phase 2.3: Z3 proves x86-64 algebraic & branching buffer equivalence and emits evaluator-sealed zerolang-native-patch-proof-v1", { skip: !HAS_SOLVER && !REQUIRE_Z3 }, () => {
+  if (!HAS_SOLVER) assert.fail("ZERO_REQUIRE_Z3=1 is set but no SMT solver is available");
   const dir = fresh();
   try {
     const keyPath = join(dir, "eval.key");
@@ -265,7 +269,8 @@ test("Phase 2.3: Z3 proves x86-64 algebraic & branching buffer equivalence and e
   }
 });
 
-test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs with concrete counterexamples (x86-64 & AArch64)", () => {
+test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs with concrete counterexamples (x86-64 & AArch64)", { skip: !HAS_SOLVER && !REQUIRE_Z3 }, () => {
+  if (!HAS_SOLVER) assert.fail("ZERO_REQUIRE_Z3=1 is set but no SMT solver is available");
   const dir = fresh();
   try {
     const keyPath = join(dir, "eval.key");
@@ -347,6 +352,135 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
     );
     assert.equal(rSym.status, 2);
     assert.equal(readFileSync(targetFile, "utf8"), "DO_NOT_OVERWRITE");
+
+    // 5. r5105645022: original divides by rsi (may divide by zero when rsi == 0!) vs non-faulting
+    //    replacement returning constant 0 -> MUST NOT be proved equivalent (refuted at rsi = 0x0)!
+    //    orig: xor edx, edx (31 d2); mov rax, rdi (48 89 f8); div rsi (48 f7 f6); ret (c3)
+    const divOrig = [0x31, 0xd2, 0x48, 0x89, 0xf8, 0x48, 0xf7, 0xf6, 0xc3];
+    const constZero = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+    const divElf = join(dir, "div.elf");
+    writeFileSync(divElf, buildPieElf(62, "div_u64", divOrig));
+    const divChk = runCli(["native-patch-check", "--elf", divElf, "--symbol", "div_u64", "--hex", bytesToHexLower(constZero)], envWithKey);
+    assert.equal(divChk.status, 0, divChk.stdout + divChk.stderr);
+    const divMan = join(dir, "div-man.json");
+    writeFileSync(divMan, JSON.stringify((JSON.parse(divChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rDiv = runCli(["prove", "--equiv-orig", "--elf", divElf, "--manifest", divMan, "--json"], envWithKey);
+    assert.equal(rDiv.status, 1);
+    const divObj = JSON.parse(rDiv.stdout) as { verdict: string };
+    assert.equal(divObj.verdict, "counterexample");
+
+    // 6. r5105645025 / Security finding 3: `--max-len` is removed (unbounded 64-bit buffer lengths)
+    //    so a buffer replacement differing at `len == 0x10000` (65536 under zerolang-stream-v1)
+    //    cannot be masked by any smaller --max-len bound, and `--max-len` itself is rejected!
+    const bigBufOrig = [0x48, 0x89, 0xf0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3];
+    const bigBufBug = [
+      0x48, 0x89, 0xf0,                         // mov rax, rsi
+      0x48, 0x81, 0xfe, 0x00, 0x00, 0x01, 0x00, // cmp rsi, 0x10000
+      0x72, 0x03,                               // jb +3
+      0x83, 0xf0, 0x01,                         // xor eax, 1
+      0xc3,                                     // ret
+    ];
+    const bigBufElf = join(dir, "bigbuf.elf");
+    writeFileSync(bigBufElf, buildPieElf(62, "buf_len_fn", bigBufOrig));
+    const bigBufChk = runCli([
+      "native-patch-check", "--elf", bigBufElf, "--symbol", "buf_len_fn",
+      "--profile", "zerolang-stream-v1",
+      "--hex", bytesToHexLower(bigBufBug),
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "buf_len_fn takes (const uint8_t *buf, size_t len)",
+    ], envWithKey);
+    assert.equal(bigBufChk.status, 0, bigBufChk.stdout + bigBufChk.stderr);
+    const bigBufMan = join(dir, "bigbuf-man.json");
+    writeFileSync(bigBufMan, JSON.stringify((JSON.parse(bigBufChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rMaxLenFlag = runCli(["prove", "--equiv-orig", "--elf", bigBufElf, "--manifest", bigBufMan, "--max-len", "64", "--json"], envWithKey);
+    assert.equal(rMaxLenFlag.status, 2);
+    const rBigBuf = runCli(["prove", "--equiv-orig", "--elf", bigBufElf, "--manifest", bigBufMan, "--json"], envWithKey);
+    assert.equal(rBigBuf.status, 1);
+    const bigBufObj = JSON.parse(rBigBuf.stdout) as { verdict: string };
+    assert.equal(bigBufObj.verdict, "counterexample");
+
+    // 7. Security finding 1: --require-trusted-solver refuses unpinned PATH solver fail-closed
+    const emptySolverCfg = join(dir, "empty-solvers.json");
+    writeFileSync(emptySolverCfg, JSON.stringify({ schema: "zerolang-trusted-solvers-v1", solvers: [] }));
+    const rUntrusted = runCli(
+      ["prove", "--equiv-orig", "--elf", armElfPath, "--manifest", armManPath, "--require-trusted-solver", "--out", noProofPath, "--json"],
+      { ...envWithKey, ZEROLANG_SOLVER_CONFIG: emptySolverCfg },
+    );
+    assert.equal(rUntrusted.status, 1);
+    assert.equal((JSON.parse(rUntrusted.stdout) as { code: string }).code, "prove-untrusted-solver");
+    assert.equal(existsSync(noProofPath), false);
+
+    // 8. Security finding 2: Go ABIInternal x86-64 buffer leaf (`rax` ptr, `rbx` len) proves with
+    //    ABI-derived preconditions & binds `abi` into sealed evidence; `go-abi0` refuses fail-closed!
+    //    orig (with push/pop rbp): push rbp; mov rbp, rsp; test rbx, rbx; jz +5; movzx eax, [rax]; pop rbp; ret; xor eax, eax; pop rbp; ret
+    const goBufOrig = [
+      0x55, 0x48, 0x89, 0xe5,
+      0x48, 0x85, 0xdb,
+      0x74, 0x05,
+      0x0f, 0xb6, 0x00,
+      0x5d, 0xc3,
+      0x31, 0xc0,
+      0x5d, 0xc3,
+    ];
+    const goBufNew = [
+      0x48, 0x85, 0xdb,
+      0x74, 0x04,
+      0x0f, 0xb6, 0x00,
+      0xc3,
+      0x31, 0xc0,
+      0xc3,
+    ];
+    const goBufElf = join(dir, "go-buf.elf");
+    writeFileSync(goBufElf, buildPieElf(62, "go_first_byte", goBufOrig));
+    const goBufChk = runCli([
+      "native-patch-check", "--elf", goBufElf, "--symbol", "go_first_byte",
+      "--abi", "go-internal",
+      "--hex", bytesToHexLower(goBufNew),
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "Go ABIInternal buffer in rax/rbx",
+    ], envWithKey);
+    assert.equal(goBufChk.status, 0, goBufChk.stdout + goBufChk.stderr);
+    const goBufMan = join(dir, "go-buf-man.json");
+    writeFileSync(goBufMan, JSON.stringify((JSON.parse(goBufChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const goProofPath = join(dir, "go-buf-proof.json");
+    const rGoBufProve = runCli(
+      ["prove", "--equiv-orig", "--elf", goBufElf, "--manifest", goBufMan, "--out", goProofPath, "--json"],
+      envWithKey,
+    );
+    assert.equal(rGoBufProve.status, 0, rGoBufProve.stdout + rGoBufProve.stderr);
+    const goProofDoc = JSON.parse(readFileSync(goProofPath, "utf8")) as { abi: string; arg_contract_kind: string; verdict: string };
+    assert.equal(goProofDoc.verdict, "proved");
+    assert.equal(goProofDoc.abi, "go-internal");
+    assert.equal(goProofDoc.arg_contract_kind, "buf-len-to-u64");
+
+    // 9. Security finding 4: caller-stack buffers (`ptr >= rsp`, e.g. `rdi == rsp + 16`) are VALID
+    //    inputs and MUST NOT be excluded! Replacement differing ONLY when `rdi == rsp + 16` MUST
+    //    produce a counterexample!
+    //    orig: mov rax, rsi; nop*16; ret
+    //    new:  lea rcx, [rsp + 16] (48 8d 4c 24 10); mov rax, rsi (48 89 f0); cmp rdi, rcx (48 39 cf); jne +3 (75 03); xor eax, 1 (83 f0 01); ret (c3)
+    const callerStackOrig = [0x48, 0x89, 0xf0, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0xc3];
+    const callerStackBug = [
+      0x48, 0x8d, 0x4c, 0x24, 0x10, // lea rcx, [rsp + 16]
+      0x48, 0x89, 0xf0,             // mov rax, rsi
+      0x48, 0x39, 0xcf,             // cmp rdi, rcx
+      0x75, 0x03,                   // jne +3
+      0x83, 0xf0, 0x01,             // xor eax, 1
+      0xc3,                         // ret
+    ];
+    const csElf = join(dir, "caller-stack.elf");
+    writeFileSync(csElf, buildPieElf(62, "cs_fn", callerStackOrig));
+    const csChk = runCli([
+      "native-patch-check", "--elf", csElf, "--symbol", "cs_fn",
+      "--hex", bytesToHexLower(callerStackBug),
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "cs_fn takes (const uint8_t *buf, size_t len) possibly on caller stack",
+    ], envWithKey);
+    assert.equal(csChk.status, 0, csChk.stdout + csChk.stderr);
+    const csMan = join(dir, "cs-man.json");
+    writeFileSync(csMan, JSON.stringify((JSON.parse(csChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rCs = runCli(["prove", "--equiv-orig", "--elf", csElf, "--manifest", csMan, "--json"], envWithKey);
+    assert.equal(rCs.status, 1);
+    assert.equal((JSON.parse(rCs.stdout) as { verdict: string }).verdict, "counterexample");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

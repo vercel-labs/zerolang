@@ -49,6 +49,8 @@ export type NativePatchProofEvidenceDoc = {
   solver: string;
   prover_version: string;
   target: "linux-x86_64" | "linux-aarch64";
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -68,6 +70,8 @@ export type ProveEquivOrigReport = {
   solver: string;
   prover_version: string;
   target: "linux-x86_64" | "linux-aarch64";
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -84,6 +88,7 @@ export type ProveEquivOrigReport = {
 
 export type ProveEquivOrigInput = {
   target: "linux-x86_64" | "linux-aarch64";
+  abi: string;
   targetSymbol: string;
   targetVaddr: string;
   inputBinarySha256: string;
@@ -93,7 +98,11 @@ export type ProveEquivOrigInput = {
   origBytes: readonly number[];
   newBytes: readonly number[];
   argContractKind: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64";
-  maxInputBytes?: number;
+  ptrReg?: string;
+  lenReg?: string;
+  preservedRegs?: readonly string[];
+  watchInputRegs?: readonly string[];
+  requireXmm15Zero?: boolean;
   solverChoice?: SolverChoice;
   timeoutMs?: number;
   rlimit?: number | null;
@@ -105,6 +114,8 @@ function computeProofDigest(ev: {
   solver: string;
   prover_version: string;
   target: "linux-x86_64" | "linux-aarch64";
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -113,12 +124,14 @@ function computeProofDigest(ev: {
   verification_subject_digest: string;
 }): string {
   const lines = [
-    NATIVE_PATCH_PROOF_SCHEMA,
+    NATIVE_PATCH_PROOF_SCHEMA + ":abi-bound",
     ev.ok ? "1" : "0",
     ev.verdict,
     ev.solver,
     ev.prover_version,
     ev.target,
+    ev.abi,
+    ev.arg_contract_kind,
     ev.target_symbol,
     ev.target_vaddr,
     ev.input_binary_sha256,
@@ -181,6 +194,8 @@ function buildEvidenceDoc(
     solver: solverLabel,
     prover_version: NATIVE_PATCH_PROVER_VERSION,
     target: input.target,
+    abi: input.abi,
+    arg_contract_kind: input.argContractKind,
     target_symbol: input.targetSymbol,
     target_vaddr: input.targetVaddr,
     input_binary_sha256: input.inputBinarySha256,
@@ -196,6 +211,8 @@ function buildEvidenceDoc(
     solver: solverLabel,
     prover_version: NATIVE_PATCH_PROVER_VERSION,
     target: input.target,
+    abi: input.abi,
+    arg_contract_kind: input.argContractKind,
     target_symbol: input.targetSymbol,
     target_vaddr: input.targetVaddr,
     input_binary_sha256: input.inputBinarySha256,
@@ -237,6 +254,8 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
       solver: solverLabel,
       prover_version: NATIVE_PATCH_PROVER_VERSION,
       target: input.target,
+      abi: input.abi,
+      arg_contract_kind: input.argContractKind,
       target_symbol: input.targetSymbol,
       target_vaddr: input.targetVaddr,
       input_binary_sha256: input.inputBinarySha256,
@@ -262,11 +281,18 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
     input.target === "linux-aarch64"
       ? emitArm64EquivOrigSmt2(input.origBytes, input.newBytes, {
           argContractKind: input.argContractKind,
-          maxInputBytes: input.maxInputBytes,
+          ptrReg: input.ptrReg,
+          lenReg: input.lenReg,
+          preservedRegs: input.preservedRegs,
+          watchInputRegs: input.watchInputRegs,
         })
       : emitX64EquivOrigSmt2(input.origBytes, input.newBytes, {
           argContractKind: input.argContractKind,
-          maxInputBytes: input.maxInputBytes,
+          ptrReg: input.ptrReg,
+          lenReg: input.lenReg,
+          preservedRegs: input.preservedRegs,
+          watchInputRegs: input.watchInputRegs,
+          requireXmm15Zero: input.requireXmm15Zero,
         });
 
   if (emitted.ok === false) {
@@ -302,21 +328,19 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
       const modelRes = runSmt2(solverInfo.solver, q.modelSmt2, timeoutMs, rlimit);
       const vals = parseGetValueBindings(modelRes.detail);
       const inputRegs: Record<string, string> = {};
-      if (input.target === "linux-aarch64") {
-        const names = ["x0", "x1", "x2", "x3"];
-        for (let k = 0; k < names.length; k++) {
-          const nm = names[k]!;
-          const v = vals.get("s0_" + nm);
-          if (v !== undefined) inputRegs[nm] = v;
-        }
-      } else {
-        const names = ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
-        for (let k = 0; k < names.length; k++) {
-          const nm = names[k]!;
-          const v = vals.get("s0_" + nm);
-          if (v !== undefined) inputRegs[nm] = v;
-        }
+      const names =
+        input.watchInputRegs ??
+        (input.target === "linux-aarch64"
+          ? ["x0", "x1", "x2", "x3"]
+          : ["rdi", "rsi", "rdx", "rcx", "r8", "r9"]);
+      for (let k = 0; k < names.length; k++) {
+        const nm = names[k]!;
+        const v = vals.get("s0_" + nm);
+        if (v !== undefined) inputRegs[nm] = v;
       }
+      const spName = input.target === "linux-aarch64" ? "sp" : "rsp";
+      const spVal = vals.get("s0_" + spName);
+      if (spVal !== undefined) inputRegs[spName] = spVal;
       const origRes =
         input.target === "linux-aarch64"
           ? vals.get("equiv_orig_x0") ?? null
@@ -391,6 +415,8 @@ export function proveEquivOrig(input: ProveEquivOrigInput): ProveEquivOrigReport
     solver: solverLabel,
     prover_version: NATIVE_PATCH_PROVER_VERSION,
     target: input.target,
+    abi: input.abi,
+    arg_contract_kind: input.argContractKind,
     target_symbol: input.targetSymbol,
     target_vaddr: input.targetVaddr,
     input_binary_sha256: input.inputBinarySha256,

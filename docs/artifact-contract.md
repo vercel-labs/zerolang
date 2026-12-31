@@ -1688,8 +1688,8 @@ refused as `cov-empty-target`.
     `expected_output_sha256` and every splice's `new_hex`, restores every `expected_hex`, verifies
     `sha256(reverted) === input_binary_sha256`, and writes atomically.
   - SMT bit-vector equivalence proving (`zero prove --equiv-orig --elf <path> --manifest <path>
-    [--out <proof.json>] [--solver auto|z3|bitwuzla] [--timeout-ms <ms>] [--rlimit <n>] [--max-len
-    <bytes>]`, schema `zerolang-native-patch-proof-v1`):
+    [--out <proof.json>] [--solver auto|z3|bitwuzla] [--timeout-ms <ms>] [--rlimit <n>]`, schema
+    `zerolang-native-patch-proof-v1`):
     - Symbolically lifts both the target symbol's original bytes (`orig`) and the manifest's
       replacement bytes (`new`) from a single shared universally-quantified `QF_ABV` symbolic
       pre-state (`emitX64EquivOrigSmt2` / `emitArm64EquivOrigSmt2`), checks non-vacuity (`sat`),
