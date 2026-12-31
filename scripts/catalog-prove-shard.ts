@@ -30,6 +30,7 @@ export const CATALOG_PROVE_SHARD_SCHEMA = "zerolang-catalog-prove-shard-v1";
 export const CATALOG_PROVE_KNOWN_FAILING_SCHEMA = "zerolang-catalog-prove-known-failing-v1";
 export const DEFAULT_CATALOG_PROVE_TIMEOUT_MS = 60_000;
 export const DEFAULT_RETRY_RLIMIT_MULTIPLIER = 4;
+export const DEFAULT_MAX_RETRIES = 2;
 
 export type KnownFailingAllowedVerdict = "UNKNOWN" | "TIMEOUT";
 
@@ -80,6 +81,8 @@ export type CatalogObligationOutcome = {
   readonly message: string | null;
   readonly codeSha256?: string;
   readonly specSha256?: string;
+  readonly attempts?: number;
+  readonly seedsTried?: readonly number[];
   readonly retriedWithRlimit?: number;
 };
 
@@ -672,6 +675,42 @@ export function isResourceExhaustionUnknown(repObj: JsonObject, rlimit: number |
   return exhaustedProofVcs > 0;
 }
 
+/**
+ * Returns true when a `zero prove --json` receipt contains at least one genuine
+ * wall-clock VC timeout (excluding parallel sibling VCs aborted by `waveAbort`).
+ */
+export function hasGenuineVcTimeout(repObj: JsonObject): boolean {
+  const vcs = asArr(objGet(repObj, "vcs"));
+  if (vcs === null || vcs.length === 0) return false;
+
+  const solvedQueries = asArr(objGet(repObj, "solved_queries"));
+  const finalQueryByVc = new Map<string, { status: string; detail: string | null }>();
+  if (solvedQueries !== null) {
+    for (let i = 0; i < solvedQueries.length; i++) {
+      const q = asObj(solvedQueries[i] ?? null);
+      if (q === null) continue;
+      const vcName = asString(objGet(q, "vc_name"));
+      const status = asString(objGet(q, "status"));
+      if (vcName === null || status === null) continue;
+      finalQueryByVc.set(vcName, { status, detail: asString(objGet(q, "detail")) });
+    }
+  }
+
+  for (let i = 0; i < vcs.length; i++) {
+    const vc = asObj(vcs[i] ?? null);
+    if (vc === null) continue;
+    const status = asString(objGet(vc, "status"));
+    const name = asString(objGet(vc, "name"));
+    if (status !== "timeout" || name === null) continue;
+    const finalQ = finalQueryByVc.get(name);
+    if (finalQ === undefined) continue;
+    if (!isSiblingCancellationDetail(finalQ.detail)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function buildProveCliArgs(
   obligation: CatalogProofObligation,
   opts: {
@@ -679,6 +718,7 @@ export function buildProveCliArgs(
     readonly wasmTempDir?: string;
     readonly rlimit?: number;
     readonly timeoutMs?: number;
+    readonly seed?: number;
     readonly noCache?: boolean;
   },
 ): string[] {
@@ -717,10 +757,13 @@ export function buildProveCliArgs(
   }
   args.push("--solver", "z3");
   if (opts.rlimit !== undefined) {
-    // Use deterministic solver resource limits instead of wall-clock timeouts.
     args.push("--rlimit", String(opts.rlimit));
-  } else if (opts.timeoutMs !== undefined) {
+  }
+  if (opts.timeoutMs !== undefined) {
     args.push("--timeout-ms", String(opts.timeoutMs));
+  }
+  if (opts.seed !== undefined) {
+    args.push("--seed", String(opts.seed));
   }
   if (opts.noCache === true) {
     args.push("--no-cache");
@@ -736,12 +779,14 @@ function invokeZeroCli(args: readonly string[], root: string, timeoutMs: number)
       cwd: root,
       encoding: "utf8",
       timeout: timeoutMs,
+      killSignal: "SIGKILL",
     });
   }
   return spawnSync(process.execPath, [join(root, "src", "cli.ts"), ...args], {
     cwd: root,
     encoding: "utf8",
     timeout: timeoutMs,
+    killSignal: "SIGKILL",
   });
 }
 
@@ -752,6 +797,7 @@ export function runCatalogProveShard(opts: {
   readonly shards: number;
   readonly rlimit?: number;
   readonly retryRlimit?: number;
+  readonly maxRetries?: number;
   readonly timeoutMs?: number;
   readonly noCache?: boolean;
   readonly requireZ3?: boolean;
@@ -761,8 +807,11 @@ export function runCatalogProveShard(opts: {
   const catalogDir = opts.catalogDir ?? join(repoRoot, "catalog");
   const rlimit = opts.rlimit;
   const retryRlimit = computeRetryRlimit(rlimit, opts.retryRlimit);
+  const maxRetries =
+    opts.maxRetries !== undefined && Number.isInteger(opts.maxRetries) && opts.maxRetries >= 0
+      ? opts.maxRetries
+      : DEFAULT_MAX_RETRIES;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_CATALOG_PROVE_TIMEOUT_MS;
-  const cliWatchdogMs = rlimit !== undefined ? Math.max(timeoutMs * 6, 360_000) : Math.max(timeoutMs * 3, 60_000);
   const requireZ3 = opts.requireZ3 ?? process.env["ZERO_REQUIRE_Z3"] === "1";
 
   const z3Check = spawnSync("z3", ["--version"], { encoding: "utf8" });
@@ -800,38 +849,76 @@ export function runCatalogProveShard(opts: {
   const runOnce = (
     ob: CatalogProofObligation,
     runRlimit: number | undefined,
-  ): { ok: boolean; verdict: string; message: string | null; repObj: JsonObject | null } => {
+    runSeed: number,
+  ): { ok: boolean; verdict: string; message: string | null; repObj: JsonObject | null; attemptMs: number } => {
     const argv = buildProveCliArgs(ob, {
       root: repoRoot,
       wasmTempDir,
       rlimit: runRlimit,
       timeoutMs,
+      seed: runSeed,
       noCache: opts.noCache,
     });
-    const res = invokeZeroCli(argv, repoRoot, cliWatchdogMs);
+    const aStart = Date.now();
+    const res = invokeZeroCli(argv, repoRoot, timeoutMs);
+    const attemptMs = Date.now() - aStart;
+    const killedByTimeout =
+      (res.error !== undefined && res.error.message.indexOf("ETIMEDOUT") >= 0) ||
+      res.signal === "SIGKILL" ||
+      res.signal === "SIGTERM";
+    if (killedByTimeout) {
+      return {
+        ok: false,
+        verdict: "TIMEOUT",
+        message: `obligation wall timeout (${String(timeoutMs)}ms) exceeded after ${String(attemptMs)}ms`,
+        repObj: null,
+        attemptMs,
+      };
+    }
     if (res.error !== undefined) {
-      return { ok: false, verdict: "ERROR", message: res.error.message, repObj: null };
+      return { ok: false, verdict: "ERROR", message: res.error.message, repObj: null, attemptMs };
     }
     const parsed = parseJson(res.stdout);
     const repObj = parsed.ok ? asObj(parsed.value) : null;
     if (repObj === null) {
+      if (attemptMs >= timeoutMs) {
+        return {
+          ok: false,
+          verdict: "TIMEOUT",
+          message: `obligation wall timeout (${String(timeoutMs)}ms) exceeded after ${String(attemptMs)}ms`,
+          repObj: null,
+          attemptMs,
+        };
+      }
       return {
         ok: false,
         verdict: "ERROR",
         message: `non-JSON output (exit ${String(res.status)}): ${(res.stderr || res.stdout).slice(0, 200)}`,
         repObj: null,
+        attemptMs,
       };
     }
     const repOk = asBool(objGet(repObj, "ok")) === true;
     const repVerdict = asString(objGet(repObj, "verdict")) ?? "ERROR";
     if (res.status === 0 && repOk && repVerdict === "PROVED") {
-      return { ok: true, verdict: repVerdict, message: null, repObj };
+      return { ok: true, verdict: repVerdict, message: null, repObj, attemptMs };
+    }
+    // Classify over-budget or genuinely wall-timed-out non-PROVED results as TIMEOUT, never UNKNOWN.
+    if (attemptMs >= timeoutMs || hasGenuineVcTimeout(repObj)) {
+      return {
+        ok: false,
+        verdict: "TIMEOUT",
+        message: `obligation exceeded wall timeout (${String(timeoutMs)}ms, elapsed ${String(attemptMs)}ms)`,
+        repObj,
+        attemptMs,
+      };
     }
     return {
       ok: false,
       verdict: repVerdict,
       message: asString(objGet(repObj, "message")) ?? `exit=${String(res.status)} verdict=${repVerdict}`,
       repObj,
+      attemptMs,
     };
   };
 
@@ -847,59 +934,61 @@ export function runCatalogProveShard(opts: {
       let verdict = "ERROR";
       let message: string | null = null;
       let retriedWithRlimit: number | undefined;
+      const seedsTried: number[] = [0];
       try {
-        const first = runOnce(ob, rlimit);
-        ok = first.ok;
-        verdict = first.verdict;
-        message = first.message;
+        let currentRlimit = rlimit;
+        let last = runOnce(ob, currentRlimit, 0);
+        ok = last.ok;
+        verdict = last.verdict;
+        message = last.message;
 
-        const isPinnedKnownUnknown =
+        const isPinnedKnownEntry =
           kfEntry !== undefined &&
-          kfEntry.allowedVerdict === "UNKNOWN" &&
           kfEntry.codeSha256 === codeSha256 &&
-          kfEntry.specSha256 === specSha256;
+          kfEntry.specSha256 === specSha256 &&
+          (kfEntry.allowedVerdict === "UNKNOWN" || kfEntry.allowedVerdict === "TIMEOUT") &&
+          verdict === kfEntry.allowedVerdict;
 
-        // Deterministic single retry: ONLY when UNKNOWN was solely caused by solver rlimit
-        // exhaustion (and the obligation is not already pinned in the known-failing ledger).
-        if (
-          !ok &&
-          !isPinnedKnownUnknown &&
-          retryRlimit !== null &&
-          first.repObj !== null &&
-          isResourceExhaustionUnknown(first.repObj, rlimit)
-        ) {
-          retriedWithRlimit = retryRlimit;
-          const second = runOnce(ob, retryRlimit);
-          ok = second.ok;
-          verdict = second.verdict;
-          message = second.message;
+        // Bounded fresh-seed retry on undecided UNKNOWN/TIMEOUT (never REFUTED/VACUOUS/ERROR,
+        // and never retrying already-pinned known-failing entries). When UNKNOWN was caused
+        // solely by rlimit exhaustion, also bump rlimit to retryRlimit.
+        for (let attempt = 1; !ok && !isPinnedKnownEntry && attempt <= maxRetries; attempt++) {
+          if (verdict !== "UNKNOWN" && verdict !== "TIMEOUT") break;
+          if (
+            verdict === "UNKNOWN" &&
+            retryRlimit !== null &&
+            currentRlimit !== undefined &&
+            retryRlimit > currentRlimit &&
+            last.repObj !== null &&
+            isResourceExhaustionUnknown(last.repObj, currentRlimit)
+          ) {
+            currentRlimit = retryRlimit;
+            retriedWithRlimit = retryRlimit;
+          } else if (verdict === "UNKNOWN" && opts.retryRlimit === 0) {
+            // Explicit --retry-rlimit 0 disables retries for rlimit-exhausted unknowns.
+            break;
+          }
+          seedsTried.push(attempt);
+          last = runOnce(ob, currentRlimit, attempt);
+          ok = last.ok;
+          verdict = last.verdict;
+          message = last.message;
         }
       } catch (err) {
         message = err instanceof Error ? err.message : String(err);
       }
-      const outcome: CatalogObligationOutcome =
-        retriedWithRlimit !== undefined
-          ? {
-              obligationId: ob.obligationId,
-              target: ob.target,
-              ok,
-              verdict,
-              elapsedMs: Date.now() - t0,
-              message,
-              codeSha256,
-              specSha256,
-              retriedWithRlimit,
-            }
-          : {
-              obligationId: ob.obligationId,
-              target: ob.target,
-              ok,
-              verdict,
-              elapsedMs: Date.now() - t0,
-              message,
-              codeSha256,
-              specSha256,
-            };
+      const outcome: CatalogObligationOutcome = {
+        obligationId: ob.obligationId,
+        target: ob.target,
+        ok,
+        verdict,
+        elapsedMs: Date.now() - t0,
+        message,
+        codeSha256,
+        specSha256,
+        ...(seedsTried.length > 1 ? { attempts: seedsTried.length, seedsTried } : {}),
+        ...(retriedWithRlimit !== undefined ? { retriedWithRlimit } : {}),
+      };
       results.push(outcome);
     }
   } finally {
@@ -951,6 +1040,15 @@ function main(argv: readonly string[]): number {
         throw new Error("retry-rlimit must be a whole number >= 0");
       }
       retryRlimit = parsedRetry;
+    }
+    const maxRetriesRaw = flag("--max-retries") ?? process.env["CATALOG_PROVE_MAX_RETRIES"];
+    let maxRetries: number | undefined;
+    if (maxRetriesRaw !== undefined && maxRetriesRaw.trim() !== "") {
+      const parsedMax = Number(maxRetriesRaw);
+      if (!Number.isInteger(parsedMax) || parsedMax < 0 || parsedMax > 8) {
+        throw new Error("max-retries must be a whole number in [0, 8]");
+      }
+      maxRetries = parsedMax;
     }
     const timeoutMs = wholeCount(flag("--timeout-ms"), DEFAULT_CATALOG_PROVE_TIMEOUT_MS, "timeout-ms");
     const catalogDir = flag("--catalog-dir") ?? join(ROOT, "catalog");
@@ -1016,6 +1114,7 @@ function main(argv: readonly string[]): number {
       shards,
       rlimit,
       retryRlimit,
+      maxRetries,
       timeoutMs,
       noCache,
       requireZ3: process.env["ZERO_REQUIRE_Z3"] === "1",

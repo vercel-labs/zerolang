@@ -152,8 +152,11 @@ import {
   clampSolverRlimit,
   clampSolverTimeout,
   computeQuerySetDigest,
+  DEFAULT_SOLVER_SEED,
   MAX_SOLVER_RLIMIT,
+  MAX_SOLVER_SEED,
   MIN_SOLVER_RLIMIT,
+  normalizeSolverSeed,
   resolveSolverPlan,
   SOLVER_INSTALL_HINT,
   solveVcBatchWithEvidence,
@@ -2199,6 +2202,7 @@ type PreparedProve =
       crosscheckSolver: boolean;
       timeoutMs: number;
       rlimit: number | null;
+      seed: number;
       cacheEnabled: boolean;
       cacheDir: string;
       cacheMaxBytes: number;
@@ -2724,6 +2728,19 @@ function prepareProve(
       return { kind: "done", result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`) };
     }
     rlimit = clampSolverRlimit(parsedR);
+  }
+
+  const seedRaw = flagValue(flags, "seed");
+  let seed = DEFAULT_SOLVER_SEED;
+  if (seedRaw !== null) {
+    if (!/^[0-9]+$/.test(seedRaw)) {
+      return { kind: "done", result: usageError(`--seed must be an integer in [0, ${String(MAX_SOLVER_SEED)}]`) };
+    }
+    const parsedSeed = Number(seedRaw);
+    if (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0 || parsedSeed > MAX_SOLVER_SEED) {
+      return { kind: "done", result: usageError(`--seed must be an integer in [0, ${String(MAX_SOLVER_SEED)}]`) };
+    }
+    seed = normalizeSolverSeed(parsedSeed);
   }
 
   const jobsRaw = flagValue(flags, "jobs");
@@ -4210,6 +4227,7 @@ function prepareProve(
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
+    seed,
     fpModel: isWasmTarget ? fpModel : null,
     wasmFeatures: isWasmTarget && hasAnyWasmFeature(wasmFeatures) ? wasmFeatureList(wasmFeatures) : null,
     relaxedDivergenceSha256: emitted.relaxedDivergencePlan?.planSha256 ?? null,
@@ -4345,6 +4363,7 @@ function prepareProve(
     crosscheckSolver,
     timeoutMs,
     rlimit,
+    seed,
     cacheEnabled,
     cacheDir,
     cacheMaxBytes,
@@ -4626,6 +4645,7 @@ export function runProveReadOnly(
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4676,6 +4696,7 @@ function runProve(args: readonly string[]): ExperimentalResult {
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,
@@ -4733,6 +4754,7 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     vcs: prep.vcs,
     timeoutMs: prep.timeoutMs,
     rlimit: prep.rlimit,
+    seed: prep.seed,
     roleScope: "main",
     calleeTarget: null,
     evidenceSink: solvedQueries,

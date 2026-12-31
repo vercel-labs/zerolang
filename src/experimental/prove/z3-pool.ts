@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 
 import { parseSmtScript, type SExpr } from "./reduction-check.ts";
 import {
+  DEFAULT_SOLVER_SEED,
+  normalizeSolverSeed,
   resolveSolverExecutable,
   solverSpawnEnv,
   type ActiveSolver,
@@ -29,14 +31,17 @@ import {
 
 const SOFT_TIMEOUT_SLACK_MS = 150;
 const HOST_WATCHDOG_GRACE_MS = 1_000;
-const RLIMIT_SAFETY_WATCHDOG_MS = 300_000;
 
-const Z3_POOL_DETERMINISTIC_OPTIONS =
-  "(set-option :smt.random_seed 0)\n" +
-  "(set-option :sat.random_seed 0)\n" +
-  "(set-option :fp.spacer.random_seed 0)\n" +
-  "(set-option :sat.threads 1)\n" +
-  "(set-option :parallel.enable false)\n";
+function z3PoolDeterministicOptions(seed: number): string {
+  const s = String(normalizeSolverSeed(seed));
+  return (
+    `(set-option :smt.random_seed ${s})\n` +
+    `(set-option :sat.random_seed ${s})\n` +
+    `(set-option :fp.spacer.random_seed ${s})\n` +
+    "(set-option :sat.threads 1)\n" +
+    "(set-option :parallel.enable false)\n"
+  );
+}
 
 function parsePoolZ3Stats(before: string): { verdict: string | null; steps: number | null; unexpected: string | null } {
   const rawLines = before.split(/\r?\n/);
@@ -353,11 +358,26 @@ class PersistentZ3Slot {
         return;
       }
       if (stats.verdict === "unknown") {
-        const detail =
-          stats.steps !== null && stats.steps >= st.rlimit
-            ? `z3 rlimit (${String(st.rlimit)}) exhausted at ${String(stats.steps)} steps`
-            : "unknown";
-        this.finishActive({ status: "unknown", ms, detail, steps: stats.steps }, false);
+        if (stats.steps !== null && stats.steps >= st.rlimit) {
+          this.finishActive(
+            {
+              status: "unknown",
+              ms,
+              detail: `z3 rlimit (${String(st.rlimit)}) exhausted at ${String(stats.steps)} steps`,
+              steps: stats.steps,
+            },
+            false,
+          );
+          return;
+        }
+        if (ms >= st.effectiveMs - SOFT_TIMEOUT_SLACK_MS) {
+          this.finishActive(
+            { status: "timeout", ms, detail: `z3 timed out after ${String(st.effectiveMs)}ms`, steps: stats.steps },
+            false,
+          );
+          return;
+        }
+        this.finishActive({ status: "unknown", ms, detail: "unknown", steps: stats.steps }, false);
         return;
       }
       if (stats.verdict === "timeout") {
@@ -427,15 +447,13 @@ class PersistentZ3Slot {
     );
   }
 
-  run(smt2: string, timeoutMs: number, rawRlimit?: number | null): AsyncSolverHandle {
+  run(smt2: string, timeoutMs: number, rawRlimit?: number | null, rawSeed?: number): AsyncSolverHandle {
     const rlimit =
       rawRlimit !== undefined && rawRlimit !== null && Number.isFinite(rawRlimit) && rawRlimit > 0
         ? Math.floor(rawRlimit)
         : null;
-    const effectiveMs =
-      rlimit !== null
-        ? Math.max(Math.floor(timeoutMs), RLIMIT_SAFETY_WATCHDOG_MS)
-        : Math.max(1, Math.floor(timeoutMs));
+    const effectiveMs = Math.max(1, Math.floor(timeoutMs));
+    const seedOpts = z3PoolDeterministicOptions(rawSeed ?? DEFAULT_SOLVER_SEED);
     const startedAt = Date.now();
     this.seq += 1;
     const sentinel = `__ZL_Z3_DONE_${String(process.pid)}_${String(this.slotId)}_${String(this.seq)}__`;
@@ -486,13 +504,14 @@ class PersistentZ3Slot {
         rlimit !== null
           ? "(reset)\n" +
             `(set-option :rlimit ${String(rlimit)})\n` +
-            Z3_POOL_DETERMINISTIC_OPTIONS +
+            `(set-option :timeout ${String(effectiveMs)})\n` +
+            seedOpts +
             smt2 +
             "\n(get-info :all-statistics)\n" +
             `(echo "${sentinel}")\n`
           : "(reset)\n" +
             `(set-option :timeout ${String(effectiveMs)})\n` +
-            Z3_POOL_DETERMINISTIC_OPTIONS +
+            seedOpts +
             smt2 +
             `\n(echo "${sentinel}")\n`;
       try {
@@ -521,6 +540,7 @@ class PersistentZ3Slot {
 
 export class PersistentZ3Pool {
   readonly maxSlots: number;
+  readonly seed: number;
   private readonly slots: PersistentZ3Slot[] = [];
   private readonly queue: QueuedRequest[] = [];
   private closed = false;
@@ -529,8 +549,9 @@ export class PersistentZ3Pool {
   private respawns = 0;
   private fallbackQueries = 0;
 
-  constructor(maxSlots: number) {
+  constructor(maxSlots: number, seed: number = DEFAULT_SOLVER_SEED) {
     this.maxSlots = Math.max(1, Math.min(32, Math.floor(maxSlots)));
+    this.seed = normalizeSolverSeed(seed);
   }
 
   stats(): PersistentZ3PoolStats {
@@ -578,7 +599,7 @@ export class PersistentZ3Pool {
       if (slot === null) return;
       this.queue.shift();
       this.queriesServed += 1;
-      const handle = slot.run(req.smt2, req.timeoutMs, req.rlimit);
+      const handle = slot.run(req.smt2, req.timeoutMs, req.rlimit, this.seed);
       req.activeCancel = handle.cancel;
       handle.promise.then((res: SmtCheckResult) => {
         req.resolve(res);
@@ -601,7 +622,7 @@ export class PersistentZ3Pool {
     const slot = this.pickIdleSlot();
     if (slot !== null) {
       this.queriesServed += 1;
-      return slot.run(smt2, timeoutMs, rlimit);
+      return slot.run(smt2, timeoutMs, rlimit, this.seed);
     }
 
     let reqRef: QueuedRequest | null = null;

@@ -240,6 +240,10 @@ test("CLI --rlimit flag validates usage and produces deterministic Z3 and Bitwuz
     const r = runCli([...wordArgs, "--solver", "none", "--rlimit", bad]);
     assert.equal(r.status, 2, `expected exit 2 for --rlimit ${bad}, got ${String(r.status)}`);
   }
+  for (const badSeed of ["-1", "abc", "2147483648"]) {
+    const r = runCli([...wordArgs, "--solver", "none", "--seed", badSeed]);
+    assert.equal(r.status, 2, `expected exit 2 for --seed ${badSeed}, got ${String(r.status)}`);
+  }
 
   const z3 = resolveSolver("z3");
   if (process.env["ZERO_REQUIRE_Z3"] === "1") {
