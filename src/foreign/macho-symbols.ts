@@ -13,6 +13,7 @@ import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_MACHO_BYTES = 16 * 1024 * 1024;
+export const MAX_RESOLVE_MACHO_SYMBOL_BYTES = 1 * 1024 * 1024;
 const MAX_MACHO_LOAD_CMDS = 4096;
 const MAX_MACHO_SEGMENTS = 256;
 const MAX_MACHO_SECTIONS = 4096;
@@ -1760,6 +1761,13 @@ export function resolveMachOSymbol(
       message: `symbol "${sym.name}" has invalid byte range (${String(sym.file_offset)}..${String(sym.file_offset + sym.size)})`,
     };
   }
+  if (sym.size > MAX_RESOLVE_MACHO_SYMBOL_BYTES) {
+    return {
+      ok: false,
+      code: "macho-symbol-too-large",
+      message: `symbol "${sym.name}" is ${String(sym.size)} bytes, past the ${String(MAX_RESOLVE_MACHO_SYMBOL_BYTES)}-byte resolve cap`,
+    };
+  }
   const out: number[] = [];
   for (let i = 0; i < sym.size; i++) {
     out.push(image[sym.file_offset + i]!);
@@ -1770,18 +1778,20 @@ export function resolveMachOSymbol(
   // `verify-leaf` / `disassemble` inspect the exact function body while `symbol.size`
   // keeps the full slot capacity for `macho-patch-check`.
   let trimmed = out;
-  const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, out);
-  if (dec.ok && dec.insns.length > 0) {
-    let lastReal = dec.insns.length - 1;
-    while (lastReal > 0) {
-      const ins = dec.insns[lastReal]!;
-      const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
-      if (!isPad) break;
-      lastReal--;
-    }
-    if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
-      const endOff = dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length;
-      trimmed = out.slice(0, endOff);
+  if (out.length <= 65536) {
+    const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, out);
+    if (dec.ok && dec.insns.length > 0) {
+      let lastReal = dec.insns.length - 1;
+      while (lastReal > 0) {
+        const ins = dec.insns[lastReal]!;
+        const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
+        if (!isPad) break;
+        lastReal--;
+      }
+      if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
+        const endOff = dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length;
+        trimmed = out.slice(0, endOff);
+      }
     }
   }
   return {
@@ -1792,6 +1802,79 @@ export function resolveMachOSymbol(
     target: macho.target,
     arch_id: macho.arch_id,
   };
+}
+
+/**
+ * Verifies fail-closed that no Mach-O load-time fixup (`LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_INFO`
+ * rebase/bind/weak-bind/lazy-bind, `LC_DYSYMTAB` `extrel`/`locrel`) or link-time section relocation
+ * (`MH_OBJECT`, `section_64.nreloc > 0`) can rewrite `[sym.vaddr, sym.vaddr + sym.size)` before
+ * execution.
+ */
+export function checkMachOSymbolFixupFree(
+  macho: ParsedForeignMachO,
+  sym: MachOSymbolEntry,
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (macho.filetype === "MH_OBJECT") {
+    return {
+      ok: false,
+      code: "macho-symbol-fixup-overlap",
+      message: `refusing "${sym.name}": MH_OBJECT relocatable objects can have link-time fixups rewrite verified bytes; link first`,
+    };
+  }
+  if (macho.wx_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-symbol-fixup-overlap",
+      message: `refusing "${sym.name}": ${macho.wx_violations[0]!}`,
+    };
+  }
+  if (macho.exec_fixup_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-symbol-fixup-overlap",
+      message: `refusing "${sym.name}": ${macho.exec_fixup_violations[0]!}`,
+    };
+  }
+  const symEndVa = sym.vaddr + sym.size;
+  const symEndFile = sym.file_offset + sym.size;
+  for (let i = 0; i < macho.segments.length; i++) {
+    const seg = macho.segments[i]!;
+    if ((seg.initprot & VM_PROT_WRITE) === 0) continue;
+    const segVaEnd = seg.vmaddr + Math.max(seg.vmsize, seg.filesize);
+    const vaOverlap = segVaEnd > seg.vmaddr && seg.vmaddr < symEndVa && segVaEnd > sym.vaddr;
+    const fileOverlap = seg.filesize > 0 && seg.fileoff < symEndFile && seg.fileoff + seg.filesize > sym.file_offset;
+    if (vaOverlap || fileOverlap) {
+      return {
+        ok: false,
+        code: "macho-symbol-fixup-overlap",
+        message: `writable segment ${seg.segname} overlaps "${sym.name}"; refusing fail-closed`,
+      };
+    }
+  }
+  const S_THREAD_LOCAL_VARIABLES = 0x13;
+  const S_THREAD_LOCAL_INIT_FUNCTION_POINTERS = 0x15;
+  for (let i = 0; i < macho.sections.length; i++) {
+    const sec = macho.sections[i]!;
+    const secType = sec.flags & SECTION_TYPE_MASK;
+    const vaOverlap = sec.index === sym.section_index || (sec.size > 0 && sec.addr < symEndVa && sec.addr + sec.size > sym.vaddr);
+    const fileOverlap = !sec.isZeroFill && sec.size > 0 && sec.offset < symEndFile && sec.offset + sec.size > sym.file_offset;
+    if (!vaOverlap && !fileOverlap) continue;
+    if (sec.nreloc > 0) {
+      return {
+        ok: false,
+        code: "macho-symbol-fixup-overlap",
+        message: `section ${sec.segname},${sec.sectname} declares ${String(sec.nreloc)} relocation(s) overlapping "${sym.name}"; refusing fail-closed`,
+      };
+    }
+    if (secType === S_THREAD_LOCAL_VARIABLES || secType === S_THREAD_LOCAL_INIT_FUNCTION_POINTERS) {
+      return {
+        ok: false,
+        code: "macho-symbol-fixup-overlap",
+        message: `thread-local section ${sec.segname},${sec.sectname} (type 0x${secType.toString(16)}) overlaps "${sym.name}" and is rewritten by dyld at load time`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 export type MachOPatchCheckResult =
