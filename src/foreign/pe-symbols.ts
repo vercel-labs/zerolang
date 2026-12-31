@@ -20,6 +20,7 @@ const MAX_PE_EXPORTS = 65_536;
 const MAX_PE_IMPORTS = 65_536;
 const MAX_PE_IMPORT_DLLS = 512;
 const MAX_PE_PDATA_ENTRIES = 131_072;
+const MAX_PE_RELOC_ENTRIES = 262_144;
 const MAX_PE_STRING_BYTES_TOTAL = 4 * 1024 * 1024;
 
 export const IMAGE_FILE_MACHINE_AMD64 = 0x8664;
@@ -99,6 +100,10 @@ export type ParsedForeignPe = {
   readonly callable_entry_rvas: readonly number[];
   /** True when a non-empty DataDirectory (e.g. TLS callbacks) could not be fully parsed; patchers fail closed. */
   readonly has_unparseable_callable_table: boolean;
+  /** Affected `[startRva, endRva)` byte ranges touched by non-padding base-relocation entries (`DataDirectory[5]`). */
+  readonly base_reloc_ranges: readonly { readonly start: number; readonly end: number }[];
+  /** True when `DataDirectory[5]` base relocations are malformed/truncated/oversized; patchers fail closed. */
+  readonly has_unparseable_relocs: boolean;
 };
 
 export type PeParseResult =
@@ -1003,11 +1008,69 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     return { ok: true };
   };
 
+  // Parse Base Relocation Directory (DataDirectory[5]) so `checkAndApplyPeSymbolPatch` refuses to patch
+  // any symbol span whose bytes would be rewritten by the Windows loader during ASLR rebase!
+  const baseRelocRanges: { readonly start: number; readonly end: number }[] = [];
+  let hasUnparseableRelocs = false;
+  if (!isCoffObj && numDataDirs > 5) {
+    const relocRva = readU32LE(bytes, dataDirOff + 5 * 8);
+    const relocSize = readU32LE(bytes, dataDirOff + 5 * 8 + 4);
+    if (relocRva > 0 && relocSize === 0) {
+      hasUnparseableRelocs = true;
+    } else if (relocRva > 0 && relocSize > 0) {
+      let curRva = relocRva;
+      const relocEndRva = relocRva + relocSize;
+      let totalRelocEntries = 0;
+      while (curRva + 8 <= relocEndRva) {
+        const hdr = readMappedRvaBytes(bytes, sections, curRva, 8);
+        if (hdr === null) {
+          hasUnparseableRelocs = true;
+          break;
+        }
+        const pageRva = readU32LE(hdr, 0);
+        const blockSize = readU32LE(hdr, 4);
+        if (blockSize === 0) break;
+        if (blockSize < 8 || (blockSize & 1) !== 0 || curRva + blockSize > relocEndRva) {
+          hasUnparseableRelocs = true;
+          break;
+        }
+        const entryCount = (blockSize - 8) >>> 1;
+        if (totalRelocEntries + entryCount > MAX_PE_RELOC_ENTRIES) {
+          hasUnparseableRelocs = true;
+          break;
+        }
+        const blockBytes = readMappedRvaBytes(bytes, sections, curRva + 8, blockSize - 8);
+        if (blockBytes === null) {
+          hasUnparseableRelocs = true;
+          break;
+        }
+        for (let i = 0; i < entryCount; i++) {
+          totalRelocEntries++;
+          const entry = readU16LE(blockBytes, i * 2);
+          const relType = entry >>> 12;
+          const relOff = entry & 0x0fff;
+          if (relType === 0) continue; // IMAGE_REL_BASED_ABSOLUTE (padding)
+          const width = relType === 10 ? 8 : relType === 3 ? 4 : relType === 1 || relType === 2 ? 2 : 8;
+          const start = pageRva + relOff;
+          baseRelocRanges.push({ start, end: start + width });
+        }
+        curRva += blockSize;
+      }
+      if (curRva < relocEndRva && !hasUnparseableRelocs) {
+        // Non-zero trailing garbage shorter than 8 bytes -> fail closed on patch
+        const rem = readMappedRvaBytes(bytes, sections, curRva, relocEndRva - curRva);
+        if (rem === null || rem.some((b) => b !== 0)) hasUnparseableRelocs = true;
+      }
+    }
+  }
+
+  // Parse Import Directory (DataDirectory[1]) — walk by RVA even when Size === 0 because the Windows
+  // loader resolves imports by RVA until the null descriptor!
   if (!isCoffObj && numDataDirs > 1) {
     const impRva = readU32LE(bytes, dataDirOff + 8);
     const impSize = readU32LE(bytes, dataDirOff + 12);
-    if (impRva > 0 && impSize > 0) {
-      if (impSize < 20) {
+    if (impRva > 0) {
+      if (impSize > 0 && impSize < 20) {
         return { ok: false, code: "pe-bad-imports", message: "PE32+ import directory shorter than 20 bytes" };
       }
       let descIdx = 0;
@@ -1043,12 +1106,12 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     }
   }
 
-  // Delay-Load Import Directory (DataDirectory[13], 32-byte ImgDelayDescr entries)
+  // Delay-Load Import Directory (DataDirectory[13], 32-byte ImgDelayDescr entries) — walk by RVA even when Size === 0!
   if (!isCoffObj && numDataDirs > 13) {
     const delayRva = readU32LE(bytes, dataDirOff + 13 * 8);
     const delaySize = readU32LE(bytes, dataDirOff + 13 * 8 + 4);
-    if (delayRva > 0 && delaySize > 0) {
-      if (delaySize < 32) {
+    if (delayRva > 0) {
+      if (delaySize > 0 && delaySize < 32) {
         return { ok: false, code: "pe-bad-delay-imports", message: "PE32+ delay-load import directory shorter than 32 bytes" };
       }
       let descIdx = 0;
@@ -1145,6 +1208,8 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       wx_violations: wxViolations,
       callable_entry_rvas: callableEntryRvas,
       has_unparseable_callable_table: hasUnparseableCallableTable,
+      base_reloc_ranges: baseRelocRanges,
+      has_unparseable_relocs: hasUnparseableRelocs,
     },
   };
 }
@@ -1306,6 +1371,23 @@ export function checkAndApplyPeSymbolPatch(
       code: "pe-patch-overlapping-symbol",
       message: `refusing to patch "${sym.name}": PE image has an unparseable export/TLS/exception callable table`,
     };
+  }
+  if (pe.has_unparseable_relocs) {
+    return {
+      ok: false,
+      code: "pe-patch-reloc-overlap",
+      message: `refusing to patch "${sym.name}": PE image has unparseable/truncated base relocations`,
+    };
+  }
+  for (let i = 0; i < pe.base_reloc_ranges.length; i++) {
+    const rel = pe.base_reloc_ranges[i]!;
+    if (rel.start < symEndRva && rel.end > sym.rva) {
+      return {
+        ok: false,
+        code: "pe-patch-reloc-overlap",
+        message: `base relocation at RVA 0x${rel.start.toString(16)}..0x${rel.end.toString(16)} overlaps "${sym.name}" patch span and would rewrite verified replacement bytes on rebase`,
+      };
+    }
   }
   let execSectionsOverlappingPatch = 0;
   for (let s = 0; s < pe.sections.length; s++) {

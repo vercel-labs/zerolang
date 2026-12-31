@@ -142,6 +142,8 @@ function buildPeInventoryFromParsed(
     wholeImageTargetRvas.add(pe.callable_entry_rvas[i]!);
   }
   let wholeImageHasUnverifiedJump = pe.has_unparseable_callable_table;
+  let wholeImageHasRet = false;
+  let wholeImageMutatesReturnControl = false;
   const candidateEmbedded: {
     readonly fileOff: number;
     readonly trapRva: number;
@@ -305,6 +307,20 @@ function buildPeInventoryFromParsed(
           if (iatSlotRvas.has(slotRva)) verifiedIatTarget = true;
         }
         if (!verifiedIatTarget) wholeImageHasUnverifiedJump = true;
+      }
+      if (ins.opClass === "ret" || ins.opName === "ret" || ins.opName === "retq" || ins.opName.startsWith("ret")) {
+        wholeImageHasRet = true;
+        if (pe.target === "win32-aarch64" && (ins.srcReg !== "x30" || ins.opName === "retaa" || ins.opName === "retab")) {
+          wholeImageHasUnverifiedJump = true;
+        }
+      }
+      if (
+        ins.opName === "push" ||
+        ins.opName === "pop" ||
+        ins.writesRegs.some((r) => r === "rsp" || r === "esp" || r === "sp" || r === "x30" || r === "lr") ||
+        ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite")
+      ) {
+        wholeImageMutatesReturnControl = true;
       }
       const enc = classifyRawEncoding(pe.target, ins);
       if (enc === null) {
@@ -532,15 +548,21 @@ function buildPeInventoryFromParsed(
       }
       return count;
     };
+    const wholeImageHasUnverifiedRet = wholeImageHasRet && wholeImageMutatesReturnControl;
     for (let i = 0; i < candidateEmbedded.length; i++) {
       const c = candidateEmbedded[i]!;
       // Fail closed if the file bytes are mapped executable in more than one section (an alias
       // mapping at another RVA could reach the embedded trap directly!), OR if any target lands
-      // mid-instruction, OR if any unverified indirect jump/call/undecodable range exists.
+      // mid-instruction, OR if any unverified indirect jump/call/ret/undecodable range exists.
       const mappedMultipleExec =
         countExecSectionsCoveringFileOff(c.fileOff) > 1 ||
         countExecSectionsCoveringFileOff(c.fileOff + 1) > 1;
-      if (wholeImageHasUnverifiedJump || mappedMultipleExec || hasInteriorTarget(c.insStartRva, c.insEndRva)) {
+      if (
+        wholeImageHasUnverifiedJump ||
+        wholeImageHasUnverifiedRet ||
+        mappedMultipleExec ||
+        hasInteriorTarget(c.insStartRva, c.insEndRva)
+      ) {
         if (!reportedOffsets.has(c.fileOff)) {
           if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
             truncated = true;

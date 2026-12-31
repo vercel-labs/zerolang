@@ -1332,4 +1332,55 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const expDosMs = Date.now() - tExpDos;
   assert.equal(parsedExpDos.ok, true);
   assert.equal(expDosMs < 1000, true, `30,000 aliased export strings took too long: ${String(expDosMs)}ms`);
+
+  // 34. Security regression (Finding #1): base relocation (`DataDirectory[5]`) overlapping the patched
+  //     symbol span MUST cause `checkAndApplyPeSymbolPatch` to refuse fail-closed (`pe-patch-reloc-overlap`)!
+  const relocPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [{ name: "target_fn", bytes: [0x48, 0x8d, 0x41, 0x01, 0xc3, 0x90, 0x90, 0x90] }],
+  });
+  const parsedRelocBase = parseForeignPe(relocPe);
+  assert.equal(parsedRelocBase.ok, true);
+  const relRdata = parsedRelocBase.pe.sections.find((s) => s.name === ".rdata")!;
+  const rdv = new DataView(relocPe.buffer);
+  // Put one 12-byte base-relocation block @ rdataOff + 0x380 (RVA rdata.va + 0x380):
+  //   pageRva = 0x1000, blockSize = 12, entry0 = (10 << 12) | 0x002 (DIR64 at RVA 0x1002 inside target_fn!), entry1 = 0 (pad)
+  const relOff = relRdata.raw_ptr + 0x380;
+  const relRva = relRdata.virtual_address + 0x380;
+  rdv.setUint32(0x58 + 112 + 5 * 8, relRva, true);
+  rdv.setUint32(0x58 + 112 + 5 * 8 + 4, 12, true);
+  rdv.setUint32(relOff, 0x1000, true);
+  rdv.setUint32(relOff + 4, 12, true);
+  rdv.setUint16(relOff + 8, (10 << 12) | 0x002, true);
+  rdv.setUint16(relOff + 10, 0, true);
+  const parsedReloc = parseForeignPe(relocPe);
+  assert.equal(parsedReloc.ok, true);
+  const relPatchRes = checkAndApplyPeSymbolPatch(relocPe, parsedReloc.pe, "target_fn", [0x31, 0xc0, 0xc3]);
+  assert.equal(relPatchRes.ok, false);
+  assert.equal(relPatchRes.code, "pe-patch-reloc-overlap");
+
+  // 35. Security regression (Finding #2): Import Directory with valid RVA != 0 and Size == 0 MUST STILL
+  //     be walked and enforced by verify-pe (catching forbidden `CreateProcessW`!)
+  const zeroSizeImpPe = new Uint8Array(splitThunkPe);
+  // Set DataDirectory[1].Size = 0 while keeping DataDirectory[1].VirtualAddress = 0x2000!
+  new DataView(zeroSizeImpPe.buffer).setUint32(0x58 + 112 + 12, 0, true);
+  const parsedZeroImp = parseForeignPe(zeroSizeImpPe);
+  assert.equal(parsedZeroImp.ok, true);
+  assert.equal(parsedZeroImp.pe.imports.some((im) => im.name === "CreateProcessW"), true);
+  const verZeroImp = verifyForeignPeContainer(zeroSizeImpPe, { allowedApis: ["ExitProcess"] });
+  assert.equal(verZeroImp.ok, false);
+  assert.equal(verZeroImp.code, "pe-policy-refused");
+
+  // 36. Security regression (Finding #3): x64 PE with unverified `ret` (`push rax; ret` gadget) alongside
+  //     embedded `0f 05` inside `mov eax, 0x050f9090; ret` MUST NOT exempt embedded bytes -> refused!
+  const ropEmbPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "rop_ret", bytes: [0x50, 0xc3] }, // push rax; ret
+      { name: "emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const verRopEmb = verifyForeignPeContainer(ropEmbPe);
+  assert.equal(verRopEmb.ok, false);
+  assert.equal(verRopEmb.code, "pe-policy-refused");
 });
