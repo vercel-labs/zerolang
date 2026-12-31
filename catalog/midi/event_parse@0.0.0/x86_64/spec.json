@@ -3034,35 +3034,36 @@
       "op": "or",
       "args": [
         {
-          "op": "and",
-          "args": [
-            {
-              "op": "eq",
-              "a": {
-                "op": "result",
-                "name": "next_off"
-              },
-              "b": {
-                "op": "lit",
-                "sort": "u64",
-                "v": "0xffffffffffffffff"
-              }
-            },
-            {
-              "op": "frame_outside",
-              "ptr": "out",
-              "off": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 0
-              },
-              "len": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 0
-              }
-            }
-          ]
+          "op": "ne",
+          "a": {
+            "op": "result",
+            "name": "next_off"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffff"
+          }
+        },
+        {
+          "op": "mem_unchanged_all"
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "next_off"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffff"
+          }
         },
         {
           "op": "and",
@@ -3146,267 +3147,198 @@
           }
         },
         {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 0
-            }
+          "op": "forall_u64",
+          "var": "k",
+          "lo": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
           },
-          "b": {
-            "op": "let",
-            "name": "b0"
-          }
-        }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "exact_dom"
-          }
-        },
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "ok_exact"
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 4
-            }
+          "hi": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 24
           },
-          "b": {
-            "op": "trunc",
-            "target": "u8",
-            "x": {
-              "op": "let",
-              "name": "st_val"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "exact_dom"
-          }
-        },
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "ok_exact"
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 8
-            }
-          },
-          "b": {
-            "op": "trunc",
-            "target": "u8",
-            "x": {
-              "op": "let",
-              "name": "exp_d1"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "exact_dom"
-          }
-        },
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "ok_exact"
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 12
-            }
-          },
-          "b": {
-            "op": "trunc",
-            "target": "u8",
-            "x": {
-              "op": "let",
-              "name": "exp_d2"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "exact_dom"
-          }
-        },
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "ok_exact"
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 16
-            }
-          },
-          "b": {
-            "op": "trunc",
-            "target": "u8",
-            "x": {
-              "op": "let",
-              "name": "exp_poff"
-            }
-          }
-        }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "exact_dom"
-          }
-        },
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "ok_exact"
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 17
-            }
-          },
-          "b": {
-            "op": "trunc",
-            "target": "u8",
-            "x": {
-              "op": "lshr",
-              "a": {
-                "op": "let",
-                "name": "exp_poff"
-              },
-              "b": {
-                "op": "lit",
-                "sort": "u64",
-                "v": 8
+          "body": {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "out",
+              "off": {
+                "op": "var",
+                "name": "k"
               }
-            }
-          }
-        }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "exact_dom"
-          }
-        },
-        {
-          "op": "not",
-          "x": {
-            "op": "let",
-            "name": "ok_exact"
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "load_u8",
-            "mem": "post",
-            "ptr": "out",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 20
-            }
-          },
-          "b": {
-            "op": "trunc",
-            "target": "u8",
-            "x": {
-              "op": "let",
-              "name": "exp_plen"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "var",
+                  "name": "k"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "then": {
+                "op": "let",
+                "name": "b0"
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "var",
+                    "name": "k"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 4
+                  }
+                },
+                "then": {
+                  "op": "trunc",
+                  "target": "u8",
+                  "x": {
+                    "op": "let",
+                    "name": "st_val"
+                  }
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "var",
+                      "name": "k"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 8
+                    }
+                  },
+                  "then": {
+                    "op": "trunc",
+                    "target": "u8",
+                    "x": {
+                      "op": "let",
+                      "name": "exp_d1"
+                    }
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "eq",
+                      "a": {
+                        "op": "var",
+                        "name": "k"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u64",
+                        "v": 12
+                      }
+                    },
+                    "then": {
+                      "op": "trunc",
+                      "target": "u8",
+                      "x": {
+                        "op": "let",
+                        "name": "exp_d2"
+                      }
+                    },
+                    "else": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "eq",
+                        "a": {
+                          "op": "var",
+                          "name": "k"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 16
+                        }
+                      },
+                      "then": {
+                        "op": "trunc",
+                        "target": "u8",
+                        "x": {
+                          "op": "let",
+                          "name": "exp_poff"
+                        }
+                      },
+                      "else": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "var",
+                            "name": "k"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 17
+                          }
+                        },
+                        "then": {
+                          "op": "trunc",
+                          "target": "u8",
+                          "x": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "let",
+                              "name": "exp_poff"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 8
+                            }
+                          }
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "var",
+                              "name": "k"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 20
+                            }
+                          },
+                          "then": {
+                            "op": "trunc",
+                            "target": "u8",
+                            "x": {
+                              "op": "let",
+                              "name": "exp_plen"
+                            }
+                          },
+                          "else": {
+                            "op": "lit",
+                            "sort": "u8",
+                            "v": 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
             }
           }
         }
