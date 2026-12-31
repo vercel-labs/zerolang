@@ -71,6 +71,56 @@
               "name": "rdx",
               "sort": "u64"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "fold_at",
+                "name": "envz_st",
+                "index": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0x7fffffffffffffff"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "fold_at",
+                "name": "envz_st",
+                "index": {
+                  "op": "reg",
+                  "name": "rdx",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 63
+              }
+            }
           }
         ]
       }

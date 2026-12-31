@@ -24,7 +24,9 @@ The folder is a static site. In Vercel, set the Root Directory to `examples/fire
 
 When the page can share memory, `fireworks-threads.wasm` splits the smoke between up to four workers. The picture is the same with any number of workers. The page falls back to one thread when it can't use threads, and shows a message when WebGPU is missing.
 
-The picture is always the full 1080x1080 square, scaled to fit the window.
+The picture fills the window at any shape, framed the same way as `ocean-wasm`. A wide window shows more sky, city and water at the sides. A tall one crops the sides a little and shows more above and below. The canvas is sized in device pixels, up to 2 for each CSS pixel, and dense screens get spark trails at twice the resolution. The skyline is painted for the middle square and continues mirrored past its ends.
+
+At exactly 1080x1080 the picture is the original square, pixel for pixel.
 
 ## Files
 
