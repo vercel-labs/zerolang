@@ -720,6 +720,17 @@ function isZeroRegName(arch: ArchDescriptor, norm: string): boolean {
   return arch.id === "linux-aarch64" && (norm === "xzr" || norm === "wzr");
 }
 
+function isVexEncodedInsn(insn: DecodedInsn): boolean {
+  if (insn.formKey !== undefined && insn.formKey.startsWith("vex:")) return true;
+  const h = insn.bytesHex.toLowerCase();
+  return h.startsWith("c4") || h.startsWith("c5");
+}
+
+function isEvexEncodedInsn(insn: DecodedInsn): boolean {
+  if (insn.formKey !== undefined && insn.formKey.startsWith("evex:")) return true;
+  return insn.bytesHex.toLowerCase().startsWith("62");
+}
+
 function extractLaneExactWrites(arch: ArchDescriptor, insns: readonly DecodedInsn[]): string[] {
   const spName = arch.id === "linux-aarch64" ? "sp" : "rsp";
   const out = new Set<string>();
@@ -732,9 +743,23 @@ function extractLaneExactWrites(arch: ArchDescriptor, insns: readonly DecodedIns
       for (let v = 0; v < 16; v++) out.add("ymm" + String(v) + "_upper");
       continue;
     }
+    const isVex = arch.id === "linux-x86_64" && isVexEncodedInsn(insn);
+    const isEvex = arch.id === "linux-x86_64" && isEvexEncodedInsn(insn);
     for (let w = 0; w < insn.writesRegs.length; w++) {
       const n = archNormalizeReg(arch, insn.writesRegs[w] as string);
-      if (n !== spName && !isZeroRegName(arch, n)) out.add(n);
+      if (n !== spName && !isZeroRegName(arch, n)) {
+        out.add(n);
+        // VEX-128 writes to `xmmN` implicitly zero upper bits 255:128 (`ymmN_upper`), whereas
+        // legacy SSE writes preserve upper lanes; EVEX-128/256 writes also zero `zmmN_upper`.
+        if ((isVex || isEvex) && n.startsWith("xmm")) {
+          const idx = n.slice(3);
+          out.add("ymm" + idx + "_upper");
+          if (isEvex) out.add("zmm" + idx + "_upper");
+        } else if (isEvex && n.startsWith("ymm")) {
+          const idx = n.slice(3);
+          out.add("zmm" + idx + "_upper");
+        }
+      }
     }
   }
   const arr: string[] = [];
@@ -844,12 +869,15 @@ function extractEffectiveClobbersFromInsns(
 function isRegCoveredByAllowed(arch: ArchDescriptor, reg: string, allowed: ReadonlySet<string>): boolean {
   if (allowed.has(reg)) return true;
   if (arch.id === "linux-x86_64") {
-    if (reg.endsWith("_upper") && reg.startsWith("ymm")) {
+    if (reg.endsWith("_upper") && reg.startsWith("zmm")) {
+      const idx = reg.slice(3, reg.length - 6);
+      if (allowed.has("zmm" + idx)) return true;
+    } else if (reg.endsWith("_upper") && reg.startsWith("ymm")) {
       const idx = reg.slice(3, reg.length - 6);
       if (allowed.has("ymm" + idx) || allowed.has("zmm" + idx)) return true;
     } else if (reg.startsWith("xmm")) {
       const idx = reg.slice(3);
-      // Low 128-bit XMM lane is covered ONLY by full xmmN / ymmN / zmmN — NEVER by ymmN_upper!
+      // Low 128-bit XMM lane is covered ONLY by full xmmN / ymmN / zmmN — NEVER by ymmN_upper/zmmN_upper!
       if (allowed.has("ymm" + idx) || allowed.has("zmm" + idx)) return true;
     } else if (reg.startsWith("ymm")) {
       const idx = reg.slice(3);
@@ -900,47 +928,103 @@ function trimTrailingX64Padding(bytes: readonly number[]): number {
 
 function detectUndecodableReturnKind(arch: ArchDescriptor, origBytes: readonly number[]): string {
   if (arch.id === "linux-x86_64") {
-    const end = trimTrailingX64Padding(origBytes);
-    if (end === 0) return "unknown";
-    // Scan decoded prefix via decodeOneX64 so an interior `ret imm16` (0xc2) followed by other
-    // blocks or padding is detected fail-closed, not hidden behind a later plain `ret`.
+    const len = origBytes.length;
+    if (len === 0) return "unknown";
+    // 1. Decode exact instruction boundaries from offset 0 before inspecting any trailing bytes
+    //    so a `ret imm16` (`c2 lo hi`) whose immediate bytes look like padding (e.g. `0x90` / `0xcc`
+    //    in `ret 0x90c3`, `ret 0xccc3`, `ret 0xcc00`, `ret 0x9000`) is never truncated.
     let off = 0;
     let sawPlainRet = false;
-    let sawRetImm: string | null = null;
-    while (off < end) {
+    let sawNonPlainRet: string | null = null;
+    let lostSync = false;
+    while (off < len) {
       const b0 = origBytes[off] as number;
-      if (b0 === 0xc2 && off + 2 < end) {
+      if (b0 === 0xc2) {
+        if (off + 2 >= len) return "unknown";
         const imm = ((origBytes[off + 1] as number) | ((origBytes[off + 2] as number) << 8)) >>> 0;
-        const k = imm === 0 ? "ret" : "ret-imm:" + String(imm);
-        if (k === "ret") sawPlainRet = true;
-        else sawRetImm = k;
+        if (imm === 0) sawPlainRet = true;
+        else sawNonPlainRet = "ret-imm:" + String(imm);
         off += 3;
+        continue;
+      }
+      if (b0 === 0xca) {
+        if (off + 2 >= len) return "unknown";
+        sawNonPlainRet = "retf-imm";
+        off += 3;
+        continue;
+      }
+      if (b0 === 0xcb) {
+        sawNonPlainRet = "retf";
+        off += 1;
+        continue;
+      }
+      // After seeing a return instruction, trailing alignment NOP / INT3 padding is valid only
+      // at true instruction boundaries.
+      if ((sawPlainRet || sawNonPlainRet !== null) && (b0 === 0x90 || b0 === 0xcc)) {
+        off += 1;
         continue;
       }
       const dec = decodeOneX64(origBytes, off);
       if ("ok" in dec) {
-        // Unsynchronized suffix after an undecodable opcode: stop prefix decode and inspect tail.
+        // Also recognize standard multi-byte alignment NOPs only after a decoded return boundary.
+        if (sawPlainRet || sawNonPlainRet !== null) {
+          let matchedNopLen = 0;
+          for (let p = 0; p < X64_TRAILING_NOPS.length; p++) {
+            const pat = X64_TRAILING_NOPS[p]!;
+            if (off + pat.length <= len) {
+              let match = true;
+              for (let k = 0; k < pat.length; k++) {
+                if (origBytes[off + k] !== pat[k]) {
+                  match = false;
+                  break;
+                }
+              }
+              if (match) {
+                matchedNopLen = pat.length;
+                break;
+              }
+            }
+          }
+          if (matchedNopLen > 0) {
+            off += matchedNopLen;
+            continue;
+          }
+        }
+        lostSync = true;
         break;
       }
       if (isRetInsn(dec)) sawPlainRet = true;
       off += dec.length;
     }
-    if (sawRetImm !== null) return sawPlainRet ? "mixed" : sawRetImm;
-    // Inspect trimmed tail for `ret imm16` (`c2 lo hi`) or plain `ret` (`c3`).
-    if (end >= 3 && origBytes[end - 3] === 0xc2) {
-      const imm = ((origBytes[end - 2] as number) | ((origBytes[end - 1] as number) << 8)) >>> 0;
-      if (imm !== 0) return sawPlainRet ? "mixed" : "ret-imm:" + String(imm);
-      return "ret";
+
+    if (sawNonPlainRet !== null) {
+      return sawPlainRet ? "mixed" : sawNonPlainRet;
     }
-    if (origBytes[end - 1] === 0xc3) {
-      // Also guard against a `c2 lo hi` immediately preceding trailing `c3` or after an undecodable byte.
+
+    if (!lostSync) {
+      return sawPlainRet ? "ret" : "unknown";
+    }
+
+    // 2. Instruction-boundary sync was lost at `off` due to an undecodable opcode. Fail closed on
+    //    any ambiguity: if ANY byte in `[off, len)` could be a non-plain return opcode (`0xc2`
+    //    ret imm16, `0xca` retf imm16, `0xcb` retf), refuse immediately without stripping bytes!
+    for (let k = off; k < len; k++) {
+      const b = origBytes[k] as number;
+      if (b === 0xc2 || b === 0xca || b === 0xcb) {
+        return "unknown";
+      }
+    }
+    // With zero non-plain return opcodes in `[off, len)`, require the untrimmed tail (or tail
+    // after unambiguous `0x90`/`0xcc` padding with no `0xc2` present) to end with plain `0xc3`.
+    const trimmedEnd = trimTrailingX64Padding(origBytes);
+    if (trimmedEnd > off && origBytes[trimmedEnd - 1] === 0xc3) {
       return "ret";
     }
     return "unknown";
   }
 
-  // AArch64: fixed 4-byte instructions; trim trailing NOP (`0xd503201f`) and BRK #0 (`0xd4200000`),
-  // and scan all words for `retaa` (`0xd65f0bff`) / `retab` (`0xd65f0fff`).
+  // AArch64: fixed 4-byte instructions; scan all words for `retaa` (`0xd65f0bff`), `retab`
+  // (`0xd65f0fff`), and plain `ret` (`(w & 0xfffffc1f) >>> 0 === 0xd65f0000`).
   if (origBytes.length < 4 || origBytes.length % 4 !== 0) return "unknown";
   let end = origBytes.length;
   while (end >= 4) {
@@ -966,7 +1050,7 @@ function detectUndecodableReturnKind(arch: ArchDescriptor, origBytes: readonly n
     let rk: string | null = null;
     if (w === 0xd65f0bff) rk = "retaa";
     else if (w === 0xd65f0fff) rk = "retab";
-    else if ((w & 0xfffffc1f) === 0xd65f0000) rk = "ret";
+    else if (((w & 0xfffffc1f) >>> 0) === 0xd65f0000) rk = "ret";
     if (rk !== null) {
       if (found === null) found = rk;
       else if (found !== rk) return "mixed";

@@ -890,6 +890,110 @@ test("Phase 2.1 review fixes: padded ret imm16, caller-saved push/pop, Go ABIInt
       "--hex", bytesToHexLower(newRespectsVzero),
     ]);
     assert.equal(rVzRespectOk.status, 0, rVzRespectOk.stdout + rVzRespectOk.stderr);
+
+    // 5. r5104785008: legacy SSE orig (`pxor xmm0, xmm0; lea rax, [rdi+rdi*2]; ret`) preserves
+    //    upper bits of ymm0 -> VEX-128 replacement (`vpxor xmm0, xmm0, xmm0` = c5 f9 ef c0)
+    //    implicitly zeroes ymm0_upper and MUST be refused with patch-extra-clobber!
+    const sseOrig = [
+      0x66, 0x0f, 0xef, 0xc0, // pxor xmm0, xmm0 (legacy SSE: preserves ymm0 upper bits)
+      0x48, 0x8d, 0x04, 0x7f, // lea rax, [rdi + rdi*2]
+      0x90, 0x90, 0xc3,
+    ];
+    const vex128New = [
+      0xc5, 0xf9, 0xef, 0xc0, // vpxor xmm0, xmm0, xmm0 (VEX-128: zeroes ymm0 bits 255:128!)
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+    ];
+    const sseOrigElf = buildElfWithSymbol({ machine: 62, name: "sse_orig", binding: "global", bytes: sseOrig });
+    const sseOrigPath = join(dir, "sse-orig.elf");
+    writeFileSync(sseOrigPath, sseOrigElf);
+
+    const rVexOnSse = runCli([
+      "native-patch-check", "--elf", sseOrigPath, "--symbol", "sse_orig",
+      "--profile", "zerolang-avx2-v1",
+      "--hex", bytesToHexLower(vex128New),
+    ]);
+    assert.equal(rVexOnSse.status, 1);
+    assert.equal((JSON.parse(rVexOnSse.stdout) as { code: string }).code, "patch-extra-clobber");
+
+    // Authorizing ymm0 explicitly on STB_GLOBAL allows VEX-128 replacement cleanly!
+    const rVexOnSseAuth = runCli([
+      "native-patch-check", "--elf", sseOrigPath, "--symbol", "sse_orig",
+      "--profile", "zerolang-avx2-v1",
+      "--hex", bytesToHexLower(vex128New),
+      "--clobber-basis", "stb-global-sysv-c-abi",
+      "--extra-clobbers", "ymm0",
+      "--clobber-justification", "STB_GLOBAL SysV callers do not preserve upper ymm0",
+    ]);
+    assert.equal(rVexOnSseAuth.status, 0, rVexOnSseAuth.stdout + rVexOnSseAuth.stderr);
+
+    // 6. r5104784998: AArch64 undecodable orig ending with plain RET (`c0 03 5f d6`) must be
+    //    recognized as return_kind "ret" (not "unknown" from signed mask bug)!
+    const armUndecRetOrig = [
+      0x00, 0x00, 0x00, 0x00, // UDF #0 (undecodable by leaf decoder)
+      0xc0, 0x03, 0x5f, 0xd6, // RET
+    ];
+    const armPlainRepl = [0x00, 0xf9, 0x7f, 0xd3, 0xc0, 0x03, 0x5f, 0xd6]; // lsl x0, x0, #1; ret
+    const armUndecElf = buildElfWithSymbol({ machine: 183, name: "arm_undec_ret", binding: "global", bytes: armUndecRetOrig });
+    const armUndecPath = join(dir, "arm-undec-ret.elf");
+    writeFileSync(armUndecPath, armUndecElf);
+    const rArmUndecOk = runCli([
+      "native-patch-check", "--elf", armUndecPath, "--symbol", "arm_undec_ret",
+      "--hex", bytesToHexLower(armPlainRepl),
+      "--clobber-basis", "stb-global-aapcs64-c-abi",
+      "--extra-clobbers", "x0",
+      "--clobber-justification", "STB_GLOBAL AAPCS64 entrypoint with undecodable prefix and plain RET",
+    ]);
+    assert.equal(rArmUndecOk.status, 0, rArmUndecOk.stdout + rArmUndecOk.stderr);
+
+    // 7. Security finding on 82f3f24: x86-64 `ret imm16` whose high immediate byte resembles
+    //    NOP (0x90) or INT3 (0xcc) — including `ret 0x90c3` (c2 c3 90), `ret 0xccc3` (c2 c3 cc),
+    //    `ret 0xcc00` (c2 00 cc), `ret 0x9000` (c2 00 90), both with decoded prefix and after an
+    //    undecodable opcode (`hlt` = 0xf4) — MUST be refused in BOTH check & apply!
+    const noOut = join(dir, "retimm-pad-no-out.elf");
+    const retImmCases: readonly { label: string; orig: readonly number[] }[] = [
+      { label: "ret_0x90c3", orig: [0x48, 0x8d, 0x04, 0x7f, 0xc2, 0xc3, 0x90] },
+      { label: "ret_0xccc3", orig: [0x48, 0x8d, 0x04, 0x7f, 0xc2, 0xc3, 0xcc] },
+      { label: "ret_0xcc00", orig: [0x48, 0x8d, 0x04, 0x7f, 0xc2, 0x00, 0xcc] },
+      { label: "ret_0x9000", orig: [0x48, 0x8d, 0x04, 0x7f, 0xc2, 0x00, 0x90] },
+      { label: "hlt_ret_0x90c3", orig: [0xf4, 0x90, 0x90, 0x90, 0xc2, 0xc3, 0x90] },
+      { label: "hlt_ret_0xccc3", orig: [0xf4, 0x90, 0x90, 0x90, 0xc2, 0xc3, 0xcc] },
+      { label: "hlt_ret_0xcc00", orig: [0xf4, 0x90, 0x90, 0x90, 0xc2, 0x00, 0xcc] },
+    ];
+    for (let i = 0; i < retImmCases.length; i++) {
+      const tc = retImmCases[i]!;
+      const tcElf = buildElfWithSymbol({ machine: 62, name: tc.label, binding: "global", bytes: tc.orig });
+      const tcPath = join(dir, `${tc.label}.elf`);
+      const tcManPath = join(dir, `${tc.label}.json`);
+      writeFileSync(tcPath, tcElf);
+
+      const rTcChk = runCli([
+        "native-patch-check", "--elf", tcPath, "--symbol", tc.label,
+        "--hex", bytesToHexLower(plainNew),
+        "--clobber-basis", "stb-global-sysv-c-abi",
+        "--extra-clobbers", "rax",
+        "--clobber-justification", "testing ret imm16 high-byte padding collision refusal",
+      ]);
+      assert.equal(rTcChk.status, 1, `expected check reject for ${tc.label}`);
+      assert.equal((JSON.parse(rTcChk.stdout) as { code: string }).code, "patch-return-abi-mismatch");
+
+      writeFileSync(tcManPath, JSON.stringify(makeManualManifest({
+        elfBytes: tcElf,
+        target: "linux-x86_64",
+        symbol: tc.label,
+        origBytes: tc.orig,
+        newBytes: plainNew,
+        clobber_assumption: {
+          basis: "stb-global-sysv-c-abi",
+          extra_clobbers: ["rax"],
+          justification: "testing apply reject for ret imm16 high-byte padding collision",
+        },
+      })));
+      const rTcApp = runCli(["native-patch-apply", "--elf", tcPath, "--manifest", tcManPath, "--out", noOut]);
+      assert.equal(rTcApp.status, 1, `expected apply reject for ${tc.label}`);
+      assert.equal((JSON.parse(rTcApp.stdout) as { code: string }).code, "patch-return-abi-mismatch");
+      assert.equal(existsSync(noOut), false);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
