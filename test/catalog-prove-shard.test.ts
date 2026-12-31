@@ -9,16 +9,25 @@ import { test } from "node:test";
 import {
   CATALOG_PROVE_KNOWN_FAILING_SCHEMA,
   CATALOG_PROVE_SHARD_SCHEMA,
+  buildProveCliArgs,
+  classifyNonProvedReceiptVerdict,
+  computeRetryRlimit,
+  computeRetryTimeoutMs,
   discoverCatalogProofObligations,
   evaluateShardOutcomes,
+  hasGenuineVcTimeout,
+  isResourceExhaustionUnknown,
   parseKnownFailingLedger,
   reconcileCatalogInventory,
   reconcileObligationShards,
+  runCatalogProveShard,
   sha256File,
   shardObligations,
   type CatalogProveShardReport,
   type KnownFailingEntry,
 } from "../scripts/catalog-prove-shard.ts";
+import { asObj, parseJson } from "../src/catalog/json.ts";
+import { MAX_SOLVER_RLIMIT } from "../src/experimental/prove/solver.ts";
 import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { ROOT, copyCatalogBundle } from "./harness.ts";
 
@@ -466,3 +475,279 @@ test("known-failing ledger validates checked-in file and enforces verdict+hash-p
   assert.equal(shrinkRequired.ok, false);
   assert.deepEqual(shrinkRequired.unexpectedlyProved, [idA]);
 });
+
+test("deterministic retry classifier handles rlimit exhaustion, cancelled siblings, genuine timeouts, and --timeout-ms/--seed CLI args", () => {
+  const mustObj = (o: unknown) => {
+    const p = parseJson(JSON.stringify(o));
+    assert.equal(p.ok, true);
+    const obj = p.ok ? asObj(p.value) : null;
+    assert.ok(obj !== null);
+    return obj;
+  };
+
+  // Positive: pure rlimit exhaustion on proof VC (even after an earlier reduced_part fell back to fallback_original).
+  const exhausted = mustObj({
+    verdict: "UNKNOWN",
+    vcs: [
+      { name: "vc_non_vacuity", kind: "non_vacuity", status: "sat" },
+      { name: "vc_entry", kind: "proof", status: "unsat" },
+      { name: "vc_loop", kind: "proof", status: "unknown" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_non_vacuity", role: "non_vacuity", status: "sat", steps: 42 },
+      { vc_name: "vc_entry", role: "original", status: "unsat", steps: 500 },
+      { vc_name: "vc_loop", role: "reduced_part", status: "unknown", steps: 1000 },
+      { vc_name: "vc_loop", role: "fallback_original", status: "unknown", steps: 100_000_460 },
+    ],
+  });
+  assert.equal(isResourceExhaustionUnknown(exhausted, 100_000_000), true);
+
+  // Positive 2: rlimit-exhausted VC cancels parallel sibling VCs via waveAbort
+  // (sibling settles as timeout with cancellation detail or undispatched pre-abort skip).
+  const exhaustedWithCancelledSiblings = mustObj({
+    verdict: "UNKNOWN",
+    vcs: [
+      { name: "vc_non_vacuity", kind: "non_vacuity", status: "sat" },
+      { name: "vc_a", kind: "proof", status: "unknown" },
+      { name: "vc_b_inflight", kind: "proof", status: "timeout" },
+      { name: "vc_c_queued", kind: "proof", status: "timeout" },
+      { name: "vc_d_preabort", kind: "proof", status: "timeout" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_non_vacuity", role: "non_vacuity", status: "sat", steps: 42 },
+      { vc_name: "vc_a", role: "original", status: "unknown", steps: 100_000_460, detail: "z3 rlimit (100000000) exhausted at 100000460 steps" },
+      { vc_name: "vc_b_inflight", role: "original", status: "timeout", detail: "z3 cancelled" },
+      { vc_name: "vc_c_queued", role: "original", status: "timeout", detail: "z3 cancelled while queued" },
+    ],
+  });
+  assert.equal(
+    isResourceExhaustionUnknown(exhaustedWithCancelledSiblings, 100_000_000),
+    true,
+    "cancelled parallel siblings must not suppress rlimit-exhaustion retry",
+  );
+
+  // Negative 0: cancelled sibling VCs alone with no rlimit-exhausted VC must NOT retry.
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [{ name: "vc_b", kind: "proof", status: "timeout" }],
+        solved_queries: [{ vc_name: "vc_b", role: "original", status: "timeout", detail: "z3 cancelled" }],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+
+  // Negative 1: genuine incompleteness (steps < rlimit) must NOT retry.
+  const incomplete = mustObj({
+    verdict: "UNKNOWN",
+    vcs: [
+      { name: "vc_non_vacuity", kind: "non_vacuity", status: "sat" },
+      { name: "vc_loop", kind: "proof", status: "unknown" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_loop", role: "original", status: "unknown", steps: 12_345 },
+    ],
+  });
+  assert.equal(isResourceExhaustionUnknown(incomplete, 100_000_000), false);
+
+  // Negative 2: REFUTED, TIMEOUT, ERROR, or mixed sat+unknown must NEVER retry.
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "REFUTED",
+        vcs: [{ name: "vc_loop", kind: "proof", status: "sat" }],
+        solved_queries: [{ vc_name: "vc_loop", role: "original", status: "sat", steps: 100_000_500 }],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [
+          { name: "vc_a", kind: "proof", status: "unknown" },
+          { name: "vc_b", kind: "proof", status: "timeout" },
+        ],
+        solved_queries: [
+          { vc_name: "vc_a", role: "original", status: "unknown", steps: 100_000_500 },
+          { vc_name: "vc_b", role: "original", status: "timeout", steps: null, detail: "z3 timed out after 300000ms" },
+        ],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [
+          { name: "vc_non_vacuity", kind: "non_vacuity", status: "unknown" },
+          { name: "vc_loop", kind: "proof", status: "unknown" },
+        ],
+        solved_queries: [{ vc_name: "vc_loop", role: "original", status: "unknown", steps: 100_000_500 }],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+
+  // Retry rlimit computation.
+  assert.equal(computeRetryRlimit(100_000_000), 400_000_000);
+  assert.equal(computeRetryRlimit(100_000_000, 0), null);
+  assert.equal(computeRetryRlimit(MAX_SOLVER_RLIMIT), null);
+  assert.equal(computeRetryRlimit(undefined), null);
+  assert.equal(computeRetryTimeoutMs(60_000, 100_000_000, 400_000_000), 180_000);
+  assert.equal(computeRetryTimeoutMs(60_000, 100_000_000, 200_000_000), 120_000);
+  assert.equal(computeRetryTimeoutMs(60_000, 100_000_000, 100_000_000), 60_000);
+  assert.equal(computeRetryTimeoutMs(60_000, undefined, 400_000_000), 60_000);
+
+  // hasGenuineVcTimeout: genuine wall timeout returns true; waveAbort sibling cancellation returns false.
+  assert.equal(
+    hasGenuineVcTimeout(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [{ name: "vc_a", kind: "proof", status: "timeout" }],
+        solved_queries: [{ vc_name: "vc_a", role: "original", status: "timeout", detail: "z3 timed out after 60000ms" }],
+      }),
+    ),
+    true,
+  );
+  assert.equal(hasGenuineVcTimeout(exhaustedWithCancelledSiblings), false);
+
+  // Soundness guard: a REFUTED receipt with a genuinely timed-out sibling VC MUST remain REFUTED (never masked as TIMEOUT!).
+  const refutedWithTimedOutSibling = mustObj({
+    verdict: "REFUTED",
+    vcs: [
+      { name: "vc_bad", kind: "proof", status: "sat" },
+      { name: "vc_slow", kind: "proof", status: "timeout" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_bad", role: "original", status: "sat", steps: 100 },
+      { vc_name: "vc_slow", role: "original", status: "timeout", detail: "z3 timed out after 60000ms" },
+    ],
+  });
+  assert.equal(
+    classifyNonProvedReceiptVerdict(refutedWithTimedOutSibling, "REFUTED", 65_000, 60_000),
+    "REFUTED",
+    "REFUTED receipt must never be converted to TIMEOUT even when a sibling VC timed out or wall budget elapsed",
+  );
+  assert.equal(
+    classifyNonProvedReceiptVerdict(refutedWithTimedOutSibling, "VACUOUS", 65_000, 60_000),
+    "VACUOUS",
+  );
+  assert.equal(
+    classifyNonProvedReceiptVerdict(refutedWithTimedOutSibling, "UNKNOWN", 10_000, 60_000),
+    "TIMEOUT",
+  );
+
+  // buildProveCliArgs: passes --rlimit, --timeout-ms, and --seed when provided.
+  const all = discoverCatalogProofObligations();
+  const sample = all.find((o) => o.target === "linux-x86_64");
+  assert.ok(sample !== undefined);
+  const withRlimit = buildProveCliArgs(sample, { root: ROOT, rlimit: 100_000_000, timeoutMs: 60_000, seed: 2, noCache: true });
+  assert.equal(withRlimit.includes("--rlimit"), true);
+  assert.equal(withRlimit.includes("--timeout-ms"), true, "per-obligation --timeout-ms must always be passed");
+  assert.equal(withRlimit.includes("--seed"), true);
+  assert.equal(withRlimit[withRlimit.indexOf("--seed") + 1], "2");
+  const withoutRlimit = buildProveCliArgs(sample, { root: ROOT, timeoutMs: 60_000, noCache: true });
+  assert.equal(withoutRlimit.includes("--timeout-ms"), true);
+});
+
+test(
+  "runCatalogProveShard enforces per-obligation timeout as TIMEOUT and retries UNKNOWN/TIMEOUT with fresh seeds",
+  { skip: !HAS_Z3 && !REQUIRE_Z3 },
+  () => {
+    const tmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-retry-"));
+    try {
+      const dst = join(tmp, "math", "rotl_u64@0.0.0");
+      mkdirSync(join(tmp, "math"), { recursive: true });
+      copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), dst);
+
+      // 1. With rlimit=5_000 and maxRetries=0, Z3 exhausts rlimit -> UNKNOWN must fail closed!
+      const failed = runCatalogProveShard({
+        catalogDir: tmp,
+        repoRoot: ROOT,
+        shard: 1,
+        shards: 1,
+        rlimit: 5_000,
+        retryRlimit: 0,
+        maxRetries: 0,
+        noCache: true,
+        requireZ3: true,
+      });
+      assert.equal(failed.ok, false, "rlimit-exhausted UNKNOWN must never be counted as PROVED");
+      assert.equal(failed.proved, 0);
+      assert.equal(failed.results[0]?.verdict, "UNKNOWN");
+      assert.equal(failed.results[0]?.retriedWithRlimit, undefined);
+
+      // 2. With rlimit=5_000 and retryRlimit=10_000_000, fresh-seed + higher-rlimit retry proves deterministically!
+      const retried = runCatalogProveShard({
+        catalogDir: tmp,
+        repoRoot: ROOT,
+        shard: 1,
+        shards: 1,
+        rlimit: 5_000,
+        retryRlimit: 10_000_000,
+        maxRetries: 2,
+        noCache: true,
+        requireZ3: true,
+      });
+      assert.equal(retried.ok, true, "retry should prove after rlimit=5000 exhaustion");
+      assert.equal(retried.proved, 1);
+      assert.equal(retried.results[0]?.verdict, "PROVED");
+      assert.equal(retried.results[0]?.retriedWithRlimit, 10_000_000);
+      assert.deepEqual(retried.results[0]?.seedsTried, [0, 1]);
+
+      // 3. Negative control: if bounded fresh-seed retries STILL exhaust rlimit (5_000 -> 6_000), UNKNOWN stays failed!
+      const stillUnknown = runCatalogProveShard({
+        catalogDir: tmp,
+        repoRoot: ROOT,
+        shard: 1,
+        shards: 1,
+        rlimit: 5_000,
+        retryRlimit: 6_000,
+        maxRetries: 2,
+        noCache: true,
+        requireZ3: true,
+      });
+      assert.equal(stillUnknown.ok, false, "still-UNKNOWN after bounded retries must remain failed");
+      assert.equal(stillUnknown.proved, 0);
+      assert.equal(stillUnknown.results[0]?.verdict, "UNKNOWN");
+      assert.equal(stillUnknown.results[0]?.retriedWithRlimit, 6_000);
+      assert.deepEqual(stillUnknown.results[0]?.seedsTried, [0, 1, 2]);
+
+      // 4. Per-VC wall timeout enforcement: genuine solver VC timeout on a heavy obligation
+      //    returns a receipt classified as TIMEOUT (never PROVED/UNKNOWN) and retries with a fresh seed.
+      const slowTmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-timeout-"));
+      try {
+        const slowDst = join(slowTmp, "log", "token_bucket_step@0.0.0");
+        mkdirSync(join(slowTmp, "log"), { recursive: true });
+        copyCatalogBundle(join(ROOT, "catalog/log/token_bucket_step@0.0.0/x86_64"), slowDst);
+        const timedOut = runCatalogProveShard({
+          catalogDir: slowTmp,
+          repoRoot: ROOT,
+          shard: 1,
+          shards: 1,
+          rlimit: 100_000_000,
+          timeoutMs: 1_000,
+          maxRetries: 1,
+          noCache: true,
+          requireZ3: true,
+        });
+        assert.equal(timedOut.ok, false, "timed-out obligation must never count as PROVED");
+        assert.equal(timedOut.proved, 0);
+        assert.equal(timedOut.results[0]?.verdict, "TIMEOUT");
+        assert.deepEqual(timedOut.results[0]?.seedsTried, [0, 1]);
+      } finally {
+        rmSync(slowTmp, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
