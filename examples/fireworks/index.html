@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Fireworks in raw WebAssembly</title>
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; height: 100dvh; background: #000; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; font-family: system-ui, -apple-system, sans-serif; }
+  #stage { position: fixed; inset: 0; display: grid; place-items: center; }
+  canvas { width: min(100vw, 100dvh); height: min(100vw, 100dvh); display: block; }
+  button { position: fixed; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px)); transform: translateX(-50%); min-height: 44px; padding: 0 22px; border: 0; border-radius: 999px; background: #fff; color: #000; font: 600 16px system-ui, -apple-system, sans-serif; cursor: pointer; }
+  button:focus-visible { outline: 3px solid #6ab0ff; outline-offset: 3px; }
+  button[hidden] { display: none; }
+  #hud { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); color: rgba(255, 255, 255, 0.7); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #fallback { display: none; position: fixed; inset: 0; place-items: center; padding: 24px; color: #eee; background: #000; }
+  #fallback.visible { display: grid; }
+  #fallback div { max-width: 420px; line-height: 1.5; font-size: 15px; }
+  #fallback h1 { margin: 0 0 8px; font-size: 18px; }
+  #fallback p { margin: 0; }
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1080" height="1080" role="img" aria-label="Fireworks over a city skyline and its reflection in the water"></canvas></div>
+<div id="hud"></div>
+<button id="go" hidden>Start with sound</button>
+<div id="fallback" role="status"><div><h1 id="ft"></h1><p id="fr"></p></div></div>
+<script type="module">
+// Loads fireworks.wasm (simulation, skyline, sound) and fireworks.wgsl (drawing), and keeps them in time.
+const $ = (id) => document.getElementById(id);
+const canvas = $("c"), go = $("go"), hud = $("hud"), query = new URLSearchParams(location.search);
+const LAST = 1079, FPS = 60;
+const state = (window.__fireworks = { ready: false });
+
+function fallback(title, reason) {
+  $("stage").style.display = go.style.display = hud.style.display = "none";
+  $("ft").textContent = title;
+  $("fr").textContent = reason;
+  $("fallback").classList.add("visible");
+  state.fallback = reason;
+}
+
+async function load(name, type) {
+  const res = await fetch(name);
+  if (!res.ok) throw new Error(`${name} did not load (HTTP ${res.status}).`);
+  return res[type]();
+}
+
+// The upload table in wasm memory: [address, bytes] pairs.
+const [UNI, LIGHTS, SEGS, DOTS, GRID, LAYERS, DRIFT, STRIP, NOISE, , WAV] = Array(11).keys();
+function open(module, memory) {
+  const own = new WebAssembly.Instance(module).exports;
+  const buffer = memory ? memory.buffer : own.memory.buffer;
+  const table = new Uint32Array(own.memory.buffer, own.tables(), 22).slice();
+  // A fresh copy of the module carries the opening state, so a replay starts from its tables.
+  if (memory) new Uint8Array(buffer, 0, 65536).set(new Uint8Array(own.memory.buffer, 0, 65536));
+  const view = (i, bytes = table[2 * i + 1]) => { const v = new Uint8Array(buffer, table[2 * i], bytes); return memory ? v.slice() : v; };
+  return { wasm: own, view, count: new Uint32Array(buffer, table[0] + 0x24, 2) };
+}
+
+// Runs the simulation in this thread. step(pack) advances 1/60 s, and pack readies the smoke for upload.
+function single(module) {
+  let sim;
+  return { threads: 1, get sim() { return sim; }, reset() { sim = open(module); sim.wasm.clear(); }, step(pack) { sim.wasm.step(); if (pack) sim.wasm.draw(); } };
+}
+
+// Shares the same steps between workers. Needs the COOP and COEP headers.
+async function threaded(module, count) {
+  const shared = await WebAssembly.compile(await load("./fireworks-threads.wasm", "arrayBuffer"));
+  const memory = new WebAssembly.Memory({ initial: 256, maximum: 256, shared: true });
+  const { clear } = new WebAssembly.Instance(shared, { env: { memory } }).exports;
+  const ctrl = new Int32Array(new SharedArrayBuffer(32));
+  ctrl[1] = count;
+  let fail;
+  const failed = new Promise((_, no) => (fail = no));
+  failed.catch(() => {});
+  const workers = Array.from({ length: count }, (_, tid) => {
+    const w = new Worker("./fireworks-threads-worker.js");
+    w.onerror = (e) => fail(new Error(e.message || "A simulation worker did not load."));
+    w.postMessage({ module: shared, memory, ctrl, tid });
+    return w;
+  });
+  const finished = async () => {
+    for (let n; (n = Atomics.load(ctrl, 4)) < count; ) {
+      const w = Atomics.waitAsync ? Atomics.waitAsync(ctrl, 4, n) : { async: true, value: new Promise((r) => setTimeout(r)) };
+      if (w.async) await Promise.race([w.value, failed]);
+    }
+  };
+  const late = setTimeout(() => fail(new Error("The simulation workers did not start.")), 5000);
+  try { await finished(); } catch (err) { workers.forEach((w) => w.terminate()); throw err; } finally { clearTimeout(late); }
+  let sim;
+  return {
+    threads: count, get sim() { return sim; },
+    reset() { sim = open(module, memory); clear(); },
+    async step(pack) { ctrl[2] = pack ? 1 : 0; Atomics.store(ctrl, 4, 0); Atomics.add(ctrl, 0, 1); Atomics.notify(ctrl, 0); await finished(); },
+  };
+}
+
+async function createRunner(module) {
+  const cores = navigator.hardwareConcurrency || 1, asked = Number(query.get("threads"));
+  const count = asked || Math.min(4, cores >> 1);
+  if (count > 1 && window.crossOriginIsolated) {
+    try { return await threaded(module, count); } catch (err) { console.warn("Using one thread:", err); }
+  }
+  return single(module);
+}
+
+async function createRenderer(device, code, format) {
+  const B = GPUBufferUsage, T = GPUTextureUsage, S = GPUShaderStage, C = canvas.getContext("webgpu");
+  C.configure({ device, format, alphaMode: "opaque" });
+  const module = device.createShaderModule({ code });
+  const bad = (await module.getCompilationInfo()).messages.filter((m) => m.type === "error");
+  if (bad.length) throw new Error(bad.map((m) => `${m.lineNum}: ${m.message}`).join("\n"));
+  const F32 = device.features.has("float32-blendable") ? "rgba32float" : "rgba16float";
+  const buf = (size, usage) => device.createBuffer({ size, usage: usage | B.COPY_DST });
+  const tex = (w, h, fmt, usage = T.RENDER_ATTACHMENT, d = 1) => device.createTexture({ size: [w, h, d], dimension: d > 1 ? "3d" : "2d", format: fmt, usage: usage | T.TEXTURE_BINDING });
+  const uni = buf(64, B.UNIFORM), lights = buf(512, B.UNIFORM), segs = buf(131072, B.STORAGE), dots = buf(135168, B.STORAGE);
+  const noise = tex(128, 128, "rgba32float", T.COPY_DST, 64), grid = tex(256, 256, "r32float", T.COPY_DST), layers = tex(540, 432, "rgba32float", T.COPY_DST), drift = tex(540, 432, "r32float", T.COPY_DST), strip = tex(2240, 216, "rgba32float", T.COPY_DST);
+  const trails = tex(1080, 820, F32), haze = tex(560, 448, "rgba32float"), cloud = tex(560, 448, "r32float"), lit = tex(560, 448, "rgba32float");
+  const scene = tex(2240, 1800, "rgba16float"), glow = tex(2240, 1800, "rgba16float"), water = tex(2240, 448, "rgba16float");
+  const halo = buf(5017600, B.STORAGE | B.COPY_SRC), veil = buf(5017600, B.STORAGE), none = buf(64, B.STORAGE);
+
+  const vis = S.VERTEX | S.FRAGMENT, plain = { sampleType: "unfilterable-float" };
+  const G0 = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: vis | S.COMPUTE, buffer: {} }, { binding: 1, visibility: S.FRAGMENT, buffer: {} },
+    { binding: 2, visibility: S.VERTEX, buffer: { type: "read-only-storage" } }, { binding: 3, visibility: S.VERTEX, buffer: { type: "read-only-storage" } },
+    { binding: 4, visibility: S.FRAGMENT, texture: { ...plain, viewDimension: "3d" } },
+    ...[5, 6, 7, 8].map((binding) => ({ binding, visibility: S.FRAGMENT, texture: plain })) ] });
+  const G1 = device.createBindGroupLayout({ entries: [
+    ...[0, 1].map((binding) => ({ binding, visibility: S.FRAGMENT | S.COMPUTE, texture: plain })),
+    ...[2, 3].map((binding) => ({ binding, visibility: S.FRAGMENT, buffer: { type: "read-only-storage" } })) ] });
+  const G2 = device.createBindGroupLayout({ entries: [
+    { binding: 0, visibility: S.COMPUTE, buffer: { type: "storage" } }, { binding: 1, visibility: S.COMPUTE, buffer: {} } ] });
+  const group = (layout, list) => device.createBindGroup({ layout, entries: list.map((r, binding) => ({ binding, resource: r instanceof GPUBuffer ? { buffer: r } : r.createView() })) });
+  const shared = group(G0, [uni, lights, segs, dots, noise, grid, layers, drift, strip]);
+  const inputs = (a, b, x = none, y = none) => group(G1, [a, b, x, y]);
+
+  const draw2 = device.createPipelineLayout({ bindGroupLayouts: [G0, G1] }), comp = device.createPipelineLayout({ bindGroupLayouts: [G0, G1, G2] });
+  const one = (srcFactor, dstFactor) => ({ srcFactor, dstFactor, operation: "add" });
+  const add = { color: one("one", "one"), alpha: one("one", "one") }, fade = { color: one("zero", "constant"), alpha: one("zero", "constant") }, over = { color: one("one", "one-minus-src-alpha"), alpha: one("one", "one-minus-src-alpha") };
+  const pipe = (vs, fs, fmt, blend, topology = "triangle-list") => device.createRenderPipelineAsync({ layout: draw2, vertex: { module, entryPoint: vs }, fragment: { module, entryPoint: fs, targets: [{ format: fmt, blend }] }, primitive: { topology } });
+  const calc = (entryPoint) => device.createComputePipelineAsync({ layout: comp, compute: { module, entryPoint } });
+  const [pFade, pSeg, pHaze, pCloud, pLit, pScene, pDot, pStrip, pGlow, pWater, pCamera, cSmall, cBlur] = await Promise.all([
+    pipe("vs", "fs_black", F32, fade), pipe("vs_seg", "fs_flat", F32, add, "point-list"), pipe("vs", "fs_haze", "rgba32float"), pipe("vs", "fs_cloud", "r32float"), pipe("vs", "fs_lit", "rgba32float"),
+    pipe("vs", "fs_scene", "rgba16float"), pipe("vs_dot", "fs_dot", "rgba16float", add), pipe("vs_strip", "fs_strip", "rgba16float", over, "triangle-strip"),
+    pipe("vs", "fs_glow", "rgba16float"), pipe("vs", "fs_water", "rgba16float"), pipe("vs", "fs_camera", format), calc("cs_small"), calc("cs_blur") ]);
+
+  const blur = (target, step, line, pole) => { const b = buf(16, B.UNIFORM); device.queue.writeBuffer(b, 0, new Float32Array([step, line, pole, 0])); return group(G2, [target, b]); };
+  const small = blur(halo, 0, 0, 0), sweeps = [[halo, 0.62], [veil, 0.955]].map(([b, k]) => [blur(b, 1, 560, k), blur(b, 560, 1, k)]);
+  const free = inputs(strip, strip), inLit = inputs(haze, cloud), inScene = inputs(lit, trails), inGlow = inputs(scene, scene, halo, veil), inGlowSrc = inputs(scene, scene), inWater = inputs(glow, glow), inCamera = inputs(glow, water);
+
+  const put = (texture, data, w, h, bytes, z = 0) => device.queue.writeTexture({ texture, origin: [0, 0, z] }, data, { bytesPerRow: w * bytes, rowsPerImage: h }, [w, h, 1]);
+  const pass = (enc, view, pipeline, input, more, load = "clear") => {
+    const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: load, storeOp: "store", clearValue: [0, 0, 0, 0] }] });
+    p.setBindGroup(0, shared); p.setBindGroup(1, input); p.setPipeline(pipeline);
+    if (load === "load") p.setBlendConstant([0.875, 0.875, 0.875, 0.875]);
+    p.draw(3); more?.(p); p.end();
+  };
+  return {
+    noise: (z, data) => put(noise, data, 128, 128, 16, z),
+    strip: (data) => put(strip, data, 2240, 216, 16),
+    clear() { const e = device.createCommandEncoder(); pass(e, trails.createView(), pFade, free); device.queue.submit([e.finish()]); },
+    step(sim) {
+      device.queue.writeBuffer(segs, 0, sim.view(SEGS, Math.max(32, sim.count[0] * 32)));
+      const e = device.createCommandEncoder();
+      pass(e, trails.createView(), pFade, free, (p) => { if (sim.count[0]) { p.setPipeline(pSeg); p.draw(96, sim.count[0]); } }, "load");
+      device.queue.submit([e.finish()]);
+    },
+    draw(sim, target = C.getCurrentTexture()) {
+      const q = device.queue, n = sim.count[1];
+      q.writeBuffer(uni, 0, sim.view(UNI)); q.writeBuffer(lights, 0, sim.view(LIGHTS)); q.writeBuffer(dots, 0, sim.view(DOTS, Math.max(32, n * 32)));
+      put(grid, sim.view(GRID), 256, 256, 4); put(layers, sim.view(LAYERS), 540, 432, 16); put(drift, sim.view(DRIFT), 540, 432, 4);
+      const e = device.createCommandEncoder();
+      pass(e, haze.createView(), pHaze, free);
+      pass(e, cloud.createView(), pCloud, free);
+      pass(e, lit.createView(), pLit, inLit);
+      pass(e, scene.createView(), pScene, inScene, (p) => { if (n) { p.setPipeline(pDot); p.draw(6, n); } p.setPipeline(pStrip); p.draw(4); });
+      const compute = (list) => { const p = e.beginComputePass(); p.setBindGroup(0, shared); p.setBindGroup(1, inGlowSrc); for (const [pl, g, x, y] of list) { p.setPipeline(pl); p.setBindGroup(2, g); p.dispatchWorkgroups(x, y); } p.end(); };
+      const twice = ([h, v]) => [[cBlur, h, 35, 1], [cBlur, v, 35, 1], [cBlur, h, 35, 1], [cBlur, v, 35, 1]];
+      compute([[cSmall, small, 70, 70], ...twice(sweeps[0])]);
+      e.copyBufferToBuffer(halo, 0, veil, 0, 5017600);
+      compute(twice(sweeps[1]));
+      pass(e, glow.createView(), pGlow, inGlow);
+      pass(e, water.createView(), pWater, inWater);
+      pass(e, target.createView(), pCamera, inCamera);
+      q.submit([e.finish()]);
+    },
+    async read(sim) {
+      const t = device.createTexture({ size: [1080, 1080], format, usage: T.RENDER_ATTACHMENT | T.COPY_SRC }), b = device.createBuffer({ size: 4352 * 1080, usage: B.MAP_READ | B.COPY_DST });
+      this.draw(sim, t);
+      const e = device.createCommandEncoder(); e.copyTextureToBuffer({ texture: t }, { buffer: b, bytesPerRow: 4352 }, [1080, 1080]); device.queue.submit([e.finish()]);
+      await b.mapAsync(GPUMapMode.READ);
+      const src = new Uint8Array(b.getMappedRange()), out = new Uint8Array(1080 * 1080 * 3), [r, z] = format.startsWith("bgra") ? [2, 0] : [0, 2];
+      for (let y = 0, o = 0; y < 1080; y++) for (let x = 0, i = y * 4352; x < 1080; x++, i += 4) { out[o++] = src[i + r]; out[o++] = src[i + 1]; out[o++] = src[i + z]; }
+      b.destroy(); t.destroy();
+      return out;
+    },
+  };
+}
+
+async function main() {
+  let code, module, gpu, runner, sound;
+  try {
+    [module, code] = await Promise.all([load("./fireworks.wasm", "arrayBuffer").then((b) => WebAssembly.compile(b)), load("./fireworks.wgsl", "text")]);
+  } catch (err) { return fallback("The fireworks did not load", String(err.message || err)); }
+  if (!navigator.gpu) return fallback("WebGPU is required", "This browser does not support WebGPU. Try a current version of Chrome, Edge or Safari.");
+  try {
+    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    if (!adapter) return fallback("WebGPU is required", "This device did not offer a graphics adapter.");
+    const device = await adapter.requestDevice({ requiredFeatures: ["float32-blendable"].filter((f) => adapter.features.has(f)) });
+    device.lost.then((i) => { if (i.reason !== "destroyed") fallback("The graphics device stopped", "Reload the page to try again."); });
+    device.addEventListener("uncapturederror", (e) => { state.error ??= e.error.message; console.error(e.error.message); });
+    state.adapter = `${adapter.info?.vendor ?? ""} ${adapter.info?.architecture ?? ""}`.trim();
+    gpu = await createRenderer(device, code, navigator.gpu.getPreferredCanvasFormat());
+    const { wasm, view } = open(module);
+    wasm.start(); gpu.strip(view(STRIP));
+    for (let z = 0; z < 64; z++) { wasm.noise(z); gpu.noise(z, view(NOISE)); }
+    runner = await createRunner(module);
+    state.threads = runner.threads;
+  } catch (err) { console.error(err); return fallback("The fireworks could not start", String(err.message || err)); }
+
+  let frame = -1;
+  const rewind = () => { runner.reset(); gpu.clear(); frame = -1; };
+  const advance = async (to) => { while (frame < to) { await runner.step(frame + 1 === to); gpu.step(runner.sim); frame++; } };
+  state.frameAt = async (n) => { if (n < frame) rewind(); await advance(n); return gpu.read(runner.sim); };
+  rewind(); await advance(0); gpu.draw(runner.sim);
+  state.ready = true;
+  if (query.has("test")) return;
+
+  const makeSound = () => { const s = open(module); s.wasm.audio(); return s.view(WAV).slice().buffer; };
+  const wav = makeSound();
+  let ctx;
+  go.hidden = false;
+  go.onclick = async () => {
+    go.hidden = true;
+    ctx ??= new (window.AudioContext || window.webkitAudioContext)();
+    const [, buffer] = await Promise.all([ctx.resume(), (sound ??= ctx.decodeAudioData(wav))]);
+    rewind();
+    const src = ctx.createBufferSource(); src.buffer = buffer; src.connect(ctx.destination);
+    const at = ctx.currentTime + 0.1; src.start(at);
+    const dt = [], cpu = []; let last = 0;
+    const tick = async (now) => {
+      if (last) dt.push(now - last); last = now;
+      const t0 = performance.now(), want = Math.min(LAST, Math.floor((ctx.currentTime - (ctx.outputLatency || 0) - at) * FPS));
+      if (want > frame) { await advance(want); gpu.draw(runner.sim); cpu.push(performance.now() - t0); }
+      if (query.has("fps") && dt.length % 30 === 0) hud.textContent = `${(1000 * 30 / dt.slice(-30).reduce((a, b) => a + b, 0)).toFixed(0)} fps`;
+      if (frame < LAST) return requestAnimationFrame(tick);
+      const mid = (l, p) => l.slice().sort((a, b) => a - b)[Math.floor((l.length - 1) * p)];
+      state.run = { threads: runner.threads, drawn: cpu.length, seconds: +(dt.reduce((a, b) => a + b, 0) / 1000).toFixed(2), medianMs: mid(dt, 0.5), p99Ms: mid(dt, 0.99), cpuMs: mid(cpu, 0.5), cpuP99: mid(cpu, 0.99) };
+      go.textContent = "Replay"; go.hidden = false;
+    };
+    requestAnimationFrame(tick);
+  };
+}
+main();
+</script>
+</body>
+</html>
