@@ -1,124 +1,82 @@
 {
-  "schema": "zerolang-tests-v1",
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "empty_0",
-      "args": {
+      "buffers": {
+        "x": "deadbeef",
+        "out": "deadbeef"
+      },
+      "params": {
         "x": {
-          "bytes": []
+          "buffer": "x",
+          "offset": 0,
+          "len": 0
         },
         "out": {
-          "bytes": []
+          "buffer": "out",
+          "offset": 0,
+          "len": 0
         },
         "n": 0
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": []
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "deadbeef"
       }
     },
     {
       "name": "single_pos1",
-      "args": {
+      "buffers": {
+        "x": "0000803f",
+        "out": "00000000"
+      },
+      "params": {
         "x": {
-          "bytes": [
-            0,
-            0,
-            128,
-            63
-          ]
+          "buffer": "x",
+          "offset": 0,
+          "len": 4
         },
         "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0
-          ]
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
         },
         "n": 1
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": [
-            168,
-            38,
-            59,
-            63
-          ]
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "a8263b3f"
       }
     },
     {
       "name": "four_mixed",
-      "args": {
+      "buffers": {
+        "x": "000000000000803f000080bf0000c842",
+        "out": "00000000000000000000000000000000"
+      },
+      "params": {
         "x": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            128,
-            63,
-            0,
-            0,
-            128,
-            191,
-            0,
-            0,
-            200,
-            66
-          ]
+          "buffer": "x",
+          "offset": 0,
+          "len": 16
         },
         "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0
-          ]
+          "buffer": "out",
+          "offset": 0,
+          "len": 16
         },
         "n": 4
       },
-      "expect": {
-        "status": 0,
-        "out": {
-          "bytes": [
-            0,
-            0,
-            0,
-            0,
-            168,
-            38,
-            59,
-            63,
-            177,
-            178,
-            137,
-            190,
-            0,
-            0,
-            200,
-            66
-          ]
-        }
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "00000000a8263b3fb1b289be0000c842"
       }
     }
   ]

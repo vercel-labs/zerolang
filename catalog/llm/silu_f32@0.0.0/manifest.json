@@ -156,13 +156,13 @@
       "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact SiLU outputs at x=0, 1, -1, and +100.",
       "files": {
         "intent.md": "sha256:cea2f7ad6dc58b98515c2c073f4736668db107627c24a50e783a8c27e1c67586",
-        "tests/public.json": "sha256:8c337177089e28f1a855d8c90c945263174b33c2ab1f52f8a6a3b692db99bec2",
+        "tests/public.json": "sha256:00bb99de6512943344203ac1d0c2fb239357aa21a1f02a4c47657880b43e56fd",
         "x86_64/code.hex": "sha256:606158b4f5f3914c247922f7777d8edeb26f96421b8fc0749d49f5266b4b84ef",
         "x86_64/proof.json": "sha256:a697462c36518c2802dc783a8d161bfa0c681630565b386941f367adcc9c186d",
         "x86_64/spec.json": "sha256:edfacd4860c8be67b72d89dfba96018565df2344e7cf0d74a62eb419ac2a0cf1"
       },
       "bundle_digest": "sha256:d7b0e17f5b53176a0d034e0f7ba0a92b0766885742591d5fe5c7fc35aa836175",
-      "tests_digest": "sha256:ee0feb3f05eb09e5e959f7745af4ff84f4331b118c0b45a111ccb836510fa890"
+      "tests_digest": "sha256:7ff24fc750ba7b1b0eebf9fd5c79ea5729b5dde25d858098dae9a0ab0aee0cc2"
     },
     "arm64": {
       "id": "llm-arm64/silu_f32",
@@ -350,10 +350,10 @@
         "arm64/proof.json": "sha256:c53b3d149d3501284ed9c4508e4b4e6616ce0fd4f2d5eccfc7d32e0b51dbd97a",
         "arm64/spec.json": "sha256:832671da06da4dc3e9946a3b9541e9dec7f1df435e9a2d085c49960973bcc19f",
         "intent.md": "sha256:cea2f7ad6dc58b98515c2c073f4736668db107627c24a50e783a8c27e1c67586",
-        "tests/public.json": "sha256:8c337177089e28f1a855d8c90c945263174b33c2ab1f52f8a6a3b692db99bec2"
+        "tests/public.json": "sha256:00bb99de6512943344203ac1d0c2fb239357aa21a1f02a4c47657880b43e56fd"
       },
       "bundle_digest": "sha256:1eeffb3374efcc24fc889f621dfeef500b0f3cfb0193c1612de1062b49cad483",
-      "tests_digest": "sha256:ee0feb3f05eb09e5e959f7745af4ff84f4331b118c0b45a111ccb836510fa890"
+      "tests_digest": "sha256:7ff24fc750ba7b1b0eebf9fd5c79ea5729b5dde25d858098dae9a0ab0aee0cc2"
     },
     "wasm32": {
       "id": "llm-wasm/silu_f32",

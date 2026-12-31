@@ -187,13 +187,13 @@
       "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 8*n_pairs), n_pairs=0 preservation, and exact RoPE pairwise rotation at 0, pi/2, pi, and pi/4.",
       "files": {
         "intent.md": "sha256:c703e9e8deebaf8be2b2a7ed6aff5a6e7022e8df47c9eab37e83a5e57580f2b3",
-        "tests/public.json": "sha256:85179e7311101f11e5f8dc016d84da48fc311f69d404bc81113be08d0e0c6a98",
+        "tests/public.json": "sha256:12d5233f26f94ca47805a192d1cac782312e8add11a40ccf1bae88fecdd1c355",
         "x86_64/code.hex": "sha256:a811f25c5c73158cf49fe17c182e35296868f7c993164a125f55fc0f51ff68bb",
         "x86_64/proof.json": "sha256:f62b9dcb81dbc38a41070222e4cf51bb22b41cc6d70d6d936fd90355c8e1d78c",
         "x86_64/spec.json": "sha256:cfa1c9b83bef23b6c8c8a1219b9f360a4d633059e52286dc9a23b9c9d797d1b3"
       },
       "bundle_digest": "sha256:ec3ff81415bc018e8bea619171adc21b842e04c5d2515d5aa45af9258107b0ee",
-      "tests_digest": "sha256:50e88a1cd46d3db06a0427d33c7a6f2f7947921bc2984c47d25b13c450c8bd53"
+      "tests_digest": "sha256:c78f21ef43b8f3f891c0ebb93f2ea853bc3d542873b9994c16fb65f6564cee77"
     },
     "arm64": {
       "id": "llm-arm64/rope_f32",
@@ -412,10 +412,10 @@
         "arm64/proof.json": "sha256:3827b719b6cacd294ff0c20929f84c375476ba1fc8cbf9ff9cda0934f32a8786",
         "arm64/spec.json": "sha256:7d01d54f07e1e15e905da57b5bcf3e12e9d84a5d761300eb5a880c74a83edad0",
         "intent.md": "sha256:c703e9e8deebaf8be2b2a7ed6aff5a6e7022e8df47c9eab37e83a5e57580f2b3",
-        "tests/public.json": "sha256:85179e7311101f11e5f8dc016d84da48fc311f69d404bc81113be08d0e0c6a98"
+        "tests/public.json": "sha256:12d5233f26f94ca47805a192d1cac782312e8add11a40ccf1bae88fecdd1c355"
       },
       "bundle_digest": "sha256:84112292a504ca09514f20dd0b2e854a9e6b348e0bf16ebb6ec068fe732ccb1c",
-      "tests_digest": "sha256:50e88a1cd46d3db06a0427d33c7a6f2f7947921bc2984c47d25b13c450c8bd53"
+      "tests_digest": "sha256:c78f21ef43b8f3f891c0ebb93f2ea853bc3d542873b9994c16fb65f6564cee77"
     },
     "wasm32": {
       "id": "llm-wasm/rope_f32",

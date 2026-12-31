@@ -187,13 +187,13 @@
       "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact fused SwiGLU outputs across 4 gate/up cases.",
       "files": {
         "intent.md": "sha256:77439af3c544a4481717bef69a4cfb8bcff3a005504b6a41ae0935c5b7da142a",
-        "tests/public.json": "sha256:f864648d219a7f36542386a707a595083b1c9266ff036bef418a9a975f24def1",
+        "tests/public.json": "sha256:13ca58416ababa2d3463cf6b3b82e9d0d6c46e69b1201c42ec8bca971d5d6d58",
         "x86_64/code.hex": "sha256:0714c082d2aee1b7f0073dd3a4dc64055648fa6262afe1c5a95fcf68218c1bcf",
         "x86_64/proof.json": "sha256:585936c07614fb5e9cf6dec743f1989d584b0c0a23d87efade0925e341244f37",
         "x86_64/spec.json": "sha256:5c5d085d6d7120d5cc0942cf2edf0b0efdf5d2d9853e5324ab5d03b6aa9582f2"
       },
       "bundle_digest": "sha256:fedb93c5184487481d367155fb14d3dcf4cabb2857fd90b364744e25e9edcdc1",
-      "tests_digest": "sha256:81210e80f9bd823e904ae5256840563f2ddaa2af992cbb74cf682b9ae5c7ca19"
+      "tests_digest": "sha256:4ec1651fbc4db39597179a9930472e6827b92a5c0a650c254d73ff747bf217ae"
     },
     "arm64": {
       "id": "llm-arm64/swiglu_f32",
@@ -412,10 +412,10 @@
         "arm64/proof.json": "sha256:fecd63fdee5606b8498d83e7f43cacd894bc8e798d262188d800af93f68d873b",
         "arm64/spec.json": "sha256:7e7ca046f6ddac8be38a92b985d087bd0484d78431ed6d0bd5ac20b6e39358ed",
         "intent.md": "sha256:77439af3c544a4481717bef69a4cfb8bcff3a005504b6a41ae0935c5b7da142a",
-        "tests/public.json": "sha256:f864648d219a7f36542386a707a595083b1c9266ff036bef418a9a975f24def1"
+        "tests/public.json": "sha256:13ca58416ababa2d3463cf6b3b82e9d0d6c46e69b1201c42ec8bca971d5d6d58"
       },
       "bundle_digest": "sha256:6dfd8c142a633d09e62ef801c331b305a8bca7ba34d22c293069859abf592236",
-      "tests_digest": "sha256:81210e80f9bd823e904ae5256840563f2ddaa2af992cbb74cf682b9ae5c7ca19"
+      "tests_digest": "sha256:4ec1651fbc4db39597179a9930472e6827b92a5c0a650c254d73ff747bf217ae"
     },
     "wasm32": {
       "id": "llm-wasm/swiglu_f32",
