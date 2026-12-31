@@ -41,6 +41,7 @@ const MAX_MACHO_INVENTORY_SITES = 4096;
 const MAX_MACHO_SCAN_RANGES = 32768;
 const MAX_SYMBOL_DECODE_BYTES = 131072;
 const MAX_TOTAL_DECODED_BYTES = 2 * 1024 * 1024;
+const MAX_CONTIG_SCAN_BYTES = 16 * 1024 * 1024;
 
 export type MachOSyscallEncoding = "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
 
@@ -120,40 +121,22 @@ function isBranchLeader(insn: DecodedInsn): boolean {
   );
 }
 
-function collectBranchTargetOffsets(insns: readonly DecodedInsn[]): {
-  readonly targets: ReadonlySet<number>;
-  readonly hasIndirectJump: boolean;
-} {
-  const targets = new Set<number>();
-  let hasIndirectJump = false;
-  for (let i = 0; i < insns.length; i++) {
-    const ins = insns[i]!;
-    if (ins.opClass === "jmp_indirect") {
-      hasIndirectJump = true;
-    }
-    if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc")) {
-      targets.add(ins.branchTarget);
-    }
-  }
-  return { targets, hasIndirectJump };
-}
-
 /**
  * Recovers a straight-line constant value in `rax`/`eax` (x86-64) immediately before
- * `insns[siteIdx]`, stopping at any control-flow barrier, branch target leader, or
- * unknown write to `rax`, and failing closed when the function contains `jmp_indirect`.
+ * `insns[siteIdx]`, stopping at any control-flow barrier, whole-image branch target VA, or
+ * unknown write to `rax`, and failing closed when the image contains non-stub `jmp_indirect`.
  */
 function recoverX64ConstantRax(
   insns: readonly DecodedInsn[],
   siteIdx: number,
-  cfg: { readonly targets: ReadonlySet<number>; readonly hasIndirectJump: boolean },
+  startVa: number,
+  wholeImageTargets: ReadonlySet<number>,
+  hasIndirectJump: boolean,
 ): number | null {
-  if (cfg.hasIndirectJump) return null;
-  // Find the start of the straight-line basic block ending at siteIdx, stopping at any
-  // incoming branch target leader so a jump-over gadget cannot spoof constant setup.
+  if (hasIndirectJump) return null;
   let blockStart = siteIdx;
   while (blockStart > 0) {
-    if (cfg.targets.has(insns[blockStart]!.offset)) break;
+    if (wholeImageTargets.has(startVa + insns[blockStart]!.offset)) break;
     const prev = insns[blockStart - 1]!;
     if (isBranchLeader(prev) || prev.opClass === "syscall") break;
     blockStart--;
@@ -191,18 +174,20 @@ function recoverX64ConstantRax(
 
 /**
  * Recovers a straight-line constant value in `x16`/`w16` (AArch64) immediately before
- * `insns[siteIdx]` across `movz` / `movn` / `movk` sequences, stopping at branch leaders
- * and failing closed on `jmp_indirect`.
+ * `insns[siteIdx]` across `movz` / `movn` / `movk` sequences, stopping at whole-image
+ * branch target VAs and failing closed on non-stub `jmp_indirect`.
  */
 function recoverArm64ConstantX16(
   insns: readonly DecodedInsn[],
   siteIdx: number,
-  cfg: { readonly targets: ReadonlySet<number>; readonly hasIndirectJump: boolean },
+  startVa: number,
+  wholeImageTargets: ReadonlySet<number>,
+  hasIndirectJump: boolean,
 ): number | null {
-  if (cfg.hasIndirectJump) return null;
+  if (hasIndirectJump) return null;
   let blockStart = siteIdx;
   while (blockStart > 0) {
-    if (cfg.targets.has(insns[blockStart]!.offset)) break;
+    if (wholeImageTargets.has(startVa + insns[blockStart]!.offset)) break;
     const prev = insns[blockStart - 1]!;
     if (isBranchLeader(prev) || prev.opClass === "syscall") break;
     blockStart--;
@@ -308,7 +293,48 @@ function buildInventoryFromParsed(
     textSymbols.push(sym);
   }
 
-  const scanRange = (symName: string | null, startVa: number, fileOff: number, size: number): void => {
+  // Identify overlapping symbol spans so a decoy symbol cannot exempt a split-symbol trap.
+  const sortedTextSyms = textSymbols
+    .map((s, idx) => ({ s, idx, start: s.file_offset, end: s.file_offset + s.size }))
+    .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+  const overlappingSymIdx = new Set<number>();
+  let maxSymEnd = -1;
+  let maxSymEndIdx = -1;
+  for (let i = 0; i < sortedTextSyms.length; i++) {
+    const cur = sortedTextSyms[i]!;
+    if (cur.start < maxSymEnd) {
+      overlappingSymIdx.add(cur.idx);
+      if (maxSymEndIdx >= 0) overlappingSymIdx.add(maxSymEndIdx);
+    }
+    if (cur.end > maxSymEnd) {
+      maxSymEnd = cur.end;
+      maxSymEndIdx = cur.idx;
+    }
+  }
+
+  // Pass 1 decoded ranges + whole-image branch target VAs so cross-range jumps past constant setup
+  // break syscall number recovery fail-closed!
+  type DecodedMachORange = {
+    readonly symName: string | null;
+    readonly startVa: number;
+    readonly fileOff: number;
+    readonly slice: readonly number[];
+    readonly rawCount: number;
+    readonly insns: readonly DecodedInsn[];
+    readonly allowInteriorExemption: boolean;
+  };
+  const decodedRanges: DecodedMachORange[] = [];
+  const wholeImageBranchTargetVas = new Set<number>();
+  let wholeImageHasIndirectJump = false;
+
+  const decodeAndRecordRange = (
+    symName: string | null,
+    startVa: number,
+    fileOff: number,
+    size: number,
+    allowInteriorExemption: boolean,
+    isStubSection: boolean,
+  ): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
     if (symName === null) {
       const gapKey = `${String(fileOff)}:${String(size)}`;
@@ -360,7 +386,7 @@ function buildInventoryFromParsed(
 
     const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, slice);
     if (dec.ok === false) {
-      // Fall back to byte-literal fail-closed scan if a function contains an unsupported opcode.
+      // Fall back to byte-literal fail-closed scan if a range contains an unsupported opcode.
       if (macho.target === "darwin-x86_64") {
         for (let i = 0; i + 1 < slice.length && sites.length < MAX_MACHO_INVENTORY_SITES; i++) {
           const b0 = slice[i]!;
@@ -417,193 +443,243 @@ function buildInventoryFromParsed(
       return;
     }
 
-    const cfg = collectBranchTargetOffsets(dec.insns);
-    let decodedSyscallInsns = 0;
+    // Collect whole-image branch target VAs and indirect jumps from every decoded range.
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
-      // 1. Direct call/bl into __TEXT,__stubs
-      if (ins.opClass === "call" && ins.branchTarget !== null) {
-        const targetVa = startVa + ins.branchTarget;
-        const stubTarget = stubByVa.get(targetVa);
-        if (stubTarget !== undefined) {
-          const implied = impliedDarwinSyscallsForSymbol(stubTarget);
-          const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
-          stubCalls.push({
-            vaddr: "0x" + (startVa + ins.offset).toString(16),
-            file_offset: fileOff + ins.offset,
-            caller_symbol: symName,
-            target_symbol: stubTarget,
-            via: "stub",
-            implied_syscalls: implied,
-            permanently_forbidden: forbidden,
-          });
-          stubCallCounts.set(stubTarget, (stubCallCounts.get(stubTarget) ?? 0) + 1);
-        }
+      if (!isStubSection && ins.opClass === "jmp_indirect") {
+        wholeImageHasIndirectJump = true;
       }
-
-      // 2. Decoded syscall/trap instruction
-      const enc = classifyEncoding(macho.target, ins);
-      if (enc === null) {
-        if (macho.target === "darwin-x86_64" && ins.length >= 2) {
-          const insEnd = ins.offset + ins.length;
-          for (let p = ins.offset; p + 2 <= insEnd; p++) {
-            const b0 = slice[p]!;
-            const b1 = slice[p + 1]!;
-            if ((b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) || (b0 === 0xcd && b1 === 0x80)) {
-              embeddedFalsePositiveOffsets.add(fileOff + p);
-            }
-          }
-        }
-        continue;
+      if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc" || ins.opClass === "call")) {
+        wholeImageBranchTargetVas.add(startVa + ins.branchTarget);
       }
-      decodedSyscallInsns += 1;
-      if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
-        truncated = true;
-        continue;
-      }
-      reportedOffsets.add(fileOff + ins.offset);
-      const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
-      if (enc === "sysenter" || enc === "int80" || enc === "hvc" || enc === "smc") {
-        sites.push({
-          vaddr: "0x" + (startVa + ins.offset).toString(16),
-          file_offset: fileOff + ins.offset,
-          encoding: enc,
-          bytes_hex: toHex(insBytes),
-          symbol: symName,
-          in_decoded_insn: true,
-          status: "unknown",
-          syscall_class: "unknown",
-          raw_syscall_number: null,
-          syscall_number: null,
-          syscall_name: null,
-          tier: "forbidden",
-          permanently_forbidden: true,
-          reason: `${enc} encoding is permanently refused on ${macho.target}`,
-        });
-        continue;
-      }
-      if (enc === "svc" && ins.immediate !== 0x80) {
-        sites.push({
-          vaddr: "0x" + (startVa + ins.offset).toString(16),
-          file_offset: fileOff + ins.offset,
-          encoding: enc,
-          bytes_hex: toHex(insBytes),
-          symbol: symName,
-          in_decoded_insn: true,
-          status: "unknown",
-          syscall_class: "unknown",
-          raw_syscall_number: null,
-          syscall_number: null,
-          syscall_name: null,
-          tier: "forbidden",
-          permanently_forbidden: true,
-          reason: `macOS AArch64 requires svc #0x80 (got svc #0x${String((ins.immediate ?? 0).toString(16))})`,
-        });
-        continue;
-      }
-
-      const rawNr =
-        macho.target === "darwin-x86_64"
-          ? recoverX64ConstantRax(dec.insns, i, cfg)
-          : recoverArm64ConstantX16(dec.insns, i, cfg);
-
-      if (rawNr === null) {
-        sites.push({
-          vaddr: "0x" + (startVa + ins.offset).toString(16),
-          file_offset: fileOff + ins.offset,
-          encoding: enc,
-          bytes_hex: toHex(insBytes),
-          symbol: symName,
-          in_decoded_insn: true,
-          status: "unknown",
-          syscall_class: "unknown",
-          raw_syscall_number: null,
-          syscall_number: null,
-          syscall_name: null,
-          tier: null,
-          permanently_forbidden: false,
-          reason: `syscall register (${macho.target === "darwin-x86_64" ? "rax" : "x16"}) is not a straight-line constant`,
-        });
-        continue;
-      }
-
-      const decoded =
-        macho.target === "darwin-x86_64"
-          ? decodeDarwinX64SyscallReg(rawNr)
-          : decodeDarwinArm64SyscallReg(rawNr);
-
-      sites.push({
-        vaddr: "0x" + (startVa + ins.offset).toString(16),
-        file_offset: fileOff + ins.offset,
-        encoding: enc,
-        bytes_hex: toHex(insBytes),
-        symbol: symName,
-        in_decoded_insn: true,
-        status: decoded.name !== null ? "conditional" : "unknown",
-        syscall_class: decoded.syscallClass,
-        raw_syscall_number: rawNr,
-        syscall_number: decoded.number,
-        syscall_name: decoded.name,
-        tier: decoded.tier,
-        permanently_forbidden: decoded.permanentlyForbidden,
-        reason:
-          decoded.name !== null
-            ? `constant ${decoded.syscallClass} syscall ${decoded.name} (${String(decoded.number)})`
-            : `unrecognized ${macho.target} syscall register value 0x${(rawNr >>> 0).toString(16)}`,
-      });
     }
-
-    if (rawCount > decodedSyscallInsns) {
-      falsePositivesFiltered += rawCount - decodedSyscallInsns;
-    }
+    decodedRanges.push({
+      symName,
+      startVa,
+      fileOff,
+      slice,
+      rawCount,
+      insns: dec.insns,
+      allowInteriorExemption,
+    });
   };
 
-  const coveredBySec = new Map<number, { start: number; end: number }[]>();
+  // Pass 1: Decode all text symbols and uncovered executable gaps (over disjoint merged intervals).
+  const allCoveredSpans: { readonly start: number; readonly end: number }[] = [];
   for (let i = 0; i < textSymbols.length; i++) {
     const sym = textSymbols[i]!;
-    scanRange(sym.name, sym.vaddr, sym.file_offset, sym.size);
-    let list = coveredBySec.get(sym.section_index);
-    if (list === undefined) {
-      list = [];
-      coveredBySec.set(sym.section_index, list);
-    }
-    list.push({ start: sym.file_offset, end: sym.file_offset + sym.size });
+    decodeAndRecordRange(sym.name, sym.vaddr, sym.file_offset, sym.size, !overlappingSymIdx.has(i), false);
+    allCoveredSpans.push({ start: sym.file_offset, end: sym.file_offset + sym.size });
   }
-  // When scanning the whole image (no --match filter):
-  //   1. Scan every uncovered executable byte interval across ALL executable sections (including
-  //      `__TEXT,__stubs` and stub helpers).
-  //   2. Run a contiguous byte-literal trap sweep across each executable section ignoring all symbol
-  //      boundaries so a trap split across two symbols (e.g. `0f | 05` or `01 10 | 00 d4`) is always caught!
+
+  const rawExecSpans: { readonly start: number; readonly end: number; readonly vaBase: number; readonly isStub: boolean }[] = [];
   if (matchFilter === null || matchFilter.length === 0) {
-    const seenContigRanges = new Set<string>();
     for (let i = 0; i < macho.sections.length; i++) {
       const sec = macho.sections[i]!;
       if (!sec.isExecutable || sec.size <= 0) continue;
       const secStart = sec.offset;
       const secEnd = Math.min(bytes.length, secStart + sec.size);
-      const intervals = coveredBySec.get(sec.index) ?? [];
-      intervals.sort((a, b) => a.start - b.start);
-      let cursor = secStart;
-      for (let k = 0; k < intervals.length; k++) {
-        const iv = intervals[k]!;
-        if (iv.start > cursor) {
-          const gapLen = Math.min(iv.start, secEnd) - cursor;
-          const rel = cursor - secStart;
-          scanRange(null, sec.addr + rel, cursor, gapLen);
+      if (secEnd <= secStart) continue;
+      rawExecSpans.push({ start: secStart, end: secEnd, vaBase: sec.addr, isStub: sec.isStubs });
+    }
+    rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    const disjointExec: { start: number; end: number; vaBase: number; isStub: boolean }[] = [];
+    for (let i = 0; i < rawExecSpans.length; i++) {
+      const sp = rawExecSpans[i]!;
+      if (disjointExec.length === 0) {
+        disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub });
+      } else {
+        const prev = disjointExec[disjointExec.length - 1]!;
+        if (sp.start <= prev.end) {
+          if (sp.end > prev.end) prev.end = sp.end;
+          prev.isStub = prev.isStub && sp.isStub;
+        } else {
+          disjointExec.push({ start: sp.start, end: sp.end, vaBase: sp.vaBase, isStub: sp.isStub });
         }
-        if (iv.end > cursor) cursor = Math.min(iv.end, secEnd);
       }
-      if (cursor < secEnd) {
-        const rel = cursor - secStart;
-        scanRange(null, sec.addr + rel, cursor, secEnd - cursor);
-      }
+    }
 
-      // Contiguous raw trap sweep ignoring symbol splits (O(section bytes), deduplicated).
-      const contigKey = `${String(secStart)}:${String(secEnd)}`;
-      if (seenContigRanges.has(contigKey)) continue;
-      seenContigRanges.add(contigKey);
+    allCoveredSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    let covIdx = 0;
+    for (let i = 0; i < disjointExec.length; i++) {
+      if (truncated) break;
+      const iv = disjointExec[i]!;
+      let cursor = iv.start;
+      while (covIdx < allCoveredSpans.length && allCoveredSpans[covIdx]!.end <= iv.start) {
+        covIdx++;
+      }
+      let k = covIdx;
+      while (k < allCoveredSpans.length && allCoveredSpans[k]!.start < iv.end) {
+        if (truncated) break;
+        const cov = allCoveredSpans[k]!;
+        if (cov.start > cursor) {
+          const gapEnd = Math.min(cov.start, iv.end);
+          const rel = cursor - iv.start;
+          decodeAndRecordRange(null, iv.vaBase + rel, cursor, gapEnd - cursor, false, iv.isStub);
+        }
+        if (cov.end > cursor) cursor = Math.min(cov.end, iv.end);
+        k++;
+      }
+      if (!truncated && cursor < iv.end) {
+        const rel = cursor - iv.start;
+        decodeAndRecordRange(null, iv.vaBase + rel, cursor, iv.end - cursor, false, iv.isStub);
+      }
+    }
+
+    // Pass 2: Analyze every decoded range using the complete whole-image branch-target set!
+    for (let r = 0; r < decodedRanges.length; r++) {
+      const dr = decodedRanges[r]!;
+      const { symName, startVa, fileOff, slice, rawCount, insns, allowInteriorExemption } = dr;
+      let decodedSyscallInsns = 0;
+      for (let i = 0; i < insns.length; i++) {
+        const ins = insns[i]!;
+        if (ins.opClass === "call" && ins.branchTarget !== null) {
+          const targetVa = startVa + ins.branchTarget;
+          const stubTarget = stubByVa.get(targetVa);
+          if (stubTarget !== undefined) {
+            const implied = impliedDarwinSyscallsForSymbol(stubTarget);
+            const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
+            stubCalls.push({
+              vaddr: "0x" + (startVa + ins.offset).toString(16),
+              file_offset: fileOff + ins.offset,
+              caller_symbol: symName,
+              target_symbol: stubTarget,
+              via: "stub",
+              implied_syscalls: implied,
+              permanently_forbidden: forbidden,
+            });
+            stubCallCounts.set(stubTarget, (stubCallCounts.get(stubTarget) ?? 0) + 1);
+          }
+        }
+
+        const enc = classifyEncoding(macho.target, ins);
+        if (enc === null) {
+          if (allowInteriorExemption && macho.target === "darwin-x86_64" && ins.length >= 2) {
+            const insEnd = ins.offset + ins.length;
+            for (let p = ins.offset; p + 2 <= insEnd; p++) {
+              const b0 = slice[p]!;
+              const b1 = slice[p + 1]!;
+              if ((b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) || (b0 === 0xcd && b1 === 0x80)) {
+                embeddedFalsePositiveOffsets.add(fileOff + p);
+              }
+            }
+          }
+          continue;
+        }
+        decodedSyscallInsns += 1;
+        if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+          truncated = true;
+          continue;
+        }
+        reportedOffsets.add(fileOff + ins.offset);
+        const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
+        if (enc === "sysenter" || enc === "int80" || enc === "hvc" || enc === "smc") {
+          sites.push({
+            vaddr: "0x" + (startVa + ins.offset).toString(16),
+            file_offset: fileOff + ins.offset,
+            encoding: enc,
+            bytes_hex: toHex(insBytes),
+            symbol: symName,
+            in_decoded_insn: true,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: "forbidden",
+            permanently_forbidden: true,
+            reason: `${enc} encoding is permanently refused on ${macho.target}`,
+          });
+          continue;
+        }
+        if (enc === "svc" && ins.immediate !== 0x80) {
+          sites.push({
+            vaddr: "0x" + (startVa + ins.offset).toString(16),
+            file_offset: fileOff + ins.offset,
+            encoding: enc,
+            bytes_hex: toHex(insBytes),
+            symbol: symName,
+            in_decoded_insn: true,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: "forbidden",
+            permanently_forbidden: true,
+            reason: `macOS AArch64 requires svc #0x80 (got svc #0x${String((ins.immediate ?? 0).toString(16))})`,
+          });
+          continue;
+        }
+
+        const rawNr =
+          macho.target === "darwin-x86_64"
+            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump)
+            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump);
+
+        if (rawNr === null) {
+          sites.push({
+            vaddr: "0x" + (startVa + ins.offset).toString(16),
+            file_offset: fileOff + ins.offset,
+            encoding: enc,
+            bytes_hex: toHex(insBytes),
+            symbol: symName,
+            in_decoded_insn: true,
+            status: "unknown",
+            syscall_class: "unknown",
+            raw_syscall_number: null,
+            syscall_number: null,
+            syscall_name: null,
+            tier: null,
+            permanently_forbidden: false,
+            reason: `syscall register (${macho.target === "darwin-x86_64" ? "rax" : "x16"}) is not a straight-line constant`,
+          });
+          continue;
+        }
+
+        const decoded =
+          macho.target === "darwin-x86_64"
+            ? decodeDarwinX64SyscallReg(rawNr)
+            : decodeDarwinArm64SyscallReg(rawNr);
+
+        sites.push({
+          vaddr: "0x" + (startVa + ins.offset).toString(16),
+          file_offset: fileOff + ins.offset,
+          encoding: enc,
+          bytes_hex: toHex(insBytes),
+          symbol: symName,
+          in_decoded_insn: true,
+          status: decoded.name !== null ? "conditional" : "unknown",
+          syscall_class: decoded.syscallClass,
+          raw_syscall_number: rawNr,
+          syscall_number: decoded.number,
+          syscall_name: decoded.name,
+          tier: decoded.tier,
+          permanently_forbidden: decoded.permanentlyForbidden,
+          reason:
+            decoded.name !== null
+              ? `constant ${decoded.syscallClass} syscall ${decoded.name} (${String(decoded.number)})`
+              : `unrecognized ${macho.target} syscall register value 0x${(rawNr >>> 0).toString(16)}`,
+        });
+      }
+      if (rawCount > decodedSyscallInsns) {
+        falsePositivesFiltered += rawCount - decodedSyscallInsns;
+      }
+    }
+
+    // Pass 3: Contiguous byte-literal raw trap sweep over DISJOINT executable intervals with global budget!
+    let contigBytesScanned = 0;
+    for (let i = 0; i < disjointExec.length; i++) {
+      if (truncated) break;
+      const iv = disjointExec[i]!;
+      const ivLen = iv.end - iv.start;
+      if (contigBytesScanned + ivLen > MAX_CONTIG_SCAN_BYTES) {
+        truncated = true;
+        break;
+      }
+      contigBytesScanned += ivLen;
       if (macho.target === "darwin-x86_64") {
-        for (let pos = secStart; pos + 1 < secEnd; pos++) {
+        for (let pos = iv.start; pos + 1 < iv.end; pos++) {
           const b0 = bytes[pos]!;
           const b1 = bytes[pos + 1]!;
           let enc: MachOSyscallEncoding | null = null;
@@ -617,9 +693,9 @@ function buildInventoryFromParsed(
             break;
           }
           reportedOffsets.add(pos);
-          const rel = pos - secStart;
+          const rel = pos - iv.start;
           sites.push({
-            vaddr: "0x" + (sec.addr + rel).toString(16),
+            vaddr: "0x" + (iv.vaBase + rel).toString(16),
             file_offset: pos,
             encoding: enc,
             bytes_hex: toHex([b0, b1]),
@@ -636,7 +712,12 @@ function buildInventoryFromParsed(
           });
         }
       } else {
-        for (let pos = secStart; pos + 3 < secEnd; pos += 4) {
+        // Sweep strictly at absolute 4-byte aligned VM addresses (hardware AArch64 instruction grid)
+        // so even non-instruction data inside VM_PROT_EXECUTE segments (e.g. __cstring) cannot hide
+        // a 4-byte-aligned svc/hvc/smc trap.
+        const vaMisalign = iv.vaBase & 3;
+        const alignedDelta = vaMisalign === 0 ? 0 : 4 - vaMisalign;
+        for (let pos = iv.start + alignedDelta; pos + 3 < iv.end; pos += 4) {
           const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
           if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
           const ll = word & 3;
@@ -648,9 +729,9 @@ function buildInventoryFromParsed(
             break;
           }
           reportedOffsets.add(pos);
-          const rel = pos - secStart;
+          const rel = pos - iv.start;
           sites.push({
-            vaddr: "0x" + (sec.addr + rel).toString(16),
+            vaddr: "0x" + (iv.vaBase + rel).toString(16),
             file_offset: pos,
             encoding: enc,
             bytes_hex: toHex([bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]),
@@ -666,6 +747,74 @@ function buildInventoryFromParsed(
             reason: `raw ${enc} spans symbol boundary or unattributed executable bytes`,
           });
         }
+      }
+    }
+  } else {
+    // Filtered (`--match`) inventory mode: analyze matched decoded ranges with local branch targets.
+    for (let r = 0; r < decodedRanges.length; r++) {
+      const dr = decodedRanges[r]!;
+      const { symName, startVa, fileOff, slice, rawCount, insns } = dr;
+      let decodedSyscallInsns = 0;
+      for (let i = 0; i < insns.length; i++) {
+        const ins = insns[i]!;
+        if (ins.opClass === "call" && ins.branchTarget !== null) {
+          const targetVa = startVa + ins.branchTarget;
+          const stubTarget = stubByVa.get(targetVa);
+          if (stubTarget !== undefined) {
+            const implied = impliedDarwinSyscallsForSymbol(stubTarget);
+            const forbidden = implied.some((s) => isPermanentlyForbiddenDarwinSyscall(s));
+            stubCalls.push({
+              vaddr: "0x" + (startVa + ins.offset).toString(16),
+              file_offset: fileOff + ins.offset,
+              caller_symbol: symName,
+              target_symbol: stubTarget,
+              via: "stub",
+              implied_syscalls: implied,
+              permanently_forbidden: forbidden,
+            });
+            stubCallCounts.set(stubTarget, (stubCallCounts.get(stubTarget) ?? 0) + 1);
+          }
+        }
+        const enc = classifyEncoding(macho.target, ins);
+        if (enc === null) continue;
+        decodedSyscallInsns += 1;
+        if (sites.length >= MAX_MACHO_INVENTORY_SITES) {
+          truncated = true;
+          continue;
+        }
+        const insBytes = slice.slice(ins.offset, ins.offset + ins.length);
+        const rawNr =
+          macho.target === "darwin-x86_64"
+            ? recoverX64ConstantRax(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump)
+            : recoverArm64ConstantX16(insns, i, startVa, wholeImageBranchTargetVas, wholeImageHasIndirectJump);
+        const decoded =
+          rawNr === null
+            ? null
+            : macho.target === "darwin-x86_64"
+              ? decodeDarwinX64SyscallReg(rawNr)
+              : decodeDarwinArm64SyscallReg(rawNr);
+        sites.push({
+          vaddr: "0x" + (startVa + ins.offset).toString(16),
+          file_offset: fileOff + ins.offset,
+          encoding: enc,
+          bytes_hex: toHex(insBytes),
+          symbol: symName,
+          in_decoded_insn: true,
+          status: decoded !== null && decoded.name !== null ? "conditional" : "unknown",
+          syscall_class: decoded !== null ? decoded.syscallClass : "unknown",
+          raw_syscall_number: rawNr,
+          syscall_number: decoded !== null ? decoded.number : null,
+          syscall_name: decoded !== null ? decoded.name : null,
+          tier: decoded !== null ? decoded.tier : null,
+          permanently_forbidden: decoded !== null ? decoded.permanentlyForbidden : false,
+          reason:
+            decoded !== null && decoded.name !== null
+              ? `constant ${decoded.syscallClass} syscall ${decoded.name} (${String(decoded.number)})`
+              : "syscall register is not a straight-line constant",
+        });
+      }
+      if (rawCount > decodedSyscallInsns) {
+        falsePositivesFiltered += rawCount - decodedSyscallInsns;
       }
     }
   }

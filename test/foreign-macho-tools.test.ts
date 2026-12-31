@@ -4,7 +4,7 @@
  * macOS x86-64 (`0x2000000+N` BSD / `0x1000000+N` Mach) and ARM64 (`svc #0x80`) syscall rules.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -14,6 +14,7 @@ import {
   CPU_TYPE_X86_64,
   checkAndApplyMachOSymbolPatch,
   parseForeignMachO,
+  readForeignMachOFileBounded,
 } from "../src/foreign/macho-symbols.ts";
 import {
   buildForeignMachOSyscallInventory,
@@ -384,12 +385,33 @@ test("Mach-O x86-64: symbols, disassemble, verify-leaf, syscalls-inventory, veri
     assert.equal(wxRes.ok, false);
     assert.equal(wxRes.code, "macho-wx-violation");
 
-    // 7. macho-patch-check: patches _add_u32 with `mov eax, 42; ret` (6 bytes -> 2 bytes 0xcc slack) + writes --out
+    // 7. macho-patch-check: requires explicit native --abi & --signature, refuses dereferencing integer arg, patches cleanly
+    const patchNoSig = runCli([
+      "macho-patch-check",
+      "--macho", cleanPath,
+      "--symbol", "add_u32",
+      "--replacement-hex", "b8 2a 00 00 00 c3",
+    ]);
+    assert.equal(patchNoSig.status, 2);
+
+    // Dereferencing rdi (`mov eax, dword ptr [rdi]; ret` = 8b 07 c3) MUST fail under integer signature `u64-to-u64`!
+    const patchBadDeref = runCli([
+      "macho-patch-check",
+      "--macho", cleanPath,
+      "--symbol", "add_u32",
+      "--abi", "sysv",
+      "--signature", "u64-to-u64",
+      "--replacement-hex", "8b 07 c3",
+    ]);
+    assert.equal(patchBadDeref.status, 1);
+
     const patchedPath = join(dir, "patched_x64.macho");
     const patchOk = runCli([
       "macho-patch-check",
       "--macho", cleanPath,
       "--symbol", "add_u32",
+      "--abi", "sysv",
+      "--signature", "u64-to-u64",
       "--replacement-hex", "b8 2a 00 00 00 c3",
       "--out", patchedPath,
     ]);
@@ -412,6 +434,8 @@ test("Mach-O x86-64: symbols, disassemble, verify-leaf, syscalls-inventory, veri
       "macho-patch-check",
       "--macho", cleanPath,
       "--symbol", "add_u32",
+      "--abi", "sysv",
+      "--signature", "u64-to-u64",
       "--replacement-hex", "90 90 90 90 90 90 90 90 c3",
     ]);
     assert.equal(patchOverflow.status, 1);
@@ -420,6 +444,8 @@ test("Mach-O x86-64: symbols, disassemble, verify-leaf, syscalls-inventory, veri
       "macho-patch-check",
       "--macho", cleanPath,
       "--symbol", "add_u32",
+      "--abi", "sysv",
+      "--signature", "u64-to-u64",
       "--replacement-hex", "0f 05 c3",
     ]);
     assert.equal(patchUnsafe.status, 1);
@@ -564,4 +590,85 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const verSplitArm64 = verifyForeignMachOContainer(splitArm64);
   assert.equal(verSplitArm64.ok, false);
   assert.equal(verSplitArm64.code, "macho-syscall-refused");
+
+  // 5. Cross-range branch gadget: `_trampoline` sets x16=59 (execve) and branches directly onto `svc #0x80`
+  //    inside `_helper` (skipping `_helper`'s `movz x16, #4`) -> MUST classify as unknown & fail verify-macho!
+  //    Layout @ 0x100001000:
+  //      _trampoline (8 B @ +0): `movz x16, #59` (70 07 80 d2), `b +8` (02 00 00 14 -> target +12 = svc!)
+  //      _helper    (12 B @ +8): `movz x16, #4`  (90 00 80 d2), `svc #0x80` (01 10 00 d4), `ret` (c0 03 5f d6)
+  const crossRangeArm64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [
+      { name: "_trampoline", bytes: [0x70, 0x07, 0x80, 0xd2, 0x02, 0x00, 0x00, 0x14] },
+      { name: "_helper", bytes: [0x90, 0x00, 0x80, 0xd2, 0x01, 0x10, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6] },
+    ],
+  });
+  const invCross = buildForeignMachOSyscallInventory(crossRangeArm64);
+  assert.equal(invCross.ok, true);
+  assert.equal(invCross.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(crossRangeArm64, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 6. Unaligned ARM64 executable section (+2 offset) MUST be refused fail-closed (`macho-unaligned-section`).
+  const unalignedArm64 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [{ name: "_ok", bytes: [0xc0, 0x03, 0x5f, 0xd6] }],
+  });
+  const udv = new DataView(unalignedArm64.buffer);
+  udv.setUint32(32 + 72 + 48, 0x1002, true); // section.offset = 0x1002 (not 4-byte aligned!)
+  const parsedUnaligned = parseForeignMachO(unalignedArm64);
+  assert.equal(parsedUnaligned.ok, false);
+  assert.equal(parsedUnaligned.code, "macho-unaligned-section");
+
+  // 7. Overlapping executable sections MUST be refused fail-closed (`macho-overlapping-sections`).
+  const overlapSecs = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_ok", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_puts"],
+  });
+  const odv = new DataView(overlapSecs.buffer);
+  // Make section 2 (__stubs) share the same VA & file offset as section 1 (__text)
+  const s2Off = 32 + 72 + 80;
+  odv.setBigUint64(s2Off + 32, 0x100001000n, true);
+  odv.setUint32(s2Off + 48, 0x1000, true);
+  const parsedOverlapSecs = parseForeignMachO(overlapSecs);
+  assert.equal(parsedOverlapSecs.ok, false);
+  assert.equal(parsedOverlapSecs.code, "macho-overlapping-sections");
+
+  // 8. Out-of-section nlist_64 vaddr MUST NOT enlarge preceding symbol's size past section end!
+  const outOfSecSym = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_in_sec", bytes: [0x31, 0xc0, 0xc3] },
+      { name: "_bogus_oob", bytes: [0xc3] },
+    ],
+  });
+  const bdv = new DataView(outOfSecSym.buffer);
+  // Move _bogus_oob's n_value past the end of __text (0x100001000 + 4 -> 0x100002000)
+  bdv.setBigUint64(0x3000 + 16 + 8, 0x100002000n, true);
+  const parsedOob = parseForeignMachO(outOfSecSym);
+  assert.equal(parsedOob.ok, true);
+  assert.equal(parsedOob.macho.symbols.length, 1);
+  assert.equal(parsedOob.macho.symbols[0]!.size, 4); // clamped to __text size (4), NOT 0x1000!
+
+  // 9. Symlinked Mach-O path refused & bad-magic error never echoes raw file bytes!
+  const sdir = mkdtempSync(join(tmpdir(), "zerolang-macho-sec7-"));
+  try {
+    const secretFile = join(sdir, "secret.txt");
+    writeFileSync(secretFile, "SECRET_MAGIC_BYTES_" + "x".repeat(48));
+    const linkFile = join(sdir, "link.macho");
+    symlinkSync(secretFile, linkFile);
+    const linkRead = readForeignMachOFileBounded(linkFile);
+    assert.equal(linkRead.ok, false);
+
+    const secretRead = readForeignMachOFileBounded(secretFile);
+    assert.equal(secretRead.ok, true);
+    const badMagic = parseForeignMachO(secretRead.bytes);
+    assert.equal(badMagic.ok, false);
+    assert.equal(badMagic.code, "macho-bad-magic");
+    // Must not echo raw bytes ("52434553" / "53454352") from the file!
+    assert.equal(badMagic.message.includes("52434553"), false);
+    assert.equal(badMagic.message.includes("53454352"), false);
+  } finally {
+    rmSync(sdir, { recursive: true, force: true });
+  }
 });

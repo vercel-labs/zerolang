@@ -1568,6 +1568,9 @@ function machoPatchCheckCommand(args: readonly string[]): number {
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const replHexArg = flagValue(args, "--replacement-hex");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
   const outArg = flagValue(args, "--out");
   const mode = resolveOutputMode(args);
   if (mode.ok === false) return usageError(mode.detail);
@@ -1581,6 +1584,18 @@ function machoPatchCheckCommand(args: readonly string[]): number {
   }
   if (replHexArg === null || replHexArg.length === 0) {
     return usageError("macho-patch-check needs --replacement-hex <hex>");
+  }
+  if (signatureArg === null || signatureArg.length === 0) {
+    return usageError("macho-patch-check requires an explicit --signature <id> (e.g. u64-to-u64, buf-len-to-u64)");
+  }
+  if (abiArg === "zerolang-leaf-v1") {
+    return usageError("macho-patch-check requires a native Mach-O --abi (sysv or aapcs64), not zerolang-leaf-v1");
+  }
+  let parsedCallerStack = 0;
+  if (callerStackBytesArg !== null) {
+    const n = parseNonNegativeInt(callerStackBytesArg);
+    if (n === null) return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+    parsedCallerStack = n;
   }
   let symbolVa: number | null = null;
   if (symbolVaArg !== null) {
@@ -1613,7 +1628,30 @@ function machoPatchCheckCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
   const arch = archById(parsed.macho.arch_id) ?? DEFAULT_ARCH;
-  const leafCheck = verifyLeaf(parsedHex.bytes, defaultProfileForArch(arch));
+  const profile = defaultProfileForArch(arch);
+  const effectiveAbi = abiArg ?? (parsed.macho.target === "darwin-aarch64" ? "aapcs64" : "sysv");
+  const resolvedAbi = resolveForeignAbiContext({
+    abi: effectiveAbi,
+    target: parsed.macho.arch_id,
+    signature: signatureArg,
+    callerStackBytes: parsedCallerStack,
+    profile,
+    hasExplicitContract: false,
+  });
+  if (resolvedAbi.ok === false) {
+    return usageError(resolvedAbi.message);
+  }
+  const leafCheck = verifyLeaf(
+    parsedHex.bytes,
+    profile,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    resolvedAbi.verifyCtx,
+  );
   if (leafCheck.ok === false) {
     const obj = {
       ok: false,

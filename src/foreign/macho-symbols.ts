@@ -6,6 +6,7 @@
  * Node 24 and `scriptc --strict` agree.
  */
 import { createHash } from "node:crypto";
+import { lstatSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
 import { readForeignElfFileBounded } from "./elf-symbols.ts";
@@ -230,10 +231,21 @@ function findSectionForAddrSorted(
   return addr >= cand.addr && addr < cand.addr + cand.size ? cand : null;
 }
 
-/** Reads a regular Mach-O binary without following symlinks and enforcing `maxBytes`. */
+/** Reads a regular Mach-O binary without following symlinks (on every platform) and enforcing `maxBytes`. */
 export function readForeignMachOFileBounded(path: string, maxBytes: number = MAX_FOREIGN_MACHO_BYTES): ReadMachOResult {
   if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
-    return { ok: false, kind: "unreadable", detail: `invalid Mach-O path: ${path}` };
+    return { ok: false, kind: "unreadable", detail: "invalid Mach-O path" };
+  }
+  try {
+    const lst = lstatSync(path);
+    if (lst.isSymbolicLink()) {
+      return { ok: false, kind: "unreadable", detail: `${path} must not be a symbolic link` };
+    }
+    if (!lst.isFile()) {
+      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
+    }
+  } catch {
+    return { ok: false, kind: "unreadable", detail: `cannot open ${path}` };
   }
   return readForeignElfFileBounded(path, maxBytes);
 }
@@ -327,7 +339,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     return {
       ok: false,
       code: "macho-bad-magic",
-      message: `expected 64-bit little-endian Mach-O magic 0xfeedfacf, got 0x${magic.toString(16)}`,
+      message: "expected 64-bit little-endian Mach-O magic 0xfeedfacf",
     };
   }
 
@@ -502,12 +514,23 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
           }
         }
         const isStubs = secType === S_SYMBOL_STUBS;
+        const hasInsnAttr =
+          isStubs ||
+          (sFlags & S_ATTR_PURE_INSTRUCTIONS) !== 0 ||
+          (sFlags & S_ATTR_SOME_INSTRUCTIONS) !== 0;
         const isExecutable =
           !isZeroFill &&
           size > 0 &&
-          ((initprot & VM_PROT_EXECUTE) !== 0 ||
-            (sFlags & S_ATTR_PURE_INSTRUCTIONS) !== 0 ||
-            (sFlags & S_ATTR_SOME_INSTRUCTIONS) !== 0);
+          ((initprot & VM_PROT_EXECUTE) !== 0 || hasInsnAttr);
+        if (hasInsnAttr && !isZeroFill && size > 0 && target === "darwin-aarch64") {
+          if ((addr & 3) !== 0 || (offset & 3) !== 0 || (size & 3) !== 0) {
+            return {
+              ok: false,
+              code: "macho-unaligned-section",
+              message: `AArch64 instruction section ${sSegname},${sectname} is not 4-byte aligned`,
+            };
+          }
+        }
         sections.push({
           index: sectionOrdinal,
           sectname,
@@ -637,15 +660,58 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
   }
 
+  // Reject overlapping non-empty executable sections (in VA or file range) fail-closed so binary
+  // searches over sections and function-start boundaries are strictly deterministic.
+  const nonEmptySections = sections.filter((s) => s.size > 0);
+  const execSectionsByVa = nonEmptySections
+    .filter((s) => s.isExecutable)
+    .sort((a, b) => (a.addr !== b.addr ? a.addr - b.addr : a.size - b.size));
+  for (let i = 1; i < execSectionsByVa.length; i++) {
+    const prev = execSectionsByVa[i - 1]!;
+    const cur = execSectionsByVa[i]!;
+    if (cur.addr < prev.addr + prev.size) {
+      return {
+        ok: false,
+        code: "macho-overlapping-sections",
+        message: `executable Mach-O sections ${prev.segname},${prev.sectname} and ${cur.segname},${cur.sectname} overlap in VA`,
+      };
+    }
+  }
+  const execSectionsByOff = nonEmptySections
+    .filter((s) => s.isExecutable)
+    .sort((a, b) => (a.offset !== b.offset ? a.offset - b.offset : a.size - b.size));
+  for (let i = 1; i < execSectionsByOff.length; i++) {
+    const prev = execSectionsByOff[i - 1]!;
+    const cur = execSectionsByOff[i]!;
+    if (cur.offset < prev.offset + prev.size) {
+      return {
+        ok: false,
+        code: "macho-overlapping-sections",
+        message: `executable Mach-O sections ${prev.segname},${prev.sectname} and ${cur.segname},${cur.sectname} overlap in file offset`,
+      };
+    }
+  }
+
   // Collect function start boundaries per section so every symbol gets an exact non-overlapping size.
+  // Filter defined symbols to strictly in-section addresses BEFORE adding them to `boundsBySection`
+  // so out-of-section nlist_64 values can never enlarge a preceding symbol past its section end.
   const funcStartAddrs =
     hasFuncStarts && textSegmentVmaddr !== null
       ? decodeFunctionStarts(bytes, funcStartsOff, funcStartsSize, textSegmentVmaddr)
       : [];
 
   const boundsBySection = new Map<number, number[]>();
+  const validDefined: {
+    readonly name: string;
+    readonly sectionIndex: number;
+    readonly vaddr: number;
+    readonly external: boolean;
+  }[] = [];
   for (let i = 0; i < definedRaw.length; i++) {
     const d = definedRaw[i]!;
+    const sec = sections[d.sectionIndex - 1]!;
+    if (d.vaddr < sec.addr || d.vaddr >= sec.addr + sec.size) continue;
+    validDefined.push(d);
     let list = boundsBySection.get(d.sectionIndex);
     if (list === undefined) {
       list = [];
@@ -653,11 +719,11 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     }
     list.push(d.vaddr);
   }
-  const sectionsByAddr = sections.slice().sort((a, b) => a.addr - b.addr);
+  const sectionsByAddr = nonEmptySections.slice().sort((a, b) => a.addr - b.addr);
   for (let i = 0; i < funcStartAddrs.length; i++) {
     const a = funcStartAddrs[i]!;
     const sec = findSectionForAddrSorted(sectionsByAddr, a);
-    if (sec !== null) {
+    if (sec !== null && a >= sec.addr && a < sec.addr + sec.size) {
       let list = boundsBySection.get(sec.index);
       if (list === undefined) {
         list = [];
@@ -671,15 +737,16 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   }
 
   const symbols: MachOSymbolEntry[] = [];
-  for (let i = 0; i < definedRaw.length; i++) {
-    const d = definedRaw[i]!;
+  for (let i = 0; i < validDefined.length; i++) {
+    const d = validDefined[i]!;
     const sec = sections[d.sectionIndex - 1]!;
-    if (d.vaddr < sec.addr || d.vaddr >= sec.addr + sec.size) continue;
     const rel = d.vaddr - sec.addr;
     const fileOffset = sec.isZeroFill ? 0 : sec.offset + rel;
     const sortedStarts = boundsBySection.get(d.sectionIndex) ?? [];
     const nextIdx = upperBound(sortedStarts, d.vaddr);
-    const nextAddr = nextIdx < sortedStarts.length ? sortedStarts[nextIdx]! : sec.addr + sec.size;
+    const secEndVa = sec.addr + sec.size;
+    const rawNext = nextIdx < sortedStarts.length ? sortedStarts[nextIdx]! : secEndVa;
+    const nextAddr = Math.min(rawNext, secEndVa);
     const size = Math.max(0, nextAddr - d.vaddr);
     const unprefixed = d.name.startsWith("_") ? d.name.slice(1) : d.name;
     symbols.push({
