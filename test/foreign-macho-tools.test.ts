@@ -1664,4 +1664,128 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const patchRelocRes = checkAndApplyMachOSymbolPatch(relocExecMacho, parsedRelocExec.macho, "_add_u32", [0x31, 0xc0, 0xc3]);
   assert.equal(patchRelocRes.ok, false);
   assert.equal(patchRelocRes.code, "macho-patch-reloc-overlap");
+
+  // 47. Security regression: load-time fixups targeting executable __TEXT MUST be refused fail-closed
+  //     by BOTH verify-macho AND macho-patch-check across ALL 4 fixup sources:
+  //     (a) LC_DYLD_CHAINED_FIXUPS rebase/bind targeting __TEXT,
+  //     (b) LC_DYLD_CHAINED_FIXUPS unknown pointer_format -> parse failure,
+  //     (c) LC_DYLD_INFO_ONLY rebase targeting __TEXT,
+  //     (d) LC_DYLD_INFO_ONLY bind targeting __TEXT,
+  //     (e) LC_DYSYMTAB nextrel / nlocrel > 0.
+  const buildTextFixupMachO = (kind: "chained-text" | "chained-unknown-fmt" | "dyld-rebase-text" | "dyld-bind-text" | "dysym-extrel" | "dysym-locrel"): Uint8Array => {
+    const out = new Uint8Array(0x4000);
+    const dv = new DataView(out.buffer);
+    const segSz = 72 + 80;
+    const symSz = 24;
+    const dysymSz = 80;
+    const extraSz = kind.startsWith("chained") ? 16 : kind.startsWith("dyld-") ? 48 : 0;
+    const ncmds = 3 + (extraSz > 0 ? 1 : 0);
+    dv.setUint32(0, 0xfeedfacf, true);
+    dv.setUint32(4, CPU_TYPE_X86_64, true);
+    dv.setUint32(8, 3, true);
+    dv.setUint32(12, 2, true); // MH_EXECUTE
+    dv.setUint32(16, ncmds, true);
+    dv.setUint32(20, segSz + symSz + dysymSz + extraSz, true);
+    dv.setUint32(24, 0x200080, true); // MH_PIE | MH_TWOLEVEL
+    let co = 32;
+    // LC_SEGMENT_64 __TEXT @ fileoff 0..0x2000, VA 0x100000000..0x100002000, initprot=5, maxprot=7
+    dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, segSz, true);
+    writeFixedStr(out, co + 8, "__TEXT", 16);
+    dv.setBigUint64(co + 24, 0x100000000n, true); dv.setBigUint64(co + 32, 0x2000n, true);
+    dv.setBigUint64(co + 40, 0n, true); dv.setBigUint64(co + 48, 0x2000n, true);
+    dv.setUint32(co + 56, 7, true); dv.setUint32(co + 60, 5, true); dv.setUint32(co + 64, 1, true);
+    const s1 = co + 72;
+    writeFixedStr(out, s1, "__text", 16); writeFixedStr(out, s1 + 16, "__TEXT", 16);
+    dv.setBigUint64(s1 + 32, 0x100001000n, true); dv.setBigUint64(s1 + 40, 16n, true);
+    dv.setUint32(s1 + 48, 0x1000, true); dv.setUint32(s1 + 52, 4, true); dv.setUint32(s1 + 64, 0x80000400, true);
+    // Clean leaf `_add_u32` @ 0x1000
+    out.set([0x8d, 0x04, 0x37, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90], 0x1000);
+    co += segSz;
+    // LC_SYMTAB (1 defined symbol `_add_u32` @ 0x100001000)
+    dv.setUint32(co, 0x02, true); dv.setUint32(co + 4, symSz, true);
+    dv.setUint32(co + 8, 0x2200, true); dv.setUint32(co + 12, 1, true);
+    dv.setUint32(co + 16, 0x2300, true); dv.setUint32(co + 20, 16, true);
+    dv.setUint32(0x2200, 1, true); out[0x2204] = 0x0f; out[0x2205] = 1;
+    dv.setBigUint64(0x2208, 0x100001000n, true);
+    writeFixedStr(out, 0x2301, "_add_u32", 9);
+    co += symSz;
+    // LC_DYSYMTAB
+    dv.setUint32(co, 0x0b, true); dv.setUint32(co + 4, dysymSz, true);
+    if (kind === "dysym-extrel") {
+      dv.setUint32(co + 48, 0x2400, true); dv.setUint32(co + 52, 1, true); // nextrel = 1
+    } else if (kind === "dysym-locrel") {
+      dv.setUint32(co + 64, 0x2400, true); dv.setUint32(co + 68, 1, true); // nlocrel = 1
+    }
+    co += dysymSz;
+    if (kind === "chained-text" || kind === "chained-unknown-fmt") {
+      dv.setUint32(co, 0x80000034, true); dv.setUint32(co + 4, 16, true);
+      dv.setUint32(co + 8, 0x3000, true); dv.setUint32(co + 12, 0x200, true);
+      // dyld_chained_fixups_header @ 0x3000
+      dv.setUint32(0x3000, 0, true); // fixups_version
+      dv.setUint32(0x3004, 32, true); // starts_offset
+      dv.setUint32(0x3008, 0x100, true); // imports_offset
+      dv.setUint32(0x300c, 0x140, true); // symbols_offset
+      dv.setUint32(0x3010, 0, true); // imports_count
+      dv.setUint32(0x3014, 1, true); // imports_format
+      // dyld_chained_starts_in_image @ 0x3020: seg_count = 1, seg_info_offset[0] = 8
+      dv.setUint32(0x3020, 1, true);
+      dv.setUint32(0x3024, 8, true);
+      // dyld_chained_starts_in_segment @ 0x3028 (targeting seg 0 __TEXT @ fileoff 0, page 1 = 0x1000!)
+      dv.setUint32(0x3028, 26, true); // size
+      dv.setUint16(0x302c, 0x1000, true); // page_size = 4096
+      dv.setUint16(0x302e, kind === "chained-unknown-fmt" ? 99 : 6, true); // pointer_format
+      dv.setBigUint64(0x3030, 0n, true); // segment_offset = 0 (__TEXT)
+      dv.setUint16(0x303c, 2, true); // page_count = 2
+      dv.setUint16(0x303e, 0xffff, true); // page 0: none
+      dv.setUint16(0x3040, 0, true); // page 1 (0x1000 = _add_u32!): fixup at offset 0!
+    } else if (kind === "dyld-rebase-text") {
+      dv.setUint32(co, 0x80000022, true); dv.setUint32(co + 4, 48, true);
+      dv.setUint32(co + 8, 0x3000, true); dv.setUint32(co + 12, 6, true); // rebase_off, rebase_size
+      // SET_TYPE_IMM(1), SET_SEGMENT_AND_OFFSET_ULEB(seg=0, off=0x1000 = 0x80 0x20), DO_REBASE_IMM_TIMES(1), DONE
+      out.set([0x11, 0x20, 0x80, 0x20, 0x51, 0x00], 0x3000);
+    } else if (kind === "dyld-bind-text") {
+      dv.setUint32(co, 0x80000022, true); dv.setUint32(co + 4, 48, true);
+      dv.setUint32(co + 16, 0x3000, true); dv.setUint32(co + 20, 12, true); // bind_off, bind_size
+      // SET_DYLIB_ORDINAL_IMM(1), SET_SYMBOL "_x\0", SET_SEGMENT_AND_OFFSET_ULEB(0, 0x1000), DO_BIND, DONE
+      out.set([0x11, 0x40, 0x5f, 0x78, 0x00, 0x70, 0x80, 0x20, 0x90, 0x00], 0x3000);
+    }
+    return out;
+  };
+
+  // (a) Chained fixup targeting __TEXT -> refused by BOTH verify-macho and macho-patch-check
+  const chainedText = buildTextFixupMachO("chained-text");
+  const pChainedText = parseForeignMachO(chainedText);
+  assert.equal(pChainedText.ok, true);
+  assert.equal(pChainedText.macho.exec_fixup_violations.length > 0, true);
+  assert.equal(verifyForeignMachOContainer(chainedText).code, "macho-exec-fixup-refused");
+  assert.equal(checkAndApplyMachOSymbolPatch(chainedText, pChainedText.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
+
+  // (b) Chained fixup with unknown pointer_format -> fails closed at parse
+  const chainedUnknownFmt = buildTextFixupMachO("chained-unknown-fmt");
+  const pChainedUnk = parseForeignMachO(chainedUnknownFmt);
+  assert.equal(pChainedUnk.ok, false);
+  assert.equal(pChainedUnk.code, "macho-bad-chained-fixups");
+
+  // (c) LC_DYLD_INFO_ONLY rebase targeting __TEXT -> refused by BOTH verify-macho and macho-patch-check
+  const dyldRebaseText = buildTextFixupMachO("dyld-rebase-text");
+  const pRebaseText = parseForeignMachO(dyldRebaseText);
+  assert.equal(pRebaseText.ok, true);
+  assert.equal(verifyForeignMachOContainer(dyldRebaseText).code, "macho-exec-fixup-refused");
+  assert.equal(checkAndApplyMachOSymbolPatch(dyldRebaseText, pRebaseText.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
+
+  // (d) LC_DYLD_INFO_ONLY bind targeting __TEXT -> refused by BOTH verify-macho and macho-patch-check
+  const dyldBindText = buildTextFixupMachO("dyld-bind-text");
+  const pBindText = parseForeignMachO(dyldBindText);
+  assert.equal(pBindText.ok, true);
+  assert.equal(verifyForeignMachOContainer(dyldBindText).code, "macho-exec-fixup-refused");
+  assert.equal(checkAndApplyMachOSymbolPatch(dyldBindText, pBindText.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
+
+  // (e) LC_DYSYMTAB nextrel / nlocrel > 0 -> refused by BOTH verify-macho and macho-patch-check
+  for (const dk of ["dysym-extrel", "dysym-locrel"] as const) {
+    const dysymRel = buildTextFixupMachO(dk);
+    const pDysymRel = parseForeignMachO(dysymRel);
+    assert.equal(pDysymRel.ok, true);
+    assert.equal(verifyForeignMachOContainer(dysymRel).code, "macho-exec-fixup-refused");
+    assert.equal(checkAndApplyMachOSymbolPatch(dysymRel, pDysymRel.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
+  }
 });

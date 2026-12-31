@@ -1619,6 +1619,15 @@ export function verifyForeignMachOContainer(
       violations: macho.wx_violations,
     };
   }
+  if (macho.exec_fixup_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-exec-fixup-refused",
+      message: macho.exec_fixup_violations[0]!,
+      target: macho.target,
+      violations: macho.exec_fixup_violations,
+    };
+  }
   if (opts.requireCodeSignature === true) {
     if (!macho.code_signature.present || !macho.code_signature.superblob_valid) {
       return {
