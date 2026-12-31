@@ -6323,3 +6323,255 @@ export function emitArm64CalleeSummaryEntailmentVcs(
   return { ok: true, vcs };
 }
 
+export type Arm64EquivOrigPairQuery = {
+  pairIndex: number;
+  origPathIndex: number;
+  newPathIndex: number;
+  smt2: string;
+  modelSmt2: string;
+  watchVars: readonly string[];
+};
+
+export type Arm64EquivOrigEmitResult =
+  | {
+      ok: true;
+      origPaths: number;
+      newPaths: number;
+      feasibleSmt2: string;
+      pairQueries: Arm64EquivOrigPairQuery[];
+    }
+  | { ok: false; code: string; message: string };
+
+const MAX_ARM64_EQUIV_PATH_PAIRS = 256;
+const ARM64_EQUIV_PRESERVED_REGS: readonly string[] = [
+  "sp", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+];
+
+/**
+ * Emits SMT-LIB2 bit-vector equivalence queries proving `forall inputs . Out(new) == Out(orig)`
+ * across all acyclic execution paths of AArch64 `origBytes` and `newBytes` from a single shared
+ * universally-quantified symbolic pre-state `s0`.
+ */
+export function emitArm64EquivOrigSmt2(
+  origBytes: readonly number[],
+  newBytes: readonly number[],
+  opts: {
+    argContractKind?: "opaque-ints" | "buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64";
+    ptrReg?: string;
+    lenReg?: string;
+    preservedRegs?: readonly string[];
+    watchInputRegs?: readonly string[];
+  } = {},
+): Arm64EquivOrigEmitResult {
+  const decOrig = decodeArm64Leaf(origBytes);
+  if (!decOrig.ok) {
+    return { ok: false, code: "prove-orig-decode-failed", message: `original decode failed: ${decOrig.message}` };
+  }
+  const decNew = decodeArm64Leaf(newBytes);
+  if (!decNew.ok) {
+    return { ok: false, code: "prove-new-decode-failed", message: `replacement decode failed: ${decNew.message}` };
+  }
+
+  const origMap = new Map<number, DecodedInsn>();
+  for (let i = 0; i < decOrig.insns.length; i++) {
+    const ins = decOrig.insns[i]!;
+    origMap.set(ins.offset, ins);
+  }
+  const newMap = new Map<number, DecodedInsn>();
+  for (let i = 0; i < decNew.insns.length; i++) {
+    const ins = decNew.insns[i]!;
+    newMap.set(ins.offset, ins);
+  }
+
+  const useNeon = routineUsesNeon(decOrig.insns) || routineUsesNeon(decNew.insns);
+  const nextSym = { n: 0 };
+  const termBudget = { remaining: MAX_TERM_CHARS };
+  const entry = freshState("s0", 0, useNeon, nextSym, termBudget);
+
+  const origRun = runAcyclic(origMap, origBytes, entry.st, new Set<number>());
+  if (!origRun.ok) {
+    return { ok: false, code: origRun.code, message: `original symbolic execution failed: ${origRun.message}` };
+  }
+  const newRun = runAcyclic(newMap, newBytes, entry.st, new Set<number>());
+  if (!newRun.ok) {
+    return { ok: false, code: newRun.code, message: `replacement symbolic execution failed: ${newRun.message}` };
+  }
+  if (origRun.exits.length === 0 || newRun.exits.length === 0) {
+    return { ok: false, code: "prove-equiv-no-exits", message: "original or replacement produced zero return paths" };
+  }
+  const totalPairs = origRun.exits.length * newRun.exits.length;
+  if (totalPairs > MAX_ARM64_EQUIV_PATH_PAIRS) {
+    return {
+      ok: false,
+      code: "prove-equiv-path-explosion",
+      message: `path pair count ${String(totalPairs)} exceeds ${String(MAX_ARM64_EQUIV_PATH_PAIRS)} cap`,
+    };
+  }
+
+  // Always bound s0_sp away from 0 so `(bvsub s0_sp #x1000)` never wraps 64-bit unsigned arithmetic.
+  const preAsserts: string[] = ["(assert (bvugt s0_sp #x0000000000010000))"];
+  const argKind = opts.argContractKind ?? "opaque-ints";
+  const ptrRegName = opts.ptrReg ?? "x0";
+  const lenRegName = opts.lenReg ?? "x1";
+  const preservedRegs = opts.preservedRegs ?? ARM64_EQUIV_PRESERVED_REGS;
+  const watchInputRegs = opts.watchInputRegs ?? ["x0", "x1", "x2", "x3"];
+  let s0Ptr: string | null = null;
+  let s0Len: string | null = null;
+  if (argKind !== "opaque-ints") {
+    const pReg = entry.st.regs.get(ptrRegName);
+    const lReg = entry.st.regs.get(lenRegName);
+    if (pReg === undefined || lReg === undefined) {
+      return {
+        ok: false,
+        code: "prove-equiv-unsupported-abi",
+        message: `unsupported AArch64 buffer registers ptr="${ptrRegName}", len="${lenRegName}"`,
+      };
+    }
+    s0Ptr = pReg;
+    s0Len = lReg;
+    preAsserts.push(`(assert (bvule ${s0Ptr} (bvsub #xffffffffffffffff ${s0Len})))`);
+    // Callee local frame lies strictly below `s0_sp`; caller-stack buffers (`ptr >= s0_sp`) are valid!
+    preAsserts.push(
+      `(assert (or (= ${s0Len} #x0000000000000000) (bvule (bvadd ${s0Ptr} ${s0Len}) (bvsub s0_sp #x0000000000001000)) (bvuge ${s0Ptr} s0_sp)))`,
+    );
+  }
+
+  const pairQueries: Arm64EquivOrigPairQuery[] = [];
+  const allDecls = new Set<string>(entry.decls);
+  const feasibleDisjuncts: string[] = [];
+
+  let pairIndex = 0;
+  for (let oi = 0; oi < origRun.exits.length; oi++) {
+    const oEx = origRun.exits[oi]!;
+    if (oEx.loc.kind !== "returned") {
+      return { ok: false, code: "prove-equiv-non-return", message: "original exited without ret" };
+    }
+    if (oEx.overApproximated) {
+      return { ok: false, code: "prove-equiv-overapproximated", message: "original symbolic execution over-approximated an instruction" };
+    }
+    for (let ni = 0; ni < newRun.exits.length; ni++) {
+      const nEx = newRun.exits[ni]!;
+      if (nEx.loc.kind !== "returned") {
+        return { ok: false, code: "prove-equiv-non-return", message: "replacement exited without ret" };
+      }
+      if (nEx.overApproximated) {
+        return { ok: false, code: "prove-equiv-overapproximated", message: "replacement symbolic execution over-approximated an instruction" };
+      }
+
+      const declSet = new Set<string>(entry.decls);
+      const declLines: string[] = [...entry.decls];
+      const addDecl = (d: string): void => {
+        if (!declSet.has(d)) {
+          declSet.add(d);
+          declLines.push(d);
+        }
+        allDecls.add(d);
+      };
+      for (let k = 0; k < oEx.decls.length; k++) addDecl(oEx.decls[k]!);
+      for (let k = 0; k < nEx.decls.length; k++) addDecl(nEx.decls[k]!);
+
+      const hypTerms: string[] = [...oEx.defs, ...oEx.path, ...nEx.defs, ...nEx.path];
+      feasibleDisjuncts.push(
+        hypTerms.length === 0 ? "true" : hypTerms.length === 1 ? hypTerms[0]! : "(and " + hypTerms.join(" ") + ")",
+      );
+
+      const oX0 = oEx.regs.get("x0") as string;
+      const nX0 = nEx.regs.get("x0") as string;
+      const eqTerms: string[] = [`(= ${oX0} ${nX0})`];
+      for (let p = 0; p < preservedRegs.length; p++) {
+        const regName = preservedRegs[p]!;
+        const oReg = oEx.regs.get(regName);
+        const nReg = nEx.regs.get(regName);
+        if (oReg !== undefined && nReg !== undefined) {
+          eqTerms.push(`(= ${oReg} ${nReg})`);
+        }
+      }
+      // Enforce memory-access safety (bounds & read-only write contract) on EVERY recorded load/store
+      // of BOTH original and replacement so unused faulting loads or unauthorized writes cannot prove.
+      const addArm64MemAccessObligations = (accesses: readonly RecordedArm64MemAccess[]): void => {
+        for (let m = 0; m < accesses.length; m++) {
+          const acc = accesses[m]!;
+          const wTerm = acc.widthExpr ?? bv64Int(acc.width);
+          const noWrap = `(bvule ${acc.addr} (bvsub #xffffffffffffffff ${wTerm}))`;
+          const inCalleeStack = `(and ${noWrap} (bvuge ${acc.addr} (bvsub s0_sp #x0000000000001000)) (bvule (bvadd ${acc.addr} ${wTerm}) s0_sp))`;
+          if (acc.write || argKind === "opaque-ints" || s0Ptr === null || s0Len === null) {
+            eqTerms.push(inCalleeStack);
+          } else {
+            const inBuf = `(and ${noWrap} (bvuge ${acc.addr} ${s0Ptr}) (bvule (bvadd ${acc.addr} ${wTerm}) (bvadd ${s0Ptr} ${s0Len})))`;
+            eqTerms.push(`(or ${inCalleeStack} ${inBuf})`);
+          }
+        }
+      };
+      addArm64MemAccessObligations(oEx.memAccesses);
+      addArm64MemAccessObligations(nEx.memAccesses);
+      // Enforce post-state non-stack memory equality across ALL addresses outside the callee's
+      // dead local stack `[s0_sp - 4096, s0_sp)` so dropped stores always produce a counterexample.
+      eqTerms.push(`(= (select ${oEx.mem} equiv_mem_probe) (select ${nEx.mem} equiv_mem_probe))`);
+      const postEq = eqTerms.length === 1 ? eqTerms[0]! : "(and " + eqTerms.join(" ") + ")";
+
+      const watchVars: string[] = [];
+      for (let w = 0; w < watchInputRegs.length; w++) {
+        watchVars.push("s0_" + (watchInputRegs[w] as string));
+      }
+      watchVars.push("s0_sp", "equiv_orig_x0", "equiv_new_x0", "equiv_orig_sp", "equiv_new_sp");
+      const bodyLines: string[] = [
+        ...declLines,
+        "(declare-const equiv_orig_x0 (_ BitVec 64))",
+        "(declare-const equiv_new_x0 (_ BitVec 64))",
+        "(declare-const equiv_orig_sp (_ BitVec 64))",
+        "(declare-const equiv_new_sp (_ BitVec 64))",
+        "(declare-const equiv_mem_probe (_ BitVec 64))",
+        ...preAsserts,
+        "(assert (or (bvult equiv_mem_probe (bvsub s0_sp #x0000000000001000)) (bvuge equiv_mem_probe s0_sp)))",
+      ];
+      for (let k = 0; k < hypTerms.length; k++) {
+        bodyLines.push("(assert " + hypTerms[k]! + ")");
+      }
+      bodyLines.push(`(assert (= equiv_orig_x0 ${oX0}))`);
+      bodyLines.push(`(assert (= equiv_new_x0 ${nX0}))`);
+      bodyLines.push(`(assert (= equiv_orig_sp ${oEx.regs.get("sp") as string}))`);
+      bodyLines.push(`(assert (= equiv_new_sp ${nEx.regs.get("sp") as string}))`);
+      bodyLines.push(`(assert (not ${postEq}))`);
+      bodyLines.push("(check-sat)");
+
+      const smt2 = ["(set-logic QF_ABV)", "(set-option :produce-models false)", ...bodyLines].join("\n") + "\n";
+      const modelSmt2 =
+        [
+          "(set-logic QF_ABV)",
+          "(set-option :produce-models true)",
+          ...bodyLines,
+          `(get-value (${watchVars.join(" ")}))`,
+        ].join("\n") + "\n";
+
+      pairQueries.push({
+        pairIndex,
+        origPathIndex: oi,
+        newPathIndex: ni,
+        smt2,
+        modelSmt2,
+        watchVars,
+      });
+      pairIndex += 1;
+    }
+  }
+
+  const anyFeasible =
+    feasibleDisjuncts.length === 1 ? feasibleDisjuncts[0]! : "(or " + feasibleDisjuncts.join(" ") + ")";
+  const feasibleSmt2 = [
+    "(set-logic QF_ABV)",
+    "(set-option :produce-models false)",
+    ...Array.from(allDecls),
+    ...preAsserts,
+    `(assert ${anyFeasible})`,
+    "(check-sat)",
+  ].join("\n") + "\n";
+
+  return {
+    ok: true,
+    origPaths: origRun.exits.length,
+    newPaths: newRun.exits.length,
+    feasibleSmt2,
+    pairQueries,
+  };
+}
+

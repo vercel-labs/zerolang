@@ -544,6 +544,8 @@ test("Phase 2.2: strict 3-tier receipt enforcement (safety-only / differential-t
       solver: "z3-4.13.0",
       prover_version: "zerolang-prove-v1",
       target: baseMan.target,
+      abi: baseMan.abi,
+      arg_contract_kind: baseMan.arg_contract.kind,
       target_symbol: baseMan.target_symbol,
       target_vaddr: baseMan.target_vaddr,
       input_binary_sha256: baseMan.input_binary_sha256,

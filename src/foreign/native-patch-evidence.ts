@@ -79,6 +79,8 @@ export type NativePatchProofEvidence = {
   solver: string;
   prover_version: string;
   target: ForeignTargetId;
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -153,6 +155,8 @@ const PROOF_EVIDENCE_KEYS: readonly string[] = [
   "solver",
   "prover_version",
   "target",
+  "abi",
+  "arg_contract_kind",
   "target_symbol",
   "target_vaddr",
   "input_binary_sha256",
@@ -265,6 +269,8 @@ export function computeProofEvidenceSha256(ev: {
   solver: string;
   prover_version: string;
   target: ForeignTargetId;
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -273,12 +279,14 @@ export function computeProofEvidenceSha256(ev: {
   verification_subject_digest: string;
 }): string {
   const lines = [
-    NATIVE_PATCH_PROOF_SCHEMA,
+    NATIVE_PATCH_PROOF_SCHEMA + ":abi-bound",
     ev.ok ? "1" : "0",
     ev.verdict,
     ev.solver,
     ev.prover_version,
     ev.target,
+    ev.abi,
+    ev.arg_contract_kind,
     ev.target_symbol,
     ev.target_vaddr,
     ev.input_binary_sha256,
@@ -472,6 +480,8 @@ export function parseProofEvidenceJson(
   const solver = asString(objGet(root, "solver"));
   const proverVersion = asString(objGet(root, "prover_version"));
   const targetRaw = asString(objGet(root, "target"));
+  const abi = asString(objGet(root, "abi"));
+  const argContractKind = asString(objGet(root, "arg_contract_kind"));
   const targetSymbol = asString(objGet(root, "target_symbol"));
   const targetVaddr = asString(objGet(root, "target_vaddr"));
   const inputSha = asString(objGet(root, "input_binary_sha256"));
@@ -487,6 +497,8 @@ export function parseProofEvidenceJson(
     solver === null || solver.length === 0 ||
     proverVersion === null || proverVersion.length === 0 ||
     (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") ||
+    abi === null || abi.length === 0 ||
+    argContractKind === null || argContractKind.length === 0 ||
     targetSymbol === null ||
     targetVaddr === null ||
     inputSha === null || !isSha256Prefixed(inputSha) ||
@@ -516,6 +528,8 @@ export function parseProofEvidenceJson(
       solver,
       prover_version: proverVersion,
       target: targetRaw,
+      abi,
+      arg_contract_kind: argContractKind,
       target_symbol: targetSymbol,
       target_vaddr: targetVaddr,
       input_binary_sha256: inputSha,
@@ -629,6 +643,8 @@ export function validateProofEvidenceForApply(
   }
   if (
     ev.target !== expected.target ||
+    ev.abi !== expected.abi ||
+    ev.arg_contract_kind !== expected.arg_contract_kind ||
     ev.target_symbol !== expected.target_symbol ||
     ev.target_vaddr !== expected.target_vaddr ||
     ev.input_binary_sha256 !== expected.input_binary_sha256 ||

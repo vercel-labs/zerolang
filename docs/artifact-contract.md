@@ -1728,6 +1728,23 @@ refused as `cov-empty-target`.
       `"proved-equivalent"` requires a bound, evaluator-sealed `--proof-evidence <path>`
       (`zerolang-native-patch-proof-v1`, `verdict: "proved"`). Unsealed or forged evidence is
       always rejected via constant-time `timingSafeEqual`.
+  - SMT bit-vector equivalence proving (`zero prove --equiv-orig --elf <path> --manifest <path>
+    [--out <proof.json>] [--solver auto|z3|bitwuzla] [--timeout-ms <ms>] [--rlimit <n>]`, schema
+    `zerolang-native-patch-proof-v1`):
+    - Symbolically lifts both the target symbol's original bytes (`orig`) and the manifest's
+      replacement bytes (`new`) from a single shared universally-quantified `QF_ABV` symbolic
+      pre-state (`emitX64EquivOrigSmt2` / `emitArm64EquivOrigSmt2`), checks non-vacuity (`sat`),
+      and proves `forall inputs . Out(new) == Out(orig)` across every acyclic return path pair
+      (return register `rax`/`x0`, stack pointer `rsp`/`sp`, preserved callee-saved GPRs,
+      symbolic safety obligations, and post-state non-stack memory).
+    - On `unsat` across every pair, emits `verdict: "proved"` and writes an evaluator-keyed
+      HMAC-SHA256-sealed `zerolang-native-patch-proof-v1` evidence document (binding `abi` and
+      `arg_contract_kind`) to `--out <proof.json>` (atomically via `O_NOFOLLOW`) directly
+      consumable by `native-patch-apply --proof-evidence`.
+    - On `sat`, extracts concrete register assignments from `(get-value ...)` as
+      `verdict: "counterexample"` (`prove-equiv-counterexample`, exit 1) and writes no proof file.
+    - Loops, unmodeled opcodes, timeouts, and vacuous preconditions fail closed (`verdict: "unknown"`,
+      exit 1).
 
 
 
