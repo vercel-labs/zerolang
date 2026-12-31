@@ -42,6 +42,7 @@ export type PeImportedApiSummary = {
   readonly dll: string;
   readonly name: string;
   readonly iat_rva: string;
+  readonly delay_load: boolean;
   readonly tier: SyscallTier | "unknown";
   readonly permanently_forbidden: boolean;
 };
@@ -277,6 +278,7 @@ function buildPeInventoryFromParsed(
       dll: imp.dll,
       name: imp.name,
       iat_rva: "0x" + imp.iat_rva.toString(16),
+      delay_load: imp.delay_load,
       tier,
       permanently_forbidden: forbidden,
     });
@@ -389,6 +391,17 @@ export function verifyForeignPeContainer(
   }
   for (let i = 0; i < inv.forbidden_apis.length; i++) {
     violations.push(`permanently forbidden Win32/NT API import: ${inv.forbidden_apis[i]!}`);
+  }
+  // Ordinal-only imports (#N) hide the target API name and can evade name-based deny-lists;
+  // fail closed unless explicitly permitted in --allow-apis.
+  const allowOverrideSet = opts.allowedApis !== undefined ? new Set<string>(opts.allowedApis) : null;
+  for (let i = 0; i < pe.imports.length; i++) {
+    const imp = pe.imports[i]!;
+    if (imp.ordinal !== null && (allowOverrideSet === null || !allowOverrideSet.has(imp.name))) {
+      violations.push(
+        `opaque ordinal import ${imp.dll}!${imp.name} refused fail-closed (cannot verify against API deny-list)`,
+      );
+    }
   }
 
   if (opts.allowedApis !== undefined) {

@@ -39,6 +39,8 @@ function buildSyntheticPeImage(opts: {
   readonly machine: number;
   readonly functions: readonly FixtureFn[];
   readonly imports?: readonly { readonly dll: string; readonly names: readonly string[] }[];
+  readonly delayImports?: readonly { readonly dll: string; readonly names: readonly string[] }[];
+  readonly corruptDelayDirRva?: number;
   readonly wxText?: boolean;
   readonly dllCharacteristics?: number;
   readonly isDll?: boolean;
@@ -166,6 +168,46 @@ function buildSyntheticPeImage(opts: {
     }
   }
 
+  // Delay-Load Import directory @ rdataOff + 0x800 (DataDirectory[13], 32-byte ImgDelayDescr entries)
+  const delaySpecs = opts.delayImports ?? [];
+  const delayDirOff = rdataOff + 0x800;
+  const delayDirRva = rdataRva + 0x800;
+  let delayDataCursor = delayDirOff + (delaySpecs.length + 1) * 32;
+  if (delaySpecs.length > 0) {
+    for (let d = 0; d < delaySpecs.length; d++) {
+      const spec = delaySpecs[d]!;
+      const desc = delayDirOff + d * 32;
+      const dllNameOff = delayDataCursor;
+      writeAscii(out, dllNameOff, spec.dll);
+      delayDataCursor = (delayDataCursor + spec.dll.length + 1 + 7) & ~7;
+
+      const intOff = delayDataCursor;
+      const intRva = rdataRva + (intOff - rdataOff);
+      delayDataCursor += (spec.names.length + 1) * 8;
+
+      for (let k = 0; k < spec.names.length; k++) {
+        const name = spec.names[k]!;
+        if (name.startsWith("#")) {
+          const ord = Number(name.slice(1)) & 0xffff;
+          dv.setUint32(intOff + k * 8, ord, true);
+          dv.setUint32(intOff + k * 8 + 4, 0x80000000, true);
+        } else {
+          const hnOff = delayDataCursor;
+          const hnRva = rdataRva + (hnOff - rdataOff);
+          dv.setUint16(hnOff, 0, true);
+          writeAscii(out, hnOff + 2, name);
+          delayDataCursor = (delayDataCursor + 2 + name.length + 1 + 1) & ~1;
+          dv.setUint32(intOff + k * 8, hnRva, true);
+        }
+      }
+
+      dv.setUint32(desc + 0, 1, true); // grAttrs = dlattrRva (1)
+      dv.setUint32(desc + 4, rdataRva + (dllNameOff - rdataOff), true); // rvaDLLName
+      dv.setUint32(desc + 12, intRva, true); // rvaIAT
+      dv.setUint32(desc + 16, intRva, true); // rvaINT
+    }
+  }
+
   // Data directories
   const dd = opt + 112;
   dv.setUint32(dd + 0, expDirRva, true);
@@ -176,6 +218,13 @@ function buildSyntheticPeImage(opts: {
   }
   dv.setUint32(dd + 24, pdataRva, true);
   dv.setUint32(dd + 28, pdataSize, true);
+  if (opts.corruptDelayDirRva !== undefined) {
+    dv.setUint32(dd + 13 * 8, opts.corruptDelayDirRva, true);
+    dv.setUint32(dd + 13 * 8 + 4, 64, true);
+  } else if (delaySpecs.length > 0) {
+    dv.setUint32(dd + 13 * 8, delayDirRva, true);
+    dv.setUint32(dd + 13 * 8 + 4, (delaySpecs.length + 1) * 32, true);
+  }
 
   // Section table (3 * 40 B @ opt + 240)
   const secTbl = opt + 240;
@@ -399,4 +448,50 @@ test("app-image patchPinnedPeAppImage validates COFF Machine for both AMD64 (0x8
   const badRes = patchPinnedPeAppImage(badPe, armPayload.payload);
   assert.equal(badRes.ok, false);
   assert.equal(badRes.code, "app-image-pe-unsupported-arch");
+});
+
+test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventoried and enforced fail-closed", () => {
+  const addArm64 = [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6];
+
+  // 1. Forbidden API hidden in delay-load directory must appear in inventory and be refused by verify-pe!
+  const delayForbidden = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [{ name: "add_arm64", bytes: addArm64 }],
+    imports: [{ dll: "KERNEL32.dll", names: ["ExitProcess"] }],
+    delayImports: [{ dll: "KERNEL32.dll", names: ["CreateProcessW"] }],
+  });
+  const invForbid = buildForeignPeSyscallInventory(delayForbidden);
+  assert.equal(invForbid.ok, true);
+  assert.deepEqual(invForbid.forbidden_apis, ["CreateProcessW"]);
+  assert.equal(invForbid.imports.some((i) => i.name === "CreateProcessW" && i.delay_load === true), true);
+  const verForbid = verifyForeignPeContainer(delayForbidden);
+  assert.equal(verForbid.ok, false);
+  assert.equal(verForbid.code, "pe-policy-refused");
+
+  // 2. Clean delay-load API is inventoried and subject to --allow-apis
+  const delaySafe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [{ name: "add_arm64", bytes: addArm64 }],
+    delayImports: [{ dll: "KERNEL32.dll", names: ["WriteFile"] }],
+  });
+  assert.equal(verifyForeignPeContainer(delaySafe, { allowedApis: ["WriteFile"] }).ok, true);
+  assert.equal(verifyForeignPeContainer(delaySafe, { allowedApis: ["ExitProcess"] }).ok, false);
+
+  // 3. Opaque ordinal import (#42) is refused fail-closed by verify-pe unless explicitly allowed
+  const delayOrdinal = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [{ name: "add_arm64", bytes: addArm64 }],
+    delayImports: [{ dll: "KERNEL32.dll", names: ["#42"] }],
+  });
+  assert.equal(verifyForeignPeContainer(delayOrdinal).ok, false);
+
+  // 4. Unmapped delay-load directory fails closed at parse time
+  const badDelay = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [{ name: "add_arm64", bytes: addArm64 }],
+    corruptDelayDirRva: 0xdead0000,
+  });
+  const parsedBad = parseForeignPe(badDelay);
+  assert.equal(parsedBad.ok, false);
+  assert.equal(parsedBad.code, "pe-bad-delay-imports");
 });

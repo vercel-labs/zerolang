@@ -7,9 +7,9 @@
  * Node 24 and `scriptc --strict` agree.
  */
 import { createHash } from "node:crypto";
-import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
+import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_PE_BYTES = 16 * 1024 * 1024;
@@ -67,6 +67,7 @@ export type PeImportEntry = {
   readonly ordinal: number | null;
   readonly iat_rva: number;
   readonly iat_vaddr: number;
+  readonly delay_load: boolean;
 };
 
 export type PeHardeningInfo = {
@@ -151,47 +152,7 @@ export function readForeignPeFileBounded(path: string, maxBytes: number = MAX_FO
   if (path.length === 0 || path.length > 4096 || path.indexOf("\0") >= 0) {
     return { ok: false, kind: "unreadable", detail: `invalid PE path: ${path}` };
   }
-  try {
-    const lst = lstatSync(path);
-    if (lst.isSymbolicLink()) {
-      return { ok: false, kind: "unreadable", detail: `${path} must not be a symbolic link` };
-    }
-    if (!lst.isFile()) {
-      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
-    }
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot open ${path}` };
-  }
-  const openFlags = fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0);
-  let fd = -1;
-  try {
-    fd = openSync(path, openFlags);
-    const st = fstatSync(fd);
-    if (!st.isFile()) {
-      return { ok: false, kind: "unreadable", detail: `${path} is not a regular file` };
-    }
-    if (st.size > maxBytes) {
-      return { ok: false, kind: "too-large", size: st.size };
-    }
-    const buf = Buffer.allocUnsafe(st.size);
-    let total = 0;
-    while (total < st.size) {
-      const n = readSync(fd, buf, total, st.size - total, total);
-      if (n <= 0) break;
-      total += n;
-    }
-    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, total) };
-  } catch {
-    return { ok: false, kind: "unreadable", detail: `cannot read ${path}` };
-  } finally {
-    if (fd >= 0) {
-      try {
-        closeSync(fd);
-      } catch {
-        // ignore
-      }
-    }
-  }
+  return readForeignElfFileBounded(path, maxBytes);
 }
 
 function rvaToFileOffset(sections: readonly PeSectionInfo[], rva: number): number | null {
@@ -645,64 +606,177 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
   }
   symbols.sort((a, b) => (a.rva !== b.rva ? a.rva - b.rva : a.name.localeCompare(b.name)));
 
-  // Parse Import Directory (DataDirectory[1])
+  // Parse Import Directory (DataDirectory[1]) and Delay-Load Import Directory (DataDirectory[13]).
+  // Fail closed when a non-empty import/delay-import directory points outside mapped sections so
+  // malformed descriptors can never silently bypass API policy enforcement.
   const imports: PeImportEntry[] = [];
   const importedDllSet = new Set<string>();
+  const parseThunkList = (
+    dllName: string,
+    lookupRva: number,
+    iatRva: number,
+    delayLoad: boolean,
+    rvaMode: boolean,
+  ): { ok: true } | { ok: false; code: string; message: string } => {
+    const lookupOff = rvaToFileOffset(sections, lookupRva);
+    if (lookupOff === null) {
+      return {
+        ok: false,
+        code: delayLoad ? "pe-bad-delay-imports" : "pe-bad-imports",
+        message: `${delayLoad ? "delay-load " : ""}import lookup table RVA 0x${lookupRva.toString(16)} for ${dllName} is unmapped`,
+      };
+    }
+    let thunkIdx = 0;
+    while (imports.length < MAX_PE_IMPORTS && lookupOff + (thunkIdx + 1) * 8 <= bytes.length) {
+      const lo = readU32LE(bytes, lookupOff + thunkIdx * 8);
+      const hi = readU32LE(bytes, lookupOff + thunkIdx * 8 + 4);
+      if (lo === 0 && hi === 0) break;
+      const entryIatRva = iatRva + thunkIdx * 8;
+      thunkIdx++;
+      if ((hi & 0x80000000) !== 0) {
+        const ord = lo & 0xffff;
+        imports.push({
+          dll: dllName,
+          name: `#${String(ord)}`,
+          ordinal: ord,
+          iat_rva: entryIatRva,
+          iat_vaddr: imageBase + entryIatRva,
+          delay_load: delayLoad,
+        });
+      } else {
+        let hnRva = lo;
+        if (!rvaMode) {
+          const fullVa = readU64LESafe(bytes, lookupOff + (thunkIdx - 1) * 8);
+          if (fullVa === null || fullVa < imageBase) {
+            return {
+              ok: false,
+              code: "pe-bad-delay-imports",
+              message: `delay-load hint/name VA for ${dllName} lies below ImageBase`,
+            };
+          }
+          hnRva = fullVa - imageBase;
+        }
+        const hintNameOff = rvaToFileOffset(sections, hnRva);
+        if (hintNameOff === null || hintNameOff + 3 > bytes.length) {
+          return {
+            ok: false,
+            code: delayLoad ? "pe-bad-delay-imports" : "pe-bad-imports",
+            message: `${delayLoad ? "delay-load " : ""}import hint/name RVA 0x${hnRva.toString(16)} for ${dllName} is out of bounds`,
+          };
+        }
+        const fnName = readCStringBounded(bytes, hintNameOff + 2, bytes.length, 512);
+        if (fnName === null || fnName.length === 0) {
+          return {
+            ok: false,
+            code: delayLoad ? "pe-bad-delay-imports" : "pe-bad-imports",
+            message: `${delayLoad ? "delay-load " : ""}import function name in ${dllName} is malformed`,
+          };
+        }
+        imports.push({
+          dll: dllName,
+          name: fnName,
+          ordinal: null,
+          iat_rva: entryIatRva,
+          iat_vaddr: imageBase + entryIatRva,
+          delay_load: delayLoad,
+        });
+      }
+    }
+    return { ok: true };
+  };
+
   if (!isCoffObj && numDataDirs > 1) {
     const impRva = readU32LE(bytes, dataDirOff + 8);
     const impSize = readU32LE(bytes, dataDirOff + 12);
-    if (impRva > 0 && impSize >= 20) {
+    if (impRva > 0 && impSize > 0) {
+      if (impSize < 20) {
+        return { ok: false, code: "pe-bad-imports", message: "PE32+ import directory shorter than 20 bytes" };
+      }
       const impOff = rvaToFileOffset(sections, impRva);
-      if (impOff !== null) {
-        let descIdx = 0;
-        while (descIdx < MAX_PE_IMPORT_DLLS && impOff + (descIdx + 1) * 20 <= bytes.length) {
-          const dOff = impOff + descIdx * 20;
-          const iltRva = readU32LE(bytes, dOff);
-          const nameRva = readU32LE(bytes, dOff + 12);
-          const iatRva = readU32LE(bytes, dOff + 16);
-          if (iltRva === 0 && nameRva === 0 && iatRva === 0) break;
-          descIdx++;
-          const dllNameOff = rvaToFileOffset(sections, nameRva);
-          const dllName =
-            dllNameOff !== null ? (readCStringBounded(bytes, dllNameOff, bytes.length, 256) ?? "") : "";
-          if (dllName.length === 0) continue;
-          importedDllSet.add(dllName);
-
-          const lookupRva = iltRva !== 0 ? iltRva : iatRva;
-          const lookupOff = rvaToFileOffset(sections, lookupRva);
-          if (lookupOff === null) continue;
-          let thunkIdx = 0;
-          while (imports.length < MAX_PE_IMPORTS && lookupOff + (thunkIdx + 1) * 8 <= bytes.length) {
-            const lo = readU32LE(bytes, lookupOff + thunkIdx * 8);
-            const hi = readU32LE(bytes, lookupOff + thunkIdx * 8 + 4);
-            if (lo === 0 && hi === 0) break;
-            const entryIatRva = iatRva + thunkIdx * 8;
-            thunkIdx++;
-            if ((hi & 0x80000000) !== 0) {
-              const ord = lo & 0xffff;
-              imports.push({
-                dll: dllName,
-                name: `#${String(ord)}`,
-                ordinal: ord,
-                iat_rva: entryIatRva,
-                iat_vaddr: imageBase + entryIatRva,
-              });
-            } else {
-              const hintNameOff = rvaToFileOffset(sections, lo);
-              if (hintNameOff === null || hintNameOff + 3 > bytes.length) continue;
-              const fnName = readCStringBounded(bytes, hintNameOff + 2, bytes.length, 512);
-              if (fnName !== null && fnName.length > 0) {
-                imports.push({
-                  dll: dllName,
-                  name: fnName,
-                  ordinal: null,
-                  iat_rva: entryIatRva,
-                  iat_vaddr: imageBase + entryIatRva,
-                });
-              }
-            }
-          }
+      if (impOff === null) {
+        return { ok: false, code: "pe-bad-imports", message: `PE32+ import directory RVA 0x${impRva.toString(16)} is unmapped` };
+      }
+      let descIdx = 0;
+      while (descIdx < MAX_PE_IMPORT_DLLS && impOff + (descIdx + 1) * 20 <= bytes.length) {
+        const dOff = impOff + descIdx * 20;
+        const iltRva = readU32LE(bytes, dOff);
+        const nameRva = readU32LE(bytes, dOff + 12);
+        const iatRva = readU32LE(bytes, dOff + 16);
+        if (iltRva === 0 && nameRva === 0 && iatRva === 0) break;
+        descIdx++;
+        const dllNameOff = rvaToFileOffset(sections, nameRva);
+        const dllName =
+          dllNameOff !== null ? (readCStringBounded(bytes, dllNameOff, bytes.length, 256) ?? "") : "";
+        if (dllName.length === 0) {
+          return { ok: false, code: "pe-bad-imports", message: `import descriptor #${String(descIdx)} has invalid DLL name RVA` };
         }
+        importedDllSet.add(dllName);
+        const lookupRva = iltRva !== 0 ? iltRva : iatRva;
+        const tRes = parseThunkList(dllName, lookupRva, iatRva, false, true);
+        if (tRes.ok === false) return tRes;
+      }
+    }
+  }
+
+  // Delay-Load Import Directory (DataDirectory[13], 32-byte ImgDelayDescr entries)
+  if (!isCoffObj && numDataDirs > 13) {
+    const delayRva = readU32LE(bytes, dataDirOff + 13 * 8);
+    const delaySize = readU32LE(bytes, dataDirOff + 13 * 8 + 4);
+    if (delayRva > 0 && delaySize > 0) {
+      if (delaySize < 32) {
+        return { ok: false, code: "pe-bad-delay-imports", message: "PE32+ delay-load import directory shorter than 32 bytes" };
+      }
+      const delayOff = rvaToFileOffset(sections, delayRva);
+      if (delayOff === null) {
+        return { ok: false, code: "pe-bad-delay-imports", message: `PE32+ delay-load directory RVA 0x${delayRva.toString(16)} is unmapped` };
+      }
+      let descIdx = 0;
+      while (descIdx < MAX_PE_IMPORT_DLLS && delayOff + (descIdx + 1) * 32 <= bytes.length) {
+        const dOff = delayOff + descIdx * 32;
+        const grAttrs = readU32LE(bytes, dOff + 0);
+        const rawDllName = readU32LE(bytes, dOff + 4);
+        const rawIat = readU32LE(bytes, dOff + 12);
+        const rawInt = readU32LE(bytes, dOff + 16);
+        if (grAttrs === 0 && rawDllName === 0 && rawIat === 0 && rawInt === 0) break;
+        descIdx++;
+        const rvaMode = (grAttrs & 1) !== 0;
+        const resolveField = (raw: number): number | null => {
+          if (raw === 0) return 0;
+          if (rvaMode) return raw;
+          if (raw < imageBase) return null;
+          return raw - imageBase;
+        };
+        const dllNameRva = resolveField(rawDllName);
+        const iatRva = resolveField(rawIat);
+        const intRva = resolveField(rawInt);
+        if (dllNameRva === null || dllNameRva === 0 || iatRva === null || intRva === null) {
+          return {
+            ok: false,
+            code: "pe-bad-delay-imports",
+            message: `delay-load descriptor #${String(descIdx)} has invalid DLL/INT/IAT address`,
+          };
+        }
+        const dllNameOff = rvaToFileOffset(sections, dllNameRva);
+        const dllName =
+          dllNameOff !== null ? (readCStringBounded(bytes, dllNameOff, bytes.length, 256) ?? "") : "";
+        if (dllName.length === 0) {
+          return {
+            ok: false,
+            code: "pe-bad-delay-imports",
+            message: `delay-load descriptor #${String(descIdx)} has unreadable DLL name`,
+          };
+        }
+        importedDllSet.add(dllName);
+        const lookupRva = intRva !== 0 ? intRva : iatRva;
+        if (lookupRva === 0) {
+          return {
+            ok: false,
+            code: "pe-bad-delay-imports",
+            message: `delay-load descriptor for ${dllName} has neither INT nor IAT`,
+          };
+        }
+        const tRes = parseThunkList(dllName, lookupRva, iatRva, true, rvaMode);
+        if (tRes.ok === false) return tRes;
       }
     }
   }
