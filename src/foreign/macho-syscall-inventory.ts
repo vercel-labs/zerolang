@@ -32,6 +32,7 @@ import {
   type ForeignMachOFileType,
   type ForeignMachOTargetId,
   type MachOCodeSignatureInfo,
+  type MachOSegment64,
   type MachOSymbolEntry,
   type ParsedForeignMachO,
 } from "./macho-symbols.ts";
@@ -202,8 +203,9 @@ function recoverArm64ConstantX16(
       continue;
     }
     if (ins.opName === "movn" && ins.immediate !== null) {
-      // Negative Mach traps on ARM64 are loaded via `movn x16, #(trap-1)` -> -(trap).
-      val = -1 - ins.immediate;
+      // `decode-arm64` already stores the bitwise-inverted value in `ins.immediate`
+      // (e.g. `movn x16, #43` -> `-44` = Mach trap `task_name_for_pid`); do NOT complement again!
+      val = ins.immediate;
       continue;
     }
     if (
@@ -466,9 +468,9 @@ function buildInventoryFromParsed(
 
     const dec = decodeForArch(archById(macho.arch_id) ?? DEFAULT_ARCH, slice);
     if (dec.ok === false) {
-      // Any undecodable executable range may hide outgoing branches targeting a syscall past its
-      // constant setup; mark whole-image CFG incomplete so no raw syscall can claim constant setup.
-      wholeImageHasUndecodableRange = true;
+      // Pure alignment/trap padding (`0x00`, `0x90`, `0xcc`) in an uncovered gap contains no branches;
+      // ANY other undecodable executable range (code OR executable data section) marks whole-image
+      // CFG incomplete, breaking constant syscall recovery AND disabling embedded-opcode exemptions!
       let isPurePaddingGap = symName === null;
       if (isPurePaddingGap) {
         for (let i = 0; i < slice.length; i++) {
@@ -479,7 +481,8 @@ function buildInventoryFromParsed(
           }
         }
       }
-      if ((isInsnSection || symName !== null) && !isPurePaddingGap) {
+      if (!isPurePaddingGap) {
+        wholeImageHasUndecodableRange = true;
         wholeImageHasUndecodableCodeRange = true;
       }
       // Fall back to byte-literal fail-closed scan if a range contains an unsupported opcode.
@@ -546,7 +549,11 @@ function buildInventoryFromParsed(
       isStubSection && isCanonicalMachOStubRange(macho.target, startVa, dec.insns, externalPointerSlots);
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
-      if (!canonicalStub && ins.opClass === "jmp_indirect") {
+      if (
+        (!canonicalStub && ins.opClass === "jmp_indirect") ||
+        ins.opClass === "call_indirect" ||
+        (ins.opClass === "call" && ins.branchTarget === null)
+      ) {
         wholeImageHasIndirectJump = true;
       }
       if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc" || ins.opClass === "call")) {
@@ -631,6 +638,61 @@ function buildInventoryFromParsed(
       }
     }
 
+    // Also discover control flow across EVERY unsectioned executable byte range inside executable
+    // LC_SEGMENT_64 segments (outside declared sections and after the Mach-O header/load commands),
+    // so a caller placed in unsectioned RX slack jumping past a helper's constant syscall setup is
+    // ALWAYS discovered and forces the helper's syscall to `unknown`!
+    const declaredSecSpans = macho.sections
+      .filter((s) => !s.isZeroFill && s.size > 0 && s.offset + s.size <= bytes.length)
+      .map((s) => ({ start: s.offset, end: s.offset + s.size }))
+      .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    const hasNonPadByte = (from: number, to: number): boolean => {
+      for (let p = from; p < to; p++) {
+        const b = bytes[p]!;
+        if (b !== 0x00 && b !== 0x90 && b !== 0xcc) return true;
+      }
+      return false;
+    };
+    const scanUnsectionedSubrange = (seg: MachOSegment64, uStart: number, uEnd: number): void => {
+      if (truncated || uEnd <= uStart || !hasNonPadByte(uStart, uEnd)) return;
+      // Trim leading/trailing pure zero padding so a compact caller embedded in zero slack decodes cleanly!
+      let a = uStart;
+      let b = uEnd;
+      while (a < b && bytes[a] === 0x00) a++;
+      while (b > a && bytes[b - 1] === 0x00) b--;
+      if (macho.target === "darwin-aarch64") {
+        // Align to 4-byte VM boundary on ARM64
+        const vaA = seg.vmaddr + (a - seg.fileoff);
+        const mis = vaA & 3;
+        if (mis !== 0 && a >= mis) a -= mis;
+        const lenRem = (b - a) & 3;
+        if (lenRem !== 0 && b + (4 - lenRem) <= uEnd) b += 4 - lenRem;
+      }
+      if (b > a) {
+        decodeAndRecordRange(null, seg.vmaddr + (a - seg.fileoff), a, b - a, false, false, true);
+      }
+    };
+    for (let i = 0; i < macho.segments.length && !truncated; i++) {
+      const seg = macho.segments[i]!;
+      const segExec = (seg.initprot & 4) !== 0 || (seg.maxprot & 4) !== 0;
+      if (!segExec || seg.filesize <= 0) continue;
+      const segEnd = Math.min(bytes.length, seg.fileoff + seg.filesize);
+      // Skip the Mach-O header + load commands prefix [0, cmds_end) (header bytes are still swept in Pass 4!).
+      let cursor = seg.fileoff === 0 ? Math.min(segEnd, macho.cmds_end) : seg.fileoff;
+      for (let j = 0; j < declaredSecSpans.length && !truncated; j++) {
+        const ds = declaredSecSpans[j]!;
+        if (ds.end <= cursor) continue;
+        if (ds.start >= segEnd) break;
+        if (ds.start > cursor) {
+          scanUnsectionedSubrange(seg, cursor, Math.min(ds.start, segEnd));
+        }
+        if (ds.end > cursor) cursor = Math.min(ds.end, segEnd);
+      }
+      if (!truncated && cursor < segEnd) {
+        scanUnsectionedSubrange(seg, cursor, segEnd);
+      }
+    }
+
     // Sorted whole-image entry/symbol/branch targets for O(log N) mid-instruction target checks.
     const sortedTargets = Array.from(wholeImageBranchTargetVas).sort((a, b) => a - b);
     const hasInteriorTargetVa = (insStartVa: number, insEndVa: number): boolean => {
@@ -678,6 +740,7 @@ function buildInventoryFromParsed(
             const insEndVa = startVa + insEnd;
             const midReachable =
               wholeImageHasIndirectJump ||
+              wholeImageHasUndecodableRange ||
               wholeImageHasUndecodableCodeRange ||
               hasInteriorTargetVa(insStartVa, insEndVa);
             for (let p = ins.offset; p + 2 <= insEnd; p++) {

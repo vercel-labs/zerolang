@@ -138,6 +138,7 @@ export type ParsedForeignMachO = {
   readonly filetype: ForeignMachOFileType;
   readonly flags: number;
   readonly pie: boolean;
+  readonly cmds_end: number;
   readonly entryoff: number | null;
   readonly segments: readonly MachOSegment64[];
   readonly sections: readonly MachOSection64[];
@@ -250,25 +251,82 @@ function readSleb128(
 }
 
 /**
+ * Reads the signed `lib_ordinal` of chained import `#ordinal` from `LC_DYLD_CHAINED_FIXUPS`.
+ * Returns `null` if out of bounds or unsupported format.
+ * Only positive ordinals (`1..dylibCount`) refer to a real external loaded dylib (0 = SELF, <0 = special).
+ */
+function readChainedImportLibOrdinal(
+  bytes: Uint8Array,
+  dataoff: number,
+  datasize: number,
+  importsOff: number,
+  importsFmt: number,
+  importsCount: number,
+  ordinal: number,
+): number | null {
+  if (ordinal < 0 || ordinal >= importsCount) return null;
+  if (importsFmt === 1) {
+    // DYLD_CHAINED_IMPORT (4 bytes): bits [7:0] = signed int8 lib_ordinal
+    const off = dataoff + importsOff + ordinal * 4;
+    if (off + 4 > dataoff + datasize || off + 4 > bytes.length) return null;
+    const raw = bytes[off]!;
+    return raw >= 128 ? raw - 256 : raw;
+  }
+  if (importsFmt === 2) {
+    // DYLD_CHAINED_IMPORT_ADDEND (8 bytes): bits [7:0] = signed int8 lib_ordinal
+    const off = dataoff + importsOff + ordinal * 8;
+    if (off + 8 > dataoff + datasize || off + 8 > bytes.length) return null;
+    const raw = bytes[off]!;
+    return raw >= 128 ? raw - 256 : raw;
+  }
+  if (importsFmt === 3) {
+    // DYLD_CHAINED_IMPORT_ADDEND64 (16 bytes): bits [15:0] = signed int16 lib_ordinal
+    const off = dataoff + importsOff + ordinal * 16;
+    if (off + 16 > dataoff + datasize || off + 16 > bytes.length) return null;
+    const raw = readU16LE(bytes, off);
+    return raw >= 32768 ? raw - 65536 : raw;
+  }
+  return null;
+}
+
+/**
  * Walks `LC_DYLD_CHAINED_FIXUPS` fixup chains and collects ONLY slot VAs whose actual chained
- * pointer entry has `bind === 1` and a valid external import ordinal (`< imports_count`).
- * Rebase entries (`bind === 0`) and unchained slots are NEVER added.
+ * pointer entry has `bind === 1` AND whose import entry has a real external dylib ordinal
+ * (`1 <= lib_ordinal <= dylibCount`). Self-imports (0), special ordinals (<0), and rebases
+ * (`bind === 0`) are NEVER added. Every loop step is charged against a strict work cap.
  */
 function collectVerifiedChainedBindSlots(
   bytes: Uint8Array,
   dataoff: number,
   datasize: number,
   segments: readonly MachOSegment64[],
+  dylibCount: number,
   out: Set<number>,
 ): void {
-  if (datasize < 28 || dataoff + datasize > bytes.length) return;
+  if (datasize < 28 || dataoff + datasize > bytes.length || dylibCount <= 0) return;
   const startsOff = readU32LE(bytes, dataoff + 4);
+  const importsOff = readU32LE(bytes, dataoff + 8);
   const importsCount = readU32LE(bytes, dataoff + 16);
-  if (importsCount === 0 || startsOff + 4 > datasize) return;
+  const importsFmt = readU32LE(bytes, dataoff + 20);
+  if (importsCount === 0 || startsOff + 4 > datasize || importsOff >= datasize) return;
   const segCount = readU32LE(bytes, dataoff + startsOff);
   if (segCount === 0 || startsOff + 4 + segCount * 4 > datasize) return;
-  let totalSteps = 0;
-  for (let s = 0; s < segCount && totalSteps < 65536; s++) {
+
+  const MAX_CHAINED_WORK = 65536;
+  const maxSlots = Math.min(65536, Math.floor(bytes.length / 8));
+  let work = 0;
+
+  // Pre-index segments by fileoff in O(segments) so inner loops never rescan segments.
+  const segByFileOff = new Map<number, MachOSegment64>();
+  for (let k = 0; k < segments.length; k++) {
+    const seg = segments[k]!;
+    if (seg.filesize > 0 && !segByFileOff.has(seg.fileoff)) {
+      segByFileOff.set(seg.fileoff, seg);
+    }
+  }
+
+  for (let s = 0; s < segCount && work < MAX_CHAINED_WORK; s++) {
+    work++;
     const segInfoRel = readU32LE(bytes, dataoff + startsOff + 4 + s * 4);
     if (segInfoRel === 0) continue;
     const base = dataoff + startsOff + segInfoRel;
@@ -279,35 +337,42 @@ function collectVerifiedChainedBindSlots(
     const pageCount = readU16LE(bytes, base + 20);
     if (segOffset === null || pageSize === 0 || (pageSize & (pageSize - 1)) !== 0) continue;
     if (base + 22 + pageCount * 2 > dataoff + datasize) continue;
-    // Supported 64-bit chained pointer formats:
-    // 1=ARM64E, 2=PTR_64, 6=PTR_64_OFFSET, 7=ARM64E_USERLAND, 12=ARM64E_USERLAND24
     const isPtr64 = ptrFmt === 2 || ptrFmt === 6;
     const isArm64e = ptrFmt === 1 || ptrFmt === 7 || ptrFmt === 12;
     if (!isPtr64 && !isArm64e) continue;
     const stride = isPtr64 ? 4 : 8;
-    // Match segment by fileoff (fallback to segments[s])
-    let seg: MachOSegment64 | null = null;
-    for (let k = 0; k < segments.length; k++) {
-      if (segments[k]!.fileoff === segOffset && segments[k]!.filesize > 0) {
-        seg = segments[k]!;
-        break;
-      }
-    }
-    if (seg === null && s < segments.length) seg = segments[s]!;
+    const seg = segByFileOff.get(segOffset) ?? (s < segments.length ? segments[s]! : null);
     if (seg === null) continue;
-    for (let pg = 0; pg < pageCount && totalSteps < 65536; pg++) {
+    for (let pg = 0; pg < pageCount && work < MAX_CHAINED_WORK && out.size < maxSlots; pg++) {
+      work++;
       const pageStart = readU16LE(bytes, base + 22 + pg * 2);
       if (pageStart === 0xffff || (pageStart & 0x8000) !== 0) continue;
       let curOff = segOffset + pg * pageSize + pageStart;
-      while (curOff + 8 <= seg.fileoff + seg.filesize && curOff + 8 <= bytes.length && totalSteps < 65536) {
-        totalSteps++;
+      while (
+        curOff + 8 <= seg.fileoff + seg.filesize &&
+        curOff + 8 <= bytes.length &&
+        work < MAX_CHAINED_WORK &&
+        out.size < maxSlots
+      ) {
+        work++;
         const lo = readU32LE(bytes, curOff);
         const hi = readU32LE(bytes, curOff + 4);
         const isBind = (hi & 0x80000000) !== 0;
         const next = isPtr64 ? (hi >>> 19) & 0xfff : (hi >>> 19) & 0x7ff;
         const ordinal = isPtr64 || ptrFmt === 12 ? lo & 0x00ffffff : lo & 0x0000ffff;
         if (isBind && ordinal < importsCount) {
-          out.add(seg.vmaddr + (curOff - seg.fileoff));
+          const libOrd = readChainedImportLibOrdinal(
+            bytes,
+            dataoff,
+            datasize,
+            importsOff,
+            importsFmt,
+            importsCount,
+            ordinal,
+          );
+          if (libOrd !== null && libOrd >= 1 && libOrd <= dylibCount) {
+            out.add(seg.vmaddr + (curOff - seg.fileoff));
+          }
         }
         if (next === 0) break;
         curOff += next * stride;
@@ -318,37 +383,42 @@ function collectVerifiedChainedBindSlots(
 
 /**
  * Walks classic `LC_DYLD_INFO` / `LC_DYLD_INFO_ONLY` bind or lazy-bind opcode stream and collects
- * ONLY slot VAs explicitly bound to an external dylib (`dylibOrdinal > 0`).
+ * ONLY slot VAs explicitly bound to an external dylib (`1 <= dylibOrdinal <= dylibCount`).
+ * Charges every opcode AND every emitted bound slot against strict work and file-size caps.
  */
 function collectVerifiedDyldInfoBindSlots(
   bytes: Uint8Array,
   off: number,
   size: number,
   segments: readonly MachOSegment64[],
+  dylibCount: number,
   out: Set<number>,
 ): void {
-  if (size === 0 || off + size > bytes.length) return;
+  if (size === 0 || off + size > bytes.length || dylibCount <= 0) return;
   const end = off + size;
+  const MAX_DYLD_WORK = 65536;
+  const maxSlots = Math.min(65536, Math.floor(bytes.length / 8));
   let pos = off;
   let dylibOrdinal = 0;
   let segIndex = -1;
   let segOffset = 0;
-  let steps = 0;
+  let work = 0;
   const recordSlot = (): void => {
-    if (dylibOrdinal > 0 && segIndex >= 0 && segIndex < segments.length) {
+    work++;
+    if (out.size >= maxSlots) return;
+    if (dylibOrdinal >= 1 && dylibOrdinal <= dylibCount && segIndex >= 0 && segIndex < segments.length) {
       const seg = segments[segIndex]!;
       if (segOffset >= 0 && segOffset + 8 <= seg.vmsize) {
         out.add(seg.vmaddr + segOffset);
       }
     }
   };
-  while (pos < end && steps < 65536) {
-    steps++;
+  while (pos < end && work < MAX_DYLD_WORK && out.size < maxSlots) {
+    work++;
     const b = bytes[pos++]!;
     const opcode = b & 0xf0;
     const imm = b & 0x0f;
     if (opcode === 0x00) {
-      // BIND_OPCODE_DONE (in lazy bind streams, continues to next entry)
       continue;
     } else if (opcode === 0x10) {
       dylibOrdinal = imm;
@@ -358,14 +428,14 @@ function collectVerifiedDyldInfoBindSlots(
       dylibOrdinal = u.value;
       pos = u.nextPos;
     } else if (opcode === 0x30) {
-      // SET_DYLIB_SPECIAL_IMM (signed 4-bit; <= 0 means self/main/flat -> not verified external dylib!)
       dylibOrdinal = imm === 0 ? 0 : imm - 16;
     } else if (opcode === 0x40) {
-      // SET_SYMBOL_TRAILING_FLAGS_IMM: skip null-terminated symbol name
-      while (pos < end && bytes[pos] !== 0) pos++;
+      while (pos < end && bytes[pos] !== 0 && work < MAX_DYLD_WORK) {
+        pos++;
+        work++;
+      }
       if (pos < end) pos++;
     } else if (opcode === 0x50) {
-      // SET_TYPE_IMM
       continue;
     } else if (opcode === 0x60) {
       const s = readSleb128(bytes, pos, end);
@@ -401,8 +471,7 @@ function collectVerifiedDyldInfoBindSlots(
       const skip = readUleb128(bytes, pos, end);
       if (skip === null) break;
       pos = skip.nextPos;
-      const n = Math.min(cnt.value, 4096);
-      for (let i = 0; i < n; i++) {
+      for (let i = 0; i < cnt.value && work < MAX_DYLD_WORK && out.size < maxSlots; i++) {
         recordSlot();
         segOffset += 8 + skip.value;
       }
@@ -1038,11 +1107,32 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   // external binding entry (e.g., rebases or unverified GOT metadata) are NEVER trusted.
   const verifiedDyldBindSlots = new Set<number>();
   if (hasChainedFixups) {
-    collectVerifiedChainedBindSlots(bytes, chainedFixupsOff, chainedFixupsSize, segments, verifiedDyldBindSlots);
+    collectVerifiedChainedBindSlots(
+      bytes,
+      chainedFixupsOff,
+      chainedFixupsSize,
+      segments,
+      dylibs.length,
+      verifiedDyldBindSlots,
+    );
   }
   if (hasDyldInfo) {
-    collectVerifiedDyldInfoBindSlots(bytes, dyldBindOff, dyldBindSize, segments, verifiedDyldBindSlots);
-    collectVerifiedDyldInfoBindSlots(bytes, dyldLazyBindOff, dyldLazyBindSize, segments, verifiedDyldBindSlots);
+    collectVerifiedDyldInfoBindSlots(
+      bytes,
+      dyldBindOff,
+      dyldBindSize,
+      segments,
+      dylibs.length,
+      verifiedDyldBindSlots,
+    );
+    collectVerifiedDyldInfoBindSlots(
+      bytes,
+      dyldLazyBindOff,
+      dyldLazyBindSize,
+      segments,
+      dylibs.length,
+      verifiedDyldBindSlots,
+    );
   }
 
   // Resolve verified external GOT / lazy-pointer slots (`S_NON_LAZY_SYMBOL_POINTERS` / `S_LAZY_SYMBOL_POINTERS`)
@@ -1092,6 +1182,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       filetype,
       flags,
       pie: (flags & 0x200000) !== 0,
+      cmds_end: cmdsEnd,
       entryoff,
       segments,
       sections,

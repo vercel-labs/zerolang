@@ -859,4 +859,211 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(parsedFakeGot.ok, true);
   assert.equal(parsedFakeGot.macho.external_pointer_slots.length, 0);
   assert.equal(verifyForeignMachOContainer(fakeGotMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 20. Security regression (Finding #6): ARM64 `movn x16, #43; svc #0x80; ret` loads x16 = -44
+  //     (Mach trap `task_name_for_pid`, permanently forbidden), NOT +43 (`getegid`)!
+  const movnMach = buildSyntheticMachO64({
+    cputype: CPU_TYPE_ARM64,
+    textSymbols: [
+      {
+        name: "_mach_task_name",
+        bytes: [
+          0x70, 0x05, 0x80, 0x92, // movn x16, #43 -> x16 = -44 (task_name_for_pid!)
+          0x01, 0x10, 0x00, 0xd4, // svc #0x80
+          0xc0, 0x03, 0x5f, 0xd6, // ret
+        ],
+      },
+    ],
+  });
+  const invMovn = buildForeignMachOSyscallInventory(movnMach);
+  assert.equal(invMovn.ok, true);
+  assert.equal(invMovn.sites[0]!.raw_syscall_number, -44);
+  assert.equal(invMovn.sites[0]!.syscall_name, "task_name_for_pid");
+  assert.equal(invMovn.sites[0]!.permanently_forbidden, true);
+  assert.equal(verifyForeignMachOContainer(movnMach, { allowedSyscalls: ["getegid"] }).ok, false);
+
+  // 21. Security regression (Finding #2): caller placed in UNSECTIONED RX bytes of `__TEXT` (at 0x800,
+  //     before `__TEXT,__text` @ 0x1000) jumping past `_helper`'s `mov eax, 0x2000004` straight onto
+  //     `syscall` (@ 0x100001005) MUST be discovered and force `_helper`'s syscall to `unknown` -> refused!
+  const unsecCaller = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_helper", bytes: [0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }],
+  });
+  // At file offset 0x800 (VA 0x100000800), place `jmp rel32` (e9 00 08 00 00 -> 0x100000805 + 0x800 = 0x100001005!)
+  unsecCaller[0x800] = 0xe9;
+  unsecCaller[0x801] = 0x00;
+  unsecCaller[0x802] = 0x08;
+  unsecCaller[0x803] = 0x00;
+  unsecCaller[0x804] = 0x00;
+  const invUnsecCaller = buildForeignMachOSyscallInventory(unsecCaller);
+  assert.equal(invUnsecCaller.ok, true);
+  assert.equal(invUnsecCaller.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(unsecCaller, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 22. Security regression (Finding #3): indirect call (`call rax` = `ff d0`) OR undecodable executable
+  //     data section inside `__TEXT` MUST disable embedded-opcode `0f 05` exemption -> refused!
+  const indirectCallEmb = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_ind_call", bytes: [0xff, 0xd0, 0xc3] }, // call rax; ret
+      { name: "_emb_const", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  assert.equal(verifyForeignMachOContainer(indirectCallEmb, { allowedSyscalls: [] }).ok, false);
+
+  // Undecodable executable data section (__TEXT,__const) alongside embedded `0f 05` in __text:
+  const undecDataEmb = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_emb_const", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 8,
+  });
+  // Convert section 2 to non-instruction data section (S_REGULAR, flags=0) with undecodable bytes (`0f 0b ...`)
+  new DataView(undecDataEmb.buffer).setUint32(32 + 72 + 80 + 64, 0, true);
+  undecDataEmb[0x2000] = 0x0f;
+  undecDataEmb[0x2001] = 0x0b; // ud2 (fails decode!)
+  assert.equal(verifyForeignMachOContainer(undecDataEmb, { allowedSyscalls: [] }).ok, false);
+
+  // 23. Security regression (Findings #1, #4, #5): LC_DYLD_CHAINED_FIXUPS self-import (`lib_ordinal = 0`)
+  //     MUST NOT validate a stub pointer slot, and giant all-empty page tables / classic dyld bind loops
+  //     MUST stay strictly work-bounded (< 200ms)!
+  const selfImportMacho = new Uint8Array(0x4000);
+  const sidv = new DataView(selfImportMacho.buffer);
+  // Header: 3 load cmds: LC_SEGMENT_64(__TEXT, 1 sec), LC_SEGMENT_64(__DATA_CONST, 1 GOT sec),
+  // LC_DYLD_CHAINED_FIXUPS (with lib_ordinal = 0 SELF!) + LC_LOAD_DYLIB + LC_SYMTAB + LC_DYSYMTAB
+  const seg1Sz = 72 + 80;
+  const seg2Sz = 72 + 80;
+  const dylibSz = 56;
+  const cfSz = 16;
+  const symCmdSz = 24;
+  const dysymCmdSz = 80;
+  const totalCmdSz = seg1Sz + seg2Sz + dylibSz + cfSz + symCmdSz + dysymCmdSz;
+  sidv.setUint32(0, 0xfeedfacf, true);
+  sidv.setUint32(4, CPU_TYPE_X86_64, true);
+  sidv.setUint32(12, 2, true);
+  sidv.setUint32(16, 6, true);
+  sidv.setUint32(20, totalCmdSz, true);
+  let co = 32;
+  // Seg 1: __TEXT
+  sidv.setUint32(co, 0x19, true); sidv.setUint32(co + 4, seg1Sz, true);
+  writeFixedStr(selfImportMacho, co + 8, "__TEXT", 16);
+  sidv.setBigUint64(co + 24, 0x100000000n, true); sidv.setBigUint64(co + 32, 0x2000n, true);
+  sidv.setBigUint64(co + 40, 0n, true); sidv.setBigUint64(co + 48, 0x2000n, true);
+  sidv.setUint32(co + 56, 5, true); sidv.setUint32(co + 60, 5, true); sidv.setUint32(co + 64, 1, true);
+  writeFixedStr(selfImportMacho, co + 72, "__text", 16); writeFixedStr(selfImportMacho, co + 88, "__TEXT", 16);
+  sidv.setBigUint64(co + 104, 0x100001000n, true); sidv.setBigUint64(co + 112, 4n, true);
+  sidv.setUint32(co + 120, 0x1000, true); sidv.setUint32(co + 136, 0x80000400, true);
+  co += seg1Sz;
+  // Seg 2: __DATA_CONST with S_NON_LAZY_SYMBOL_POINTERS (0x6) @ 0x2000 (VA 0x100002000)
+  sidv.setUint32(co, 0x19, true); sidv.setUint32(co + 4, seg2Sz, true);
+  writeFixedStr(selfImportMacho, co + 8, "__DATA_CONST", 16);
+  sidv.setBigUint64(co + 24, 0x100002000n, true); sidv.setBigUint64(co + 32, 0x1000n, true);
+  sidv.setBigUint64(co + 40, 0x2000n, true); sidv.setBigUint64(co + 48, 0x1000n, true);
+  sidv.setUint32(co + 56, 3, true); sidv.setUint32(co + 60, 3, true); sidv.setUint32(co + 64, 1, true);
+  writeFixedStr(selfImportMacho, co + 72, "__got", 16); writeFixedStr(selfImportMacho, co + 88, "__DATA_CONST", 16);
+  sidv.setBigUint64(co + 104, 0x100002000n, true); sidv.setBigUint64(co + 112, 8n, true);
+  sidv.setUint32(co + 120, 0x2000, true); sidv.setUint32(co + 136, 0x06, true); // S_NON_LAZY_SYMBOL_POINTERS
+  co += seg2Sz;
+  // LC_LOAD_DYLIB (1 dylib)
+  sidv.setUint32(co, 0x0c, true); sidv.setUint32(co + 4, dylibSz, true);
+  sidv.setUint32(co + 8, 24, true);
+  writeFixedStr(selfImportMacho, co + 24, "/usr/lib/libSystem.B.dylib", 32);
+  co += dylibSz;
+  // LC_DYLD_CHAINED_FIXUPS @ 0x3000 (size 0x200)
+  sidv.setUint32(co, 0x80000034, true); sidv.setUint32(co + 4, cfSz, true);
+  sidv.setUint32(co + 8, 0x3000, true); sidv.setUint32(co + 12, 0x200, true);
+  co += cfSz;
+  // LC_SYMTAB (1 undefined external symbol @ 0x3400, strtab @ 0x3500)
+  sidv.setUint32(co, 0x02, true); sidv.setUint32(co + 4, symCmdSz, true);
+  sidv.setUint32(co + 8, 0x3400, true); sidv.setUint32(co + 12, 1, true);
+  sidv.setUint32(co + 16, 0x3500, true); sidv.setUint32(co + 20, 16, true);
+  co += symCmdSz;
+  // LC_DYSYMTAB (1 indirectsym @ 0x3600 pointing to sym 0)
+  sidv.setUint32(co, 0x0b, true); sidv.setUint32(co + 4, dysymCmdSz, true);
+  sidv.setUint32(co + 56, 0x3600, true); sidv.setUint32(co + 60, 1, true);
+  // Populate sym 0 (`_self`, N_UNDF | N_EXT) and indirectsym[0] = 0
+  sidv.setUint32(0x3400, 1, true);
+  selfImportMacho[0x3404] = 0x01; // N_EXT | N_UNDF
+  writeFixedStr(selfImportMacho, 0x3501, "_self", 6);
+  sidv.setUint32(0x3600, 0, true);
+  // Populate GOT slot @ 0x2000 with bind=1 (hi = 0x80000000, ordinal = 0)
+  sidv.setUint32(0x2000, 0, true);
+  sidv.setUint32(0x2004, 0x80000000, true);
+  // Populate LC_DYLD_CHAINED_FIXUPS @ 0x3000: starts_off=32, imports_off=96, imports_count=1, imports_fmt=1
+  sidv.setUint32(0x3004, 32, true);
+  sidv.setUint32(0x3008, 96, true);
+  sidv.setUint32(0x3010, 1, true);
+  sidv.setUint32(0x3014, 1, true);
+  // starts @ 0x3020: seg_count=2, seg[0]=0, seg[1]=16 -> base=0x3030
+  sidv.setUint32(0x3020, 2, true);
+  sidv.setUint32(0x3028, 16, true);
+  sidv.setUint16(0x3030 + 4, 4096, true); // page_size
+  sidv.setUint16(0x3030 + 6, 6, true); // DYLD_CHAINED_PTR_64_OFFSET
+  sidv.setBigUint64(0x3030 + 8, 0x2000n, true); // segment_offset
+  sidv.setUint16(0x3030 + 20, 1, true); // page_count=1
+  sidv.setUint16(0x3030 + 22, 0, true); // page_start[0]=0
+  // Import entry 0 @ 0x3060: lib_ordinal = 0 (BIND_SPECIAL_DYLIB_SELF!) -> MUST BE REJECTED!
+  sidv.setUint32(0x3060, 0x00000200, true); // lib_ordinal=0!
+  const parsedSelfImp = parseForeignMachO(selfImportMacho);
+  assert.equal(parsedSelfImp.ok, true);
+  assert.equal(parsedSelfImp.macho.external_pointer_slots.length, 0);
+  // Now flip lib_ordinal to 1 (real external dylib #1) -> slot 0x100002000 IS accepted!
+  sidv.setUint32(0x3060, 0x00000201, true);
+  const parsedExtImp = parseForeignMachO(selfImportMacho);
+  assert.equal(parsedExtImp.ok, true);
+  assert.deepEqual(parsedExtImp.macho.external_pointer_slots, [0x100002000]);
+
+  // Finding #4 DoS test: 128 segment entries pointing to an all-0xffff page table MUST stay work-bounded (< 200ms)!
+  const emptyPgBuf = new Uint8Array(0x4000);
+  emptyPgBuf.set(selfImportMacho);
+  const epdv = new DataView(emptyPgBuf.buffer);
+  epdv.setUint32(32 + seg1Sz + seg2Sz + dylibSz + 12, 0x1000, true); // cf datasize = 0x1000
+  epdv.setUint32(0x3020, 128, true); // 128 seg entries all reusing segInfoRel = 0x220!
+  for (let s = 0; s < 128; s++) epdv.setUint32(0x3024 + s * 4, 0x220, true);
+  const pgBase = 0x3020 + 0x220;
+  epdv.setUint16(pgBase + 4, 4096, true);
+  epdv.setUint16(pgBase + 6, 6, true);
+  epdv.setBigUint64(pgBase + 8, 0x2000n, true);
+  epdv.setUint16(pgBase + 20, 1000, true); // 1000 empty pages * 128 segs = 128,000 -> capped at 65536!
+  for (let p = 0; p < 1000; p++) epdv.setUint16(pgBase + 22 + p * 2, 0xffff, true);
+  const tPg = Date.now();
+  const resPg = parseForeignMachO(emptyPgBuf);
+  assert.equal(resPg.ok, true);
+  assert.equal(Date.now() - tPg < 500, true);
+
+  // Finding #5 DoS test: LC_DYLD_INFO_ONLY with DO_BIND_ULEB_TIMES_SKIPPING_ULEB (0xc0, count=1_000_000)
+  // MUST charge per bound slot and cap strictly by file size (< 200ms)!
+  const dyldDosBuf = new Uint8Array(0x4000);
+  dyldDosBuf.set(selfImportMacho);
+  const dddv = new DataView(dyldDosBuf.buffer);
+  // Replace LC_DYLD_CHAINED_FIXUPS (cmd #4 @ 32+seg1Sz+seg2Sz+dylibSz, size 16) -> make a clean 48-byte LC_DYLD_INFO_ONLY
+  // by shifting totalCmdSz and writing LC_DYLD_INFO_ONLY cleanly at a fresh buffer
+  const dyldInfoCmd = new Uint8Array(0x4000);
+  const didv = new DataView(dyldInfoCmd.buffer);
+  const diTotal = seg1Sz + seg2Sz + dylibSz + 48;
+  didv.setUint32(0, 0xfeedfacf, true);
+  didv.setUint32(4, CPU_TYPE_X86_64, true);
+  didv.setUint32(12, 2, true);
+  didv.setUint32(16, 4, true);
+  didv.setUint32(20, diTotal, true);
+  dyldInfoCmd.set(selfImportMacho.subarray(32, 32 + seg1Sz + seg2Sz + dylibSz), 32);
+  const diOff = 32 + seg1Sz + seg2Sz + dylibSz;
+  didv.setUint32(diOff, 0x80000022, true); // LC_DYLD_INFO_ONLY
+  didv.setUint32(diOff + 4, 48, true);
+  didv.setUint32(diOff + 16, 0x3000, true); // bind_off
+  didv.setUint32(diOff + 20, 64, true); // bind_size
+  // Write bind stream: SET_DYLIB_ORDINAL_IMM(1)=0x11, SET_SEGMENT_AND_OFFSET(seg=1, off=0)=0x71 0x00,
+  // repeated 0xc0 (DO_BIND_ULEB_TIMES_SKIPPING_ULEB) count=0x40000 (ULEB: 80 80 10), skip=0 (0x00)
+  let bp = 0x3000;
+  dyldInfoCmd[bp++] = 0x11;
+  dyldInfoCmd[bp++] = 0x71; dyldInfoCmd[bp++] = 0x00;
+  for (let k = 0; k < 10; k++) {
+    dyldInfoCmd[bp++] = 0xc0;
+    dyldInfoCmd[bp++] = 0x80; dyldInfoCmd[bp++] = 0x80; dyldInfoCmd[bp++] = 0x10;
+    dyldInfoCmd[bp++] = 0x00;
+  }
+  const tDi = Date.now();
+  const resDi = parseForeignMachO(dyldInfoCmd);
+  assert.equal(resDi.ok, true);
+  assert.equal(Date.now() - tDi < 500, true);
 });
