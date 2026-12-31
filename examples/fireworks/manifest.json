@@ -4,12 +4,14 @@
   "id": "examples/fireworks",
   "version": "0.0.0",
   "files": {
-    "intent.md": "sha256:be0a3a69765051f16cd0470fed3d159cfde8bee1c0f8af31f938749270fdafc4",
-    "src/aarch64/fireworks.hex": "sha256:b37870830d814a9580efa7ab422c34698d9a1b420ad289c864816167e980f140",
+    "intent.md": "sha256:9eb73f3b8f5498ce5c8ede8a3ccf1fd2497fd5969d908b8a91217ebf042a8de0",
+    "project.json": "sha256:2baa21c5df86b9ead3558fb9de1d27b0bd1083e1696f9bcf641661d00c701b5f",
+    "src/aarch64/fireworks.hex": "sha256:412f1b0962ff075a8538ffb3b29fa7c08243df657c721a0ac1641b36b31b92d6",
     "src/wasm32/fireworks-threads.hex": "sha256:4f015b2608c931442655df885a923e8a3e035ac66f1c06f92ace68cefa8e7937",
     "src/wasm32/fireworks.hex": "sha256:b2a41fd4e39ae49e1ba9af8fc76f916c28cda85486e08c12b6aecbcf08ae9c29",
-    "tests/fireworks.test.ts": "sha256:84219fca32fa4c8061baf8d66385c56dc9faf181a3d20f10766170f8ee199137"
+    "tests/fireworks.test.ts": "sha256:e01471cd8b3fbf25fc7106d1f7732fa2cfea72d203b2e61810c9d54998ef3e33",
+    "tests/public.json": "sha256:be640f26884ad2467a22595388635ebd0f7e71b580e1a7808b1ea0efdfc7516f"
   },
-  "bundle_digest": "sha256:c70a622016bb24b24a0e720cf852f5772b5b03af55022a5f8d5a8ae313c65839",
-  "tests_digest": "sha256:73fc028686f406779920b7583fcce7a5750ec0b488fab67743e43dce18848156"
+  "bundle_digest": "sha256:8497ff4b9a466f88f9f6323ca8bc76ad8c4b277728b02394342fb21d6083f30b",
+  "tests_digest": "sha256:46288eb6ca911852528d83a5ceb3479c84fada2f30561862ca7e00472ae0b748"
 }

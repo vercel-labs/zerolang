@@ -2,9 +2,11 @@
 
 ## Purpose
 
-Play an 18-second fireworks show over a city at night, live in a browser, with sound.
+Play an 18-second fireworks show over a city at night, with sound: live in a browser, and as frames and a WAV from an AArch64 Linux program.
 
-The simulation, the skyline and the sound run in WebAssembly (`wasm32-browser` with fixed-width `v128` SIMD and no host imports). A WebGPU draw pass (`fireworks.wgsl` and `index.html`) turns them into the picture. Every instruction in both modules comes from `src/wasm32/`, written by hand or copied unchanged from the catalog.
+In the browser, the simulation, the skyline and the sound run in WebAssembly (`wasm32-browser` with fixed-width `v128` SIMD and no host imports). A WebGPU draw pass (`fireworks.wgsl` and `index.html`) turns them into the picture. Every instruction in both modules comes from `src/wasm32/`, written by hand or copied unchanged from the catalog.
+
+The AArch64 program (`src/aarch64/fireworks.hex`) is static, uses no libc and draws the whole picture on the CPU.
 
 ## Users
 
@@ -20,16 +22,21 @@ The simulation, the skyline and the sound run in WebAssembly (`wasm32-browser` w
 5. The full square picture is always visible, whatever the shape of the window
 6. The threaded module gives the same result as the single-threaded one with any number of workers
 7. The page works on one thread without the cross-origin headers, and shows a message without WebGPU
-8. Every function in both modules passes `zero verify-wasm-leaf`, and every AArch64 routine passes `zero verify-leaf`
+8. Every function in both modules passes `zero verify-wasm-leaf`, and the AArch64 program passes `zero verify-elf`
+9. The AArch64 program writes the same frames and the same WAV on every run. It writes the WAV to file descriptor 3, only when it draws frame 0
+10. The address of the page can set the number of workers, but never more than four or the number of cores
 
 ## Out of scope
 
 - Interaction with the fireworks, other shows or other lengths
 - Drawing without WebGPU
-- An AArch64 program that draws or plays sound
+- An AArch64 program that opens a window, plays sound or encodes video
+- The same picture from the page and the AArch64 program
 
 ## Trade-offs
 
 - Memory is fixed at 16 MiB. The sound, the skyline and the smoke use the same memory one after another
-- The modules do not use relaxed SIMD, so the smoke can differ from the AArch64 routines by rounding
+- The modules do not use relaxed SIMD, so the smoke can differ from the AArch64 program by rounding
+- The AArch64 program holds its pages of tables and code apart, which costs 2,764 bytes of zeros
+- `zero verify-elf` does not prove memory bounds in the AArch64 program
 - `fireworks.wasm` and `fireworks-threads.wasm` are committed because the static page fetches them directly

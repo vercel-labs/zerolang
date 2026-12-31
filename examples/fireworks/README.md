@@ -32,7 +32,8 @@ The picture is always the full 1080x1080 square, scaled to fit the window.
 | --- | --- |
 | `src/wasm32/fireworks.hex` | Simulation, skyline and sound, 48 functions |
 | `src/wasm32/fireworks-threads.hex` | The simulation step on shared memory, 35 functions |
-| `src/aarch64/fireworks.hex` | The same simulation step for AArch64, 15 routines |
+| `src/aarch64/fireworks.hex` | The whole show as an AArch64 Linux program, picture and sound |
+| `project.json` | Where each routine sits in the AArch64 program, for `zero verify-elf` |
 | `fireworks.wasm`, `fireworks-threads.wasm` | Packed from the two wasm32 sources |
 | `fireworks.wgsl` | Draw passes |
 
@@ -42,21 +43,38 @@ Threads need their own module. It imports shared memory and `fireworks.wasm` own
 
 ## AArch64
 
-`src/aarch64/fireworks.hex` holds 14 hand-written routines and `particle_step_trail_3d` from the catalog. Each routine sits at the offset its heading gives, because `step` and `sim` call the others.
+`src/aarch64/fireworks.hex` is a static Linux program with no libc. It draws the 1,080 frames on the CPU and makes the soundtrack:
 
-The routines take a pointer to the 16 MiB show state in `x0`. The state has the same layout as the wasm memory, and its first 64 KiB starts as the tables in `fireworks.wasm`. Call `lattice` once, then `step` for each frame, then `blend` before drawing.
+```sh
+zero pack --file examples/fireworks/src/aarch64/fireworks.hex --out fireworks --executable
+printf '\0\0\0\0\70\4\0\0\1\0\0\0' | ./fireworks > frames.rgb 3> sound.wav
+```
 
-There is no AArch64 drawing, skyline or sound here, so the file does not make a picture on its own.
+Standard input takes three little-endian `u32` values: the first frame, the end frame and the step. Here they are 0, 1080 and 1. Frames go to standard output as raw 1080x1080 RGB, 60 a second, which is 3.8 GB for the whole show. The WAV goes to file descriptor 3, and only when the first frame is 0. Without `3>`, the program draws the picture and skips the sound.
+
+To make a video, pipe the frames to FFmpeg:
+
+```sh
+printf '\0\0\0\0\70\4\0\0\1\0\0\0' | ./fireworks 3> sound.wav |
+  ffmpeg -f rawvideo -pixel_format rgb24 -video_size 1080x1080 -framerate 60 -i - -i sound.wav -pix_fmt yuv420p fireworks.mp4
+```
+
+The picture is not the same as the live page, which draws with WebGPU.
+
+The file is 19,776 bytes: 11,584 of code, 5,140 of tables, 288 of headers, and 2,764 of zeros that keep the tables off the executable pages. It used 178 MiB of memory in a full run, measured with 4 KiB pages.
 
 ## Check it
 
 ```sh
 zero verify-wasm-leaf --wasm examples/fireworks/fireworks.wasm --target wasm32-browser
 zero verify-wasm-leaf --wasm examples/fireworks/fireworks-threads.wasm --target wasm32-browser-threads --worker-only
+zero verify-elf --elf fireworks --project examples/fireworks --layout standalone --max-bss-bytes 268435456
 node --test examples/fireworks/tests/fireworks.test.ts
 ```
 
-The test also verifies every AArch64 routine and checks that both `.wasm` files match their sources. It does not test the drawing.
+`verify-elf` checks the AArch64 program's layout, instructions, jumps, returns and system calls. It does not prove that memory accesses stay in bounds.
+
+The test also checks that both `.wasm` files match their sources. On AArch64 Linux it runs the program and compares frame 0 and the soundtrack with known digests. It does not test the WebGPU drawing.
 
 After a change to a wasm32 source, pack it again:
 

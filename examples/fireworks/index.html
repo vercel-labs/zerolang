@@ -98,7 +98,7 @@ async function threaded(module, count) {
 
 async function createRunner(module) {
   const cores = navigator.hardwareConcurrency || 1, asked = Number(query.get("threads"));
-  const count = asked || Math.min(4, cores >> 1);
+  const count = Number.isInteger(asked) && asked > 0 ? Math.min(asked, 4, cores) : Math.min(4, cores >> 1);
   if (count > 1 && window.crossOriginIsolated) {
     try { return await threaded(module, count); } catch (err) { console.warn("Using one thread:", err); }
   }
