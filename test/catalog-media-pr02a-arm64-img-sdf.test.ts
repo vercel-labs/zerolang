@@ -11,7 +11,7 @@ import { qualifyCatalogBundle } from "../src/xplat/index.ts";
 import { ROOT, readCatalogContract } from "./harness.ts";
 
 const PR02A_BUNDLES: readonly (readonly [string, number])[] = [
-  ["catalog/geom/sdf_round_box@0.0.0", 3],
+  ["catalog/geom/sdf_round_box@0.0.0", 5],
   ["catalog/img/fmt_ppm_header@0.0.0", 6],
   ["catalog/img/linear_to_srgb@0.0.0", 1],
   ["catalog/img/tonemap_agx@0.0.0", 2],

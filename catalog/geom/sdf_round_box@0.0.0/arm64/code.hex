@@ -4,10 +4,10 @@
 000c: 04 f4 23 4e ; fmax v4.4s, v0.4s, v3.4s     ; max(q, 0)
 0010: 84 dc 24 6e ; fmul v4.4s, v4.4s, v4.4s     ; max(q, 0)^2
 0014: 85 20 04 6e ; ext  v5.16b, v4.16b, v4.16b, #4 ; s5 = qy^2
-0018: 84 28 25 1e ; fadd s4, s4, s5                 ; qx^2 + qy^2
+0018: 86 28 25 1e ; fadd s6, s4, s5                 ; qx^2 + qy^2 (keep v4 upper lanes)
 001c: 85 40 04 6e ; ext  v5.16b, v4.16b, v4.16b, #8 ; s5 = qz^2
-0020: 84 28 25 1e ; fadd s4, s4, s5                 ; qx^2 + qy^2 + qz^2
-0024: 84 c0 21 1e ; fsqrt s4, s4                    ; outside = len(max(q, 0))
+0020: c6 28 25 1e ; fadd s6, s6, s5                 ; qx^2 + qy^2 + qz^2
+0024: c4 c0 21 1e ; fsqrt s4, s6                    ; outside = len(max(q, 0))
 0028: 05 20 00 6e ; ext  v5.16b, v0.16b, v0.16b, #4 ; s5 = q.y
 002c: 06 48 25 1e ; fmax s6, s0, s5                 ; max(q.x, q.y)
 0030: 05 40 00 6e ; ext  v5.16b, v0.16b, v0.16b, #8 ; s5 = q.z
