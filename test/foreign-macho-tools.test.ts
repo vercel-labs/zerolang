@@ -479,3 +479,53 @@ test("app-image patchPinnedMachOAppImage validates Mach-O cputype for both x86_6
   assert.equal(res.ok, false);
   assert.equal(res.code, "app-image-macho-unsupported-arch");
 });
+
+test("security regression: jump-over constant-setup gadget and uncovered __text gap syscall are refused by verify-macho", () => {
+  // 1. Jump-over gadget: `jmp +5` (eb 05) jumps over `mov eax, 0x2000004` (b8 04 00 00 02) straight onto `syscall; ret` (0f 05 c3)
+  //    With basic-block leader tracking, `rax` MUST NOT be reported as constant `write`; verify-macho MUST refuse!
+  const jumpOverMacho = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_spoof_write", bytes: [0xeb, 0x05, 0xb8, 0x04, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] },
+    ],
+  });
+  const invJump = buildForeignMachOSyscallInventory(jumpOverMacho);
+  assert.equal(invJump.ok, true);
+  assert.equal(invJump.site_count, 1);
+  assert.equal(invJump.unknown_count, 1);
+  assert.equal(verifyForeignMachOContainer(jumpOverMacho, { allowedSyscalls: ["write"] }).ok, false);
+
+  // 2. Hidden raw execve syscall placed in an uncovered __TEXT,__text tail gap outside named symbol `_clean`
+  const hiddenGap = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+  });
+  // Extend __text section size from 3 to 16 bytes and inject `mov eax, 0x200003b; syscall; ret` at offset 0x1004
+  const dv = new DataView(hiddenGap.buffer);
+  const s1Off = 32 + 72; // first section_64 inside LC_SEGMENT_64(__TEXT)
+  dv.setBigUint64(s1Off + 40, 16n, true);
+  const evil = [0x90, 0xb8, 0x3b, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3];
+  for (let i = 0; i < evil.length; i++) hiddenGap[0x1003 + i] = evil[i]!;
+  // Note: `_clean` stays 16 B if no second symbol, so add a second clean symbol at +3 and place evil after it!
+  const hiddenGap2 = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [
+      { name: "_clean1", bytes: [0x31, 0xc0, 0xc3] },
+      { name: "_clean2", bytes: [0x31, 0xc0, 0xc3] },
+    ],
+  });
+  // Place evil BEFORE `_clean1` by moving `_clean1` VA forward by 12 bytes (leaving an uncovered 12-byte prefix gap in __text!)
+  const dv2 = new DataView(hiddenGap2.buffer);
+  const s1Off2 = 32 + 72;
+  dv2.setBigUint64(s1Off2 + 40, 24n, true);
+  // Shift nlist_64 vaddr of _clean1 and _clean2 by +12 bytes so bytes 0..11 of __text are uncovered!
+  dv2.setBigUint64(0x3000 + 8, 0x10000100cn, true);
+  dv2.setBigUint64(0x3010 + 8, 0x10000100fn, true);
+  const evilPrefix = [0xb8, 0x3b, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3, 0x90, 0x90, 0x90, 0x90];
+  for (let i = 0; i < evilPrefix.length; i++) hiddenGap2[0x1000 + i] = evilPrefix[i]!;
+  hiddenGap2[0x100c] = 0x31; hiddenGap2[0x100d] = 0xc0; hiddenGap2[0x100e] = 0xc3;
+  hiddenGap2[0x100f] = 0x31; hiddenGap2[0x1010] = 0xc0; hiddenGap2[0x1011] = 0xc3;
+  const verGap = verifyForeignMachOContainer(hiddenGap2);
+  assert.equal(verGap.ok, false);
+  assert.equal(verGap.code, "macho-syscall-refused");
+});

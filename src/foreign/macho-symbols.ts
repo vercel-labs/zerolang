@@ -35,8 +35,10 @@ const MH_BUNDLE = 8;
 const LC_SYMTAB = 0x02;
 const LC_DYSYMTAB = 0x0b;
 const LC_LOAD_DYLIB = 0x0c;
+const LC_LAZY_LOAD_DYLIB = 0x20;
 const LC_LOAD_WEAK_DYLIB = 0x80000018;
 const LC_REEXPORT_DYLIB = 0x8000001f;
+const LC_LOAD_UPWARD_DYLIB = 0x80000023;
 const LC_SEGMENT_64 = 0x19;
 const LC_CODE_SIGNATURE = 0x1d;
 const LC_FUNCTION_STARTS = 0x26;
@@ -523,8 +525,21 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
         return { ok: false, code: "macho-bad-dysymtab", message: "LC_DYSYMTAB indirect symbol table invalid or past EOF" };
       }
       hasDysymtab = true;
-    } else if (cmd === LC_LOAD_DYLIB || cmd === LC_LOAD_WEAK_DYLIB || cmd === LC_REEXPORT_DYLIB) {
-      if (cmdsize >= 24 && dylibs.length < MAX_MACHO_DYLIBS) {
+    } else if (
+      cmd === LC_LOAD_DYLIB ||
+      cmd === LC_LAZY_LOAD_DYLIB ||
+      cmd === LC_LOAD_WEAK_DYLIB ||
+      cmd === LC_REEXPORT_DYLIB ||
+      cmd === LC_LOAD_UPWARD_DYLIB
+    ) {
+      if (dylibs.length >= MAX_MACHO_DYLIBS) {
+        return {
+          ok: false,
+          code: "macho-too-many-dylibs",
+          message: `Mach-O dylib load command count exceeds fail-closed limit of ${String(MAX_MACHO_DYLIBS)}`,
+        };
+      }
+      if (cmdsize >= 24) {
         const nameOff = readU32LE(bytes, cmdOff + 8);
         if (nameOff >= 24 && nameOff < cmdsize) {
           const dylibName = readCStringBounded(bytes, cmdOff + nameOff, cmdOff + cmdsize, 512);

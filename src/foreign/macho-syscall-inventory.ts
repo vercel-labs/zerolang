@@ -119,14 +119,40 @@ function isBranchLeader(insn: DecodedInsn): boolean {
   );
 }
 
+function collectBranchTargetOffsets(insns: readonly DecodedInsn[]): {
+  readonly targets: ReadonlySet<number>;
+  readonly hasIndirectJump: boolean;
+} {
+  const targets = new Set<number>();
+  let hasIndirectJump = false;
+  for (let i = 0; i < insns.length; i++) {
+    const ins = insns[i]!;
+    if (ins.opClass === "jmp_indirect") {
+      hasIndirectJump = true;
+    }
+    if (ins.branchTarget !== null && (ins.opClass === "jmp" || ins.opClass === "jcc")) {
+      targets.add(ins.branchTarget);
+    }
+  }
+  return { targets, hasIndirectJump };
+}
+
 /**
  * Recovers a straight-line constant value in `rax`/`eax` (x86-64) immediately before
- * `insns[siteIdx]`, stopping at any control-flow barrier or unknown write to `rax`.
+ * `insns[siteIdx]`, stopping at any control-flow barrier, branch target leader, or
+ * unknown write to `rax`, and failing closed when the function contains `jmp_indirect`.
  */
-function recoverX64ConstantRax(insns: readonly DecodedInsn[], siteIdx: number): number | null {
-  // Find the start of the straight-line basic block ending at siteIdx.
+function recoverX64ConstantRax(
+  insns: readonly DecodedInsn[],
+  siteIdx: number,
+  cfg: { readonly targets: ReadonlySet<number>; readonly hasIndirectJump: boolean },
+): number | null {
+  if (cfg.hasIndirectJump) return null;
+  // Find the start of the straight-line basic block ending at siteIdx, stopping at any
+  // incoming branch target leader so a jump-over gadget cannot spoof constant setup.
   let blockStart = siteIdx;
   while (blockStart > 0) {
+    if (cfg.targets.has(insns[blockStart]!.offset)) break;
     const prev = insns[blockStart - 1]!;
     if (isBranchLeader(prev) || prev.opClass === "syscall") break;
     blockStart--;
@@ -164,11 +190,18 @@ function recoverX64ConstantRax(insns: readonly DecodedInsn[], siteIdx: number): 
 
 /**
  * Recovers a straight-line constant value in `x16`/`w16` (AArch64) immediately before
- * `insns[siteIdx]` across `movz` / `movn` / `movk` sequences.
+ * `insns[siteIdx]` across `movz` / `movn` / `movk` sequences, stopping at branch leaders
+ * and failing closed on `jmp_indirect`.
  */
-function recoverArm64ConstantX16(insns: readonly DecodedInsn[], siteIdx: number): number | null {
+function recoverArm64ConstantX16(
+  insns: readonly DecodedInsn[],
+  siteIdx: number,
+  cfg: { readonly targets: ReadonlySet<number>; readonly hasIndirectJump: boolean },
+): number | null {
+  if (cfg.hasIndirectJump) return null;
   let blockStart = siteIdx;
   while (blockStart > 0) {
+    if (cfg.targets.has(insns[blockStart]!.offset)) break;
     const prev = insns[blockStart - 1]!;
     if (isBranchLeader(prev) || prev.opClass === "syscall") break;
     blockStart--;
@@ -226,7 +259,7 @@ function countRawSyscallPatternsArm64(bytes: readonly number[]): number {
   for (let i = 0; i + 3 < bytes.length; i += 4) {
     const word = (bytes[i]! | (bytes[i + 1]! << 8) | (bytes[i + 2]! << 16) | (bytes[i + 3]! << 24)) >>> 0;
     // svc/hvc/smc: (word & 0xffe0001c) === 0xd4000000 and (word & 3) in {1,2,3}
-    if ((word & 0xffe0001c) === 0xd4000000) {
+    if (((word & 0xffe0001c) >>> 0) === 0xd4000000) {
       const ll = word & 3;
       if (ll === 1 || ll === 2 || ll === 3) n++;
     }
@@ -276,6 +309,9 @@ function buildInventoryFromParsed(
       truncated = true;
       return;
     }
+    if (size > MAX_SYMBOL_DECODE_BYTES) {
+      truncated = true;
+    }
     const sliceLen = Math.min(size, MAX_SYMBOL_DECODE_BYTES);
     const slice: number[] = [];
     for (let i = 0; i < sliceLen; i++) {
@@ -288,6 +324,7 @@ function buildInventoryFromParsed(
         : countRawSyscallPatternsArm64(slice);
 
     if (totalDecodedBytes + sliceLen > MAX_TOTAL_DECODED_BYTES) {
+      truncated = true;
       if (rawCount > 0) {
         sites.push({
           vaddr: "0x" + startVa.toString(16),
@@ -342,7 +379,7 @@ function buildInventoryFromParsed(
       } else {
         for (let i = 0; i + 3 < slice.length && sites.length < MAX_MACHO_INVENTORY_SITES; i += 4) {
           const word = (slice[i]! | (slice[i + 1]! << 8) | (slice[i + 2]! << 16) | (slice[i + 3]! << 24)) >>> 0;
-          if ((word & 0xffe0001c) !== 0xd4000000) continue;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
           const ll = word & 3;
           const enc: MachOSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
           if (enc === null) continue;
@@ -367,6 +404,7 @@ function buildInventoryFromParsed(
       return;
     }
 
+    const cfg = collectBranchTargetOffsets(dec.insns);
     let decodedSyscallInsns = 0;
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
@@ -440,8 +478,8 @@ function buildInventoryFromParsed(
 
       const rawNr =
         macho.target === "darwin-x86_64"
-          ? recoverX64ConstantRax(dec.insns, i)
-          : recoverArm64ConstantX16(dec.insns, i);
+          ? recoverX64ConstantRax(dec.insns, i, cfg)
+          : recoverArm64ConstantX16(dec.insns, i, cfg);
 
       if (rawNr === null) {
         sites.push({
@@ -494,17 +532,42 @@ function buildInventoryFromParsed(
     }
   };
 
-  if (textSymbols.length > 0) {
-    for (let i = 0; i < textSymbols.length; i++) {
-      const sym = textSymbols[i]!;
-      scanRange(sym.name, sym.vaddr, sym.file_offset, sym.size);
+  const coveredBySec = new Map<number, { start: number; end: number }[]>();
+  for (let i = 0; i < textSymbols.length; i++) {
+    const sym = textSymbols[i]!;
+    scanRange(sym.name, sym.vaddr, sym.file_offset, sym.size);
+    let list = coveredBySec.get(sym.section_index);
+    if (list === undefined) {
+      list = [];
+      coveredBySec.set(sym.section_index, list);
     }
-  } else if (matchFilter === null || matchFilter.length === 0) {
-    // Stripped binary fallback: scan executable sections directly.
+    list.push({ start: sym.file_offset, end: sym.file_offset + sym.size });
+  }
+  // When scanning the whole image (no --match filter), also scan every uncovered executable byte
+  // interval across all executable non-stub sections so raw syscalls placed outside named symbols
+  // can never bypass `verify-macho` or `syscalls-inventory --macho`.
+  if (matchFilter === null || matchFilter.length === 0) {
     for (let i = 0; i < macho.sections.length; i++) {
       const sec = macho.sections[i]!;
-      if (!sec.isExecutable || sec.isStubs) continue;
-      scanRange(null, sec.addr, sec.offset, sec.size);
+      if (!sec.isExecutable || sec.isStubs || sec.size <= 0) continue;
+      const secStart = sec.offset;
+      const secEnd = Math.min(bytes.length, secStart + sec.size);
+      const intervals = coveredBySec.get(sec.index) ?? [];
+      intervals.sort((a, b) => a.start - b.start);
+      let cursor = secStart;
+      for (let k = 0; k < intervals.length; k++) {
+        const iv = intervals[k]!;
+        if (iv.start > cursor) {
+          const gapLen = Math.min(iv.start, secEnd) - cursor;
+          const rel = cursor - secStart;
+          scanRange(null, sec.addr + rel, cursor, gapLen);
+        }
+        if (iv.end > cursor) cursor = Math.min(iv.end, secEnd);
+      }
+      if (cursor < secEnd) {
+        const rel = cursor - secStart;
+        scanRange(null, sec.addr + rel, cursor, secEnd - cursor);
+      }
     }
   }
 
@@ -669,6 +732,14 @@ export function verifyForeignMachOContainer(
   }
 
   const inv = buildInventoryFromParsed(bytes, macho, null);
+  if (inv.truncated) {
+    return {
+      ok: false,
+      code: "macho-verification-truncated",
+      message: "Mach-O executable scan exceeded decode/site budget; refusing fail-closed",
+      target: macho.target,
+    };
+  }
   const violations: string[] = [];
 
   // Always refuse permanently forbidden syscalls/imports (fork, execve, posix_spawn, ptrace, task_for_pid, etc.).
