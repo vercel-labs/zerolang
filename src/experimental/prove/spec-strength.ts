@@ -410,15 +410,24 @@ export function checkHintRetExprSoundness(
 export function classifySpecMemoryCoupling(
   spec: RoutineSpec,
   hints?: ProofHints | null,
+  contractSideEffectClass?: string | null,
 ): SpecMemoryCouplingReport {
   const readPtrs: string[] = [];
   const writePtrs: string[] = [];
+  const intAddrParams: string[] = [];
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i]!;
-    if (p.kind !== "ptr") continue;
+    if (p.kind !== "ptr") {
+      if (p.sort === "u32" || p.sort === "u64") intAddrParams.push(p.name);
+      continue;
+    }
     if (p.access === "read" || p.access === "readwrite") readPtrs.push(p.name);
     if (p.access === "write" || p.access === "readwrite") writePtrs.push(p.name);
   }
+  const contractWritesMem =
+    contractSideEffectClass === "mem_write" ||
+    contractSideEffectClass === "stateful_arena" ||
+    contractSideEffectClass === "atomic_wait";
 
   const letMap = new Map<string, SpecLet>();
   for (let i = 0; i < spec.lets.length; i++) {
@@ -561,6 +570,17 @@ export function classifySpecMemoryCoupling(
     const name = writePtrs[i]!;
     if (!postPtrsUsed.has(name)) {
       unreferencedWritePtrs.push(name);
+    }
+  }
+  if (contractWritesMem && postPtrsUsed.size === 0 && unreferencedWritePtrs.length === 0) {
+    if (intAddrParams.length > 0) {
+      for (let i = 0; i < intAddrParams.length; i++) {
+        writePtrs.push(intAddrParams[i]!);
+        unreferencedWritePtrs.push(intAddrParams[i]!);
+      }
+    } else {
+      writePtrs.push("<linear-memory>");
+      unreferencedWritePtrs.push("<linear-memory>");
     }
   }
 
@@ -1308,6 +1328,7 @@ export type EvaluateSpecStrengthOptions = {
   readonly timeoutMs?: number;
   readonly rlimit?: number | null;
   readonly allowRelational?: boolean;
+  readonly contractSideEffectClass?: string | null;
 };
 
 /**
@@ -1324,7 +1345,7 @@ export function evaluateSpecStrength(opts: EvaluateSpecStrengthOptions): SpecStr
   // S0: Hint binding soundness
   const hintBypassErrors = checkHintRetExprSoundness(opts.hints, opts.spec);
   // S3: Frozen per-pointer memory coupling + S1 syntactic tautology
-  const coupling = classifySpecMemoryCoupling(opts.spec, opts.hints);
+  const coupling = classifySpecMemoryCoupling(opts.spec, opts.hints, opts.contractSideEffectClass);
 
   if (hintBypassErrors.length > 0) {
     return {

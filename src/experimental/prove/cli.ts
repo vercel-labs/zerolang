@@ -20,7 +20,7 @@ import {
   isProofTarget,
   type ProofTarget,
 } from "../../arch/targets.ts";
-import { MAX_JSON_CHARS, canonicalJsonValue, parseJson } from "../../catalog/json.ts";
+import { MAX_JSON_CHARS, asObj, asString, canonicalJsonValue, objGet, parseJson } from "../../catalog/json.ts";
 import { resolveV3BundleContext } from "../../catalog/layout.ts";
 import { readBundleContractJson } from "../../catalog/validate.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
@@ -1659,7 +1659,13 @@ function parseOptionalTargetFlag(
 function loadSpecFromFlags(
   flags: readonly Flag[],
 ):
-  | { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true }; specText: string; target: ProofTarget | null }
+  | {
+      ok: true;
+      spec: ReturnType<typeof parseAndValidateSpec> & { ok: true };
+      specText: string;
+      contractText: string | null;
+      target: ProofTarget | null;
+    }
   | { ok: false; result: ExperimentalResult } {
   const targetRes = parseOptionalTargetFlag(flags);
   if (!targetRes.ok) return targetRes;
@@ -1679,7 +1685,15 @@ function loadSpecFromFlags(
     contractText = cFile.text;
   }
 
-  const parsed = parseAndValidateSpec(specFile.text, contractText);
+  let isWasmContract = false;
+  if (contractText !== null) {
+    const cj = parseJson(contractText);
+    const co = cj.ok ? asObj(cj.value) : null;
+    if (co !== null && asString(objGet(co, "schema")) === "zerolang-wasm-contract-v1") {
+      isWasmContract = true;
+    }
+  }
+  const parsed = parseAndValidateSpec(specFile.text, isWasmContract ? null : contractText);
   if (!parsed.ok) {
     return {
       ok: false,
@@ -1705,7 +1719,7 @@ function loadSpecFromFlags(
       }
     }
   }
-  return { ok: true, spec: parsed, specText: specFile.text, target: targetRes.target };
+  return { ok: true, spec: parsed, specText: specFile.text, contractText, target: targetRes.target };
 }
 
 function runSpecCheck(args: readonly string[]): ExperimentalResult {
@@ -5349,6 +5363,13 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
       }
     }
   }
+  let contractSideEffectClass: string | null = null;
+  if (loaded.contractText !== null) {
+    const cParsed = parseJson(loaded.contractText);
+    const cObj = cParsed.ok ? asObj(cParsed.value) : null;
+    const cMem = cObj !== null ? asObj(objGet(cObj, "memory")) : null;
+    contractSideEffectClass = cMem !== null ? asString(objGet(cMem, "side_effect_class")) : null;
+  }
   const report = evaluateSpecStrength({
     spec: loaded.spec.spec,
     hints,
@@ -5356,6 +5377,7 @@ function runSpecStrength(args: readonly string[]): ExperimentalResult {
     timeoutMs,
     rlimit,
     allowRelational,
+    contractSideEffectClass,
   });
   return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
 }
