@@ -32,14 +32,24 @@ import {
   bytesToHexLower,
   computeArgContractSha256,
   computeExpectedOutputDigest,
+  computeExtraContractsSha256,
   formatHexVa,
   hashBinaryBytes,
   inspectEhFrameFdeForTarget,
   type NativePatchArgContract,
+  type NativePatchClobberAssumption,
   type NativePatchManifest,
   type NativePatchSplice,
+  type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
-import type { ForeignTargetId } from "./subject.ts";
+import {
+  applyStructBoundsToVerifyContext,
+  validateClobberAssumption,
+  validateStructBounds,
+  verifyEmpiricalPatchContract,
+  type EmpiricalContractSummary,
+} from "./patch-contract.ts";
+import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
 
 const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
 
@@ -51,6 +61,8 @@ export type NativePatchCheckOptions = {
   abi?: string | null;
   profile?: LeafProfile | null;
   argContract?: NativePatchArgContract;
+  clobberAssumption?: NativePatchClobberAssumption | null;
+  structBounds?: NativePatchStructBounds | null;
 };
 
 export type NativePatchCheckSuccess = {
@@ -83,6 +95,8 @@ export type NativePatchCheckSuccess = {
     stack_bytes: 0;
     calls: 0;
   };
+  empirical_contract: EmpiricalContractSummary;
+  assumptions: string[];
   eh_frame: {
     fde_found: boolean;
     cfa_updated: boolean;
@@ -111,6 +125,8 @@ export type FramelessLeafCheckResult =
       instructionCount: number;
       profileId: string;
       abiId: string;
+      decodedInsns: readonly DecodedInsn[];
+      stackBytes: number;
     }
   | {
       ok: false;
@@ -274,6 +290,7 @@ export function verifyFramelessLeafReplacement(
   profile: LeafProfile,
   abiArg: string | null,
   argContract: NativePatchArgContract = { kind: "opaque-ints" },
+  structBounds: NativePatchStructBounds | null = null,
 ): FramelessLeafCheckResult {
   if (replacementBytes.length === 0) {
     return { ok: false, code: "empty-replacement", message: "replacement bytes must be non-empty" };
@@ -394,6 +411,8 @@ export function verifyFramelessLeafReplacement(
     return { ok: false, code: abiCtx.code, message: abiCtx.message };
   }
 
+  const verifyCtxWithBounds = applyStructBoundsToVerifyContext(abiCtx.verifyCtx, structBounds);
+
   const verified = verifyLeaf(
     replacementBytes,
     effectiveProfile,
@@ -403,7 +422,7 @@ export function verifyFramelessLeafReplacement(
     "bytes",
     null,
     null,
-    abiCtx.verifyCtx,
+    verifyCtxWithBounds,
   );
   if (verified.ok === false) {
     return {
@@ -427,6 +446,8 @@ export function verifyFramelessLeafReplacement(
     instructionCount: decoded.insns.length,
     profileId: effectiveProfile.id,
     abiId: abiCtx.spec.id,
+    decodedInsns: decoded.insns,
+    stackBytes: verified.facts.stackBytes,
   };
 }
 
@@ -817,8 +838,36 @@ export function checkNativePatch(
     });
   }
 
-  // 6. Verify replacement bytes as a strictly frameless leaf fitting in the target slot.
+  // 6. Validate explicit assumptions (`clobber_assumption`, `struct_bounds`), verify
+  //    replacement bytes as a strictly frameless leaf, and check empirical `orig` contract.
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
   const argContract: NativePatchArgContract = options.argContract ?? { kind: "opaque-ints" };
+  let normalizedClobberAssumption: NativePatchClobberAssumption | null = null;
+  if (options.clobberAssumption !== undefined && options.clobberAssumption !== null) {
+    const caRes = validateClobberAssumption(options.clobberAssumption, parsed.target, symbolBinding);
+    if (caRes.ok === false) {
+      return failCheck(caRes.code, caRes.message);
+    }
+    normalizedClobberAssumption = caRes.normalized;
+  }
+
+  let normalizedStructBounds: NativePatchStructBounds | null = null;
+  if (options.structBounds !== undefined && options.structBounds !== null) {
+    const sbRes = validateStructBounds(options.structBounds, parsed.target, argContract);
+    if (sbRes.ok === false) {
+      return failCheck(sbRes.code, sbRes.message);
+    }
+    normalizedStructBounds = sbRes.normalized;
+  }
+
   const profile = options.profile ?? defaultProfileForArch(arch);
   const leafCheck = verifyFramelessLeafReplacement(
     arch,
@@ -827,11 +876,30 @@ export function checkNativePatch(
     profile,
     options.abi ?? null,
     argContract,
+    normalizedStructBounds,
   );
   if (leafCheck.ok === false) {
     return failCheck(leafCheck.code, leafCheck.message, {
       offset: leafCheck.offset,
       bytes_hex: leafCheck.bytes_hex,
+    });
+  }
+
+  const empiricalRes = verifyEmpiricalPatchContract({
+    arch,
+    origBytes: resolved.codeBytes,
+    replacementInsns: leafCheck.decodedInsns,
+    replacementByteLength: options.replacementBytes.length,
+    replacementStackBytes: leafCheck.stackBytes,
+    abiId: leafCheck.abiId,
+    argContract,
+    clobberAssumption: normalizedClobberAssumption,
+    structBounds: normalizedStructBounds,
+  });
+  if (empiricalRes.ok === false) {
+    return failCheck(empiricalRes.code, empiricalRes.message, {
+      offset: empiricalRes.offset,
+      bytes_hex: empiricalRes.bytes_hex,
     });
   }
 
@@ -896,24 +964,30 @@ export function checkNativePatch(
     expected_output_bytes: elfBytes.length,
     splices,
   };
+  if (normalizedClobberAssumption !== null) {
+    proposedManifest.clobber_assumption = normalizedClobberAssumption;
+  }
+  if (normalizedStructBounds !== null) {
+    proposedManifest.struct_bounds = normalizedStructBounds;
+  }
+
+  const combinedContractSha =
+    normalizedClobberAssumption === null && normalizedStructBounds === null
+      ? computeArgContractSha256(argContract)
+      : sha256TextHex(
+          computeArgContractSha256(argContract) +
+            "\n" +
+            computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+        );
 
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: leafCheck.profileId,
     abiId: leafCheck.abiId,
     signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: computeArgContractSha256(argContract),
+    contractSha256: combinedContractSha,
     verifiedCallees: [],
   });
-
-  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
-  for (let i = 0; i < parsed.symbols.length; i++) {
-    const s = parsed.symbols[i] as ElfSymbolEntry;
-    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
-      symbolBinding = s.binding;
-      break;
-    }
-  }
 
   return {
     schema: NATIVE_PATCH_CHECK_SCHEMA,
@@ -945,6 +1019,8 @@ export function checkNativePatch(
       stack_bytes: 0,
       calls: 0,
     },
+    empirical_contract: empiricalRes.summary,
+    assumptions: empiricalRes.assumptions,
     eh_frame: {
       fde_found: fde.found,
       cfa_updated: cfaUpdated,
