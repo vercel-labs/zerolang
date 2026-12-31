@@ -1,0 +1,52 @@
+0000: 00 00 40 bd ; ldr  s0, [x0]                ; px
+0004: 01 04 40 bd ; ldr  s1, [x0, #4]            ; py
+0008: 02 08 40 bd ; ldr  s2, [x0, #8]            ; pz
+000c: 03 0c 40 bd ; ldr  s3, [x0, #12]           ; half_h
+0010: 24 00 40 bd ; ldr  s4, [x1]                ; qx
+0014: 25 04 40 bd ; ldr  s5, [x1, #4]            ; qy
+0018: 26 08 40 bd ; ldr  s6, [x1, #8]            ; qz
+001c: 27 0c 40 bd ; ldr  s7, [x1, #12]           ; q_squash
+0020: e3 4d 82 52 ; movz w3, #0x126f             ; 0.001f (0x3a83126f)
+0024: 63 50 a7 72 ; movk w3, #0x3a83, lsl #16
+0028: 70 00 27 1e ; fmov s16, w3                 ; 0.001f
+002c: 11 10 2e 1e ; fmov s17, #1.0               ; 1.0f
+0030: 12 10 2c 1e ; fmov s18, #0.5               ; 0.5f
+0034: 13 10 20 1e ; fmov s19, #2.0               ; 2.0f
+0038: 14 04 00 4f ; movi v20.4s, #0              ; 0.0f
+003c: 63 48 30 1e ; fmax s3, s3, s16             ; hh = max(half_h, 0.001)
+0040: 76 28 23 1e ; fadd s22, s3, s3             ; full_h = 2.0 * hh
+0044: 23 18 23 1e ; fdiv s3, s1, s3              ; py / hh
+0048: 63 28 31 1e ; fadd s3, s3, s17             ; + 1.0
+004c: 63 48 34 1e ; fmax s3, s3, s20             ; max(..., 0.0)
+0050: 63 58 33 1e ; fmin s3, s3, s19             ; min(..., 2.0)
+0054: 63 08 32 1e ; fmul s3, s3, s18             ; h_norm in [0, 1]
+0058: a5 28 31 1e ; fadd s5, s5, s17             ; 1.0 + qy
+005c: a5 48 32 1e ; fmax s5, s5, s18             ; >= 0.5
+0060: a5 58 33 1e ; fmin s5, s5, s19             ; sy in [0.5, 2.0]
+0064: b5 c0 21 1e ; fsqrt s21, s5                ; sqrt(sy)
+0068: 35 1a 35 1e ; fdiv s21, s17, s21           ; 1.0 / sqrt(sy)
+006c: e7 08 32 1e ; fmul s7, s7, s18             ; 0.5 * q_squash
+0070: b5 2a 27 1e ; fadd s21, s21, s7            ; 1/sqrt(sy) + 0.5*q_squash
+0074: b5 4a 32 1e ; fmax s21, s21, s18           ; >= 0.5
+0078: b5 5a 33 1e ; fmin s21, s21, s19           ; sr in [0.5, 2.0]
+007c: 97 08 24 1e ; fmul s23, s4, s4             ; qx^2
+0080: c7 08 26 1e ; fmul s7, s6, s6              ; qz^2
+0084: f7 2a 27 1e ; fadd s23, s23, s7            ; qx^2 + qz^2
+0088: f7 c2 21 1e ; fsqrt s23, s23               ; sqrt(qx^2 + qz^2)
+008c: f7 1a 36 1e ; fdiv s23, s23, s22           ; shear_slope = |q_xz| / (2*hh)
+0090: f7 2a 31 1e ; fadd s23, s23, s17           ; 1.0 + shear_slope
+0094: 84 08 23 1e ; fmul s4, s4, s3              ; qx * h_norm
+0098: 00 38 24 1e ; fsub s0, s0, s4              ; px - qx*h_norm
+009c: 00 18 35 1e ; fdiv s0, s0, s21             ; rx
+00a0: 21 18 25 1e ; fdiv s1, s1, s5              ; ry = py / sy
+00a4: c6 08 23 1e ; fmul s6, s6, s3              ; qz * h_norm
+00a8: 42 38 26 1e ; fsub s2, s2, s6              ; pz - qz*h_norm
+00ac: 42 18 35 1e ; fdiv s2, s2, s21             ; rz
+00b0: a3 58 35 1e ; fmin s3, s5, s21             ; min(sy, sr)
+00b4: 63 18 37 1e ; fdiv s3, s3, s23             ; lip_scale = min(sy, sr) / (1 + shear_slope)
+00b8: 40 00 00 bd ; str  s0, [x2]                ; store rx
+00bc: 41 04 00 bd ; str  s1, [x2, #4]            ; store ry
+00c0: 42 08 00 bd ; str  s2, [x2, #8]            ; store rz
+00c4: 43 0c 00 bd ; str  s3, [x2, #12]           ; store lip_scale
+00c8: 00 00 80 d2 ; movz x0, #0                  ; status = 0
+00cc: c0 03 5f d6 ; ret
