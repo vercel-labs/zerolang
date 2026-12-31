@@ -78,6 +78,23 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "sse_sum",
+              "index": {
+                "op": "reg",
+                "name": "r8",
+                "sort": "u64"
+              }
+            }
           }
         ]
       }

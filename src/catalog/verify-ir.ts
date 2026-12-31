@@ -247,6 +247,31 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
   },
+  // Wave 3 PR-17a (Fireworks 2D volumetric shadow march & curl advection: `w * h * 4` product span)
+  {
+    id: "shade/vol_shadow_march_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D density grid span w * h * 4 indexed by iy * w + ix requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/vol_shadow_march_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D density grid span w * h * 4 indexed by iy * w + ix requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "phys/grid2d_curl_advect_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D scalar grid span w * h * 4 indexed by y * w + x requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "phys-arm64/grid2d_curl_advect_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D scalar grid span w * h * 4 indexed by y * w + x requires catalog symbolic product-span reasoning",
+  },
   {
     id: "tex/sample_bilinear_f32",
     irCode: "illegal-memory-access",

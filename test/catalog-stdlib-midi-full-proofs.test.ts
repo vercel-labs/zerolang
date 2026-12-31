@@ -33,18 +33,19 @@ const HARDENED_ROUTINES = [
   "smf_hdr_write",
   "smf_hdr_parse",
   "event_write",
+  "event_parse",
 ] as const;
 
-const WASM_HINTS = new Set<string>(["vlq_decode", "event_write"]);
+const WASM_HINTS = new Set<string>(["vlq_decode", "event_write", "event_parse"]);
 
-test("Stdlib Area (midi-full-proofs): all 5 hardened MIDI bundles seal and validate", () => {
+test("Stdlib Area (midi-full-proofs): all 6 hardened MIDI bundles seal and validate", () => {
   for (const name of HARDENED_ROUTINES) {
     const res = validateBundleDir(join(AREA_DIR, `${name}@0.0.0`));
     assert.equal(res.ok, true, `midi/${name}: ${res.errors.join("; ")}`);
   }
 });
 
-test("Stdlib Area (midi-full-proofs): all 15 hardened 3-arch MIDI obligations prove live under CI rlimit when Z3 is available", (t) => {
+test("Stdlib Area (midi-full-proofs): all 18 hardened 3-arch MIDI obligations prove live under CI rlimit when Z3 is available", (t) => {
   if (!hasZ3()) {
     if (process.env.ZERO_REQUIRE_Z3 === "1") {
       assert.fail("ZERO_REQUIRE_Z3=1 is set, but `z3` is not available on PATH");
@@ -56,7 +57,10 @@ test("Stdlib Area (midi-full-proofs): all 15 hardened 3-arch MIDI obligations pr
   for (const name of HARDENED_ROUTINES) {
     for (const [arch, target] of [["x86_64", "linux-x86_64"], ["arm64", "linux-aarch64"]] as const) {
       const dir = join(AREA_DIR, `${name}@0.0.0`, arch);
-      const out = runZero(["prove", "--target", target, "--dir", dir, "--solver", "z3", "--rlimit", "100000000", "--json"]);
+      const out = runZero([
+        "prove", "--target", target, "--dir", dir,
+        "--solver", "z3", "--rlimit", "100000000", "--timeout-ms", "60000", "--json",
+      ]);
       const receipt = JSON.parse(out) as { ok: boolean; verdict: string };
       assert.equal(receipt.ok, true, `midi/${name}/${arch} prove failed`);
       assert.equal(receipt.verdict, "PROVED", `midi/${name}/${arch} verdict=${receipt.verdict}`);
@@ -78,7 +82,7 @@ test("Stdlib Area (midi-full-proofs): all 15 hardened 3-arch MIDI obligations pr
       if (WASM_HINTS.has(name)) {
         args.push("--hints", join(dir, "wasm32", "proof.json"));
       }
-      args.push("--solver", "z3", "--rlimit", "100000000", "--json");
+      args.push("--solver", "z3", "--rlimit", "100000000", "--timeout-ms", "60000", "--json");
       const out = runZero(args);
       const receipt = JSON.parse(out) as { ok: boolean; verdict: string };
       assert.equal(receipt.ok, true, `midi/${name}/wasm32 prove failed`);
