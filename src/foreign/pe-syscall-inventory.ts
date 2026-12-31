@@ -130,6 +130,8 @@ function buildPeInventoryFromParsed(
   let scanRangeCount = 0;
   let truncated = false;
   const seenGapRanges = new Set<string>();
+  const reportedOffsets = new Set<number>();
+  const embeddedFalsePositiveOffsets = new Set<number>();
 
   const textSymbols: PeSymbolEntry[] = [];
   for (let i = 0; i < pe.symbols.length; i++) {
@@ -194,6 +196,7 @@ function buildPeInventoryFromParsed(
           else if (b0 === 0xcd && b1 === 0x2e) enc = "int2e";
           else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
           if (enc === null) continue;
+          reportedOffsets.add(fileOff + i);
           rawSyscalls.push({
             vaddr: "0x" + (startVa + i).toString(16),
             rva: "0x" + (startRva + i).toString(16),
@@ -213,6 +216,7 @@ function buildPeInventoryFromParsed(
           const ll = word & 3;
           const enc: PeRawSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
           if (enc === null) continue;
+          reportedOffsets.add(fileOff + i);
           rawSyscalls.push({
             vaddr: "0x" + (startVa + i).toString(16),
             rva: "0x" + (startRva + i).toString(16),
@@ -233,12 +237,31 @@ function buildPeInventoryFromParsed(
     for (let i = 0; i < dec.insns.length; i++) {
       const ins = dec.insns[i]!;
       const enc = classifyRawEncoding(pe.target, ins);
-      if (enc === null) continue;
+      if (enc === null) {
+        // Record any x86-64 raw trap byte pair strictly interior to ONE cleanly decoded non-trap
+        // instruction (e.g. `0f 05` inside a `movabs` immediate) so the contiguous section scan
+        // filters proven false positives while STILL catching any trap split across symbol spans.
+        if (pe.target === "win32-x86_64" && ins.length >= 2) {
+          const insEnd = ins.offset + ins.length;
+          for (let p = ins.offset; p + 2 <= insEnd; p++) {
+            const b0 = slice[p]!;
+            const b1 = slice[p + 1]!;
+            if (
+              (b0 === 0x0f && (b1 === 0x05 || b1 === 0x34)) ||
+              (b0 === 0xcd && (b1 === 0x2e || b1 === 0x80))
+            ) {
+              embeddedFalsePositiveOffsets.add(fileOff + p);
+            }
+          }
+        }
+        continue;
+      }
       decodedTraps++;
       if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
         truncated = true;
         continue;
       }
+      reportedOffsets.add(fileOff + ins.offset);
       rawSyscalls.push({
         vaddr: "0x" + (startVa + ins.offset).toString(16),
         rva: "0x" + (startRva + ins.offset).toString(16),
@@ -267,12 +290,17 @@ function buildPeInventoryFromParsed(
     }
     list.push({ start: s.file_offset, end: s.file_offset + s.size });
   }
-  // When scanning the whole image (no --match filter), also scan every uncovered executable byte
-  // gap so raw syscall/svc instructions hidden outside named symbols can never bypass verification.
+  // When scanning the whole image (no --match filter):
+  //   1. Scan every uncovered executable byte gap across the FULL file-backed `raw_size` of every
+  //      executable section (Windows maps page-aligned raw bytes even when VirtualSize < SizeOfRawData).
+  //   2. Run a contiguous byte-literal trap sweep across each executable section ignoring all symbol
+  //      boundaries so a trap split across two symbols (e.g. `0f | 05` or `01 00 | 00 d4`) is always caught!
   if (matchFilter === null || matchFilter.length === 0) {
+    const seenContigRanges = new Set<string>();
     for (let i = 0; i < pe.sections.length; i++) {
       const sec = pe.sections[i]!;
-      const scanBytes = sec.virtual_size > 0 ? Math.min(sec.raw_size, sec.virtual_size) : sec.raw_size;
+      // Scan full file-backed extent (up to max(VirtualSize, SizeOfRawData), bounded by SizeOfRawData on disk).
+      const scanBytes = sec.raw_size;
       if (!sec.is_executable || scanBytes <= 0) continue;
       const secStart = sec.raw_ptr;
       const secEnd = Math.min(bytes.length, secStart + scanBytes);
@@ -291,6 +319,67 @@ function buildPeInventoryFromParsed(
       if (cursor < secEnd) {
         const rel = cursor - secStart;
         scanRange(null, sec.virtual_address + rel, pe.image_base + sec.virtual_address + rel, cursor, secEnd - cursor);
+      }
+
+      // Contiguous raw trap sweep ignoring symbol splits (O(section bytes), deduplicated).
+      const contigKey = `${String(secStart)}:${String(secEnd)}`;
+      if (seenContigRanges.has(contigKey)) continue;
+      seenContigRanges.add(contigKey);
+      if (pe.target === "win32-x86_64") {
+        for (let pos = secStart; pos + 1 < secEnd; pos++) {
+          const b0 = bytes[pos]!;
+          const b1 = bytes[pos + 1]!;
+          let enc: PeRawSyscallEncoding | null = null;
+          if (b0 === 0x0f && b1 === 0x05) enc = "syscall";
+          else if (b0 === 0x0f && b1 === 0x34) enc = "sysenter";
+          else if (b0 === 0xcd && b1 === 0x2e) enc = "int2e";
+          else if (b0 === 0xcd && b1 === 0x80) enc = "int80";
+          if (enc === null) continue;
+          if (reportedOffsets.has(pos) || embeddedFalsePositiveOffsets.has(pos)) continue;
+          if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
+            truncated = true;
+            break;
+          }
+          reportedOffsets.add(pos);
+          const rel = pos - secStart;
+          rawSyscalls.push({
+            vaddr: "0x" + (pe.image_base + sec.virtual_address + rel).toString(16),
+            rva: "0x" + (sec.virtual_address + rel).toString(16),
+            file_offset: pos,
+            encoding: enc,
+            bytes_hex: toHex([b0, b1]),
+            symbol: null,
+            in_decoded_insn: false,
+            permanently_forbidden: true,
+            reason: `raw ${enc} spans symbol boundary or unattributed executable bytes`,
+          });
+        }
+      } else {
+        for (let pos = secStart; pos + 3 < secEnd; pos += 4) {
+          const word = (bytes[pos]! | (bytes[pos + 1]! << 8) | (bytes[pos + 2]! << 16) | (bytes[pos + 3]! << 24)) >>> 0;
+          if (((word & 0xffe0001c) >>> 0) !== 0xd4000000) continue;
+          const ll = word & 3;
+          const enc: PeRawSyscallEncoding | null = ll === 1 ? "svc" : ll === 2 ? "hvc" : ll === 3 ? "smc" : null;
+          if (enc === null) continue;
+          if (reportedOffsets.has(pos)) continue;
+          if (rawSyscalls.length >= MAX_PE_RAW_SITES) {
+            truncated = true;
+            break;
+          }
+          reportedOffsets.add(pos);
+          const rel = pos - secStart;
+          rawSyscalls.push({
+            vaddr: "0x" + (pe.image_base + sec.virtual_address + rel).toString(16),
+            rva: "0x" + (sec.virtual_address + rel).toString(16),
+            file_offset: pos,
+            encoding: enc,
+            bytes_hex: toHex([bytes[pos]!, bytes[pos + 1]!, bytes[pos + 2]!, bytes[pos + 3]!]),
+            symbol: null,
+            in_decoded_insn: false,
+            permanently_forbidden: true,
+            reason: `raw ${enc} spans symbol boundary or unattributed executable bytes`,
+          });
+        }
       }
     }
   }

@@ -511,4 +511,51 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verGap = verifyForeignPeContainer(hiddenGapPe);
   assert.equal(verGap.ok, false);
   assert.equal(verGap.code, "pe-policy-refused");
+
+  // 6. Split-symbol kernel traps (`0f | 05` on x64 and `01 00 | 00 d4` on ARM64) MUST be caught fail-closed!
+  const splitX64 = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_AMD64,
+    functions: [
+      { name: "first_half", bytes: [0x90, 0x0f] },
+      { name: "second_half", bytes: [0x05, 0xc3] },
+    ],
+  });
+  const verSplitX64 = verifyForeignPeContainer(splitX64);
+  assert.equal(verSplitX64.ok, false);
+  assert.equal(verSplitX64.code, "pe-policy-refused");
+
+  const splitArm64 = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [
+      { name: "arm_part1", bytes: [0x01, 0x00] },
+      { name: "arm_part2", bytes: [0x00, 0xd4] },
+    ],
+  });
+  // Clear .pdata so COFF/Export symbol bounds split right between byte +2 and byte +3
+  const sdv = new DataView(splitArm64.buffer);
+  sdv.setUint32(0x58 + 112 + 24, 0, true);
+  sdv.setUint32(0x58 + 112 + 28, 0, true);
+  const verSplitArm64 = verifyForeignPeContainer(splitArm64);
+  assert.equal(verSplitArm64.ok, false);
+  assert.equal(verSplitArm64.code, "pe-policy-refused");
+
+  // 7. Stripped PE32+ with VirtualSize=8 < SizeOfRawData=4096 hiding `svc #0` in file-backed slack past VirtualSize!
+  const slackPe = buildSyntheticPeImage({
+    machine: IMAGE_FILE_MACHINE_ARM64,
+    functions: [],
+  });
+  const sldv = new DataView(slackPe.buffer);
+  // Clear exports so image is stripped, set .text VirtualSize = 8 while SizeOfRawData = 0x1000
+  sldv.setUint32(0x58 + 112 + 0, 0, true);
+  sldv.setUint32(0x58 + 112 + 4, 0, true);
+  sldv.setUint32(0x44 + 20 + 240 + 8, 8, true); // .text VirtualSize = 8
+  for (let i = 0; i < addArm64.length; i++) slackPe[0x0400 + i] = addArm64[i]!;
+  // Hide `svc #0` at +16 (past VirtualSize = 8, inside SizeOfRawData = 4096)
+  slackPe[0x0410] = 0x01;
+  slackPe[0x0411] = 0x00;
+  slackPe[0x0412] = 0x00;
+  slackPe[0x0413] = 0xd4;
+  const verSlack = verifyForeignPeContainer(slackPe);
+  assert.equal(verSlack.ok, false);
+  assert.equal(verSlack.code, "pe-policy-refused");
 });
