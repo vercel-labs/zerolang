@@ -97,7 +97,7 @@
 01a1: f3 0f 5c eb                 ; subss xmm5, xmm3
 01a5: 0f 28 f5                    ; movaps xmm6, xmm5
 01a8: f3 0f 59 f7                 ; mulss xmm6, xmm7
-01ac: 44 0f 28 f2                 ; movaps xmm14, xmm2          ; bx = (du1*e2.x - du2*e1.x)*r
+01ac: 44 0f 28 f2                 ; movaps xmm14, xmm2          ; bitan.x = (du1*e2.x - du2*e1.x)*r
 01b0: f3 45 0f 59 f3              ; mulss xmm14, xmm11
 01b5: 0f 28 dc                    ; movaps xmm3, xmm4
 01b8: f3 41 0f 59 d8              ; mulss xmm3, xmm8
