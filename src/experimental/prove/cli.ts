@@ -4948,6 +4948,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     ...profile,
     maxLeafBytes: Math.max(profile.maxLeafBytes, resolved.size),
     maxFrameBytes: Math.max(profile.maxFrameBytes, 1024),
+    maxLocalBytes: Math.max(profile.maxLocalBytes, 1024),
     maxStackBytes: Math.max(profile.maxStackBytes, 1024),
   };
   const origAbiCtxRes = resolveForeignAbiContext({

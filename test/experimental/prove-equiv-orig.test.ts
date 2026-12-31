@@ -259,6 +259,27 @@ test("Phase 2.3: Z3 proves x86-64 algebraic & branching buffer equivalence and e
     assert.equal(applyObj.ok, true);
     assert.equal(applyObj.receipt.assurance_tier, "proved-equivalent");
     assert.equal(applyObj.receipt.proof_summary?.verdict, "proved");
+
+    // Agent Review r5112745150: safe original using local stack frame (`sub rsp, 16; mov [rsp], rdi;
+    // mov rax, [rsp]; add rsp, 16; ret`) proves equivalent to frameless `mov rax, rdi; ret` under
+    // the default `zerolang-leaf-v1` profile (whose `maxLocalBytes` is 0).
+    const framedOrig = [
+      0x48, 0x83, 0xec, 0x10,       // sub rsp, 16
+      0x48, 0x89, 0x3c, 0x24,       // mov [rsp], rdi
+      0x48, 0x8b, 0x04, 0x24,       // mov rax, [rsp]
+      0x48, 0x83, 0xc4, 0x10,       // add rsp, 16
+      0xc3,                         // ret
+    ];
+    const framelessRepl = [0x48, 0x89, 0xf8, 0xc3]; // mov rax, rdi; ret
+    const framedElf = join(dir, "framed-orig.elf");
+    writeFileSync(framedElf, buildPieElf(62, "id_framed", framedOrig));
+    const framedChk = runCli(["native-patch-check", "--elf", framedElf, "--symbol", "id_framed", "--hex", bytesToHexLower(framelessRepl)], envWithKey);
+    assert.equal(framedChk.status, 0, framedChk.stdout + framedChk.stderr);
+    const framedMan = join(dir, "framed-man.json");
+    writeFileSync(framedMan, JSON.stringify((JSON.parse(framedChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rFramedProve = runCli(["prove", "--equiv-orig", "--elf", framedElf, "--manifest", framedMan, "--json"], envWithKey);
+    assert.equal(rFramedProve.status, 0, rFramedProve.stdout + rFramedProve.stderr);
+    assert.equal((JSON.parse(rFramedProve.stdout) as { verdict: string }).verdict, "proved");
     assert.equal(proofDoc.verdict, "proved");
     const expectedHmac =
       "hmac-sha256:" +
