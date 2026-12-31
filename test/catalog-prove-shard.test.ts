@@ -9,16 +9,22 @@ import { test } from "node:test";
 import {
   CATALOG_PROVE_KNOWN_FAILING_SCHEMA,
   CATALOG_PROVE_SHARD_SCHEMA,
+  buildProveCliArgs,
+  computeRetryRlimit,
   discoverCatalogProofObligations,
   evaluateShardOutcomes,
+  isResourceExhaustionUnknown,
   parseKnownFailingLedger,
   reconcileCatalogInventory,
   reconcileObligationShards,
+  runCatalogProveShard,
   sha256File,
   shardObligations,
   type CatalogProveShardReport,
   type KnownFailingEntry,
 } from "../scripts/catalog-prove-shard.ts";
+import { asObj, parseJson } from "../src/catalog/json.ts";
+import { MAX_SOLVER_RLIMIT } from "../src/experimental/prove/solver.ts";
 import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { ROOT, copyCatalogBundle } from "./harness.ts";
 
@@ -466,3 +472,167 @@ test("known-failing ledger validates checked-in file and enforces verdict+hash-p
   assert.equal(shrinkRequired.ok, false);
   assert.deepEqual(shrinkRequired.unexpectedlyProved, [idA]);
 });
+
+test("deterministic rlimit retry classifies only rlimit-exhausted UNKNOWN and omits wall-clock --timeout-ms when --rlimit is set", () => {
+  const mustObj = (o: unknown) => {
+    const p = parseJson(JSON.stringify(o));
+    assert.equal(p.ok, true);
+    const obj = p.ok ? asObj(p.value) : null;
+    assert.ok(obj !== null);
+    return obj;
+  };
+
+  // Positive: pure rlimit exhaustion on proof VC (even after an earlier reduced_part fell back to fallback_original).
+  const exhausted = mustObj({
+    verdict: "UNKNOWN",
+    vcs: [
+      { name: "vc_non_vacuity", kind: "non_vacuity", status: "sat" },
+      { name: "vc_entry", kind: "proof", status: "unsat" },
+      { name: "vc_loop", kind: "proof", status: "unknown" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_non_vacuity", role: "non_vacuity", status: "sat", steps: 42 },
+      { vc_name: "vc_entry", role: "original", status: "unsat", steps: 500 },
+      { vc_name: "vc_loop", role: "reduced_part", status: "unknown", steps: 1000 },
+      { vc_name: "vc_loop", role: "fallback_original", status: "unknown", steps: 100_000_460 },
+    ],
+  });
+  assert.equal(isResourceExhaustionUnknown(exhausted, 100_000_000), true);
+
+  // Negative 1: genuine incompleteness (steps < rlimit) must NOT retry.
+  const incomplete = mustObj({
+    verdict: "UNKNOWN",
+    vcs: [
+      { name: "vc_non_vacuity", kind: "non_vacuity", status: "sat" },
+      { name: "vc_loop", kind: "proof", status: "unknown" },
+    ],
+    solved_queries: [
+      { vc_name: "vc_loop", role: "original", status: "unknown", steps: 12_345 },
+    ],
+  });
+  assert.equal(isResourceExhaustionUnknown(incomplete, 100_000_000), false);
+
+  // Negative 2: REFUTED, TIMEOUT, ERROR, or mixed sat+unknown must NEVER retry.
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "REFUTED",
+        vcs: [{ name: "vc_loop", kind: "proof", status: "sat" }],
+        solved_queries: [{ vc_name: "vc_loop", role: "original", status: "sat", steps: 100_000_500 }],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [
+          { name: "vc_a", kind: "proof", status: "unknown" },
+          { name: "vc_b", kind: "proof", status: "timeout" },
+        ],
+        solved_queries: [
+          { vc_name: "vc_a", role: "original", status: "unknown", steps: 100_000_500 },
+          { vc_name: "vc_b", role: "original", status: "timeout", steps: null },
+        ],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+  assert.equal(
+    isResourceExhaustionUnknown(
+      mustObj({
+        verdict: "UNKNOWN",
+        vcs: [
+          { name: "vc_non_vacuity", kind: "non_vacuity", status: "unknown" },
+          { name: "vc_loop", kind: "proof", status: "unknown" },
+        ],
+        solved_queries: [{ vc_name: "vc_loop", role: "original", status: "unknown", steps: 100_000_500 }],
+      }),
+      100_000_000,
+    ),
+    false,
+  );
+
+  // Retry rlimit computation.
+  assert.equal(computeRetryRlimit(100_000_000), 400_000_000);
+  assert.equal(computeRetryRlimit(100_000_000, 0), null);
+  assert.equal(computeRetryRlimit(MAX_SOLVER_RLIMIT), null);
+  assert.equal(computeRetryRlimit(undefined), null);
+
+  // buildProveCliArgs: when rlimit is provided, omit wall-clock --timeout-ms.
+  const all = discoverCatalogProofObligations();
+  const sample = all.find((o) => o.target === "linux-x86_64");
+  assert.ok(sample !== undefined);
+  const withRlimit = buildProveCliArgs(sample, { root: ROOT, rlimit: 100_000_000, timeoutMs: 60_000, noCache: true });
+  assert.equal(withRlimit.includes("--rlimit"), true);
+  assert.equal(withRlimit.includes("--timeout-ms"), false, "rlimit mode must not pass wall-clock --timeout-ms");
+  const withoutRlimit = buildProveCliArgs(sample, { root: ROOT, timeoutMs: 60_000, noCache: true });
+  assert.equal(withoutRlimit.includes("--timeout-ms"), true);
+});
+
+test(
+  "runCatalogProveShard performs one higher-rlimit rerun on rlimit-exhausted UNKNOWN and never counts UNKNOWN as PROVED",
+  { skip: !HAS_Z3 && !REQUIRE_Z3 },
+  () => {
+    const tmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-retry-"));
+    try {
+      const dst = join(tmp, "math", "rotl_u64@0.0.0");
+      mkdirSync(join(tmp, "math"), { recursive: true });
+      copyCatalogBundle(join(ROOT, "catalog/math/rotl_u64@0.0.0/x86_64"), dst);
+
+      // With rlimit=5_000 (above non_vacuity ~1.2k steps, below vc_entry_0_ret ~74k steps) and retryRlimit=0,
+      // Z3 exhausts rlimit -> UNKNOWN must fail closed!
+      const failed = runCatalogProveShard({
+        catalogDir: tmp,
+        repoRoot: ROOT,
+        shard: 1,
+        shards: 1,
+        rlimit: 5_000,
+        retryRlimit: 0,
+        noCache: true,
+        requireZ3: true,
+      });
+      assert.equal(failed.ok, false, "rlimit-exhausted UNKNOWN must never be counted as PROVED");
+      assert.equal(failed.proved, 0);
+      assert.equal(failed.results[0]?.verdict, "UNKNOWN");
+      assert.equal(failed.results[0]?.retriedWithRlimit, undefined);
+
+      // With rlimit=5_000 and retryRlimit=10_000_000, the single higher-rlimit rerun proves deterministically!
+      const retried = runCatalogProveShard({
+        catalogDir: tmp,
+        repoRoot: ROOT,
+        shard: 1,
+        shards: 1,
+        rlimit: 5_000,
+        retryRlimit: 10_000_000,
+        noCache: true,
+        requireZ3: true,
+      });
+      assert.equal(retried.ok, true, "single higher-rlimit rerun should prove after rlimit=5000 exhaustion");
+      assert.equal(retried.proved, 1);
+      assert.equal(retried.results[0]?.verdict, "PROVED");
+      assert.equal(retried.results[0]?.retriedWithRlimit, 10_000_000);
+
+      // Negative control: if the higher-rlimit rerun STILL exhausts rlimit (5_000 -> 6_000), UNKNOWN must stay failed!
+      const stillUnknown = runCatalogProveShard({
+        catalogDir: tmp,
+        repoRoot: ROOT,
+        shard: 1,
+        shards: 1,
+        rlimit: 5_000,
+        retryRlimit: 6_000,
+        noCache: true,
+        requireZ3: true,
+      });
+      assert.equal(stillUnknown.ok, false, "still-UNKNOWN after retry must remain failed");
+      assert.equal(stillUnknown.proved, 0);
+      assert.equal(stillUnknown.results[0]?.verdict, "UNKNOWN");
+      assert.equal(stillUnknown.results[0]?.retriedWithRlimit, 6_000);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);

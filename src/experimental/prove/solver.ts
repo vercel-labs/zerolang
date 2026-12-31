@@ -237,10 +237,10 @@ const MAX_TIMEOUT_MS = 60_000;
 const HARD_KILL_GRACE_MS = 250;
 const SOFT_TIMEOUT_SLACK_MS = 25;
 const MAX_SOLVER_OUTPUT_BYTES = 1_048_576;
-const RLIMIT_SAFETY_WATCHDOG_MS = 120_000;
+const RLIMIT_SAFETY_WATCHDOG_MS = 300_000;
 
 export const MIN_SOLVER_RLIMIT = 1;
-export const MAX_SOLVER_RLIMIT = 100_000_000;
+export const MAX_SOLVER_RLIMIT = 1_000_000_000;
 
 export function clampSolverRlimit(rlimit: number): number {
   if (!Number.isFinite(rlimit)) return 1_000_000;
@@ -373,15 +373,23 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   return true;
 }
 
+export const Z3_DETERMINISTIC_ARGV: readonly string[] = [
+  "smt.random_seed=0",
+  "sat.random_seed=0",
+  "fp.spacer.random_seed=0",
+  "sat.threads=1",
+  "parallel.enable=false",
+];
+
 function solverArgv(solver: ActiveSolver, effectiveMs: number, rlimit: number | null): string[] {
   if (rlimit !== null) {
     return solver === "z3"
-      ? ["-in", "-smt2", "rlimit=" + String(rlimit), "smt.random_seed=0", "sat.random_seed=0", "-st"]
+      ? ["-in", "-smt2", "rlimit=" + String(rlimit), ...Z3_DETERMINISTIC_ARGV, "-st"]
       : ["--lang", "smt2", "--seed", "0", "--stats"];
   }
   return solver === "z3"
-    ? ["-in", "-smt2", "-t:" + String(effectiveMs)]
-    : ["--lang", "smt2", "--time-limit", String(effectiveMs)];
+    ? ["-in", "-smt2", "-t:" + String(effectiveMs), ...Z3_DETERMINISTIC_ARGV]
+    : ["--lang", "smt2", "--seed", "0", "--time-limit", String(effectiveMs)];
 }
 
 export type ParsedSolverStats = {
@@ -2154,7 +2162,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
             allUnsat = false;
             break;
           }
-          if (deadline.limitMs - remainingBudgetMs(deadline, nowFn()) >= reductionBudgetMs) {
+          if (rlimit === null && deadline.limitMs - remainingBudgetMs(deadline, nowFn()) >= reductionBudgetMs) {
             allUnsat = false;
             break;
           }

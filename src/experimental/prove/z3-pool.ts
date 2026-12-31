@@ -29,7 +29,14 @@ import {
 
 const SOFT_TIMEOUT_SLACK_MS = 150;
 const HOST_WATCHDOG_GRACE_MS = 1_000;
-const RLIMIT_SAFETY_WATCHDOG_MS = 120_000;
+const RLIMIT_SAFETY_WATCHDOG_MS = 300_000;
+
+const Z3_POOL_DETERMINISTIC_OPTIONS =
+  "(set-option :smt.random_seed 0)\n" +
+  "(set-option :sat.random_seed 0)\n" +
+  "(set-option :fp.spacer.random_seed 0)\n" +
+  "(set-option :sat.threads 1)\n" +
+  "(set-option :parallel.enable false)\n";
 
 function parsePoolZ3Stats(before: string): { verdict: string | null; steps: number | null; unexpected: string | null } {
   const rawLines = before.split(/\r?\n/);
@@ -479,13 +486,13 @@ class PersistentZ3Slot {
         rlimit !== null
           ? "(reset)\n" +
             `(set-option :rlimit ${String(rlimit)})\n` +
-            "(set-option :smt.random_seed 0)\n" +
-            "(set-option :sat.random_seed 0)\n" +
+            Z3_POOL_DETERMINISTIC_OPTIONS +
             smt2 +
             "\n(get-info :all-statistics)\n" +
             `(echo "${sentinel}")\n`
           : "(reset)\n" +
             `(set-option :timeout ${String(effectiveMs)})\n` +
+            Z3_POOL_DETERMINISTIC_OPTIONS +
             smt2 +
             `\n(echo "${sentinel}")\n`;
       try {

@@ -297,6 +297,7 @@ export {
   isBitwuzlaEligible,
   MAX_SOLVER_RLIMIT,
   MIN_SOLVER_RLIMIT,
+  Z3_DETERMINISTIC_ARGV,
   parseBitwuzlaStatsOutput,
   parseZ3StatsOutput,
   raceSolversSideBySide,

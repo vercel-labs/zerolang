@@ -17,6 +17,8 @@ import {
   type StabilityBaseline,
 } from "../../scripts/prove-stability-gate.ts";
 import {
+  MAX_SOLVER_RLIMIT,
+  Z3_DETERMINISTIC_ARGV,
   clampSolverRlimit,
   computeProofCacheKey,
   parseBitwuzlaStatsOutput,
@@ -74,10 +76,16 @@ test("parseBitwuzlaStatsOutput parses valid verdict + deterministic counters and
   assert.equal(errOut.verdict, null);
 });
 
-test("clampSolverRlimit and computeProofCacheKey bind rlimit cleanly", () => {
+test("clampSolverRlimit, Z3_DETERMINISTIC_ARGV, and computeProofCacheKey bind rlimit cleanly", () => {
   assert.equal(clampSolverRlimit(0), 1);
   assert.equal(clampSolverRlimit(500_000), 500_000);
-  assert.equal(clampSolverRlimit(999_999_999), 100_000_000);
+  assert.equal(clampSolverRlimit(400_000_000), 400_000_000);
+  assert.equal(clampSolverRlimit(9_999_999_999), MAX_SOLVER_RLIMIT);
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("smt.random_seed=0"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("sat.random_seed=0"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("fp.spacer.random_seed=0"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("sat.threads=1"));
+  assert.ok(Z3_DETERMINISTIC_ARGV.includes("parallel.enable=false"));
 
   const base: ProofCacheKeyInputs = {
     target: "linux-x86_64",
@@ -228,7 +236,7 @@ test("CLI --rlimit flag validates usage and produces deterministic Z3 and Bitwuz
   ];
 
   // Usage validation (works without solvers)
-  for (const bad of ["0", "-5", "abc", "100000001"]) {
+  for (const bad of ["0", "-5", "abc", String(MAX_SOLVER_RLIMIT + 1)]) {
     const r = runCli([...wordArgs, "--solver", "none", "--rlimit", bad]);
     assert.equal(r.status, 2, `expected exit 2 for --rlimit ${bad}, got ${String(r.status)}`);
   }
