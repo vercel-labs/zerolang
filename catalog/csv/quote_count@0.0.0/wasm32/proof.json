@@ -133,6 +133,90 @@
                 "sort": "u32"
               }
             }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "local2",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local0",
+                  "sort": "u32"
+                }
+              },
+              {
+                "op": "not",
+                "x": {
+                  "op": "let",
+                  "name": "q0"
+                }
+              },
+              {
+                "op": "uge",
+                "a": {
+                  "op": "reg",
+                  "name": "local4",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "local2",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local0",
+                  "sort": "u32"
+                }
+              },
+              {
+                "op": "not",
+                "x": {
+                  "op": "let",
+                  "name": "nq0"
+                }
+              },
+              {
+                "op": "ult",
+                "a": {
+                  "op": "reg",
+                  "name": "local4",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "sub",
+                  "a": {
+                    "op": "reg",
+                    "name": "local2",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "reg",
+                    "name": "local0",
+                    "sort": "u32"
+                  }
+                }
+              }
+            ]
           }
         ]
       }

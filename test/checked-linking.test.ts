@@ -795,3 +795,407 @@ test("verifyProject builds real wasm32 cross-range call & call_indirect graphs a
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("verifyProject indexes Wasm ranges and charges work budget during checked-linking even with requireCheckedLinking off", () => {
+  const lebU32 = (v: number): number[] => {
+    const out: number[] = [];
+    let x = v >>> 0;
+    do {
+      let b = x & 0x7f;
+      x >>>= 7;
+      if (x !== 0) b |= 0x80;
+      out.push(b);
+    } while (x !== 0);
+    return out;
+  };
+  const section = (id: number, payload: number[]): number[] => [id, ...lebU32(payload.length), ...payload];
+  const funcBody = (code: number[]): number[] => {
+    const inner = [0x00, ...code, 0x0b];
+    return [...lebU32(inner.length), ...inner];
+  };
+
+  const N = 1200;
+  const funcTypeIndices: number[] = [...lebU32(N)];
+  const codeBodies: number[] = [...lebU32(N)];
+  for (let i = 0; i < N; i++) {
+    funcTypeIndices.push(0x00);
+    codeBodies.push(...funcBody([0x01])); // nop; end
+  }
+  const exportName = Array.from(Buffer.from("entry", "utf8"));
+  const wasmBuf = Buffer.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, [0x01, 0x60, 0x00, 0x00]),
+    ...section(3, funcTypeIndices),
+    ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+    ...section(10, codeBodies),
+  ]);
+  const dec = decodeWasmModule(wasmBuf);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) throw new Error("unreachable");
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-wasm-linking-budget-"));
+  try {
+    mkdirSync(join(tmp, "tests"), { recursive: true });
+    writeFileSync(join(tmp, "app"), wasmBuf);
+    writeFileSync(join(tmp, "intent.md"), "# many-tiny-wasm-funcs\n");
+    writeFileSync(join(tmp, "tests", "public.json"), '{"cases":[]}\n');
+    const ranges = dec.module.codes.map((c, idx) => {
+      const len = c.bodyOffset + c.bodySize - c.instructionsOffset;
+      return {
+        range_id: `fn_${String(idx)}`,
+        file_offset: c.instructionsOffset,
+        capacity: len,
+        used_length: len,
+        allowed_edges: [],
+      };
+    });
+    writeFileSync(
+      join(tmp, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges,
+      }),
+    );
+
+    // 1. Default budget succeeds quickly in O((R + F) log R) and charges wasmWorkBudget
+    //    strictly less than quadratic (N * N = 1,440,000 >> 250,000).
+    const fullBudget = { remaining: 250_000 };
+    const fullRes = verifyProject({
+      projectDir: tmp,
+      verifierVersion: "0.21.0",
+      requireCheckedLinking: false,
+      wasmWorkBudget: fullBudget,
+    });
+    assert.equal(fullRes.ok, true, fullRes.message);
+    const totalUsed = 250_000 - fullBudget.remaining;
+    assert.ok(totalUsed > 0, "expected verifyProject to charge wasmWorkBudget");
+    assert.ok(totalUsed < 250_000, `expected sub-quadratic budget usage, used ${String(totalUsed)}`);
+
+    // 2. Tight budget exhausted during automatic checked-linking MUST fail closed with
+    //    wasm-verify-budget even when requireCheckedLinking is false.
+    const tightBudget = { remaining: Math.max(1, totalUsed - 50) };
+    const tightRes = verifyProject({
+      projectDir: tmp,
+      verifierVersion: "0.21.0",
+      requireCheckedLinking: false,
+      wasmWorkBudget: tightBudget,
+    });
+    assert.equal(tightRes.ok, false, "tight budget must fail closed during Wasm checked-linking even when requireCheckedLinking is false");
+    assert.equal(tightRes.code, "wasm-verify-budget");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("checked-linking error nodes and multi-entry roots cannot be impersonated by attacker-chosen range_ids", () => {
+  const lebU32 = (v: number): number[] => {
+    const out: number[] = [];
+    let x = v >>> 0;
+    do {
+      let b = x & 0x7f;
+      x >>>= 7;
+      if (x !== 0) b |= 0x80;
+      out.push(b);
+    } while (x !== 0);
+    return out;
+  };
+  const section = (id: number, payload: number[]): number[] => [id, ...lebU32(payload.length), ...payload];
+  const funcBody = (code: number[]): number[] => {
+    const inner = [0x00, ...code, 0x0b];
+    return [...lebU32(inner.length), ...inner];
+  };
+  const exportName = Array.from(Buffer.from("entry", "utf8"));
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-checked-linking-impersonate-"));
+  try {
+    // 1. Impersonating `unmapped-wasm-func@1`:
+    //    func 0 ("entry") calls func 1 (unmapped in project.json!), while attacker adds a clean
+    //    decoy range covering func 2 literally named "unmapped-wasm-func@1".
+    const imp1Dir = join(tmp, "imp-unmapped-func");
+    mkdirSync(join(imp1Dir, "tests"), { recursive: true });
+    const wasm1 = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x03, 0x00, 0x00, 0x00]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...section(10, [0x03, ...funcBody([0x10, 0x01]), ...funcBody([0x01]), ...funcBody([0x01])]),
+    ]);
+    const dec1 = decodeWasmModule(wasm1);
+    assert.equal(dec1.ok, true);
+    if (!dec1.ok) throw new Error("unreachable");
+    const c0 = dec1.module.codes[0]!;
+    const c2 = dec1.module.codes[2]!;
+    writeFileSync(join(imp1Dir, "app"), wasm1);
+    writeFileSync(join(imp1Dir, "intent.md"), "# imp-unmapped-func\n");
+    writeFileSync(join(imp1Dir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(imp1Dir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: c0.instructionsOffset, capacity: c0.bodyOffset + c0.bodySize - c0.instructionsOffset, used_length: c0.bodyOffset + c0.bodySize - c0.instructionsOffset, allowed_edges: [] },
+          { range_id: "unmapped-wasm-func@1", file_offset: c2.instructionsOffset, capacity: c2.bodyOffset + c2.bodySize - c2.instructionsOffset, used_length: c2.bodyOffset + c2.bodySize - c2.instructionsOffset, allowed_edges: [] },
+        ],
+      }),
+    );
+    const res1 = verifyProject({ projectDir: imp1Dir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(res1.ok, false, "attacker-named range 'unmapped-wasm-func@1' MUST NOT suppress dangling-call-target");
+    assert.equal(res1.code, "checked-linking-failed");
+
+    // 2. Impersonating `unresolvable-wasm-exported-global@0`:
+    //    Export a mutable funcref global (unresolvable target set at checked-linking) while
+    //    attacker names func 1's range "unresolvable-wasm-exported-global@0".
+    const imp2Dir = join(tmp, "imp-unresolvable-exported-global");
+    mkdirSync(join(imp2Dir, "tests"), { recursive: true });
+    const gName = Array.from(Buffer.from("g", "utf8"));
+    const wasm2 = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x00]),
+      // Mutable funcref global 0 initialized to ref.null func (0xd0 0x70 0x0b)
+      ...section(6, [0x01, 0x70, 0x01, 0xd0, 0x70, 0x0b]),
+      ...section(7, [0x02, ...lebU32(exportName.length), ...exportName, 0x00, 0x00, ...lebU32(gName.length), ...gName, 0x03, 0x00]),
+      ...section(10, [0x02, ...funcBody([0x01]), ...funcBody([0x01])]),
+    ]);
+    const dec2 = decodeWasmModule(wasm2);
+    assert.equal(dec2.ok, true);
+    if (!dec2.ok) throw new Error("unreachable");
+    const i0 = dec2.module.codes[0]!;
+    const i1 = dec2.module.codes[1]!;
+    writeFileSync(join(imp2Dir, "app"), wasm2);
+    writeFileSync(join(imp2Dir, "intent.md"), "# imp-unresolvable-exported-global\n");
+    writeFileSync(join(imp2Dir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(imp2Dir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: i0.instructionsOffset, capacity: i0.bodyOffset + i0.bodySize - i0.instructionsOffset, used_length: i0.bodyOffset + i0.bodySize - i0.instructionsOffset, allowed_edges: [] },
+          { range_id: "unresolvable-wasm-exported-global@0", file_offset: i1.instructionsOffset, capacity: i1.bodyOffset + i1.bodySize - i1.instructionsOffset, used_length: i1.bodyOffset + i1.bodySize - i1.instructionsOffset, allowed_edges: [] },
+        ],
+      }),
+    );
+    const res2 = verifyProject({ projectDir: imp2Dir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(res2.ok, false, "attacker-named range 'unresolvable-wasm-exported-global@0' MUST NOT suppress missing-entry-range error");
+    assert.equal(res2.code, "checked-linking-failed");
+
+    // 3. Multi-export module must NOT inject a synthetic `__wasm_exports_root__` node into
+    //    `per_range_effective_axes`, and direct `evaluateCheckedImageLinking` with `entry_range_ids`
+    //    handles a range literally named `__wasm_exports_root__` without colliding.
+    const imp3Dir = join(tmp, "multi-export-no-synthetic-root");
+    mkdirSync(join(imp3Dir, "tests"), { recursive: true });
+    const exp2 = Array.from(Buffer.from("entry2", "utf8"));
+    const wasm3 = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x01, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x00]),
+      ...section(7, [0x02, ...lebU32(exportName.length), ...exportName, 0x00, 0x00, ...lebU32(exp2.length), ...exp2, 0x00, 0x01]),
+      ...section(10, [0x02, ...funcBody([0x01]), ...funcBody([0x01])]),
+    ]);
+    const dec3 = decodeWasmModule(wasm3);
+    assert.equal(dec3.ok, true);
+    if (!dec3.ok) throw new Error("unreachable");
+    const r0 = dec3.module.codes[0]!;
+    const r1 = dec3.module.codes[1]!;
+    writeFileSync(join(imp3Dir, "app"), wasm3);
+    writeFileSync(join(imp3Dir, "intent.md"), "# multi-export-no-synthetic-root\n");
+    writeFileSync(join(imp3Dir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(imp3Dir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry1", file_offset: r0.instructionsOffset, capacity: r0.bodyOffset + r0.bodySize - r0.instructionsOffset, used_length: r0.bodyOffset + r0.bodySize - r0.instructionsOffset, allowed_edges: [] },
+          { range_id: "entry2", file_offset: r1.instructionsOffset, capacity: r1.bodyOffset + r1.bodySize - r1.instructionsOffset, used_length: r1.bodyOffset + r1.bodySize - r1.instructionsOffset, allowed_edges: [] },
+        ],
+      }),
+    );
+    const res3 = verifyProject({ projectDir: imp3Dir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(res3.ok, true, `multi-export project should verify: ${res3.message}`);
+    assert.ok(res3.checked_linking !== undefined);
+    assert.equal(Object.prototype.hasOwnProperty.call(res3.checked_linking.per_range_effective_axes, "__wasm_exports_root__"), false);
+
+    const directMulti = evaluateCheckedImageLinking({
+      entry_range_id: "__wasm_exports_root__",
+      entry_range_ids: ["__wasm_exports_root__", "entry2"],
+      root_abi: "sysv-x86_64",
+      ranges: [fullRange("__wasm_exports_root__"), fullRange("entry2", { waived_axes: ["termination"] })],
+      edges: [],
+    });
+    assert.equal(directMulti.ok, true);
+    assert.ok(!directMulti.effective_image_axes.includes("termination"));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("checked linking includes functions returned or escaping as funcref results in the callable set", () => {
+  const lebU32 = (v: number): number[] => {
+    const out: number[] = [];
+    let x = v >>> 0;
+    do {
+      let b = x & 0x7f;
+      x >>>= 7;
+      if (x !== 0) b |= 0x80;
+      out.push(b);
+    } while (x !== 0);
+    return out;
+  };
+  const section = (id: number, payload: number[]): number[] => [id, ...lebU32(payload.length), ...payload];
+  const funcBodyWithLocals = (locals: number[], code: number[]): number[] => {
+    const inner = [...locals, ...code, 0x0b];
+    return [...lebU32(inner.length), ...inner];
+  };
+  const funcBody = (code: number[]): number[] => funcBodyWithLocals([0x00], code);
+  const exportName = Array.from(Buffer.from("get_fn", "utf8"));
+  const nonMonotoneLoop = [
+    0x03, 0x40,
+    0x20, 0x00, 0x41, 0x01, 0x6a, 0x21, 0x00,
+    0x20, 0x00, 0x41, 0x01, 0x6b, 0x21, 0x00,
+    0x0c, 0x00, 0x0b,
+  ];
+
+  const tmp = mkdtempSync(join(tmpdir(), "zerolang-checked-linking-funcref-escape-"));
+  try {
+    const runWaivedEscapeCase = (name: string, wasmBuf: Buffer): void => {
+      const dir = join(tmp, name);
+      mkdirSync(join(dir, "tests"), { recursive: true });
+      const dec = decodeWasmModule(wasmBuf);
+      assert.equal(dec.ok, true, `${name} decode failed`);
+      if (!dec.ok) throw new Error("unreachable");
+      const c0 = dec.module.codes[0]!;
+      const c1 = dec.module.codes[1]!;
+      const r0Len = c0.bodyOffset + c0.bodySize - c0.instructionsOffset;
+      const r1Len = c1.bodyOffset + c1.bodySize - c1.instructionsOffset;
+      writeFileSync(join(dir, "app"), wasmBuf);
+      writeFileSync(join(dir, "intent.md"), `# ${name}\n`);
+      writeFileSync(join(dir, "tests", "public.json"), '{"cases":[]}\n');
+      writeFileSync(
+        join(dir, "project.json"),
+        JSON.stringify({
+          schema: "zerolang-project-v1",
+          target: "wasm32-core",
+          abi: "zerolang-wasm32-leaf-v1",
+          ranges: [
+            { range_id: "entry", file_offset: c0.instructionsOffset, capacity: r0Len, used_length: r0Len, allowed_edges: [] },
+            { range_id: "escaped_helper", file_offset: c1.instructionsOffset, capacity: r1Len, used_length: r1Len, allowed_edges: [] },
+          ],
+        }),
+      );
+      const probe = verifyProject({ projectDir: dir, verifierVersion: "0.21.0" });
+      assert.equal(probe.ok, false, `${name}: unwaived helper loop must fail`);
+      const helperSum = probe.ranges.find((r) => r.range_id === "escaped_helper");
+      assert.ok(helperSum !== undefined && helperSum.offset !== null);
+      const loopSlice = wasmBuf.subarray(c1.instructionsOffset + helperSum.offset, c1.instructionsOffset + helperSum.offset + 2);
+      const loopSha = "sha256:" + createHash("sha256").update(loopSlice).digest("hex");
+      writeFileSync(
+        join(dir, "exceptions.json"),
+        JSON.stringify({
+          schema: "zerolang-exceptions-v1",
+          max_exceptions: 1,
+          exceptions: [
+            {
+              id: `ex-${name}`,
+              range_id: "escaped_helper",
+              offset: helperSum.offset,
+              length: loopSlice.length,
+              bytes_sha256: loopSha,
+              kind: "loop-termination",
+              invariant: "Test escaping funcref termination-waived helper",
+              mitigation: "Checked-linking funcref escape test",
+              reviewed_by: "test",
+            },
+          ],
+        }),
+      );
+      const res = verifyProject({ projectDir: dir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+      assert.equal(res.ok, true, `${name} waived project should verify: ${res.message}`);
+      assert.ok(res.checked_linking !== undefined && res.checked_linking.ok === true);
+      assert.ok(
+        !res.checked_linking.effective_image_axes.includes("termination"),
+        `${name}: termination-waived function escaping as funcref MUST strip termination from effective_image_axes`,
+      );
+      assert.ok(res.checked_linking.invalidated_axes.includes("termination"));
+    };
+
+    // 1. Direct `ref.func 1` returned as a `funcref` result from exported `get_fn`.
+    //    type 0: () -> funcref (0x70), type 1: () -> ()
+    //    declarative elem segment declares func 1 for Wasm validation of `ref.func 1`.
+    const directRefWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x02, 0x60, 0x00, 0x01, 0x70, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x01]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...section(9, [0x01, 0x03, 0x00, 0x01, 0x01]),
+      ...section(10, [0x02, ...funcBody([0xd2, 0x01]), ...funcBodyWithLocals([0x01, 0x01, 0x7f], nonMonotoneLoop)]),
+    ]);
+    runWaivedEscapeCase("direct-ref-func-result", directRefWasm);
+
+    // 2. Non-exported funcref global returned via `global.get 0` from exported `get_fn`.
+    const globalRefWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x02, 0x60, 0x00, 0x01, 0x70, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x01]),
+      ...section(6, [0x01, 0x70, 0x00, 0xd2, 0x01, 0x0b]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...section(9, [0x01, 0x03, 0x00, 0x01, 0x01]),
+      ...section(10, [0x02, ...funcBody([0x23, 0x00]), ...funcBodyWithLocals([0x01, 0x01, 0x7f], nonMonotoneLoop)]),
+    ]);
+    runWaivedEscapeCase("non-exported-global-get-result", globalRefWasm);
+
+    // 3. Non-exported table read via `table.get 0` and returned as `funcref` result from exported `get_fn`.
+    const tableGetWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x02, 0x60, 0x00, 0x01, 0x70, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x01]),
+      ...section(4, [0x01, 0x70, 0x01, 0x01, 0x01]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...section(9, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x01]),
+      ...section(10, [0x02, ...funcBody([0x41, 0x00, 0x25, 0x00]), ...funcBodyWithLocals([0x01, 0x01, 0x7f], nonMonotoneLoop)]),
+    ]);
+    runWaivedEscapeCase("non-exported-table-get-result", tableGetWasm);
+
+    // 4. Unmapped function returned via `ref.func 1` MUST fail closed under `requireCheckedLinking: true`.
+    const unmappedDir = join(tmp, "unmapped-ref-func-result");
+    mkdirSync(join(unmappedDir, "tests"), { recursive: true });
+    const unmappedWasm = Buffer.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...section(1, [0x02, 0x60, 0x00, 0x01, 0x70, 0x60, 0x00, 0x00]),
+      ...section(3, [0x02, 0x00, 0x01]),
+      ...section(7, [0x01, ...lebU32(exportName.length), ...exportName, 0x00, 0x00]),
+      ...section(9, [0x01, 0x03, 0x00, 0x01, 0x01]),
+      ...section(10, [0x02, ...funcBody([0xd2, 0x01]), ...funcBody([0x01])]),
+    ]);
+    const decUnmapped = decodeWasmModule(unmappedWasm);
+    assert.equal(decUnmapped.ok, true);
+    if (!decUnmapped.ok) throw new Error("unreachable");
+    const uc0 = decUnmapped.module.codes[0]!;
+    writeFileSync(join(unmappedDir, "app"), unmappedWasm);
+    writeFileSync(join(unmappedDir, "intent.md"), "# unmapped-ref-func-result\n");
+    writeFileSync(join(unmappedDir, "tests", "public.json"), '{"cases":[]}\n');
+    writeFileSync(
+      join(unmappedDir, "project.json"),
+      JSON.stringify({
+        schema: "zerolang-project-v1",
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        ranges: [
+          { range_id: "entry", file_offset: uc0.instructionsOffset, capacity: uc0.bodyOffset + uc0.bodySize - uc0.instructionsOffset, used_length: uc0.bodyOffset + uc0.bodySize - uc0.instructionsOffset, allowed_edges: [] },
+        ],
+      }),
+    );
+    const unmappedRes = verifyProject({ projectDir: unmappedDir, verifierVersion: "0.21.0", requireCheckedLinking: true });
+    assert.equal(unmappedRes.ok, false, "unmapped function returned as funcref result must fail closed");
+    assert.equal(unmappedRes.code, "checked-linking-failed");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -86,9 +86,43 @@
               "name": "chksum"
             },
             "b": {
-              "op": "lit",
-              "sort": "u32",
-              "v": 256
+              "op": "add",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 256
+              },
+              "b": {
+                "op": "add",
+                "a": {
+                  "op": "zext",
+                  "target": "u32",
+                  "x": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "hdr",
+                    "off": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                },
+                "b": {
+                  "op": "zext",
+                  "target": "u32",
+                  "x": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "hdr",
+                    "off": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 511
+                    }
+                  }
+                }
+              }
             }
           },
           {
@@ -98,9 +132,43 @@
               "name": "chksum"
             },
             "b": {
-              "op": "lit",
-              "sort": "u32",
-              "v": 128776
+              "op": "add",
+              "a": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 128266
+              },
+              "b": {
+                "op": "add",
+                "a": {
+                  "op": "zext",
+                  "target": "u32",
+                  "x": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "hdr",
+                    "off": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  }
+                },
+                "b": {
+                  "op": "zext",
+                  "target": "u32",
+                  "x": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "hdr",
+                    "off": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 511
+                    }
+                  }
+                }
+              }
             }
           }
         ]

@@ -1,66 +1,222 @@
 {
   "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "last_b",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u8",
+        "v": 0
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "ne",
+          "a": {
+            "op": "elem"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "elem"
+        },
+        "else": {
+          "op": "acc"
+        }
+      }
+    },
+    {
+      "name": "trail",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0xffffffffffffffff"
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "ne",
+          "a": {
+            "op": "elem"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "acc"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffff"
+            }
+          },
+          "then": {
+            "op": "lit",
+            "sort": "u64",
+            "v": "0xffffffffffffffff"
+          },
+          "else": {
+            "op": "add",
+            "a": {
+              "op": "acc"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          }
+        }
+      }
+    }
+  ],
   "requires": [],
   "ensures": [
     {
       "op": "mem_unchanged_all"
     },
     {
-      "op": "or",
-      "args": [
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "inner_len"
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "inner_len"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "ne",
+              "a": {
+                "op": "fold_at",
+                "name": "trail",
+                "index": {
+                  "op": "param",
+                  "name": "len"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": "0xffffffffffffffff"
+              }
+            },
+            {
+              "op": "and",
+              "args": [
+                {
+                  "op": "uge",
+                  "a": {
+                    "op": "fold_at",
+                    "name": "last_b",
+                    "index": {
+                      "op": "param",
+                      "name": "len"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 20
+                  }
+                },
+                {
+                  "op": "ule",
+                  "a": {
+                    "op": "fold_at",
+                    "name": "last_b",
+                    "index": {
+                      "op": "param",
+                      "name": "len"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 24
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "then": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "trail",
+              "index": {
+                "op": "param",
+                "name": "len"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": "0xffffffffffffffff"
+            }
           },
-          "b": {
+          "then": {
             "op": "lit",
             "sort": "u64",
             "v": "0xffffffffffffffff"
+          },
+          "else": {
+            "op": "sub",
+            "a": {
+              "op": "sub",
+              "a": {
+                "op": "param",
+                "name": "len"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "trail",
+              "index": {
+                "op": "param",
+                "name": "len"
+              }
+            }
           }
         },
-        {
-          "op": "ult",
-          "a": {
-            "op": "result",
-            "name": "inner_len"
-          },
-          "b": {
-            "op": "param",
-            "name": "len"
-          }
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0xffffffffffffffff"
         }
-      ]
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "ne",
-          "a": {
-            "op": "param",
-            "name": "len"
-          },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": 0
-          }
-        },
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "inner_len"
-          },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": "0xffffffffffffffff"
-          }
-        }
-      ]
+      }
     }
   ]
 }

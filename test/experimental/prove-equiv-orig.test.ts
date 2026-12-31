@@ -235,6 +235,30 @@ test("Phase 2.3: Z3 proves x86-64 algebraic & branching buffer equivalence and e
     };
     assert.equal(proofDoc.schema, "zerolang-native-patch-proof-v1");
     assert.equal(proofDoc.ok, true);
+
+    // End-to-end integration: feed the sealed proof JSON from `prove --equiv-orig` directly into
+    // `native-patch-apply --proof-evidence` and verify promotion to `assurance_tier: "proved-equivalent"`.
+    const provedManPath = join(dir, "mul3-proved-man.json");
+    const provedOutElf = join(dir, "mul3-proved.elf");
+    writeFileSync(
+      provedManPath,
+      JSON.stringify({
+        ...(JSON.parse(chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest,
+        assurance_tier: "proved-equivalent",
+      }),
+    );
+    const rApplyProved = runCli(
+      ["native-patch-apply", "--elf", elfPath, "--manifest", provedManPath, "--proof-evidence", proofPath, "--out", provedOutElf],
+      envWithKey,
+    );
+    assert.equal(rApplyProved.status, 0, rApplyProved.stdout + rApplyProved.stderr);
+    const applyObj = JSON.parse(rApplyProved.stdout) as {
+      ok: boolean;
+      receipt: { assurance_tier: string; proof_summary?: { verdict: string; solver: string } };
+    };
+    assert.equal(applyObj.ok, true);
+    assert.equal(applyObj.receipt.assurance_tier, "proved-equivalent");
+    assert.equal(applyObj.receipt.proof_summary?.verdict, "proved");
     assert.equal(proofDoc.verdict, "proved");
     const expectedHmac =
       "hmac-sha256:" +
@@ -405,6 +429,8 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
       "--hex", bytesToHexLower(bigBufBug),
       "--signature", "buf-len-to-u64",
       "--contract-justification", "buf_len_fn takes (const uint8_t *buf, size_t len)",
+      "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rflags",
+      "--clobber-justification", "test fixture branching replacement modifies rflags",
     ], envWithKey);
     assert.equal(bigBufChk.status, 0, bigBufChk.stdout + bigBufChk.stderr);
     const bigBufMan = join(dir, "bigbuf-man.json");
@@ -491,6 +517,8 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
       "--hex", bytesToHexLower(callerStackBug),
       "--signature", "buf-len-to-u64",
       "--contract-justification", "cs_fn takes (const uint8_t *buf, size_t len) possibly on caller stack",
+      "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rcx,rflags",
+      "--clobber-justification", "test fixture uses rcx and rflags",
     ], envWithKey);
     assert.equal(csChk.status, 0, csChk.stdout + csChk.stderr);
     const csMan = join(dir, "cs-man.json");
@@ -511,6 +539,8 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
       "--abi", "go-internal",
       "--profile", "zerolang-simd-v1",
       "--hex", bytesToHexLower(goXmm15New),
+      "--clobber-basis", "stb-global-sysv-c-abi", "--extra-clobbers", "rflags",
+      "--clobber-justification", "test fixture xor eax, eax modifies rflags",
     ], envWithKey);
     assert.equal(goXmm15Chk.status, 0, goXmm15Chk.stdout + goXmm15Chk.stderr);
     const goXmm15Man = join(dir, "go-xmm15-man.json");

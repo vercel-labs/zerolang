@@ -224,6 +224,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
   },
   {
+    id: "geom/mesh_tangents_accum",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "x86-64 multi-step triangle index walk and dynamic `12/24 * idx` gather/scatter",
+  },
+  {
+    id: "geom/mesh_tangents_ortho",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "x86-64 strided `12 * i` / `24 * i` (`lea [r8+r8*2]; shl`) tangent orthogonalization loop",
+  },
+  {
     id: "geom/ray_heightfield",
     irCode: "illegal-memory-access",
     catalogOnlyFeature: "nonlinear-product-span",
@@ -234,6 +246,31 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  // Wave 3 PR-17a (Fireworks 2D volumetric shadow march & curl advection: `w * h * 4` product span)
+  {
+    id: "shade/vol_shadow_march_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D density grid span w * h * 4 indexed by iy * w + ix requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "shade-arm64/vol_shadow_march_2d_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D density grid span w * h * 4 indexed by iy * w + ix requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "phys/grid2d_curl_advect_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "2D scalar grid span w * h * 4 indexed by y * w + x requires catalog symbolic product-span reasoning",
+  },
+  {
+    id: "phys-arm64/grid2d_curl_advect_f32",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 2D scalar grid span w * h * 4 indexed by y * w + x requires catalog symbolic product-span reasoning",
   },
   {
     id: "img/denoise_atrous",

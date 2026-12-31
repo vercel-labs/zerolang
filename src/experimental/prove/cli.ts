@@ -196,6 +196,7 @@ import {
   readForeignElfFileBounded,
   resolveElfExecutableRange,
   resolveElfSymbol,
+  type ElfSymbolEntry,
   type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "../../foreign/elf-symbols.ts";
@@ -209,6 +210,7 @@ import {
   bytesToHexLower,
   computeArgContractSha256,
   computeExpectedOutputDigest,
+  computeExtraContractsSha256,
   formatHexVa,
   hashBinaryBytes,
   hexToBytesStrict,
@@ -218,8 +220,12 @@ import {
   validateArgContract,
   type NativePatchSplice,
 } from "../../foreign/native-patch-manifest.ts";
+import {
+  validateClobberAssumption,
+  validateStructBounds,
+} from "../../foreign/patch-contract.ts";
+import { sha256TextHex, type ElfSymbolProvenance } from "../../foreign/subject.ts";
 import type { ForeignAbiVerifyContext } from "../../verify/domain.ts";
-import type { ElfSymbolProvenance } from "../../foreign/subject.ts";
 import { proveEquivOrig } from "./equiv-orig.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
 
@@ -4986,12 +4992,52 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
       )
       .digest("hex");
 
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsedElf.symbols.length; i++) {
+    const s = parsedElf.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
+  let normalizedClobberAssumption = null;
+  if (manifest.clobber_assumption !== undefined) {
+    const caRes = validateClobberAssumption(manifest.clobber_assumption, manifest.target, symbolBinding);
+    if (caRes.ok === false) {
+      return equivErr(caRes.code, caRes.message);
+    }
+    normalizedClobberAssumption = caRes.normalized;
+  }
+
+  let normalizedStructBounds = null;
+  if (manifest.struct_bounds !== undefined) {
+    const sbRes = validateStructBounds(manifest.struct_bounds, manifest.target, manifest.abi, argContract);
+    if (sbRes.ok === false) {
+      return equivErr(sbRes.code, sbRes.message);
+    }
+    normalizedStructBounds = sbRes.normalized;
+    return equivErr(
+      "prove-equiv-unsupported-struct-bounds",
+      "prove --equiv-orig does not yet model struct_bounds pointer preconditions in SMT",
+    );
+  }
+
+  const combinedContractSha =
+    normalizedClobberAssumption === null && normalizedStructBounds === null
+      ? computeArgContractSha256(argContract)
+      : sha256TextHex(
+          computeArgContractSha256(argContract) +
+            "\n" +
+            computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+        );
+
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: profile.id,
     abiId: manifest.abi,
     signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: computeArgContractSha256(argContract),
+    contractSha256: combinedContractSha,
     verifiedCallees: [],
   });
 
