@@ -13,6 +13,7 @@ import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
 export const MAX_FOREIGN_PE_BYTES = 16 * 1024 * 1024;
+export const MAX_RESOLVE_PE_SYMBOL_BYTES = 1024 * 1024;
 const MAX_PE_SECTIONS = 256;
 const MAX_PE_SYMBOLS = 262_144;
 const MAX_PE_EXPORTS = 65_536;
@@ -909,22 +910,48 @@ export function resolvePeSymbol(
       message: `symbol "${sym.name}" has invalid byte range`,
     };
   }
-  const out: number[] = [];
-  for (let i = 0; i < sym.size; i++) {
-    out.push(image[sym.file_offset + i]!);
+  if (sym.size > MAX_RESOLVE_PE_SYMBOL_BYTES) {
+    return {
+      ok: false,
+      code: "pe-symbol-too-large",
+      message: `symbol "${sym.name}" is ${String(sym.size)} bytes, past the ${String(MAX_RESOLVE_PE_SYMBOL_BYTES)}-byte limit`,
+    };
+  }
+  // Trim trailing alignment padding directly on raw bytes without running a full decoder over huge spans.
+  let trimEnd = sym.size;
+  if (pe.target === "win32-x86_64") {
+    while (trimEnd > 1) {
+      const b = image[sym.file_offset + trimEnd - 1]!;
+      if (b !== 0x90 && b !== 0xcc && b !== 0x00) break;
+      trimEnd--;
+    }
+  } else {
+    while (trimEnd >= 8 && (trimEnd & 3) === 0) {
+      const off = sym.file_offset + trimEnd - 4;
+      const w = readU32LE(image, off);
+      if (w !== 0x00000000 && w !== 0xd503201f) break; // zero or ARM64 NOP
+      trimEnd -= 4;
+    }
+  }
+  const out: number[] = new Array<number>(trimEnd);
+  for (let i = 0; i < trimEnd; i++) {
+    out[i] = image[sym.file_offset + i]!;
   }
   let trimmed = out;
-  const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, out);
-  if (dec.ok && dec.insns.length > 0) {
-    let lastReal = dec.insns.length - 1;
-    while (lastReal > 0) {
-      const ins = dec.insns[lastReal]!;
-      const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
-      if (!isPad) break;
-      lastReal--;
-    }
-    if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
-      trimmed = out.slice(0, dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length);
+  // For compact functions (<= 64 KiB), optionally trim multi-byte NOP sleds after a terminating instruction.
+  if (trimEnd <= 65536) {
+    const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, out);
+    if (dec.ok && dec.insns.length > 0) {
+      let lastReal = dec.insns.length - 1;
+      while (lastReal > 0) {
+        const ins = dec.insns[lastReal]!;
+        const isPad = ins.opClass === "nop" || ins.opName === "nop" || ins.opName === "int3";
+        if (!isPad) break;
+        lastReal--;
+      }
+      if (lastReal < dec.insns.length - 1 && dec.insns[lastReal]!.terminates) {
+        trimmed = out.slice(0, dec.insns[lastReal]!.offset + dec.insns[lastReal]!.length);
+      }
     }
   }
   return {

@@ -1810,6 +1810,25 @@ function verifyStructureCore(
       if (profile.calleeSaved.indexOf(reg) >= 0) {
         calleeSavedUsed.add(reg);
       }
+      if (
+        abiCtx !== null &&
+        abiCtx.preservedSimdRegs !== undefined &&
+        abiCtx.preservedSimdRegs.length > 0 &&
+        insn.opName !== "vzeroupper"
+      ) {
+        let normSimd = written.toLowerCase();
+        if (normSimd.startsWith("ymm") || normSimd.startsWith("zmm")) {
+          normSimd = "xmm" + normSimd.slice(3);
+        }
+        if (abiCtx.preservedSimdRegs.indexOf(normSimd) >= 0) {
+          return violation(
+            "abi-violation",
+            insn,
+            `callee-saved SIMD register ${normSimd}`,
+            `${abiCtx.abiId} requires ${normSimd} to be preserved across calls; unverified write to ${written} is refused`,
+          );
+        }
+      }
     }
     const rodata = jumpTableCtx !== null ? null : rodataSegment(contract, byteLength);
     if (arch.id === "linux-aarch64" && insn.opClass === "adr" && !solved.certifiedLeaOffsets.has(insn.offset)) {

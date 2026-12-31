@@ -243,6 +243,8 @@ export type ForeignAbiVerifyContext = {
   entryStackResidue: EntryStackResidue;
   /** When true (Go `ABIInternal` on x86-64), `xmm15` must be zero on return and before calls. */
   requireXmm15ZeroAtRet?: boolean;
+  /** Callee-saved SIMD registers (e.g. Windows x64 `xmm6`..`xmm15`) that must not be clobbered. */
+  preservedSimdRegs?: readonly string[];
   callerStack: CallerStackWindow | null;
   entryRegs?: ReadonlyMap<string, RegVal>;
   entryRegions?: readonly RegionState[];

@@ -16,6 +16,7 @@ import {
   IMAGE_FILE_MACHINE_ARM64,
   checkAndApplyPeSymbolPatch,
   parseForeignPe,
+  resolvePeSymbol,
 } from "../src/foreign/pe-symbols.ts";
 import {
   buildForeignPeSyscallInventory,
@@ -804,4 +805,88 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verMidJmp = verifyForeignPeContainer(midJmpPe);
   assert.equal(verMidJmp.ok, false);
   assert.equal(verMidJmp.code, "pe-policy-refused");
+
+  // 16. Security regression (Finding #2): win64 ABI preserves nonvolatile XMM6..XMM15 -> under a SIMD-capable
+  //     profile (`zerolang-simd-v1`), clobbering xmm6 (`pxor xmm6, xmm6; xor eax, eax; ret`) MUST be refused
+  //     fail-closed (`abi-violation`), while writing volatile xmm0 (`pxor xmm0, xmm0`) passes cleanly!
+  const badXmm6 = runCli([
+    "verify-leaf", "--profile", "zerolang-simd-v1",
+    "--abi", "win64", "--signature", "u64-to-u64",
+    "--hex", "66 0f ef f6 31 c0 c3",
+  ]);
+  assert.equal(badXmm6.status, 1);
+  const badXmm6Obj = JSON.parse(badXmm6.stdout) as { ok: boolean; code: string };
+  assert.equal(badXmm6Obj.ok, false);
+  assert.equal(badXmm6Obj.code, "abi-violation");
+  const okXmm0 = runCli([
+    "verify-leaf", "--profile", "zerolang-simd-v1",
+    "--abi", "win64", "--signature", "u64-to-u64",
+    "--hex", "66 0f ef c0 31 c0 c3",
+  ]);
+  assert.equal(okXmm0.status, 0, okXmm0.stderr + okXmm0.stdout);
+  assert.equal(JSON.parse(okXmm0.stdout).ok, true);
+
+  // 17. Security regression (Finding #3): COFF .obj with 2,000 aliased symbols pointing to one large
+  //     (64 KiB) span MUST deduplicate spans and complete quickly without GiBs of copy/scan amplification!
+  const aliasCount = 2000;
+  const textSz = 65536;
+  const aliasSymOff = 60 + textSz;
+  const aliasBuf = new Uint8Array(aliasSymOff + aliasCount * 18 + 4);
+  const adv = new DataView(aliasBuf.buffer);
+  adv.setUint16(0, IMAGE_FILE_MACHINE_AMD64, true);
+  adv.setUint16(2, 1, true); // 1 section
+  adv.setUint32(8, aliasSymOff, true); // PointerToSymbolTable
+  adv.setUint32(12, aliasCount, true); // NumberOfSymbols
+  adv.setUint16(16, 0, true);
+  writeAscii(aliasBuf, 20, ".text");
+  adv.setUint32(20 + 16, textSz, true);
+  adv.setUint32(20 + 20, 60, true);
+  adv.setUint32(20 + 36, 0x60000020, true);
+  for (let i = 0; i < textSz - 1; i++) aliasBuf[60 + i] = 0x90;
+  aliasBuf[60 + textSz - 1] = 0xc3;
+  for (let i = 0; i < aliasCount; i++) {
+    const so = aliasSymOff + i * 18;
+    writeAscii(aliasBuf, so, `a${String(i).padStart(6, "0")}`);
+    adv.setUint32(so + 8, 0, true); // value = 0 (all alias offset 0!)
+    adv.setInt16(so + 12, 1, true); // section 1
+    adv.setUint16(so + 14, 0x20, true); // function
+    aliasBuf[so + 16] = 2; // EXTERNAL
+  }
+  adv.setUint32(aliasSymOff + aliasCount * 18, 4, true);
+  const t0 = Date.now();
+  const invAlias = buildForeignPeSyscallInventory(aliasBuf);
+  const aliasMs = Date.now() - t0;
+  assert.equal(invAlias.ok, true);
+  assert.equal(aliasMs < 5000, true, `COFF alias scan took too long: ${String(aliasMs)}ms`);
+
+  // 18. Security regression (Finding #4): resolvePeSymbol MUST reject attacker-sized (>1 MiB) NOP symbol
+  //     fail-closed (`pe-symbol-too-large`) without decoding megabytes of NOPs!
+  const bigSymSz = 1024 * 1024 + 4096;
+  const bigSymOff = 60 + bigSymSz;
+  const bigCoff = new Uint8Array(bigSymOff + 18 + 4);
+  const bdv = new DataView(bigCoff.buffer);
+  bdv.setUint16(0, IMAGE_FILE_MACHINE_AMD64, true);
+  bdv.setUint16(2, 1, true);
+  bdv.setUint32(8, bigSymOff, true);
+  bdv.setUint32(12, 1, true);
+  writeAscii(bigCoff, 20, ".text");
+  bdv.setUint32(20 + 16, bigSymSz, true);
+  bdv.setUint32(20 + 20, 60, true);
+  bdv.setUint32(20 + 36, 0x60000020, true);
+  bigCoff.fill(0x90, 60, 60 + bigSymSz - 1);
+  bigCoff[60 + bigSymSz - 1] = 0xc3;
+  writeAscii(bigCoff, bigSymOff, "huge_nop");
+  bdv.setUint32(bigSymOff + 8, 0, true);
+  bdv.setInt16(bigSymOff + 12, 1, true);
+  bdv.setUint16(bigSymOff + 14, 0x20, true);
+  bigCoff[bigSymOff + 16] = 2;
+  bdv.setUint32(bigSymOff + 18, 4, true);
+  const parsedBig = parseForeignPe(bigCoff);
+  assert.equal(parsedBig.ok, true);
+  const tBig = Date.now();
+  const resBig = resolvePeSymbol(bigCoff, parsedBig.pe, "huge_nop");
+  const bigMs = Date.now() - tBig;
+  assert.equal(resBig.ok, false);
+  assert.equal(resBig.code, "pe-symbol-too-large");
+  assert.equal(bigMs < 500, true, `resolvePeSymbol took too long: ${String(bigMs)}ms`);
 });

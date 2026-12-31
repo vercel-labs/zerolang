@@ -130,7 +130,7 @@ function buildPeInventoryFromParsed(
   let totalDecodedBytes = 0;
   let scanRangeCount = 0;
   let truncated = false;
-  const seenGapRanges = new Set<string>();
+  const seenScanRanges = new Set<string>();
   const reportedOffsets = new Set<number>();
   const embeddedFalsePositiveOffsets = new Set<number>();
   const iatSlotRvas = new Set<number>();
@@ -193,11 +193,12 @@ function buildPeInventoryFromParsed(
     allowInteriorExemption: boolean,
   ): void => {
     if (size <= 0 || fileOff + size > bytes.length) return;
-    if (symName === null) {
-      const gapKey = `${String(fileOff)}:${String(size)}`;
-      if (seenGapRanges.has(gapKey)) return;
-      seenGapRanges.add(gapKey);
-    }
+    if (truncated) return;
+    // Deduplicate identical (fileOff, size) spans across symbol aliases and gap sweeps so thousands of
+    // COFF symbol aliases pointing to the same span are decoded and scanned at most ONCE.
+    const rangeKey = `${String(fileOff)}:${String(size)}`;
+    if (seenScanRanges.has(rangeKey)) return;
+    seenScanRanges.add(rangeKey);
     scanRangeCount += 1;
     if (scanRangeCount > MAX_PE_SCAN_RANGES || rawSyscalls.length >= MAX_PE_RAW_SITES) {
       truncated = true;
@@ -207,30 +208,18 @@ function buildPeInventoryFromParsed(
       truncated = true;
     }
     const sliceLen = Math.min(size, MAX_SYMBOL_DECODE_BYTES);
-    const slice: number[] = [];
-    for (let i = 0; i < sliceLen; i++) slice.push(bytes[fileOff + i]!);
-
-    const rawCount =
-      pe.target === "win32-x86_64" ? countRawPatternsX64(slice) : countRawPatternsArm64(slice);
-
+    // Check global decode budget BEFORE allocating/copying `slice` or scanning raw bytes so exhausted
+    // budgets fail closed in O(1) without O(aliases * span) CPU/memory amplification.
     if (totalDecodedBytes + sliceLen > MAX_TOTAL_DECODED_BYTES) {
       truncated = true;
-      if (rawCount > 0) {
-        rawSyscalls.push({
-          vaddr: "0x" + startVa.toString(16),
-          rva: "0x" + startRva.toString(16),
-          file_offset: fileOff,
-          encoding: pe.target === "win32-x86_64" ? "syscall" : "svc",
-          bytes_hex: "",
-          symbol: symName,
-          in_decoded_insn: false,
-          permanently_forbidden: true,
-          reason: "global symbol decode budget exceeded with raw kernel trap bytes present",
-        });
-      }
       return;
     }
     totalDecodedBytes += sliceLen;
+    const slice: number[] = new Array<number>(sliceLen);
+    for (let i = 0; i < sliceLen; i++) slice[i] = bytes[fileOff + i]!;
+
+    const rawCount =
+      pe.target === "win32-x86_64" ? countRawPatternsX64(slice) : countRawPatternsArm64(slice);
 
     const dec = decodeForArch(archById(pe.arch_id) ?? DEFAULT_ARCH, slice);
     if (dec.ok === false) {

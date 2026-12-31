@@ -104,6 +104,9 @@ export function isForeignSignatureId(raw: string): raw is ForeignSignatureId {
 
 const SYSV_X64_PRESERVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
 const WIN64_X64_PRESERVED: readonly string[] = ["rbx", "rbp", "rdi", "rsi", "r12", "r13", "r14", "r15"];
+const WIN64_X64_PRESERVED_SIMD: readonly string[] = [
+  "xmm6", "xmm7", "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+];
 const GO_INTERNAL_X64_PRESERVED: readonly string[] = ["rbp", "r14"];
 const GO_ABI0_X64_PRESERVED: readonly string[] = ["rbp"];
 const AAPCS64_PRESERVED: readonly string[] = [
@@ -421,6 +424,7 @@ export function resolveForeignAbiContext(input: ResolveForeignAbiInput): Resolve
     preservedRegs: spec.preservedRegs,
     entryStackResidue: spec.entryStackResidue,
     requireXmm15ZeroAtRet: spec.requireXmm15ZeroAtRet,
+    ...(spec.id === "win64" ? { preservedSimdRegs: WIN64_X64_PRESERVED_SIMD } : {}),
     callerStack,
     entryRegs,
     entryRegions,
