@@ -13,7 +13,7 @@ import { ROOT, readCatalogContract } from "./harness.ts";
 const PR12A_BUNDLES: readonly (readonly [string, number])[] = [
   ["catalog/tex/sample_bilinear_f32@0.0.0", 4],
   ["catalog/img/hdr_downsample_box_f32@0.0.0", 3],
-  ["catalog/img/bloom_hdr_f32@0.0.0", 5],
+  ["catalog/img/bloom_hdr_f32@0.0.0", 6],
   ["catalog/img/tonemap_hdr_camera_f32@0.0.0", 3],
   ["catalog/gfx2d/splat_streak_hdr_f32@0.0.0", 4],
 ];
