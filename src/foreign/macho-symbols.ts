@@ -51,6 +51,19 @@ const LC_FUNCTION_STARTS = 0x26;
 const LC_MAIN = 0x80000028;
 const LC_DYLD_CHAINED_FIXUPS = 0x80000034;
 
+// struct dysymtab_command (<mach-o/loader.h>, 80 bytes):
+// cmd(0), cmdsize(4), ilocalsym(8), nlocalsym(12), iextdefsym(16), nextdefsym(20),
+// iundefsym(24), nundefsym(28), tocoff(32), ntoc(36), modtaboff(40), nmodtab(44),
+// extrefsymoff(48), nextrefsyms(52), indirectsymoff(56), nindirectsyms(60),
+// extreloff(64), nextrel(68), locreloff(72), nlocrel(76)
+const DYSYMTAB_CMD_SIZE = 80;
+const DYSYMTAB_INDIRECTSYMOFF_OFFSET = 56;
+const DYSYMTAB_NINDIRECTSYMS_OFFSET = 60;
+const DYSYMTAB_EXTRELOFF_OFFSET = 64;
+const DYSYMTAB_NEXTREL_OFFSET = 68;
+const DYSYMTAB_LOCRELOFF_OFFSET = 72;
+const DYSYMTAB_NLOCREL_OFFSET = 76;
+
 const VM_PROT_READ = 1;
 const VM_PROT_WRITE = 2;
 const VM_PROT_EXECUTE = 4;
@@ -1192,15 +1205,20 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       }
       hasSymtab = true;
     } else if (cmd === LC_DYSYMTAB) {
-      if (cmdsize < 80) {
+      if (cmdsize < DYSYMTAB_CMD_SIZE) {
         return { ok: false, code: "macho-bad-dysymtab", message: "truncated LC_DYSYMTAB" };
       }
-      nextrel = readU32LE(bytes, cmdOff + 52);
-      indirectsymoff = readU32LE(bytes, cmdOff + 56);
-      nindirectsyms = readU32LE(bytes, cmdOff + 60);
-      nlocrel = readU32LE(bytes, cmdOff + 68);
+      indirectsymoff = readU32LE(bytes, cmdOff + DYSYMTAB_INDIRECTSYMOFF_OFFSET);
+      nindirectsyms = readU32LE(bytes, cmdOff + DYSYMTAB_NINDIRECTSYMS_OFFSET);
+      const extreloff = readU32LE(bytes, cmdOff + DYSYMTAB_EXTRELOFF_OFFSET);
+      nextrel = readU32LE(bytes, cmdOff + DYSYMTAB_NEXTREL_OFFSET);
+      const locreloff = readU32LE(bytes, cmdOff + DYSYMTAB_LOCRELOFF_OFFSET);
+      nlocrel = readU32LE(bytes, cmdOff + DYSYMTAB_NLOCREL_OFFSET);
       if (nindirectsyms > MAX_MACHO_SYMBOLS || (nindirectsyms > 0 && indirectsymoff + nindirectsyms * 4 > bytes.length)) {
         return { ok: false, code: "macho-bad-dysymtab", message: "LC_DYSYMTAB indirect symbol table invalid or past EOF" };
+      }
+      if ((nextrel > 0 && extreloff === 0) || (nlocrel > 0 && locreloff === 0)) {
+        // Still flagged as executable-fixup violation below (fail closed even if offset is 0).
       }
       hasDysymtab = true;
     } else if (

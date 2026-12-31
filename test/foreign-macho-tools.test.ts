@@ -1709,12 +1709,16 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
     dv.setBigUint64(0x2208, 0x100001000n, true);
     writeFixedStr(out, 0x2301, "_add_u32", 9);
     co += symSz;
-    // LC_DYSYMTAB
+    // LC_DYSYMTAB (extreloff=+64, nextrel=+68, locreloff=+72, nlocrel=+76)
     dv.setUint32(co, 0x0b, true); dv.setUint32(co + 4, dysymSz, true);
     if (kind === "dysym-extrel") {
-      dv.setUint32(co + 48, 0x2400, true); dv.setUint32(co + 52, 1, true); // nextrel = 1
+      // nextrel = 1 only, nlocrel = 0
+      dv.setUint32(co + 64, 0x2400, true); dv.setUint32(co + 68, 1, true);
+      dv.setUint32(co + 72, 0, true); dv.setUint32(co + 76, 0, true);
     } else if (kind === "dysym-locrel") {
-      dv.setUint32(co + 64, 0x2400, true); dv.setUint32(co + 68, 1, true); // nlocrel = 1
+      // nextrel = 0, nlocrel = 1 only
+      dv.setUint32(co + 64, 0, true); dv.setUint32(co + 68, 0, true);
+      dv.setUint32(co + 72, 0x2400, true); dv.setUint32(co + 76, 1, true);
     }
     co += dysymSz;
     if (kind === "chained-text" || kind === "chained-unknown-fmt") {
@@ -1780,12 +1784,19 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(verifyForeignMachOContainer(dyldBindText).code, "macho-exec-fixup-refused");
   assert.equal(checkAndApplyMachOSymbolPatch(dyldBindText, pBindText.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
 
-  // (e) LC_DYSYMTAB nextrel / nlocrel > 0 -> refused by BOTH verify-macho and macho-patch-check
-  for (const dk of ["dysym-extrel", "dysym-locrel"] as const) {
-    const dysymRel = buildTextFixupMachO(dk);
-    const pDysymRel = parseForeignMachO(dysymRel);
-    assert.equal(pDysymRel.ok, true);
-    assert.equal(verifyForeignMachOContainer(dysymRel).code, "macho-exec-fixup-refused");
-    assert.equal(checkAndApplyMachOSymbolPatch(dysymRel, pDysymRel.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
-  }
+  // (e) LC_DYSYMTAB nextrel-only (nextrel=1, nlocrel=0 @ +68) AND nlocrel-only (nextrel=0, nlocrel=1 @ +76)
+  //     MUST BOTH be refused by verify-macho AND macho-patch-check!
+  const dysymExtOnly = buildTextFixupMachO("dysym-extrel");
+  const pDysymExt = parseForeignMachO(dysymExtOnly);
+  assert.equal(pDysymExt.ok, true);
+  assert.equal(pDysymExt.macho.exec_fixup_violations.some((m) => m.includes("1 external and 0 local")), true);
+  assert.equal(verifyForeignMachOContainer(dysymExtOnly).code, "macho-exec-fixup-refused");
+  assert.equal(checkAndApplyMachOSymbolPatch(dysymExtOnly, pDysymExt.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
+
+  const dysymLocOnly = buildTextFixupMachO("dysym-locrel");
+  const pDysymLoc = parseForeignMachO(dysymLocOnly);
+  assert.equal(pDysymLoc.ok, true);
+  assert.equal(pDysymLoc.macho.exec_fixup_violations.some((m) => m.includes("0 external and 1 local")), true);
+  assert.equal(verifyForeignMachOContainer(dysymLocOnly).code, "macho-exec-fixup-refused");
+  assert.equal(checkAndApplyMachOSymbolPatch(dysymLocOnly, pDysymLoc.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
 });
