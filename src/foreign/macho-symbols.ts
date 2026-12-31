@@ -1804,6 +1804,48 @@ export function resolveMachOSymbol(
   };
 }
 
+/**
+ * Verifies fail-closed that no Mach-O load-time fixup (`LC_DYLD_CHAINED_FIXUPS`, `LC_DYLD_INFO`
+ * rebase/bind/weak-bind/lazy-bind, `LC_DYSYMTAB` `extrel`/`locrel`) or link-time section relocation
+ * (`MH_OBJECT`, `section_64.nreloc > 0`) can rewrite `[sym.vaddr, sym.vaddr + sym.size)` before
+ * execution.
+ */
+export function checkMachOSymbolFixupFree(
+  macho: ParsedForeignMachO,
+  sym: MachOSymbolEntry,
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (macho.filetype === "MH_OBJECT") {
+    return {
+      ok: false,
+      code: "macho-symbol-fixup-overlap",
+      message: `refusing "${sym.name}": MH_OBJECT relocatable objects can have link-time fixups rewrite verified bytes; link first`,
+    };
+  }
+  if (macho.exec_fixup_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-symbol-fixup-overlap",
+      message: `refusing "${sym.name}": ${macho.exec_fixup_violations[0]!}`,
+    };
+  }
+  const symEndVa = sym.vaddr + sym.size;
+  const symEndFile = sym.file_offset + sym.size;
+  for (let i = 0; i < macho.sections.length; i++) {
+    const sec = macho.sections[i]!;
+    if (sec.nreloc === 0) continue;
+    const vaOverlap = sec.index === sym.section_index || (sec.size > 0 && sec.addr < symEndVa && sec.addr + sec.size > sym.vaddr);
+    const fileOverlap = !sec.isZeroFill && sec.size > 0 && sec.offset < symEndFile && sec.offset + sec.size > sym.file_offset;
+    if (vaOverlap || fileOverlap) {
+      return {
+        ok: false,
+        code: "macho-symbol-fixup-overlap",
+        message: `section ${sec.segname},${sec.sectname} declares ${String(sec.nreloc)} relocation(s) overlapping "${sym.name}"; refusing fail-closed`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
 export type MachOPatchCheckResult =
   | {
       readonly ok: true;

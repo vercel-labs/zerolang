@@ -176,6 +176,7 @@ import { runNativePatchFuzz } from "./foreign/native-patch-fuzz.ts";
 import {
   MAX_FOREIGN_PE_BYTES,
   checkAndApplyPeSymbolPatch,
+  checkPeSymbolRelocationFree,
   parseForeignPe,
   readForeignPeFileBounded,
   resolvePeSymbol,
@@ -189,6 +190,7 @@ import {
 import {
   MAX_FOREIGN_MACHO_BYTES,
   checkAndApplyMachOSymbolPatch,
+  checkMachOSymbolFixupFree,
   parseForeignMachO,
   readForeignMachOFileBounded,
   resolveMachOSymbol,
@@ -2898,6 +2900,11 @@ function inferContractCommand(args: readonly string[]): number {
       process.stdout.write(JSON.stringify(symP, null, 2) + "\n");
       return EXIT_REJECTED;
     }
+    const relocCheck = checkPeSymbolRelocationFree(parsedP.pe, symP.symbol);
+    if (relocCheck.ok === false) {
+      process.stdout.write(JSON.stringify(relocCheck, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
     resolvedPeSymbol = symP;
     resolvedParsedPe = parsedP.pe;
   } else if (machoArg !== null) {
@@ -2935,6 +2942,11 @@ function inferContractCommand(args: readonly string[]): number {
     const symM = resolveMachOSymbol(read.bytes, parsedM.macho, symbolArg, symbolVa);
     if (symM.ok === false) {
       process.stdout.write(JSON.stringify(symM, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const fixupCheck = checkMachOSymbolFixupFree(parsedM.macho, symM.symbol);
+    if (fixupCheck.ok === false) {
+      process.stdout.write(JSON.stringify(fixupCheck, null, 2) + "\n");
       return EXIT_REJECTED;
     }
     resolvedMachOSymbol = symM;

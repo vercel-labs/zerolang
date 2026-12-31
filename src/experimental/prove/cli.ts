@@ -202,6 +202,7 @@ import {
 } from "../../foreign/elf-symbols.ts";
 import {
   MAX_FOREIGN_PE_BYTES,
+  checkPeSymbolRelocationFree,
   parseForeignPe,
   readForeignPeFileBounded,
   resolvePeSymbol,
@@ -210,6 +211,7 @@ import {
 } from "../../foreign/pe-symbols.ts";
 import {
   MAX_FOREIGN_MACHO_BYTES,
+  checkMachOSymbolFixupFree,
   parseForeignMachO,
   readForeignMachOFileBounded,
   resolveMachOSymbol,
@@ -2460,6 +2462,10 @@ function prepareProve(
     if (symRes.ok === false) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(symRes)));
     }
+    const relocCheck = checkPeSymbolRelocationFree(parsedPe.pe, symRes.symbol);
+    if (relocCheck.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(relocCheck)));
+    }
     resolvedPeSymbol = symRes;
     resolvedParsedPe = parsedPe.pe;
   } else if (hasMachO && machoPath !== null) {
@@ -2503,6 +2509,10 @@ function prepareProve(
     const symRes = resolveMachOSymbol(machoRead.bytes, parsedMachO.macho, symbolName, vaRes.value);
     if (symRes.ok === false) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(symRes)));
+    }
+    const fixupCheck = checkMachOSymbolFixupFree(parsedMachO.macho, symRes.symbol);
+    if (fixupCheck.ok === false) {
+      return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify(fixupCheck)));
     }
     resolvedMachOSymbol = symRes;
     resolvedParsedMachO = parsedMachO.macho;

@@ -589,3 +589,238 @@ test("resolveMachOSymbol enforces MAX_RESOLVE_MACHO_SYMBOL_BYTES cap fail-closed
   assert.equal(res.code, "macho-symbol-too-large");
   assert.equal(Date.now() - t0 < 500, true);
 });
+
+test("security regression: prove and infer-contract refuse PE relocations & Mach-O fixups overlapping symbol bytes (x86-64 & ARM64)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-prove-reloc-"));
+  try {
+    const specPath = join(dir, "inc.spec.json");
+    writeFileSync(specPath, INC_SPEC_JSON, "utf8");
+
+    // Helper: attach a DataDirectory[5] (.reloc) DIR64 relocation targeting `targetPageRva + targetOff`
+    const withPeBaseReloc = (basePe: Uint8Array, targetPageRva: number, targetOff: number): Uint8Array => {
+      const out = new Uint8Array(basePe);
+      const dv = new DataView(out.buffer);
+      // Place 12-byte base-relocation block inside .rdata @ RVA/file 0x2800
+      const opt = 0x98;
+      dv.setUint32(opt + 112 + 5 * 8, 0x2800, true); // DataDirectory[5].VirtualAddress
+      dv.setUint32(opt + 112 + 5 * 8 + 4, 12, true); // Size = 12 (8B header + 2B DIR64 + 2B ABSOLUTE pad)
+      dv.setUint32(0x2800, targetPageRva, true);
+      dv.setUint32(0x2804, 12, true);
+      dv.setUint16(0x2808, (10 << 12) | (targetOff & 0xfff), true); // IMAGE_REL_BASED_DIR64
+      dv.setUint16(0x280a, 0, true); // IMAGE_REL_BASED_ABSOLUTE padding
+      return out;
+    };
+
+    // 1. PE32+ x86-64 AND ARM64: base relocation overlapping symbol @ RVA 0x1000 MUST be refused in BOTH prove & infer-contract
+    for (const cfg of [
+      {
+        label: "win32-x86_64",
+        machine: IMAGE_FILE_MACHINE_AMD64,
+        abi: "win64",
+        bytes: [0x48, 0x8d, 0x41, 0x01, 0xc3],
+      },
+      {
+        label: "win32-aarch64",
+        machine: IMAGE_FILE_MACHINE_ARM64,
+        abi: "aapcs64",
+        bytes: [0x00, 0x04, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6],
+      },
+    ] as const) {
+      const cleanPe = buildSyntheticPe32Plus({
+        machine: cfg.machine,
+        functions: [
+          { name: "inc_fn", bytes: cfg.bytes },
+          { name: "sentinel_fn", bytes: cfg.bytes },
+        ],
+      });
+
+      // (a) Overlapping base relocation at RVA 0x1000 -> REFUSED fail-closed (`pe-symbol-reloc-overlap`)
+      const relocInTextPath = join(dir, `${cfg.label}-reloc-text.dll`);
+      writeFileSync(relocInTextPath, withPeBaseReloc(cleanPe, 0x1000, 0));
+      const pRef = runCli([
+        "--experimental=prove", "prove",
+        "--pe", relocInTextPath, "--symbol", "inc_fn",
+        "--abi", cfg.abi, "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+      ]);
+      assert.equal(pRef.status, 1, pRef.stdout + pRef.stderr);
+      assert.equal(JSON.parse(pRef.stdout).code, "pe-symbol-reloc-overlap");
+
+      const iRef = runCli([
+        "infer-contract",
+        "--pe", relocInTextPath, "--symbol", "inc_fn",
+        "--abi", cfg.abi, "--signature", "u64-to-u64",
+      ]);
+      assert.equal(iRef.status, 1, iRef.stdout + iRef.stderr);
+      assert.equal(JSON.parse(iRef.stdout).code, "pe-symbol-reloc-overlap");
+
+      // (b) COFF section NumberOfRelocations > 0 on .text -> REFUSED fail-closed (`pe-symbol-reloc-overlap`)
+      const coffRelPe = new Uint8Array(cleanPe);
+      new DataView(coffRelPe.buffer).setUint16(0x98 + 240 + 32, 1, true); // section 0 (.text) NumberOfRelocations = 1
+      const coffRelPath = join(dir, `${cfg.label}-coff-reloc.dll`);
+      writeFileSync(coffRelPath, coffRelPe);
+      assert.equal(
+        JSON.parse(
+          runCli([
+            "--experimental=prove", "prove",
+            "--pe", coffRelPath, "--symbol", "inc_fn",
+            "--abi", cfg.abi, "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+          ]).stdout,
+        ).code,
+        "pe-symbol-reloc-overlap",
+      );
+      assert.equal(
+        JSON.parse(
+          runCli([
+            "infer-contract",
+            "--pe", coffRelPath, "--symbol", "inc_fn",
+            "--abi", cfg.abi, "--signature", "u64-to-u64",
+          ]).stdout,
+        ).code,
+        "pe-symbol-reloc-overlap",
+      );
+
+      // (c) Positive control: base relocation in .rdata (RVA 0x2600, OUTSIDE inc_fn) does NOT trigger false rejection!
+      const relocInDataPath = join(dir, `${cfg.label}-reloc-rdata.dll`);
+      writeFileSync(relocInDataPath, withPeBaseReloc(cleanPe, 0x2000, 0x600));
+      const iClean = runCli([
+        "infer-contract",
+        "--pe", relocInDataPath, "--symbol", "inc_fn",
+        "--abi", cfg.abi, "--signature", "u64-to-u64",
+      ]);
+      assert.equal(iClean.status, 0, iClean.stdout + iClean.stderr);
+      assert.equal(JSON.parse(iClean.stdout).ok, true);
+    }
+
+    // 2. Mach-O x86-64 AND ARM64: load-time fixups (LC_DYLD_CHAINED_FIXUPS, LC_DYLD_INFO rebase/bind,
+    //    LC_DYSYMTAB nlocrel) and MH_OBJECT / section nreloc > 0 MUST be refused in BOTH prove & infer-contract!
+    const buildMachOWithFixup = (
+      cputype: number,
+      codeBytes: readonly number[],
+      kind: "chained-text" | "dyld-rebase-text" | "dyld-bind-text" | "dysym-locrel" | "mh-object",
+    ): Uint8Array => {
+      const out = new Uint8Array(0x4000);
+      const dv = new DataView(out.buffer);
+      const segSz = 72 + 80;
+      const symSz = 24;
+      const dysymSz = kind === "dysym-locrel" ? 80 : 0;
+      const extraSz = kind === "chained-text" ? 16 : kind === "dyld-rebase-text" || kind === "dyld-bind-text" ? 48 : 0;
+      const ncmds = 2 + (dysymSz > 0 ? 1 : 0) + (extraSz > 0 ? 1 : 0);
+      dv.setUint32(0, 0xfeedfacf, true);
+      dv.setUint32(4, cputype, true);
+      dv.setUint32(8, cputype === CPU_TYPE_X86_64 ? 3 : 0, true);
+      dv.setUint32(12, kind === "mh-object" ? 1 : 2, true); // MH_OBJECT or MH_EXECUTE
+      dv.setUint32(16, ncmds, true);
+      dv.setUint32(20, segSz + symSz + dysymSz + extraSz, true);
+      dv.setUint32(24, 0x200080, true);
+      let co = 32;
+      dv.setUint32(co, 0x19, true);
+      dv.setUint32(co + 4, segSz, true);
+      writeFixedStr(out, co + 8, "__TEXT", 16);
+      dv.setBigUint64(co + 24, 0x100000000n, true);
+      dv.setBigUint64(co + 32, 0x2000n, true);
+      dv.setBigUint64(co + 40, 0n, true);
+      dv.setBigUint64(co + 48, 0x2000n, true);
+      dv.setUint32(co + 56, 7, true);
+      dv.setUint32(co + 60, 5, true);
+      dv.setUint32(co + 64, 1, true);
+      const s1 = co + 72;
+      writeFixedStr(out, s1, "__text", 16);
+      writeFixedStr(out, s1 + 16, "__TEXT", 16);
+      dv.setBigUint64(s1 + 32, 0x100001000n, true);
+      dv.setBigUint64(s1 + 40, 16n, true);
+      dv.setUint32(s1 + 48, 0x1000, true);
+      dv.setUint32(s1 + 52, 4, true);
+      dv.setUint32(s1 + 64, 0x80000400, true);
+      out.set(codeBytes, 0x1000);
+      co += segSz;
+      // LC_SYMTAB (`_inc_fn` @ 0x100001000)
+      dv.setUint32(co, 0x02, true);
+      dv.setUint32(co + 4, symSz, true);
+      dv.setUint32(co + 8, 0x2200, true);
+      dv.setUint32(co + 12, 1, true);
+      dv.setUint32(co + 16, 0x2300, true);
+      dv.setUint32(co + 20, 16, true);
+      dv.setUint32(0x2200, 1, true);
+      out[0x2204] = 0x0f;
+      out[0x2205] = 1;
+      dv.setBigUint64(0x2208, 0x100001000n, true);
+      writeCStr(out, 0x2301, "_inc_fn");
+      co += symSz;
+      if (kind === "dysym-locrel") {
+        dv.setUint32(co, 0x0b, true);
+        dv.setUint32(co + 4, 80, true);
+        dv.setUint32(co + 72, 0x2400, true); // locreloff
+        dv.setUint32(co + 76, 1, true); // nlocrel = 1
+        co += 80;
+      } else if (kind === "chained-text") {
+        dv.setUint32(co, 0x80000034, true);
+        dv.setUint32(co + 4, 16, true);
+        dv.setUint32(co + 8, 0x3000, true);
+        dv.setUint32(co + 12, 0x200, true);
+        dv.setUint32(0x3004, 32, true); // starts_offset
+        dv.setUint32(0x3008, 0x100, true);
+        dv.setUint32(0x300c, 0x140, true);
+        dv.setUint32(0x3014, 1, true);
+        dv.setUint32(0x3020, 1, true);
+        dv.setUint32(0x3024, 8, true);
+        dv.setUint32(0x3028, 26, true);
+        dv.setUint16(0x302c, 0x1000, true);
+        dv.setUint16(0x302e, 6, true);
+        dv.setBigUint64(0x3030, 0n, true);
+        dv.setUint16(0x303c, 2, true);
+        dv.setUint16(0x303e, 0xffff, true);
+        dv.setUint16(0x3040, 0, true); // page 1 (0x1000 = _inc_fn!)
+      } else if (kind === "dyld-rebase-text") {
+        dv.setUint32(co, 0x80000022, true);
+        dv.setUint32(co + 4, 48, true);
+        dv.setUint32(co + 8, 0x3000, true);
+        dv.setUint32(co + 12, 6, true);
+        out.set([0x11, 0x20, 0x80, 0x20, 0x51, 0x00], 0x3000);
+      } else if (kind === "dyld-bind-text") {
+        dv.setUint32(co, 0x80000022, true);
+        dv.setUint32(co + 4, 48, true);
+        dv.setUint32(co + 16, 0x3000, true);
+        dv.setUint32(co + 20, 10, true);
+        out.set([0x11, 0x40, 0x5f, 0x78, 0x00, 0x70, 0x80, 0x20, 0x90, 0x00], 0x3000);
+      }
+      return out;
+    };
+
+    for (const cfg of [
+      {
+        label: "darwin-x86_64",
+        cputype: CPU_TYPE_X86_64,
+        abi: "sysv",
+        bytes: [0x48, 0x8d, 0x47, 0x01, 0xc3],
+      },
+      {
+        label: "darwin-aarch64",
+        cputype: CPU_TYPE_ARM64,
+        abi: "aapcs64",
+        bytes: [0x00, 0x04, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6],
+      },
+    ] as const) {
+      for (const kind of ["chained-text", "dyld-rebase-text", "dyld-bind-text", "dysym-locrel", "mh-object"] as const) {
+        const p = join(dir, `${cfg.label}-${kind}.macho`);
+        writeFileSync(p, buildMachOWithFixup(cfg.cputype, cfg.bytes, kind));
+        const pRef = runCli([
+          "--experimental=prove", "prove",
+          "--macho", p, "--symbol", "inc_fn",
+          "--abi", cfg.abi, "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+        ]);
+        assert.equal(pRef.status, 1, `${cfg.label}/${kind} prove: ${pRef.stdout + pRef.stderr}`);
+        assert.equal(JSON.parse(pRef.stdout).code, "macho-symbol-fixup-overlap");
+
+        const iRef = runCli([
+          "infer-contract",
+          "--macho", p, "--symbol", "inc_fn",
+          "--abi", cfg.abi, "--signature", "u64-to-u64",
+        ]);
+        assert.equal(iRef.status, 1, `${cfg.label}/${kind} infer-contract: ${iRef.stdout + iRef.stderr}`);
+        assert.equal(JSON.parse(iRef.stdout).code, "macho-symbol-fixup-overlap");
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
