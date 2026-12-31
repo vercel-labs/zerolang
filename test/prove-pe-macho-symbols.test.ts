@@ -820,6 +820,131 @@ test("security regression: prove and infer-contract refuse PE relocations & Mach
         assert.equal(JSON.parse(iRef.stdout).code, "macho-symbol-fixup-overlap");
       }
     }
+
+    // 3. PE loader-written TLS (`IMAGE_TLS_DIRECTORY64.AddressOfIndex`), Load Config (`SecurityCookie`),
+    //    and writable+executable `.text` section MUST be refused in BOTH prove & infer-contract!
+    const peCleanX64 = buildSyntheticPe32Plus({
+      machine: IMAGE_FILE_MACHINE_AMD64,
+      functions: [
+        { name: "inc_fn", bytes: [0x48, 0x8d, 0x41, 0x01, 0xc3] },
+        { name: "sentinel_fn", bytes: [0x48, 0x8d, 0x41, 0x01, 0xc3] },
+      ],
+    });
+    // (a) IMAGE_TLS_DIRECTORY64.AddressOfIndex targeting `inc_fn` @ VA 0x140001000 (even without W+X)
+    const peTlsIdx = new Uint8Array(peCleanX64);
+    {
+      const dv = new DataView(peTlsIdx.buffer);
+      dv.setUint32(0x98 + 112 + 9 * 8, 0x2900, true); // DataDirectory[9].VirtualAddress
+      dv.setUint32(0x98 + 112 + 9 * 8 + 4, 40, true); // Size = 40
+      dv.setBigUint64(0x2900 + 16, 0x140001000n, true); // AddressOfIndex -> inc_fn!
+    }
+    const peTlsPath = join(dir, "pe-tls-index.dll");
+    writeFileSync(peTlsPath, peTlsIdx);
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "--experimental=prove", "prove",
+          "--pe", peTlsPath, "--symbol", "inc_fn",
+          "--abi", "win64", "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+        ]).stdout,
+      ).code,
+      "pe-symbol-reloc-overlap",
+    );
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "infer-contract",
+          "--pe", peTlsPath, "--symbol", "inc_fn",
+          "--abi", "win64", "--signature", "u64-to-u64",
+        ]).stdout,
+      ).code,
+      "pe-symbol-reloc-overlap",
+    );
+
+    // (b) IMAGE_LOAD_CONFIG_DIRECTORY64.SecurityCookie targeting `inc_fn` @ VA 0x140001000
+    const peCookie = new Uint8Array(peCleanX64);
+    {
+      const dv = new DataView(peCookie.buffer);
+      dv.setUint32(0x98 + 112 + 10 * 8, 0x2900, true); // DataDirectory[10].VirtualAddress
+      dv.setUint32(0x98 + 112 + 10 * 8 + 4, 112, true);
+      dv.setUint32(0x2900, 112, true); // Size = 112 >= 96
+      dv.setBigUint64(0x2900 + 88, 0x140001000n, true); // SecurityCookie -> inc_fn!
+    }
+    const peCookiePath = join(dir, "pe-sec-cookie.dll");
+    writeFileSync(peCookiePath, peCookie);
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "--experimental=prove", "prove",
+          "--pe", peCookiePath, "--symbol", "inc_fn",
+          "--abi", "win64", "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+        ]).stdout,
+      ).code,
+      "pe-symbol-reloc-overlap",
+    );
+
+    // (c) Writable+executable `.text` section (IMAGE_SCN_MEM_WRITE | EXECUTE) -> REFUSED fail-closed
+    const peWx = new Uint8Array(peCleanX64);
+    new DataView(peWx.buffer).setUint32(0x98 + 240 + 36, 0xe0000020, true); // R | W | X | CODE
+    const peWxPath = join(dir, "pe-wx.dll");
+    writeFileSync(peWxPath, peWx);
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "--experimental=prove", "prove",
+          "--pe", peWxPath, "--symbol", "inc_fn",
+          "--abi", "win64", "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+        ]).stdout,
+      ).code,
+      "pe-symbol-reloc-overlap",
+    );
+
+    // 4. Mach-O `S_THREAD_LOCAL_VARIABLES` (0x13) section overlapping symbol AND W+X segment -> REFUSED!
+    const machoCleanX64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      functions: [{ name: "_inc_fn", bytes: [0x48, 0x8d, 0x47, 0x01, 0xc3] }],
+    });
+    // (a) Mark `__TEXT,__text` as `S_THREAD_LOCAL_VARIABLES` (0x13) | S_ATTR_PURE_INSTRUCTIONS
+    const machoTlv = new Uint8Array(machoCleanX64);
+    new DataView(machoTlv.buffer).setUint32(32 + 72 + 64, 0x80000413, true);
+    const machoTlvPath = join(dir, "macho-tlv.macho");
+    writeFileSync(machoTlvPath, machoTlv);
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "--experimental=prove", "prove",
+          "--macho", machoTlvPath, "--symbol", "inc_fn",
+          "--abi", "sysv", "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+        ]).stdout,
+      ).code,
+      "macho-symbol-fixup-overlap",
+    );
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "infer-contract",
+          "--macho", machoTlvPath, "--symbol", "inc_fn",
+          "--abi", "sysv", "--signature", "u64-to-u64",
+        ]).stdout,
+      ).code,
+      "macho-symbol-fixup-overlap",
+    );
+
+    // (b) W+X `__TEXT` segment (`initprot = 7`) -> REFUSED fail-closed
+    const machoWx = new Uint8Array(machoCleanX64);
+    new DataView(machoWx.buffer).setUint32(32 + 60, 7, true);
+    const machoWxPath = join(dir, "macho-wx.macho");
+    writeFileSync(machoWxPath, machoWx);
+    assert.equal(
+      JSON.parse(
+        runCli([
+          "--experimental=prove", "prove",
+          "--macho", machoWxPath, "--symbol", "inc_fn",
+          "--abi", "sysv", "--signature", "u64-to-u64", "--spec", specPath, "--solver", "none",
+        ]).stdout,
+      ).code,
+      "macho-symbol-fixup-overlap",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

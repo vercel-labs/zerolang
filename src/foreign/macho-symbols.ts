@@ -1821,6 +1821,13 @@ export function checkMachOSymbolFixupFree(
       message: `refusing "${sym.name}": MH_OBJECT relocatable objects can have link-time fixups rewrite verified bytes; link first`,
     };
   }
+  if (macho.wx_violations.length > 0) {
+    return {
+      ok: false,
+      code: "macho-symbol-fixup-overlap",
+      message: `refusing "${sym.name}": ${macho.wx_violations[0]!}`,
+    };
+  }
   if (macho.exec_fixup_violations.length > 0) {
     return {
       ok: false,
@@ -1830,16 +1837,40 @@ export function checkMachOSymbolFixupFree(
   }
   const symEndVa = sym.vaddr + sym.size;
   const symEndFile = sym.file_offset + sym.size;
-  for (let i = 0; i < macho.sections.length; i++) {
-    const sec = macho.sections[i]!;
-    if (sec.nreloc === 0) continue;
-    const vaOverlap = sec.index === sym.section_index || (sec.size > 0 && sec.addr < symEndVa && sec.addr + sec.size > sym.vaddr);
-    const fileOverlap = !sec.isZeroFill && sec.size > 0 && sec.offset < symEndFile && sec.offset + sec.size > sym.file_offset;
+  for (let i = 0; i < macho.segments.length; i++) {
+    const seg = macho.segments[i]!;
+    if ((seg.initprot & VM_PROT_WRITE) === 0) continue;
+    const segVaEnd = seg.vmaddr + Math.max(seg.vmsize, seg.filesize);
+    const vaOverlap = segVaEnd > seg.vmaddr && seg.vmaddr < symEndVa && segVaEnd > sym.vaddr;
+    const fileOverlap = seg.filesize > 0 && seg.fileoff < symEndFile && seg.fileoff + seg.filesize > sym.file_offset;
     if (vaOverlap || fileOverlap) {
       return {
         ok: false,
         code: "macho-symbol-fixup-overlap",
+        message: `writable segment ${seg.segname} overlaps "${sym.name}"; refusing fail-closed`,
+      };
+    }
+  }
+  const S_THREAD_LOCAL_VARIABLES = 0x13;
+  const S_THREAD_LOCAL_INIT_FUNCTION_POINTERS = 0x15;
+  for (let i = 0; i < macho.sections.length; i++) {
+    const sec = macho.sections[i]!;
+    const secType = sec.flags & SECTION_TYPE_MASK;
+    const vaOverlap = sec.index === sym.section_index || (sec.size > 0 && sec.addr < symEndVa && sec.addr + sec.size > sym.vaddr);
+    const fileOverlap = !sec.isZeroFill && sec.size > 0 && sec.offset < symEndFile && sec.offset + sec.size > sym.file_offset;
+    if (!vaOverlap && !fileOverlap) continue;
+    if (sec.nreloc > 0) {
+      return {
+        ok: false,
+        code: "macho-symbol-fixup-overlap",
         message: `section ${sec.segname},${sec.sectname} declares ${String(sec.nreloc)} relocation(s) overlapping "${sym.name}"; refusing fail-closed`,
+      };
+    }
+    if (secType === S_THREAD_LOCAL_VARIABLES || secType === S_THREAD_LOCAL_INIT_FUNCTION_POINTERS) {
+      return {
+        ok: false,
+        code: "macho-symbol-fixup-overlap",
+        message: `thread-local section ${sec.segname},${sec.sectname} (type 0x${secType.toString(16)}) overlaps "${sym.name}" and is rewritten by dyld at load time`,
       };
     }
   }

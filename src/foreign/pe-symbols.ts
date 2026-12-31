@@ -108,6 +108,10 @@ export type ParsedForeignPe = {
   readonly has_unparseable_relocs: boolean;
   /** Optional Import Address Table directory range (`DataDirectory[12]`) overwritten by loader at load time. */
   readonly iat_dir_range: { readonly start: number; readonly end: number } | null;
+  /** Loader-written ranges (e.g. `IMAGE_TLS_DIRECTORY64.AddressOfIndex`, TLS callbacks, `SecurityCookie`). */
+  readonly loader_written_ranges: readonly { readonly start: number; readonly end: number; readonly label: string }[];
+  /** True when a TLS or Load Config directory could not be parsed cleanly; provers/contract-inferrer fail closed. */
+  readonly has_unparseable_loader_writes: boolean;
 };
 
 export type PeParseResult =
@@ -758,23 +762,50 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     }
   }
 
-  // Parse TLS Directory (DataDirectory[9]: IMAGE_TLS_DIRECTORY64) to collect all TLS callback RVAs.
+  // Parse TLS Directory (DataDirectory[9]: IMAGE_TLS_DIRECTORY64) to collect all TLS callback RVAs
+  // AND loader-written ranges (`AddressOfIndex` 4-byte slot written by Windows loader at load time,
+  // plus the TLS directory & callback array itself). Trigger whenever `tlsRva > 0` even if `tlsSize === 0`.
+  const loaderWrittenRanges: { readonly start: number; readonly end: number; readonly label: string }[] = [];
+  let hasUnparseableLoaderWrites = false;
   if (!isCoffObj && numDataDirs > 9) {
     const tlsRva = readU32LE(bytes, dataDirOff + 9 * 8);
     const tlsSize = readU32LE(bytes, dataDirOff + 9 * 8 + 4);
-    if (tlsRva > 0 && tlsSize > 0) {
+    if (tlsRva > 0) {
       const tlsOff = rvaToFileOffset(sections, tlsRva);
-      if (tlsOff === null || tlsOff + 32 > bytes.length) {
+      if (tlsOff === null || tlsOff + 40 > bytes.length) {
         hasUnparseableCallableTable = true;
+        hasUnparseableLoaderWrites = true;
       } else {
+        loaderWrittenRanges.push({
+          start: tlsRva,
+          end: tlsRva + Math.max(tlsSize, 40),
+          label: "IMAGE_TLS_DIRECTORY64",
+        });
+        const idxVa = readU64LESafe(bytes, tlsOff + 16);
+        if (idxVa === null) {
+          hasUnparseableLoaderWrites = true;
+        } else if (idxVa > 0) {
+          const idxRva = idxVa - imageBase;
+          if (idxRva < 0) {
+            hasUnparseableLoaderWrites = true;
+          } else {
+            loaderWrittenRanges.push({
+              start: idxRva,
+              end: idxRva + 4,
+              label: "IMAGE_TLS_DIRECTORY64.AddressOfIndex",
+            });
+          }
+        }
         const cbArrayVa = readU64LESafe(bytes, tlsOff + 24);
         if (cbArrayVa === null) {
           hasUnparseableCallableTable = true;
+          hasUnparseableLoaderWrites = true;
         } else if (cbArrayVa > 0) {
           const cbArrayRva = cbArrayVa - imageBase;
           const cbOff = cbArrayRva >= 0 ? rvaToFileOffset(sections, cbArrayRva) : null;
           if (cbOff === null) {
             hasUnparseableCallableTable = true;
+            hasUnparseableLoaderWrites = true;
           } else {
             const MAX_TLS_CALLBACKS = 256;
             let cbIdx = 0;
@@ -782,6 +813,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
               const fnVa = readU64LESafe(bytes, cbOff + cbIdx * 8);
               if (fnVa === null) {
                 hasUnparseableCallableTable = true;
+                hasUnparseableLoaderWrites = true;
                 break;
               }
               if (fnVa === 0) break;
@@ -789,7 +821,50 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
               if (fnRva > 0) callableEntrySet.add(fnRva);
               cbIdx++;
             }
-            if (cbIdx >= MAX_TLS_CALLBACKS) hasUnparseableCallableTable = true;
+            if (cbIdx >= MAX_TLS_CALLBACKS) {
+              hasUnparseableCallableTable = true;
+              hasUnparseableLoaderWrites = true;
+            }
+            loaderWrittenRanges.push({
+              start: cbArrayRva,
+              end: cbArrayRva + (cbIdx + 1) * 8,
+              label: "IMAGE_TLS_DIRECTORY64.AddressOfCallBacks",
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Parse Load Config Directory (DataDirectory[10]: IMAGE_LOAD_CONFIG_DIRECTORY64) for `SecurityCookie`
+  // (8-byte VA overwritten with a random stack cookie by the Windows PE loader at load time).
+  if (!isCoffObj && numDataDirs > 10) {
+    const lcRva = readU32LE(bytes, dataDirOff + 10 * 8);
+    if (lcRva > 0) {
+      const lcOff = rvaToFileOffset(sections, lcRva);
+      if (lcOff === null || lcOff + 4 > bytes.length) {
+        hasUnparseableLoaderWrites = true;
+      } else {
+        const lcStructSize = readU32LE(bytes, lcOff);
+        if (lcStructSize >= 96) {
+          if (lcOff + 96 > bytes.length) {
+            hasUnparseableLoaderWrites = true;
+          } else {
+            const cookieVa = readU64LESafe(bytes, lcOff + 88);
+            if (cookieVa === null) {
+              hasUnparseableLoaderWrites = true;
+            } else if (cookieVa > 0) {
+              const cookieRva = cookieVa - imageBase;
+              if (cookieRva < 0) {
+                hasUnparseableLoaderWrites = true;
+              } else {
+                loaderWrittenRanges.push({
+                  start: cookieRva,
+                  end: cookieRva + 8,
+                  label: "IMAGE_LOAD_CONFIG_DIRECTORY64.SecurityCookie",
+                });
+              }
+            }
           }
         }
       }
@@ -1245,15 +1320,18 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       base_reloc_ranges: baseRelocRanges,
       has_unparseable_relocs: hasUnparseableRelocs,
       iat_dir_range: iatDirRange,
+      loader_written_ranges: loaderWrittenRanges,
+      has_unparseable_loader_writes: hasUnparseableLoaderWrites,
     },
   };
 }
 
 /**
  * Verifies fail-closed that no PE base relocation (`DataDirectory[5]`), COFF section relocation,
- * or loader-overwritten IAT range overlaps `[sym.rva, sym.rva + sym.size)` (or its aliased file
- * byte span `[sym.file_offset, sym.file_offset + sym.size)`), so proved or contract-inferred
- * instruction bytes cannot be rewritten by the loader before execution.
+ * writable/W+X section, loader-overwritten IAT range, or TLS/LoadConfig loader write
+ * (`IMAGE_TLS_DIRECTORY64.AddressOfIndex`, TLS callbacks, `SecurityCookie`) overlaps
+ * `[sym.rva, sym.rva + sym.size)` (or its aliased file byte span `[sym.file_offset, sym.file_offset + sym.size)`),
+ * so proved or contract-inferred instruction bytes cannot be rewritten before execution.
  */
 export function checkPeSymbolRelocationFree(
   pe: ParsedForeignPe,
@@ -1261,6 +1339,13 @@ export function checkPeSymbolRelocationFree(
 ): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
   const symEndRva = sym.rva + sym.size;
   const symEndFile = sym.file_offset + sym.size;
+  if (pe.wx_violations.length > 0) {
+    return {
+      ok: false,
+      code: "pe-symbol-reloc-overlap",
+      message: `refusing "${sym.name}": ${pe.wx_violations[0]!}`,
+    };
+  }
   if (pe.has_unparseable_relocs) {
     return {
       ok: false,
@@ -1268,16 +1353,30 @@ export function checkPeSymbolRelocationFree(
       message: `refusing "${sym.name}": PE image has unparseable/truncated base relocations`,
     };
   }
+  if (pe.has_unparseable_loader_writes) {
+    return {
+      ok: false,
+      code: "pe-symbol-reloc-overlap",
+      message: `refusing "${sym.name}": PE image has unparseable/truncated TLS or Load Config directory`,
+    };
+  }
   for (let i = 0; i < pe.sections.length; i++) {
     const sec = pe.sections[i]!;
-    if (sec.num_relocs === 0 && !sec.has_reloc_overflow) continue;
     const secSpan = Math.max(sec.virtual_size, sec.raw_size);
     const rvaOverlap =
       sec.index === sym.section_index ||
       (secSpan > 0 && sec.virtual_address < symEndRva && sec.virtual_address + secSpan > sym.rva);
     const fileOverlap =
       sec.raw_size > 0 && sec.raw_ptr < symEndFile && sec.raw_ptr + sec.raw_size > sym.file_offset;
-    if (rvaOverlap || fileOverlap) {
+    if (!rvaOverlap && !fileOverlap) continue;
+    if (sec.is_writable) {
+      return {
+        ok: false,
+        code: "pe-symbol-reloc-overlap",
+        message: `section ${sec.name} overlapping "${sym.name}" is writable; refusing fail-closed`,
+      };
+    }
+    if (sec.num_relocs > 0 || sec.has_reloc_overflow) {
       return {
         ok: false,
         code: "pe-symbol-reloc-overlap",
@@ -1329,6 +1428,16 @@ export function checkPeSymbolRelocationFree(
         ok: false,
         code: "pe-symbol-reloc-overlap",
         message: `import thunk IAT slot at RVA 0x${imp.iat_rva.toString(16)} overlaps "${sym.name}" and is overwritten by the loader`,
+      };
+    }
+  }
+  for (let i = 0; i < pe.loader_written_ranges.length; i++) {
+    const lw = pe.loader_written_ranges[i]!;
+    if ((lw.start < symEndRva && lw.end > sym.rva) || rvaRangeOverlapsSymFile(lw.start, lw.end)) {
+      return {
+        ok: false,
+        code: "pe-symbol-reloc-overlap",
+        message: `loader-written ${lw.label} at RVA 0x${lw.start.toString(16)}..0x${lw.end.toString(16)} overlaps "${sym.name}" and rewrites verified bytes at load time`,
       };
     }
   }
