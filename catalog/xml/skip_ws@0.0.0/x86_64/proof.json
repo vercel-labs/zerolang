@@ -60,90 +60,20 @@
             }
           },
           {
-            "op": "forall_u64",
-            "var": "i",
-            "lo": {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "ws",
+              "index": {
+                "op": "reg",
+                "name": "rax",
+                "sort": "u64"
+              }
+            },
+            "b": {
               "op": "lit",
               "sort": "u64",
               "v": 0
-            },
-            "hi": {
-              "op": "reg",
-              "name": "rax",
-              "sort": "u64"
-            },
-            "body": {
-              "op": "or",
-              "args": [
-                {
-                  "op": "eq",
-                  "a": {
-                    "op": "load_u8",
-                    "mem": "pre",
-                    "ptr": "buf",
-                    "off": {
-                      "op": "var",
-                      "name": "i"
-                    }
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u8",
-                    "v": 32
-                  }
-                },
-                {
-                  "op": "eq",
-                  "a": {
-                    "op": "load_u8",
-                    "mem": "pre",
-                    "ptr": "buf",
-                    "off": {
-                      "op": "var",
-                      "name": "i"
-                    }
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u8",
-                    "v": 9
-                  }
-                },
-                {
-                  "op": "eq",
-                  "a": {
-                    "op": "load_u8",
-                    "mem": "pre",
-                    "ptr": "buf",
-                    "off": {
-                      "op": "var",
-                      "name": "i"
-                    }
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u8",
-                    "v": 10
-                  }
-                },
-                {
-                  "op": "eq",
-                  "a": {
-                    "op": "load_u8",
-                    "mem": "pre",
-                    "ptr": "buf",
-                    "off": {
-                      "op": "var",
-                      "name": "i"
-                    }
-                  },
-                  "b": {
-                    "op": "lit",
-                    "sort": "u8",
-                    "v": 13
-                  }
-                }
-              ]
             }
           }
         ]
