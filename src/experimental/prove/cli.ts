@@ -27,7 +27,7 @@ import { validateContract, type RoutineContract } from "../../catalog/schema.ts"
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
-import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
+import { FUNC_V2_PROFILE, profileById, verifyLeaf, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
 import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { discoverJumpTables, type JumpTableContext } from "../../verify/jump-tables.ts";
 import { parseHexSource } from "../../verify/parse-hex.ts";
@@ -4933,6 +4933,44 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
   const leafCheck = verifyFramelessLeafReplacement(arch, newBytes, resolved.size, profile, manifest.abi, argContract);
   if (leafCheck.ok === false) {
     return equivErr(leafCheck.code, leafCheck.message);
+  }
+
+  // Also statically verify the original symbol's memory bounds & write contract under the same
+  // ABI and argument contract (allowing a standard stack frame for the original's prologue/epilogue),
+  // failing closed if the original performs unchecked/faulting loads or unauthorized writes.
+  const origProfile: LeafProfile = {
+    ...profile,
+    maxLeafBytes: Math.max(profile.maxLeafBytes, resolved.size),
+    maxFrameBytes: Math.max(profile.maxFrameBytes, 1024),
+    maxStackBytes: Math.max(profile.maxStackBytes, 1024),
+  };
+  const origAbiCtxRes = resolveForeignAbiContext({
+    abi: manifest.abi,
+    target: arch.id,
+    signature: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
+    callerStackBytes: 0,
+    profile: origProfile,
+    hasExplicitContract: false,
+  });
+  if (origAbiCtxRes.ok === false) {
+    return equivErr(origAbiCtxRes.code, origAbiCtxRes.message);
+  }
+  const origVerify = verifyLeaf(
+    resolved.codeBytes,
+    origProfile,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    origAbiCtxRes.verifyCtx,
+  );
+  if (origVerify.ok === false) {
+    return equivErr(
+      "prove-orig-unsafe-memory",
+      `original symbol "${resolved.symbol}" failed leaf memory/safety verification (${origVerify.code}): ${origVerify.message}`,
+    );
   }
 
   const codeSpliceSha =

@@ -11806,14 +11806,28 @@ export function emitX64EquivOrigSmt2(
   let useAvx512 = false;
   let useVec = false;
   const scanVec = (insns: readonly DecodedInsn[]): void => {
+    const checkReg = (r: string | null): void => {
+      if (r === null) return;
+      if (r.startsWith("zmm") || (r.startsWith("k") && r.length === 2)) {
+        useAvx512 = true;
+        useVec = true;
+      } else if (r.startsWith("xmm") || r.startsWith("ymm")) {
+        useVec = true;
+      }
+    };
     for (let i = 0; i < insns.length; i++) {
       const di = insns[i]!;
       if (di.opClass.startsWith("evex_") || di.opClass === "kmask" || di.opWidth === 512 || di.srcWidth === 512) {
         useAvx512 = true;
         useVec = true;
-      } else if (di.opWidth === 128 || di.opWidth === 256 || di.opClass.startsWith("simd") || di.opClass.startsWith("avx")) {
+      } else if (di.opWidth === 128 || di.opWidth === 256 || di.opClass.startsWith("simd") || di.opClass.startsWith("avx") || di.opClass.startsWith("vec")) {
         useVec = true;
       }
+      checkReg(di.dstReg);
+      checkReg(di.srcReg);
+      checkReg(di.srcReg2);
+      for (let r = 0; r < di.readsRegs.length; r++) checkReg(di.readsRegs[r] ?? null);
+      for (let w = 0; w < di.writesRegs.length; w++) checkReg(di.writesRegs[w] ?? null);
     }
   };
   scanVec(decOrig.insns);
@@ -11844,35 +11858,37 @@ export function emitX64EquivOrigSmt2(
     };
   }
 
-  // ABI preconditions for buffer contracts: derived from manifest ABI (`ptrReg`/`lenReg`),
-  // over ALL 64-bit buffer lengths (no silent max-len cap), and excluding ONLY the callee's own
-  // downward-growing stack frame below `s0_rsp` (caller-stack buffers at `ptr >= s0_rsp` ARE valid!).
+  // Always bound s0_rsp away from 0 so `(bvsub s0_rsp #x1000)` never wraps 64-bit unsigned arithmetic.
   const preAsserts: string[] = [];
   const argKind = opts.argContractKind ?? "opaque-ints";
   const ptrRegName = opts.ptrReg ?? "rdi";
   const lenRegName = opts.lenReg ?? "rsi";
   const preservedRegs = opts.preservedRegs ?? X64_EQUIV_PRESERVED_REGS;
   const watchInputRegs = opts.watchInputRegs ?? ["rdi", "rsi", "rdx", "rcx", "r8", "r9"];
+  const s0Rsp = entry.st.regs.get("rsp") as string;
+  preAsserts.push(`(assert (bvugt ${s0Rsp} #x0000000000010000))`);
+  let s0Ptr: string | null = null;
+  let s0Len: string | null = null;
   if (argKind !== "opaque-ints") {
-    const s0Ptr = entry.st.regs.get(ptrRegName);
-    const s0Len = entry.st.regs.get(lenRegName);
-    const s0Rsp = entry.st.regs.get("rsp") as string;
-    if (s0Ptr === undefined || s0Len === undefined) {
+    const pReg = entry.st.regs.get(ptrRegName);
+    const lReg = entry.st.regs.get(lenRegName);
+    if (pReg === undefined || lReg === undefined) {
       return {
         ok: false,
         code: "prove-equiv-unsupported-abi",
         message: `unsupported x86-64 buffer registers ptr="${ptrRegName}", len="${lenRegName}"`,
       };
     }
+    s0Ptr = pReg;
+    s0Len = lReg;
     preAsserts.push(`(assert (bvule ${s0Ptr} (bvsub #xffffffffffffffff ${s0Len})))`);
-    preAsserts.push(`(assert (bvugt ${s0Rsp} #x0000000000010000))`);
     // Callee local frame lies strictly below `s0_rsp`; caller-stack buffers (`ptr >= s0_rsp`) are valid inputs!
     preAsserts.push(
       `(assert (or (= ${s0Len} #x0000000000000000) (bvule (bvadd ${s0Ptr} ${s0Len}) (bvsub ${s0Rsp} #x0000000000001000)) (bvuge ${s0Ptr} ${s0Rsp})))`,
     );
   }
   if (opts.requireXmm15Zero === true && entry.st.vecs !== null) {
-    const s0Xmm15 = entry.st.vecs.get("ymm15") ?? entry.st.vecs.get("zmm15");
+    const s0Xmm15 = entry.st.vecs.get("xmm15") ?? entry.st.vecs.get("ymm15") ?? entry.st.vecs.get("zmm15");
     if (s0Xmm15 !== undefined) {
       preAsserts.push(`(assert (= ((_ extract 127 0) ${s0Xmm15}) #x00000000000000000000000000000000))`);
     }
@@ -11929,7 +11945,7 @@ export function emitX64EquivOrigSmt2(
         }
       }
       if (opts.requireXmm15Zero === true && nEx.vecs !== null) {
-        const nXmm15 = nEx.vecs.get("ymm15") ?? nEx.vecs.get("zmm15");
+        const nXmm15 = nEx.vecs.get("xmm15") ?? nEx.vecs.get("ymm15") ?? nEx.vecs.get("zmm15");
         if (nXmm15 !== undefined) {
           eqTerms.push(`(= ((_ extract 127 0) ${nXmm15}) #x00000000000000000000000000000000)`);
         }
@@ -11943,6 +11959,27 @@ export function emitX64EquivOrigSmt2(
       for (let s = 0; s < nEx.safetyObligations.length; s++) {
         eqTerms.push(nEx.safetyObligations[s]!);
       }
+      // Enforce memory-access safety (bounds & read-only write contract) on EVERY recorded load/store
+      // of BOTH original and replacement so unused faulting loads or unauthorized writes cannot prove.
+      const addMemAccessObligations = (accesses: readonly RecordedMemAccess[]): void => {
+        for (let m = 0; m < accesses.length; m++) {
+          const acc = accesses[m]!;
+          const wTerm = acc.widthExpr ?? bv64Int(acc.width);
+          const noWrap = `(bvule ${acc.addr} (bvsub #xffffffffffffffff ${wTerm}))`;
+          const inCalleeStack = `(and ${noWrap} (bvuge ${acc.addr} (bvsub ${s0Rsp} #x0000000000001000)) (bvule (bvadd ${acc.addr} ${wTerm}) ${s0Rsp}))`;
+          if (acc.write || argKind === "opaque-ints" || s0Ptr === null || s0Len === null) {
+            eqTerms.push(inCalleeStack);
+          } else {
+            const inBuf = `(and ${noWrap} (bvuge ${acc.addr} ${s0Ptr}) (bvule (bvadd ${acc.addr} ${wTerm}) (bvadd ${s0Ptr} ${s0Len})))`;
+            eqTerms.push(`(or ${inCalleeStack} ${inBuf})`);
+          }
+        }
+      };
+      addMemAccessObligations(oEx.memAccesses);
+      addMemAccessObligations(nEx.memAccesses);
+      // Enforce post-state non-stack memory equality across ALL addresses outside the callee's
+      // dead local stack `[s0_rsp - 4096, s0_rsp)` so dropped stores always produce a counterexample.
+      eqTerms.push(`(= (select ${oEx.mem} equiv_mem_probe) (select ${nEx.mem} equiv_mem_probe))`);
       const postEq = eqTerms.length === 1 ? eqTerms[0]! : "(and " + eqTerms.join(" ") + ")";
 
       const watchVars: string[] = [];
@@ -11956,7 +11993,9 @@ export function emitX64EquivOrigSmt2(
         "(declare-const equiv_new_rax (_ BitVec 64))",
         "(declare-const equiv_orig_rsp (_ BitVec 64))",
         "(declare-const equiv_new_rsp (_ BitVec 64))",
+        "(declare-const equiv_mem_probe (_ BitVec 64))",
         ...preAsserts,
+        `(assert (or (bvult equiv_mem_probe (bvsub ${s0Rsp} #x0000000000001000)) (bvuge equiv_mem_probe ${s0Rsp})))`,
       ];
       for (let k = 0; k < hypTerms.length; k++) {
         bodyLines.push("(assert " + hypTerms[k]! + ")");

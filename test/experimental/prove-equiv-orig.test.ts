@@ -18,6 +18,7 @@ import {
   bytesToHexLower,
   type NativePatchManifest,
 } from "../../src/foreign/native-patch-manifest.ts";
+import { proveEquivOrig } from "../../src/experimental/prove/equiv-orig.ts";
 import { resolveSolver } from "../../src/experimental/prove/solver.ts";
 
 const ZERO_BIN = process.env.ZERO_BIN;
@@ -366,8 +367,24 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
     writeFileSync(divMan, JSON.stringify((JSON.parse(divChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
     const rDiv = runCli(["prove", "--equiv-orig", "--elf", divElf, "--manifest", divMan, "--json"], envWithKey);
     assert.equal(rDiv.status, 1);
-    const divObj = JSON.parse(rDiv.stdout) as { verdict: string };
-    assert.equal(divObj.verdict, "counterexample");
+    assert.equal((JSON.parse(rDiv.stdout) as { code: string }).code, "prove-orig-unsafe-memory");
+    // Direct SMT layer also refutes unguarded div-by-zero via oEx.safetyObligations
+    const dummyShaDiv = "sha256:" + "0".repeat(64);
+    const directDiv = proveEquivOrig({
+      target: "linux-x86_64",
+      abi: "sysv",
+      targetSymbol: "div_u64",
+      targetVaddr: "0x1000",
+      inputBinarySha256: dummyShaDiv,
+      expectedOutputSha256: dummyShaDiv,
+      codeSpliceSha256: dummyShaDiv,
+      verificationSubjectDigest: dummyShaDiv,
+      origBytes: divOrig,
+      newBytes: constZero,
+      argContractKind: "opaque-ints",
+    });
+    assert.equal(directDiv.ok, false);
+    assert.equal(directDiv.verdict, "counterexample");
 
     // 6. r5105645025 / Security finding 3: `--max-len` is removed (unbounded 64-bit buffer lengths)
     //    so a buffer replacement differing at `len == 0x10000` (65536 under zerolang-stream-v1)
@@ -481,6 +498,132 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
     const rCs = runCli(["prove", "--equiv-orig", "--elf", csElf, "--manifest", csMan, "--json"], envWithKey);
     assert.equal(rCs.status, 1);
     assert.equal((JSON.parse(rCs.stdout) as { verdict: string }).verdict, "counterexample");
+
+    // 10. r5107339698: Go ABIInternal x86-64 requires xmm15 === 0 at entry and return!
+    //     orig reads xmm15 (`pmovmskb eax, xmm15` = 66 41 0f d7 c7; ret = c3) -> under go-internal
+    //     xmm15 is assumed zero at entry (keyed by "xmm15"), so `xor eax, eax; ret` MUST prove equivalent!
+    const goXmm15Orig = [0x66, 0x41, 0x0f, 0xd7, 0xc7, 0x90, 0x90, 0xc3]; // pmovmskb eax, xmm15; nop; nop; ret
+    const goXmm15New = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+    const goXmm15Elf = join(dir, "go-xmm15.elf");
+    writeFileSync(goXmm15Elf, buildPieElf(62, "go_zero_xmm15", goXmm15Orig));
+    const goXmm15Chk = runCli([
+      "native-patch-check", "--elf", goXmm15Elf, "--symbol", "go_zero_xmm15",
+      "--abi", "go-internal",
+      "--profile", "zerolang-simd-v1",
+      "--hex", bytesToHexLower(goXmm15New),
+    ], envWithKey);
+    assert.equal(goXmm15Chk.status, 0, goXmm15Chk.stdout + goXmm15Chk.stderr);
+    const goXmm15Man = join(dir, "go-xmm15-man.json");
+    writeFileSync(goXmm15Man, JSON.stringify((JSON.parse(goXmm15Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rGoXmm15 = runCli(
+      ["prove", "--equiv-orig", "--elf", goXmm15Elf, "--manifest", goXmm15Man, "--json"],
+      envWithKey,
+    );
+    assert.equal(rGoXmm15.status, 0, rGoXmm15.stdout + rGoXmm15.stderr);
+    assert.equal((JSON.parse(rGoXmm15.stdout) as { verdict: string }).verdict, "proved");
+
+    // 11. Security finding on 88b019a: store-dropping & faulting-load-dropping replacements MUST NOT
+    //     prove equivalent (blocked both by CLI orig safety verification AND by SMT post-state memory
+    //     equality + recorded memory-access bounds obligations on both x86-64 and AArch64!).
+    // 11a. CLI: original writes caller memory (`mov [rdi], rsi; xor eax, eax; ret`) vs `xor eax, eax; ret`
+    const storeOrig = [0x48, 0x89, 0x37, 0x31, 0xc0, 0x90, 0x90, 0xc3];
+    const storeElf = join(dir, "store-orig.elf");
+    writeFileSync(storeElf, buildPieElf(62, "write_and_zero", storeOrig));
+    const storeChk = runCli(["native-patch-check", "--elf", storeElf, "--symbol", "write_and_zero", "--hex", "31c0c3"], envWithKey);
+    assert.equal(storeChk.status, 0, storeChk.stdout + storeChk.stderr);
+    const storeMan = join(dir, "store-man.json");
+    writeFileSync(storeMan, JSON.stringify((JSON.parse(storeChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rStoreCli = runCli(["prove", "--equiv-orig", "--elf", storeElf, "--manifest", storeMan, "--out", noProofPath, "--json"], envWithKey);
+    assert.equal(rStoreCli.status, 1);
+    assert.equal((JSON.parse(rStoreCli.stdout) as { code: string }).code, "prove-orig-unsafe-memory");
+    assert.equal(existsSync(noProofPath), false);
+
+    // 11b. CLI: original performs an unchecked unused faulting load (`movzx ecx, byte ptr [rdi]; xor eax, eax; ret`)
+    const faultLoadOrig = [0x0f, 0xb6, 0x0f, 0x31, 0xc0, 0x90, 0x90, 0xc3];
+    const faultLoadElf = join(dir, "fault-load.elf");
+    writeFileSync(faultLoadElf, buildPieElf(62, "unused_load", faultLoadOrig));
+    const faultLoadChk = runCli([
+      "native-patch-check", "--elf", faultLoadElf, "--symbol", "unused_load",
+      "--hex", "31c0c3",
+      "--signature", "buf-len-to-u64",
+      "--contract-justification", "unused_load takes (const uint8_t *buf, size_t len) without guarding len > 0",
+    ], envWithKey);
+    assert.equal(faultLoadChk.status, 0, faultLoadChk.stdout + faultLoadChk.stderr);
+    const faultLoadMan = join(dir, "fault-load-man.json");
+    writeFileSync(faultLoadMan, JSON.stringify((JSON.parse(faultLoadChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rFaultLoadCli = runCli(["prove", "--equiv-orig", "--elf", faultLoadElf, "--manifest", faultLoadMan, "--out", noProofPath, "--json"], envWithKey);
+    assert.equal(rFaultLoadCli.status, 1);
+    assert.equal((JSON.parse(rFaultLoadCli.stdout) as { code: string }).code, "prove-orig-unsafe-memory");
+    assert.equal(existsSync(noProofPath), false);
+
+    // 11c. Direct SMT defense-in-depth (bypassing CLI verifyLeaf): both x86-64 and AArch64 emitters
+    //      MUST refute store-dropping AND faulting-load-dropping replacements with verdict "counterexample"!
+    const dummySha = "sha256:" + "0".repeat(64);
+    const x64StoreDrop = proveEquivOrig({
+      target: "linux-x86_64",
+      abi: "sysv",
+      targetSymbol: "store_drop_x64",
+      targetVaddr: "0x1000",
+      inputBinarySha256: dummySha,
+      expectedOutputSha256: dummySha,
+      codeSpliceSha256: dummySha,
+      verificationSubjectDigest: dummySha,
+      origBytes: [0x48, 0x89, 0x37, 0x31, 0xc0, 0xc3], // mov [rdi], rsi; xor eax, eax; ret
+      newBytes: [0x31, 0xc0, 0xc3],
+      argContractKind: "buf-len-to-u64",
+    });
+    assert.equal(x64StoreDrop.ok, false);
+    assert.equal(x64StoreDrop.verdict, "counterexample");
+
+    const x64LoadDrop = proveEquivOrig({
+      target: "linux-x86_64",
+      abi: "sysv",
+      targetSymbol: "load_drop_x64",
+      targetVaddr: "0x1000",
+      inputBinarySha256: dummySha,
+      expectedOutputSha256: dummySha,
+      codeSpliceSha256: dummySha,
+      verificationSubjectDigest: dummySha,
+      origBytes: [0x0f, 0xb6, 0x0f, 0x31, 0xc0, 0xc3], // movzx ecx, byte ptr [rdi]; xor eax, eax; ret
+      newBytes: [0x31, 0xc0, 0xc3],
+      argContractKind: "buf-len-to-u64",
+    });
+    assert.equal(x64LoadDrop.ok, false);
+    assert.equal(x64LoadDrop.verdict, "counterexample");
+
+    // AArch64: `str x1, [x0]; movz x0, #0; ret` vs `movz x0, #0; ret`
+    const armStoreDrop = proveEquivOrig({
+      target: "linux-aarch64",
+      abi: "aapcs64",
+      targetSymbol: "store_drop_arm64",
+      targetVaddr: "0x1000",
+      inputBinarySha256: dummySha,
+      expectedOutputSha256: dummySha,
+      codeSpliceSha256: dummySha,
+      verificationSubjectDigest: dummySha,
+      origBytes: [0x01, 0x00, 0x00, 0xf9, 0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+      newBytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+      argContractKind: "buf-len-to-u64",
+    });
+    assert.equal(armStoreDrop.ok, false);
+    assert.equal(armStoreDrop.verdict, "counterexample");
+
+    // AArch64: `ldrb w9, [x0]; movz x0, #0; ret` vs `movz x0, #0; ret`
+    const armLoadDrop = proveEquivOrig({
+      target: "linux-aarch64",
+      abi: "aapcs64",
+      targetSymbol: "load_drop_arm64",
+      targetVaddr: "0x1000",
+      inputBinarySha256: dummySha,
+      expectedOutputSha256: dummySha,
+      codeSpliceSha256: dummySha,
+      verificationSubjectDigest: dummySha,
+      origBytes: [0x09, 0x00, 0x40, 0x39, 0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+      newBytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+      argContractKind: "buf-len-to-u64",
+    });
+    assert.equal(armLoadDrop.ok, false);
+    assert.equal(armLoadDrop.verdict, "counterexample");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

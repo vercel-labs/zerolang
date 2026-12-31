@@ -6221,24 +6221,28 @@ export function emitArm64EquivOrigSmt2(
     };
   }
 
-  const preAsserts: string[] = [];
+  // Always bound s0_sp away from 0 so `(bvsub s0_sp #x1000)` never wraps 64-bit unsigned arithmetic.
+  const preAsserts: string[] = ["(assert (bvugt s0_sp #x0000000000010000))"];
   const argKind = opts.argContractKind ?? "opaque-ints";
   const ptrRegName = opts.ptrReg ?? "x0";
   const lenRegName = opts.lenReg ?? "x1";
   const preservedRegs = opts.preservedRegs ?? ARM64_EQUIV_PRESERVED_REGS;
   const watchInputRegs = opts.watchInputRegs ?? ["x0", "x1", "x2", "x3"];
+  let s0Ptr: string | null = null;
+  let s0Len: string | null = null;
   if (argKind !== "opaque-ints") {
-    const s0Ptr = entry.st.regs.get(ptrRegName);
-    const s0Len = entry.st.regs.get(lenRegName);
-    if (s0Ptr === undefined || s0Len === undefined) {
+    const pReg = entry.st.regs.get(ptrRegName);
+    const lReg = entry.st.regs.get(lenRegName);
+    if (pReg === undefined || lReg === undefined) {
       return {
         ok: false,
         code: "prove-equiv-unsupported-abi",
         message: `unsupported AArch64 buffer registers ptr="${ptrRegName}", len="${lenRegName}"`,
       };
     }
+    s0Ptr = pReg;
+    s0Len = lReg;
     preAsserts.push(`(assert (bvule ${s0Ptr} (bvsub #xffffffffffffffff ${s0Len})))`);
-    preAsserts.push("(assert (bvugt s0_sp #x0000000000010000))");
     // Callee local frame lies strictly below `s0_sp`; caller-stack buffers (`ptr >= s0_sp`) are valid!
     preAsserts.push(
       `(assert (or (= ${s0Len} #x0000000000000000) (bvule (bvadd ${s0Ptr} ${s0Len}) (bvsub s0_sp #x0000000000001000)) (bvuge ${s0Ptr} s0_sp)))`,
@@ -6295,6 +6299,27 @@ export function emitArm64EquivOrigSmt2(
           eqTerms.push(`(= ${oReg} ${nReg})`);
         }
       }
+      // Enforce memory-access safety (bounds & read-only write contract) on EVERY recorded load/store
+      // of BOTH original and replacement so unused faulting loads or unauthorized writes cannot prove.
+      const addArm64MemAccessObligations = (accesses: readonly RecordedArm64MemAccess[]): void => {
+        for (let m = 0; m < accesses.length; m++) {
+          const acc = accesses[m]!;
+          const wTerm = acc.widthExpr ?? bv64Int(acc.width);
+          const noWrap = `(bvule ${acc.addr} (bvsub #xffffffffffffffff ${wTerm}))`;
+          const inCalleeStack = `(and ${noWrap} (bvuge ${acc.addr} (bvsub s0_sp #x0000000000001000)) (bvule (bvadd ${acc.addr} ${wTerm}) s0_sp))`;
+          if (acc.write || argKind === "opaque-ints" || s0Ptr === null || s0Len === null) {
+            eqTerms.push(inCalleeStack);
+          } else {
+            const inBuf = `(and ${noWrap} (bvuge ${acc.addr} ${s0Ptr}) (bvule (bvadd ${acc.addr} ${wTerm}) (bvadd ${s0Ptr} ${s0Len})))`;
+            eqTerms.push(`(or ${inCalleeStack} ${inBuf})`);
+          }
+        }
+      };
+      addArm64MemAccessObligations(oEx.memAccesses);
+      addArm64MemAccessObligations(nEx.memAccesses);
+      // Enforce post-state non-stack memory equality across ALL addresses outside the callee's
+      // dead local stack `[s0_sp - 4096, s0_sp)` so dropped stores always produce a counterexample.
+      eqTerms.push(`(= (select ${oEx.mem} equiv_mem_probe) (select ${nEx.mem} equiv_mem_probe))`);
       const postEq = eqTerms.length === 1 ? eqTerms[0]! : "(and " + eqTerms.join(" ") + ")";
 
       const watchVars: string[] = [];
@@ -6308,7 +6333,9 @@ export function emitArm64EquivOrigSmt2(
         "(declare-const equiv_new_x0 (_ BitVec 64))",
         "(declare-const equiv_orig_sp (_ BitVec 64))",
         "(declare-const equiv_new_sp (_ BitVec 64))",
+        "(declare-const equiv_mem_probe (_ BitVec 64))",
         ...preAsserts,
+        "(assert (or (bvult equiv_mem_probe (bvsub s0_sp #x0000000000001000)) (bvuge equiv_mem_probe s0_sp)))",
       ];
       for (let k = 0; k < hypTerms.length; k++) {
         bodyLines.push("(assert " + hypTerms[k]! + ")");
