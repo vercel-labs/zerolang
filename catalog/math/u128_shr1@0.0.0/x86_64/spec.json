@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "lo": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "val",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "hi": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "val",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    "nlo": {
+      "op": "bitor",
+      "a": {
+        "op": "lshr",
+        "a": {
+          "op": "let",
+          "name": "lo"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        }
+      },
+      "b": {
+        "op": "shl",
+        "a": {
+          "op": "let",
+          "name": "hi"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 63
+        }
+      }
+    },
+    "nhi": {
+      "op": "lshr",
+      "a": {
+        "op": "let",
+        "name": "hi"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      }
+    },
+    "bout": {
+      "op": "bitand",
+      "a": {
+        "op": "let",
+        "name": "lo"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "bit_out"
+      },
+      "b": {
+        "op": "let",
+        "name": "bout"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "val",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "nlo"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "val",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "nhi"
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "val",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 16
+      }
+    }
+  ]
+}

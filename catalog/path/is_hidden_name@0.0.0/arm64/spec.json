@@ -1,50 +1,192 @@
 {
   "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "hn",
+      "elem": "u8",
+      "ptr": "path",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "elem"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 47
+          }
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "acc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "else": {
+          "op": "ite",
+          "cond": {
+            "op": "eq",
+            "a": {
+              "op": "lshr",
+              "a": {
+                "op": "acc"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          "then": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "elem"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 46
+              }
+            },
+            "then": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 2
+            },
+            "else": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          "else": {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "lshr",
+                "a": {
+                  "op": "acc"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "then": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "elem"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 46
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 4
+              },
+              "else": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 7
+              }
+            },
+            "else": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "lshr",
+                  "a": {
+                    "op": "acc"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 2
+                }
+              },
+              "then": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 7
+              },
+              "else": {
+                "op": "acc"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "requires": [],
   "ensures": [
     {
       "op": "mem_unchanged_all"
     },
     {
-      "op": "ule",
+      "op": "eq",
       "a": {
         "op": "result",
         "name": "hidden"
       },
       "b": {
-        "op": "lit",
-        "sort": "u64",
-        "v": 1
-      }
-    },
-    {
-      "op": "or",
-      "args": [
-        {
-          "op": "ne",
-          "a": {
+        "op": "bitand",
+        "a": {
+          "op": "fold_at",
+          "name": "hn",
+          "index": {
             "op": "param",
             "name": "len"
-          },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": 0
           }
         },
-        {
-          "op": "eq",
-          "a": {
-            "op": "result",
-            "name": "hidden"
-          },
-          "b": {
-            "op": "lit",
-            "sort": "u64",
-            "v": 0
-          }
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
         }
-      ]
+      }
     }
   ]
 }
