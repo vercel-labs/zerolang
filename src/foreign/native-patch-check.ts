@@ -481,16 +481,19 @@ function arm64InteriorBranchTarget(
  * `loop*`) targeting `(targetVa, targetEnd)`.
  */
 function x64RawBranchInteriorTarget(
-  slice: readonly number[],
+  buf: readonly number[] | Uint8Array,
+  bufStart: number,
+  bufEnd: number,
   off: number,
   baseVa: number,
   targetVa: number,
   targetEnd: number,
 ): number | null {
-  const b0 = slice[off] as number;
+  const idx = bufStart + off;
+  const b0 = buf[idx] as number;
   if (b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f) || (b0 >= 0xe0 && b0 <= 0xe3)) {
-    if (off + 2 <= slice.length) {
-      const raw = slice[off + 1] as number;
+    if (idx + 2 <= bufEnd) {
+      const raw = buf[idx + 1] as number;
       const rel8 = raw >= 128 ? raw - 256 : raw;
       const dest = baseVa + off + 2 + rel8;
       if (dest > targetVa && dest < targetEnd) return dest;
@@ -498,18 +501,56 @@ function x64RawBranchInteriorTarget(
     return null;
   }
   if (b0 === 0xe8 || b0 === 0xe9) {
-    if (off + 5 <= slice.length) {
-      const dest = baseVa + off + 5 + readI32LE(slice, off + 1);
+    if (idx + 5 <= bufEnd) {
+      const dest = baseVa + off + 5 + readI32LE(buf, idx + 1);
       if (dest > targetVa && dest < targetEnd) return dest;
     }
     return null;
   }
-  if (b0 === 0x0f && off + 6 <= slice.length) {
-    const b1 = slice[off + 1] as number;
+  if (b0 === 0x0f && idx + 6 <= bufEnd) {
+    const b1 = buf[idx + 1] as number;
     if (b1 >= 0x80 && b1 <= 0x8f) {
-      const dest = baseVa + off + 6 + readI32LE(slice, off + 2);
+      const dest = baseVa + off + 6 + readI32LE(buf, idx + 2);
       if (dest > targetVa && dest < targetEnd) return dest;
     }
+  }
+  return null;
+}
+
+/**
+ * Scans an unsymbolized executable byte range `[fileOffset, fileOffset + size)` at `baseVa`
+ * for any direct branch or call targeting `(targetVa, targetEnd)`.
+ *
+ * Because unsymbolized regions have no guaranteed instruction boundary at offset 0 on
+ * variable-length ISAs, x86-64 checks every byte offset for relative branch/call opcodes
+ * while AArch64 checks every 4-byte aligned instruction word.
+ */
+function scanUnsymbolizedRegionForInteriorBranch(
+  arch: ArchDescriptor,
+  elfBytes: Uint8Array,
+  fileOffset: number,
+  baseVa: number,
+  size: number,
+  targetVa: number,
+  targetEnd: number,
+): number | null {
+  if (size <= 0 || fileOffset < 0 || fileOffset + size > elfBytes.length) {
+    return null;
+  }
+  if (arch.id === "linux-aarch64") {
+    const rem = baseVa % 4;
+    const startOff = rem === 0 ? 0 : 4 - rem;
+    for (let off = startOff; off + 4 <= size; off += 4) {
+      const word = readU32LE(elfBytes, fileOffset + off);
+      const hit = arm64InteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
+      if (hit !== null) return hit;
+    }
+    return null;
+  }
+  const bufEnd = fileOffset + size;
+  for (let off = 0; off < size; off++) {
+    const hit = x64RawBranchInteriorTarget(elfBytes, fileOffset, bufEnd, off, baseVa, targetVa, targetEnd);
+    if (hit !== null) return hit;
   }
   return null;
 }
@@ -555,7 +596,7 @@ function scanSiblingForInteriorBranch(
       // remaining byte offset so trailing bytes of the unsupported instruction (e.g. `0b`
       // in `ud2` `0f 0b`) can never falsely swallow a subsequent branch opcode.
       for (let k = off; k < slice.length; k++) {
-        const rawHit = x64RawBranchInteriorTarget(slice, k, baseVa, targetVa, targetEnd);
+        const rawHit = x64RawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
         if (rawHit !== null) return rawHit;
       }
       return null;
@@ -664,6 +705,9 @@ export function checkTargetSymbolIsolation(
   }
 
   const seenSpans = new Set<string>();
+  const coveredIntervals: Array<{ readonly start: number; readonly end: number }> = [
+    { start: targetVa, end: targetEnd },
+  ];
   let scannedBytes = 0;
   for (let i = 0; i < execSyms.length; i++) {
     const entry = execSyms[i]!;
@@ -684,6 +728,7 @@ export function checkTargetSymbolIsolation(
       spanSize = endVa - s.vaddr;
       if (spanSize <= 0) continue;
     }
+    coveredIntervals.push({ start: s.vaddr, end: s.vaddr + spanSize });
     // Key dedupe by `(vaddr, fileOffset, spanSize)`: relative branch targets depend on the
     // instruction's virtual address, so identical file bytes mapped at a different executable
     // VA must still be scanned independently.
@@ -724,6 +769,136 @@ export function checkTargetSymbolIsolation(
     }
   }
 
+  // 3. Scan every unsymbolized executable gap across all executable PT_LOAD segments so
+  //    stripped code, PLT/init stubs, or unindexed executable bytes cannot branch into
+  //    `(targetVa, targetEnd)` undetected.
+  for (let si = 0; si < parsed.loadSegments.length; si++) {
+    const seg = parsed.loadSegments[si] as LoadSegment;
+    if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    const segStart = seg.vaddr;
+    const segEnd = seg.vaddr + seg.fileSize;
+    const segCovered: Array<{ readonly start: number; readonly end: number }> = [];
+    for (let ci = 0; ci < coveredIntervals.length; ci++) {
+      const iv = coveredIntervals[ci]!;
+      if (iv.end <= segStart || iv.start >= segEnd) continue;
+      segCovered.push({
+        start: Math.max(segStart, iv.start),
+        end: Math.min(segEnd, iv.end),
+      });
+    }
+    segCovered.sort((a, b) => a.start - b.start);
+
+    const scanGap = (gapStart: number, gapEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
+      const gapSize = gapEnd - gapStart;
+      if (gapSize <= 0) return { ok: true };
+      const gapFileOffset = seg.fileOffset + (gapStart - seg.vaddr);
+      if (gapFileOffset < 0 || gapFileOffset + gapSize > elfBytes.length) {
+        return {
+          ok: false,
+          code: "sibling-scan-truncated",
+          message: `unsymbolized executable region [${formatHexVa(gapStart)}, ${formatHexVa(gapEnd)}) exceeds file size`,
+        };
+      }
+      scannedBytes += gapSize;
+      if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+        return {
+          ok: false,
+          code: "sibling-scan-limit",
+          message: `executable code exceeds ${String(MAX_SIBLING_SCAN_BYTES)}-byte isolation scan cap`,
+        };
+      }
+      const hit = scanUnsymbolizedRegionForInteriorBranch(
+        arch,
+        elfBytes,
+        gapFileOffset,
+        gapStart,
+        gapSize,
+        targetVa,
+        targetEnd,
+      );
+      if (hit !== null) {
+        return {
+          ok: false,
+          code: "target-tail-shared",
+          message: `unsymbolized executable region [${formatHexVa(gapStart)}, ${formatHexVa(gapEnd)}) branches to interior address ${formatHexVa(hit)} inside "${targetName}" [${formatHexVa(targetVa)}, ${formatHexVa(targetEnd)})`,
+        };
+      }
+      return { ok: true };
+    };
+
+    let cursor = segStart;
+    for (let ci = 0; ci < segCovered.length; ci++) {
+      const iv = segCovered[ci]!;
+      if (iv.start > cursor) {
+        const res = scanGap(cursor, iv.start);
+        if (res.ok === false) return res;
+      }
+      if (iv.end > cursor) cursor = iv.end;
+    }
+    if (cursor < segEnd) {
+      const res = scanGap(cursor, segEnd);
+      if (res.ok === false) return res;
+    }
+  }
+
+  return { ok: true };
+}
+
+const ELF_PAGE_SIZE = 4096;
+
+/**
+ * Ensures that rewriting `[spliceFileOffset, spliceFileOffset + spliceLength)` in the ELF file
+ * cannot mutate any OTHER `PT_LOAD` mapping of those file bytes (via either direct file-range
+ * overlap with any other `PT_LOAD` segment or 4 KiB page-aligned mmap aliasing with any other
+ * executable `PT_LOAD` segment).
+ */
+export function checkSpliceFileMappingExclusivity(
+  loadSegments: readonly LoadSegment[],
+  spliceFileOffset: number,
+  spliceLength: number,
+  expectedVaddr: number,
+  label: string,
+): { ok: true } | { ok: false; code: string; message: string; offset: number } {
+  if (spliceLength <= 0) return { ok: true };
+  const spliceStart = spliceFileOffset;
+  const spliceEnd = spliceFileOffset + spliceLength;
+
+  let ownerIdx = -1;
+  for (let i = 0; i < loadSegments.length; i++) {
+    const seg = loadSegments[i] as LoadSegment;
+    if (seg.fileSize <= 0) continue;
+    if (
+      expectedVaddr >= seg.vaddr &&
+      expectedVaddr + spliceLength <= seg.vaddr + seg.fileSize &&
+      seg.fileOffset + (expectedVaddr - seg.vaddr) === spliceFileOffset
+    ) {
+      ownerIdx = i;
+      break;
+    }
+  }
+
+  for (let i = 0; i < loadSegments.length; i++) {
+    if (i === ownerIdx) continue;
+    const seg = loadSegments[i] as LoadSegment;
+    if (seg.fileSize <= 0) continue;
+    const segFileStart = seg.fileOffset;
+    const segFileEnd = seg.fileOffset + seg.fileSize;
+    const directOverlap = segFileStart < spliceEnd && spliceStart < segFileEnd;
+    let execPageOverlap = false;
+    if ((seg.flags & 1) !== 0) {
+      const segPageFileStart = Math.floor(segFileStart / ELF_PAGE_SIZE) * ELF_PAGE_SIZE;
+      const segPageFileEnd = Math.ceil(segFileEnd / ELF_PAGE_SIZE) * ELF_PAGE_SIZE;
+      execPageOverlap = segPageFileStart < spliceEnd && spliceStart < segPageFileEnd;
+    }
+    if (directOverlap || execPageOverlap) {
+      return {
+        ok: false,
+        code: "splice-file-mapping-aliased",
+        message: `splice "${label}" file range [0x${spliceStart.toString(16)}, 0x${spliceEnd.toString(16)}) is also mapped by PT_LOAD #${String(i)} at vaddr ${formatHexVa(seg.vaddr)} (file [0x${segFileStart.toString(16)}, 0x${segFileEnd.toString(16)})); refusing in-place byte rewrite`,
+        offset: spliceFileOffset,
+      };
+    }
+  }
   return { ok: true };
 }
 
@@ -796,6 +971,18 @@ export function checkNativePatch(
     return failCheck(iso.code, iso.message);
   }
 
+  // 4b. Refuse if another PT_LOAD segment maps the same target file bytes (direct or exec page alias).
+  const codeMapCheck = checkSpliceFileMappingExclusivity(
+    parsed.loadSegments,
+    resolved.fileOffset,
+    resolved.size,
+    resolved.vaddr,
+    "code",
+  );
+  if (codeMapCheck.ok === false) {
+    return failCheck(codeMapCheck.code, codeMapCheck.message, { offset: codeMapCheck.offset });
+  }
+
   // 5. Inspect `.eh_frame` FDE for EH landing pads (LSDA) and non-NOP CFA instructions.
   const fde = inspectEhFrameFdeForTarget(elfBytes, resolved.vaddr, resolved.size);
   if (fde.ok === false) {
@@ -859,6 +1046,16 @@ export function checkNativePatch(
 
   let cfaUpdated = false;
   if (fde.found && !fde.allNop && fde.cfaLength > 0) {
+    const cfaMapCheck = checkSpliceFileMappingExclusivity(
+      parsed.loadSegments,
+      fde.cfaFileOffset,
+      fde.cfaLength,
+      fde.cfaVaddr,
+      "eh_frame_cfa",
+    );
+    if (cfaMapCheck.ok === false) {
+      return failCheck(cfaMapCheck.code, cfaMapCheck.message, { offset: cfaMapCheck.offset });
+    }
     const nopBytes: number[] = [];
     for (let i = 0; i < fde.cfaLength; i++) nopBytes.push(0);
     splices.push({
