@@ -720,11 +720,11 @@ export function classifyNonProvedReceiptVerdict(
   repObj: JsonObject,
   repVerdict: string,
   attemptMs: number,
-  timeoutMs: number,
+  watchdogMs: number,
 ): string {
   if (
     (repVerdict === "UNKNOWN" || repVerdict === "TIMEOUT") &&
-    (attemptMs >= timeoutMs || hasGenuineVcTimeout(repObj))
+    (hasGenuineVcTimeout(repObj) || attemptMs >= watchdogMs)
   ) {
     return "TIMEOUT";
   }
@@ -832,6 +832,10 @@ export function runCatalogProveShard(opts: {
       ? opts.maxRetries
       : DEFAULT_MAX_RETRIES;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_CATALOG_PROVE_TIMEOUT_MS;
+  // `--timeout-ms` bounds each individual VC inside `zero prove`; multi-VC obligations
+  // (30-40 VCs each proving in 2-10s) need a larger outer process watchdog so valid
+  // proofs are not killed mid-batch while still bounding any hung child process.
+  const cliWatchdogMs = Math.max(timeoutMs * 3, 60_000);
   const requireZ3 = opts.requireZ3 ?? process.env["ZERO_REQUIRE_Z3"] === "1";
 
   const z3Check = spawnSync("z3", ["--version"], { encoding: "utf8" });
@@ -880,7 +884,7 @@ export function runCatalogProveShard(opts: {
       noCache: opts.noCache,
     });
     const aStart = Date.now();
-    const res = invokeZeroCli(argv, repoRoot, timeoutMs);
+    const res = invokeZeroCli(argv, repoRoot, cliWatchdogMs);
     const attemptMs = Date.now() - aStart;
     const killedByTimeout =
       (res.error !== undefined && res.error.message.indexOf("ETIMEDOUT") >= 0) ||
@@ -890,7 +894,7 @@ export function runCatalogProveShard(opts: {
       return {
         ok: false,
         verdict: "TIMEOUT",
-        message: `obligation wall timeout (${String(timeoutMs)}ms) exceeded after ${String(attemptMs)}ms`,
+        message: `obligation process watchdog (${String(cliWatchdogMs)}ms) exceeded after ${String(attemptMs)}ms`,
         repObj: null,
         attemptMs,
       };
@@ -901,11 +905,11 @@ export function runCatalogProveShard(opts: {
     const parsed = parseJson(res.stdout);
     const repObj = parsed.ok ? asObj(parsed.value) : null;
     if (repObj === null) {
-      if (attemptMs >= timeoutMs) {
+      if (attemptMs >= cliWatchdogMs) {
         return {
           ok: false,
           verdict: "TIMEOUT",
-          message: `obligation wall timeout (${String(timeoutMs)}ms) exceeded after ${String(attemptMs)}ms`,
+          message: `obligation process watchdog (${String(cliWatchdogMs)}ms) exceeded after ${String(attemptMs)}ms`,
           repObj: null,
           attemptMs,
         };
@@ -923,12 +927,12 @@ export function runCatalogProveShard(opts: {
     if (res.status === 0 && repOk && repVerdict === "PROVED") {
       return { ok: true, verdict: repVerdict, message: null, repObj, attemptMs };
     }
-    const classified = classifyNonProvedReceiptVerdict(repObj, repVerdict, attemptMs, timeoutMs);
+    const classified = classifyNonProvedReceiptVerdict(repObj, repVerdict, attemptMs, cliWatchdogMs);
     if (classified === "TIMEOUT") {
       return {
         ok: false,
         verdict: "TIMEOUT",
-        message: `obligation exceeded wall timeout (${String(timeoutMs)}ms, elapsed ${String(attemptMs)}ms)`,
+        message: `obligation exceeded wall timeout (${String(timeoutMs)}ms/VC, elapsed ${String(attemptMs)}ms)`,
         repObj,
         attemptMs,
       };

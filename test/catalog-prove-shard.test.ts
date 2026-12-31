@@ -716,22 +716,31 @@ test(
       assert.equal(stillUnknown.results[0]?.retriedWithRlimit, 6_000);
       assert.deepEqual(stillUnknown.results[0]?.seedsTried, [0, 1, 2]);
 
-      // 4. Per-obligation wall timeout enforcement: tiny timeoutMs kills the child and classifies as TIMEOUT (never PROVED/UNKNOWN).
-      const timedOut = runCatalogProveShard({
-        catalogDir: tmp,
-        repoRoot: ROOT,
-        shard: 1,
-        shards: 1,
-        rlimit: 100_000_000,
-        timeoutMs: 50,
-        maxRetries: 1,
-        noCache: true,
-        requireZ3: true,
-      });
-      assert.equal(timedOut.ok, false, "timed-out obligation must never count as PROVED");
-      assert.equal(timedOut.proved, 0);
-      assert.equal(timedOut.results[0]?.verdict, "TIMEOUT");
-      assert.deepEqual(timedOut.results[0]?.seedsTried, [0, 1]);
+      // 4. Per-VC wall timeout enforcement: genuine solver VC timeout on a heavy obligation
+      //    returns a receipt classified as TIMEOUT (never PROVED/UNKNOWN) and retries with a fresh seed.
+      const slowTmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-timeout-"));
+      try {
+        const slowDst = join(slowTmp, "log", "token_bucket_step@0.0.0");
+        mkdirSync(join(slowTmp, "log"), { recursive: true });
+        copyCatalogBundle(join(ROOT, "catalog/log/token_bucket_step@0.0.0/x86_64"), slowDst);
+        const timedOut = runCatalogProveShard({
+          catalogDir: slowTmp,
+          repoRoot: ROOT,
+          shard: 1,
+          shards: 1,
+          rlimit: 100_000_000,
+          timeoutMs: 1_000,
+          maxRetries: 1,
+          noCache: true,
+          requireZ3: true,
+        });
+        assert.equal(timedOut.ok, false, "timed-out obligation must never count as PROVED");
+        assert.equal(timedOut.proved, 0);
+        assert.equal(timedOut.results[0]?.verdict, "TIMEOUT");
+        assert.deepEqual(timedOut.results[0]?.seedsTried, [0, 1]);
+      } finally {
+        rmSync(slowTmp, { recursive: true, force: true });
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
