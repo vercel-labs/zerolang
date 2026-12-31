@@ -106,6 +106,8 @@ export type DecodedInsn = {
   evexMask?: number;
   /** True when an EVEX instruction carries zeroing masking (`{z}`, P2.7 == 1). */
   evexZeroing?: boolean;
+  /** Ordered AArch64 NEON operand vector arrangements (`["8h", "8b", "8b"]`, `["4s", "16b", "16b"]`, etc.) when decoded. */
+  vecArrangements?: readonly string[];
 };
 
 export type DecodeFailure = {

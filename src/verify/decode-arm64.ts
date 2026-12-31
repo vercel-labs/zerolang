@@ -170,6 +170,7 @@ function makeInsn(
   if (extras.writeback !== undefined) insn.writeback = extras.writeback;
   if (extras.bitfieldLsb !== undefined) insn.bitfieldLsb = extras.bitfieldLsb;
   if (extras.bitfieldWidth !== undefined) insn.bitfieldWidth = extras.bitfieldWidth;
+  if (extras.vecArrangements !== undefined) insn.vecArrangements = extras.vecArrangements;
 
   if (extras.readsRegs !== undefined) {
     const reads: string[] = [];
@@ -2191,25 +2192,42 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
   const rn = bits(word, 9, 5);
   const rd = bits(word, 4, 0);
 
-  if (size <= 2 && (opcode === 0 || opcode === 1)) {
+  if (size <= 2 && (opcode === 0 || opcode === 1 || opcode === 8 || opcode === 10 || opcode === 12)) {
     const dst = arm64VecName(rd, "v");
     const src1 = arm64VecName(rn, "v");
     const src2 = arm64VecName(rm, "v");
     let name: string;
+    let readsDst = false;
     if (opcode === 0) {
       name = uBit === 0 ? (qBit === 1 ? "saddl2" : "saddl") : (qBit === 1 ? "uaddl2" : "uaddl");
-    } else {
+    } else if (opcode === 1) {
       name = uBit === 0 ? (qBit === 1 ? "saddw2" : "saddw") : (qBit === 1 ? "uaddw2" : "uaddw");
+    } else if (opcode === 8) {
+      name = uBit === 0 ? (qBit === 1 ? "smlal2" : "smlal") : (qBit === 1 ? "umlal2" : "umlal");
+      readsDst = true;
+    } else if (opcode === 10) {
+      name = uBit === 0 ? (qBit === 1 ? "smlsl2" : "smlsl") : (qBit === 1 ? "umlsl2" : "umlsl");
+      readsDst = true;
+    } else {
+      name = uBit === 0 ? (qBit === 1 ? "smull2" : "smull") : (qBit === 1 ? "umull2" : "umull");
     }
+    const dstArr = size === 0 ? "8h" : size === 1 ? "4s" : "2d";
+    const narrowArr =
+      size === 0
+        ? (qBit === 1 ? "16b" : "8b")
+        : size === 1
+          ? (qBit === 1 ? "8h" : "4h")
+          : (qBit === 1 ? "4s" : "2s");
     const srcWidth: OperandWidth = opcode === 1 || qBit === 1 ? 128 : 64;
     return makeInsn(offset, bytes, "neon_arith", name, {
       dstReg: dst,
       srcReg: src1,
       srcReg2: src2,
-      readsRegs: [src1, src2],
+      readsRegs: readsDst ? [dst, src1, src2] : [src1, src2],
       writesRegs: [dst],
       opWidth: 128,
       srcWidth,
+      vecArrangements: opcode === 1 ? [dstArr, dstArr, narrowArr] : [dstArr, narrowArr, narrowArr],
     });
   }
 
@@ -2222,9 +2240,6 @@ function decodeNeonThreeDiff(word: number, offset: number, bytes: readonly numbe
       opcode === 5 ||
       opcode === 6 ||
       opcode === 7 ||
-      opcode === 8 ||
-      opcode === 10 ||
-      opcode === 12 ||
       (uBit === 0 && (opcode === 9 || opcode === 11 || opcode === 13) && size >= 1) ||
       (uBit === 0 && opcode === 14 && size === 0));
   if (isKnownUnsupported) {
@@ -2840,6 +2855,30 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     // Three different: bit 21 = 1, bits[11:10] = 00.
     if (bit(word, 21) === 1 && bits(word, 11, 10) === 0) {
       return decodeNeonThreeDiff(word, offset, bytes);
+    }
+    // ARMv8.2-A DotProd vector (`sdot`/`udot`): bits[23:21] = 100 (size=2, bit21=0), bits[15:10] = 100101.
+    if (bits(word, 23, 21) === 4 && bits(word, 15, 10) === 0x25) {
+      const qBit = bit(word, 30);
+      const uBit = bit(word, 29);
+      const rm = bits(word, 20, 16);
+      const rn = bits(word, 9, 5);
+      const rd = bits(word, 4, 0);
+      const dst = arm64VecName(rd, "v");
+      const src1 = arm64VecName(rn, "v");
+      const src2 = arm64VecName(rm, "v");
+      const opWidth: OperandWidth = qBit === 1 ? 128 : 64;
+      const dotDstArr = qBit === 1 ? "4s" : "2s";
+      const dotSrcArr = qBit === 1 ? "16b" : "8b";
+      return makeInsn(offset, bytes, "neon_arith", uBit === 0 ? "sdot" : "udot", {
+        dstReg: dst,
+        srcReg: src1,
+        srcReg2: src2,
+        readsRegs: [dst, src1, src2],
+        writesRegs: [dst],
+        opWidth,
+        srcWidth: opWidth,
+        vecArrangements: [dotDstArr, dotSrcArr, dotSrcArr],
+      });
     }
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1.
     if (bits(word, 23, 21) === 0 && bit(word, 15) === 0 && bit(word, 10) === 1) {
