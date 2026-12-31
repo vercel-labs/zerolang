@@ -194,6 +194,8 @@ export function buildForeignWasmSyscallInventory(
   // Map imported function index -> classified import info
   type ImportedFuncInfo = {
     readonly funcIndex: number;
+    readonly rawModule: string;
+    readonly rawName: string;
     readonly module: string;
     readonly name: string;
     readonly wasiStandard: boolean;
@@ -217,6 +219,8 @@ export function buildForeignWasmSyscallInventory(
     const permanentlyForbidden = !isWasiMod;
     importedFuncs.push({
       funcIndex,
+      rawModule: imp.module,
+      rawName: imp.name,
       module: sanitizeWasmName(imp.module),
       name: sanitizeWasmName(imp.name),
       wasiStandard,
@@ -230,7 +234,7 @@ export function buildForeignWasmSyscallInventory(
   for (let i = 0; i < mod.exports.length; i++) {
     const exp = mod.exports[i]!;
     if (exp.kind === "func" && !exportByFunc.has(exp.index)) {
-      exportByFunc.set(exp.index, sanitizeWasmName(exp.name));
+      exportByFunc.set(exp.index, exp.name);
     }
   }
 
@@ -247,9 +251,10 @@ export function buildForeignWasmSyscallInventory(
     }
     const body = mod.codes[ci]!;
     const callerIdx = importedFuncCount + ci;
-    const callerName = exportByFunc.get(callerIdx) ?? `func_${String(callerIdx)}`;
+    const rawCallerName = exportByFunc.get(callerIdx) ?? `func_${String(callerIdx)}`;
+    const callerName = sanitizeWasmName(rawCallerName);
     const callerMatches =
-      matchFilter === null || matchFilter.length === 0 || callerName.indexOf(matchFilter) >= 0;
+      matchFilter === null || matchFilter.length === 0 || rawCallerName.indexOf(matchFilter) >= 0;
 
     for (let k = 0; k < body.insns.length; k++) {
       scannedInsns += 1;
@@ -270,8 +275,8 @@ export function buildForeignWasmSyscallInventory(
         const importMatches =
           matchFilter === null ||
           matchFilter.length === 0 ||
-          target.name.indexOf(matchFilter) >= 0 ||
-          target.module.indexOf(matchFilter) >= 0;
+          target.rawName.indexOf(matchFilter) >= 0 ||
+          target.rawModule.indexOf(matchFilter) >= 0;
         if (!callerMatches && !importMatches) continue;
         target.callCount += 1;
         if (callSites.length < MAX_WASM_CALL_SITES) {
@@ -306,8 +311,8 @@ export function buildForeignWasmSyscallInventory(
       matchFilter !== null &&
       matchFilter.length > 0 &&
       info.callCount === 0 &&
-      info.name.indexOf(matchFilter) < 0 &&
-      info.module.indexOf(matchFilter) < 0
+      info.rawName.indexOf(matchFilter) < 0 &&
+      info.rawModule.indexOf(matchFilter) < 0
     ) {
       continue;
     }

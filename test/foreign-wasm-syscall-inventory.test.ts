@@ -138,7 +138,29 @@ test("syscalls-inventory --wasm classifies WASI Preview 1 tiers, flags non-WASI 
     assert.equal(matchJson.call_site_count, 2);
     assert.deepEqual(matchJson.conditional_syscalls, ["fd_write"]);
 
-    // 3. Negative controls: malformed wasm (exit 1), symlink (exit 2), conflicting --elf + --wasm (exit 2)
+    // 3b. --match matches substrings beyond char 256 in raw import/module/caller names while keeping output clipped.
+    const longMod = "m".repeat(270) + "_NEEDLE_MOD";
+    const longImp = "i".repeat(270) + "_NEEDLE_IMP";
+    const longCaller = "c".repeat(270) + "_NEEDLE_CALLER";
+    const longWasm = buildWasmWithImports({
+      imports: [{ mod: longMod, name: longImp }],
+      funcs: [{ exportName: longCaller, callIndices: [0] }],
+    });
+    const byImp = buildForeignWasmSyscallInventory(longWasm, { matchFilter: "NEEDLE_IMP" });
+    assert.equal(byImp.ok, true);
+    assert.equal(byImp.call_site_count, 1);
+    assert.equal(byImp.imports.length, 1);
+    assert.ok(byImp.imports[0]!.name.length <= 256);
+
+    const byMod = buildForeignWasmSyscallInventory(longWasm, { matchFilter: "NEEDLE_MOD" });
+    assert.equal(byMod.ok, true);
+    assert.equal(byMod.call_site_count, 1);
+
+    const byCaller = buildForeignWasmSyscallInventory(longWasm, { matchFilter: "NEEDLE_CALLER" });
+    assert.equal(byCaller.ok, true);
+    assert.equal(byCaller.call_site_count, 1);
+
+    // 4. Negative controls: malformed wasm (exit 1), symlink (exit 2), conflicting --elf + --wasm (exit 2)
     const badPath = join(dir, "bad.wasm");
     writeFileSync(badPath, "not wasm");
     assert.equal(runCli(["syscalls-inventory", "--wasm", badPath]).status, 1);
