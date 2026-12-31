@@ -5,6 +5,237 @@
   "name": "mesh_tangents_accum",
   "version": "0.0.0",
   "arches": {
+    "x86_64": {
+      "id": "geom/mesh_tangents_accum",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom/mesh_tangents_accum",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:2b0c537a55ac973d54440c0e5b685568e681010bf33ec2fa8f6ef3539dbb90f2",
+        "code_bytes": 820,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "positions",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 12
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "uvs",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 8
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "indices",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r9"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "tan_bitan_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "r8"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 24
+                }
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "r8",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "r9",
+              "name": "n_indices",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 6291456
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "err",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 1
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r10",
+            "r11",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "rdi",
+            "rsi",
+            "rdx",
+            "rcx",
+            "r8",
+            "r9",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 32,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rcx",
+              "rdi"
+            ],
+            [
+              "rcx",
+              "rsi"
+            ],
+            [
+              "rcx",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "reg": "r8"
+            },
+            "b": {
+              "op": "param",
+              "reg": "r9"
+            }
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:fdf28fc9839ab690a634768e1dd14f0cc2d4122c4c96aa04598bba24c46f72d0",
+        "tests/public.json": "sha256:293fa12dc85efbd04a4712f0a99539c6557068ff38a757b28595d81c494db1cc",
+        "x86_64/code.hex": "sha256:5c2a60d1ad2b999c1fd909075d96ac8e73b976737bdc3677bcc9972de6bbb437"
+      },
+      "bundle_digest": "sha256:8ba0bf6d7a3f6c7f46be65aa7e921b7a6aaecbcd56b0eea8327ae9fda2930db7",
+      "tests_digest": "sha256:d965a24f98f0515cb255a08b05faf2948fb4e4926ac520a9eed4d4b5d9f849a3"
+    },
     "arm64": {
       "id": "geom-arm64/mesh_tangents_accum",
       "contract": {

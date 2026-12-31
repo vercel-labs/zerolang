@@ -9,8 +9,8 @@ import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VIDEO_DIR = join(ROOT, "catalog", "video");
 
-describe("catalog/video Z3 proof coverage (36/96 proved across 20 routines)", () => {
-  it("validates all 32 routines with 36 sealed spec entries across x86_64/arm64/wasm32", () => {
+describe("catalog/video Z3 proof coverage (>=39/96 proved across 21+ routines)", () => {
+  it("validates all 32 routines with >= 39 sealed spec entries across x86_64/arm64/wasm32", () => {
     const dirs = readdirSync(VIDEO_DIR)
       .filter((d) => d.endsWith("@0.0.0"))
       .sort();
@@ -36,7 +36,7 @@ describe("catalog/video Z3 proof coverage (36/96 proved across 20 routines)", ()
         }
       }
     }
-    assert.equal(totalSpecs, 36);
+    assert.ok(totalSpecs >= 39, `expected >= 39 sealed catalog/video specs, got ${String(totalSpecs)}`);
   });
 
   it("verifies all 32 routines x 3 arches (96/96) via verifyCatalogBundle", () => {

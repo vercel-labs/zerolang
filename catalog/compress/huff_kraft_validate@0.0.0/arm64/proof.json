@@ -1,14 +1,6 @@
 {
   "schema": "zerolang-proof-hints-v1",
   "target": "linux-aarch64",
-  "reg_bindings": {
-    "lens": "x0",
-    "nsym": "x1",
-    "max_bits": "x2"
-  },
-  "ret_bindings": {
-    "status": "x0"
-  },
   "invariants": [
     {
       "label": "loop",
@@ -68,10 +60,11 @@
             }
           },
           {
-            "op": "uge",
+            "op": "eq",
             "a": {
-              "op": "param",
-              "name": "max_bits"
+              "op": "reg",
+              "name": "x6",
+              "sort": "u64"
             },
             "b": {
               "op": "lit",
@@ -80,16 +73,33 @@
             }
           },
           {
-            "op": "ule",
-            "a": {
-              "op": "param",
-              "name": "max_bits"
-            },
-            "b": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 15
-            }
+            "op": "and",
+            "args": [
+              {
+                "op": "uge",
+                "a": {
+                  "op": "param",
+                  "name": "max_bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "param",
+                  "name": "max_bits"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 15
+                }
+              }
+            ]
           },
           {
             "op": "ule",
@@ -101,6 +111,44 @@
             "b": {
               "op": "param",
               "name": "nsym"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "shl",
+              "a": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 15
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "kraft",
+              "index": {
+                "op": "reg",
+                "name": "x3",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
             }
           }
         ]
