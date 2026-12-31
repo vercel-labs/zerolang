@@ -1,0 +1,70 @@
+; json/parse_i64 (linux-x86_64, zerolang-func-v2)
+; rdi = buf, rsi = len, rdx = out_val (8B) -> rax = end_offset (1..len) or -1
+0000: 48 85 f6                      ; test rsi, rsi
+0003: 0f 84 b6 00 00 00             ; je fail
+0009: 31 c0                         ; xor eax, eax
+000b: 45 31 c9                      ; xor r9d, r9d
+000e: 41 bb 07 00 00 00             ; mov r11d, 7
+0014: 0f b6 0f                      ; movzx ecx, byte ptr [rdi]
+0017: 83 f9 2d                      ; cmp ecx, 0x2d
+001a: 75 14                         ; jne first_dig
+001c: b8 01 00 00 00                ; mov eax, 1
+0021: 41 b1 01                      ; mov r9b, 1
+0024: 41 b3 08                      ; mov r11b, 8
+0027: 48 39 f0                      ; cmp rax, rsi
+002a: 0f 83 8f 00 00 00             ; jae fail
+0030: 0f b6 0c 07                   ; first_dig: movzx ecx, byte ptr [rdi + rax]
+0034: 83 f9 30                      ; cmp ecx, 0x30
+0037: 75 0b                         ; jne nz_start
+0039: 45 31 c0                      ; xor r8d, r8d
+003c: 48 ff c0                      ; inc rax
+003f: e9 4a 00 00 00                ; jmp chk_delim
+0044: 83 e9 31                      ; nz_start: sub ecx, 0x31
+0047: 83 f9 09                      ; cmp ecx, 9
+004a: 0f 83 6f 00 00 00             ; jae fail
+0050: ff c1                         ; inc ecx
+0052: 41 89 c8                      ; mov r8d, ecx
+0055: 48 ff c0                      ; inc rax
+0058: 49 ba cc cc cc cc cc cc cc 0c ; movabs r10, 0x0ccccccccccccccc
+0062: 48 39 f0                      ; loop: cmp rax, rsi
+0065: 73 60                         ; jae done_acc
+0067: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
+006b: 83 e9 30                      ; sub ecx, 0x30
+006e: 83 f9 0a                      ; cmp ecx, 10
+0071: 73 1b                         ; jae chk_delim
+0073: 4d 39 d0                      ; cmp r8, r10
+0076: 77 47                         ; ja fail
+0078: 75 05                         ; jne no_ovf
+007a: 44 39 d9                      ; cmp ecx, r11d
+007d: 77 40                         ; ja fail
+007f: 4f 8d 04 80                   ; no_ovf: lea r8, [r8 + r8 * 4]
+0083: 4d 01 c0                      ; add r8, r8
+0086: 49 01 c8                      ; add r8, rcx
+0089: 48 ff c0                      ; inc rax
+008c: eb d4                         ; jmp loop
+008e: 48 39 f0                      ; chk_delim: cmp rax, rsi
+0091: 73 34                         ; jae done_acc
+0093: 0f b6 0c 07                   ; movzx ecx, byte ptr [rdi + rax]
+0097: 83 f9 20                      ; cmp ecx, 0x20
+009a: 74 2b                         ; je done_acc
+009c: 83 f9 09                      ; cmp ecx, 0x09
+009f: 74 26                         ; je done_acc
+00a1: 83 f9 0a                      ; cmp ecx, 0x0a
+00a4: 74 21                         ; je done_acc
+00a6: 83 f9 0d                      ; cmp ecx, 0x0d
+00a9: 74 1c                         ; je done_acc
+00ab: 83 f9 2c                      ; cmp ecx, 0x2c
+00ae: 74 17                         ; je done_acc
+00b0: 83 f9 7d                      ; cmp ecx, 0x7d
+00b3: 74 12                         ; je done_acc
+00b5: 83 f9 5d                      ; cmp ecx, 0x5d
+00b8: 74 0d                         ; je done_acc
+00ba: 83 f9 3a                      ; cmp ecx, 0x3a
+00bd: 74 08                         ; je done_acc
+00bf: 48 c7 c0 ff ff ff ff          ; fail: mov rax, -1
+00c6: c3                            ; ret
+00c7: 45 85 c9                      ; done_acc: test r9d, r9d
+00ca: 74 03                         ; je store_val
+00cc: 49 f7 d8                      ; neg r8
+00cf: 4c 89 02                      ; store_val: mov qword ptr [rdx], r8
+00d2: c3                            ; ret
