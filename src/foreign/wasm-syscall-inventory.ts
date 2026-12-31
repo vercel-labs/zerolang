@@ -17,6 +17,19 @@ import { EMPTY_WASM_FEATURES, type WasmFeatureSet } from "../wasm/types.ts";
 export const FOREIGN_WASM_SYSCALL_INVENTORY_SCHEMA = "zerolang-foreign-wasm-syscall-inventory-v1";
 export const MAX_WASM_INVENTORY_BYTES = 16 * 1024 * 1024;
 const MAX_WASM_CALL_SITES = 4096;
+const MAX_WASM_IMPORTS_LISTED = 16384;
+const MAX_WASM_NAME_CHARS = 256;
+const MAX_WASM_SCAN_INSNS = 2_000_000;
+
+function sanitizeWasmName(raw: string): string {
+  const sliced = raw.length > MAX_WASM_NAME_CHARS ? raw.slice(0, MAX_WASM_NAME_CHARS) : raw;
+  let out = "";
+  for (let i = 0; i < sliced.length; i++) {
+    const code = sliced.charCodeAt(i);
+    out += code < 0x20 || code === 0x7f ? "?" : sliced[i]!;
+  }
+  return out;
+}
 
 export type WasiSyscallCatalogEntry = {
   readonly name: string;
@@ -204,8 +217,8 @@ export function buildForeignWasmSyscallInventory(
     const permanentlyForbidden = !isWasiMod;
     importedFuncs.push({
       funcIndex,
-      module: imp.module,
-      name: imp.name,
+      module: sanitizeWasmName(imp.module),
+      name: sanitizeWasmName(imp.name),
       wasiStandard,
       tier,
       permanentlyForbidden,
@@ -217,16 +230,21 @@ export function buildForeignWasmSyscallInventory(
   for (let i = 0; i < mod.exports.length; i++) {
     const exp = mod.exports[i]!;
     if (exp.kind === "func" && !exportByFunc.has(exp.index)) {
-      exportByFunc.set(exp.index, exp.name);
+      exportByFunc.set(exp.index, sanitizeWasmName(exp.name));
     }
   }
 
   const callSites: WasmSyscallCallSite[] = [];
   let indirectCallCount = 0;
+  let scannedInsns = 0;
   let truncated = false;
   const importedFuncCount = importedFuncs.length;
 
   for (let ci = 0; ci < mod.codes.length; ci++) {
+    if (scannedInsns >= MAX_WASM_SCAN_INSNS) {
+      truncated = true;
+      break;
+    }
     const body = mod.codes[ci]!;
     const callerIdx = importedFuncCount + ci;
     const callerName = exportByFunc.get(callerIdx) ?? `func_${String(callerIdx)}`;
@@ -234,6 +252,11 @@ export function buildForeignWasmSyscallInventory(
       matchFilter === null || matchFilter.length === 0 || callerName.indexOf(matchFilter) >= 0;
 
     for (let k = 0; k < body.insns.length; k++) {
+      scannedInsns += 1;
+      if (scannedInsns > MAX_WASM_SCAN_INSNS) {
+        truncated = true;
+        break;
+      }
       const insn = body.insns[k]!;
       const op = insn.opcode;
       if (op === 0x11 || op === 0x13) {
@@ -292,18 +315,22 @@ export function buildForeignWasmSyscallInventory(
     if (info.permanentlyForbidden) {
       forbiddenCount += 1;
       forbiddenSet.add(`${info.module}.${info.name}`);
-    } else {
+    } else if (info.wasiStandard) {
       conditionalSet.add(info.name);
     }
-    importsOut.push({
-      func_index: info.funcIndex,
-      module: info.module,
-      name: info.name,
-      wasi_standard: info.wasiStandard,
-      tier: info.tier,
-      permanently_forbidden: info.permanentlyForbidden,
-      call_count: info.callCount,
-    });
+    if (importsOut.length < MAX_WASM_IMPORTS_LISTED) {
+      importsOut.push({
+        func_index: info.funcIndex,
+        module: info.module,
+        name: info.name,
+        wasi_standard: info.wasiStandard,
+        tier: info.tier,
+        permanently_forbidden: info.permanentlyForbidden,
+        call_count: info.callCount,
+      });
+    } else {
+      truncated = true;
+    }
   }
 
   return {

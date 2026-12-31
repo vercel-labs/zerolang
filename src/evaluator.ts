@@ -1132,18 +1132,15 @@ function syscallsInventoryCommand(args: readonly string[]): number {
     if (wasmArg.length === 0 || wasmArg.length > 4096 || wasmArg.indexOf("\0") >= 0) {
       return usageError("syscalls-inventory needs --wasm <path>");
     }
+    if (matchArg !== null && (matchArg.length > 4096 || matchArg.indexOf("\0") >= 0)) {
+      return usageError("invalid --match value");
+    }
     const parsedFeatures = parseWasmFeaturesFromArgv(args);
     if (parsedFeatures.ok === false) {
       return usageError(parsedFeatures.message);
     }
-    try {
-      if (lstatSync(wasmArg).isSymbolicLink()) {
-        return usageError(`${wasmArg} must not be a symbolic link`);
-      }
-    } catch {
-      // let readWasmFileBounded report unreadable
-    }
-    const read = readWasmFileBounded(wasmArg, MAX_WASM_INVENTORY_BYTES);
+    // Single-open O_NOFOLLOW | O_NONBLOCK bounded read (eliminates lstat->open symlink TOCTOU).
+    const read = readForeignElfFileBounded(wasmArg, MAX_WASM_INVENTORY_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
         const obj = {

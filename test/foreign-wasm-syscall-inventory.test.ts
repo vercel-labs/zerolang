@@ -148,6 +148,7 @@ test("syscalls-inventory --wasm classifies WASI Preview 1 tiers, flags non-WASI 
     assert.equal(runCli(["syscalls-inventory", "--wasm", linkPath]).status, 2);
 
     assert.equal(runCli(["syscalls-inventory", "--elf", wasmPath, "--wasm", wasmPath]).status, 2);
+    assert.equal(runCli(["syscalls-inventory", "--wasm", wasmPath, "--match", "a".repeat(5000)]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
