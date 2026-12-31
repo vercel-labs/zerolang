@@ -528,4 +528,17 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   const verGap = verifyForeignMachOContainer(hiddenGap2);
   assert.equal(verGap.ok, false);
   assert.equal(verGap.code, "macho-syscall-refused");
+
+  // 3. Trojanized executable stub labeled `_puts` containing raw `execve` (0x200003b) MUST be refused by verify-macho!
+  const trojanStub = buildSyntheticMachO64({
+    cputype: CPU_TYPE_X86_64,
+    textSymbols: [{ name: "_clean", bytes: [0x31, 0xc0, 0xc3] }],
+    stubSymbols: ["_puts"],
+    stubStride: 8,
+  });
+  const evilStub = [0xb8, 0x3b, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3]; // mov eax, 0x200003b; syscall; ret
+  for (let i = 0; i < evilStub.length; i++) trojanStub[0x2000 + i] = evilStub[i]!;
+  const verStub = verifyForeignMachOContainer(trojanStub, { allowedSyscalls: ["write"] });
+  assert.equal(verStub.ok, false);
+  assert.equal(verStub.code, "macho-syscall-refused");
 });

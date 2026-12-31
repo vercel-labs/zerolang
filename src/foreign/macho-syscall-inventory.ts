@@ -282,7 +282,7 @@ function buildInventoryFromParsed(
   let execBytes = 0;
   for (let i = 0; i < macho.sections.length; i++) {
     const sec = macho.sections[i]!;
-    if (sec.isExecutable && !sec.isStubs) execBytes += sec.size;
+    if (sec.isExecutable) execBytes += sec.size;
   }
 
   const sites: MachOSyscallSite[] = [];
@@ -553,12 +553,12 @@ function buildInventoryFromParsed(
     list.push({ start: sym.file_offset, end: sym.file_offset + sym.size });
   }
   // When scanning the whole image (no --match filter), also scan every uncovered executable byte
-  // interval across all executable non-stub sections so raw syscalls placed outside named symbols
-  // can never bypass `verify-macho` or `syscalls-inventory --macho`.
+  // interval across ALL executable sections (including `__TEXT,__stubs` and stub helpers) so
+  // raw syscalls hidden outside named symbols or inside trojanized stubs can never bypass `verify-macho`.
   if (matchFilter === null || matchFilter.length === 0) {
     for (let i = 0; i < macho.sections.length; i++) {
       const sec = macho.sections[i]!;
-      if (!sec.isExecutable || sec.isStubs || sec.size <= 0) continue;
+      if (!sec.isExecutable || sec.size <= 0) continue;
       const secStart = sec.offset;
       const secEnd = Math.min(bytes.length, secStart + sec.size);
       const intervals = coveredBySec.get(sec.index) ?? [];
