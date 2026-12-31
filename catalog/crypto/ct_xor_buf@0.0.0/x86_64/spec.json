@@ -1,0 +1,142 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "no_partial_alias": {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "param",
+            "name": "dst"
+          },
+          "b": {
+            "op": "param",
+            "name": "mask"
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "dst"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "mask"
+          }
+        },
+        {
+          "op": "ule",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "param",
+              "name": "mask"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "dst"
+          }
+        }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "dst",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "written"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "forall_u64",
+      "var": "k",
+      "lo": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "hi": {
+        "op": "param",
+        "name": "len"
+      },
+      "body": {
+        "op": "or",
+        "args": [
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "no_partial_alias"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "dst",
+              "off": {
+                "op": "var",
+                "name": "k"
+              }
+            },
+            "b": {
+              "op": "bitxor",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "dst",
+                "off": {
+                  "op": "var",
+                  "name": "k"
+                }
+              },
+              "b": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "mask",
+                "off": {
+                  "op": "var",
+                  "name": "k"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
