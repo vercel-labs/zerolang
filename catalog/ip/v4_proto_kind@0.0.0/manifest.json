@@ -26,7 +26,7 @@
               "reg": "rdi",
               "name": "proto",
               "kind": "int",
-              "width": 8,
+              "width": 64,
               "signed": false,
               "min": 0,
               "max": 255
@@ -78,10 +78,11 @@
       },
       "files": {
         "intent.md": "sha256:029839d68ce91f5e6e7e75a18169220af2794c74fe23eb9d78bbb757b3e0ffe4",
+        "spec.json": "sha256:a114c134785f06b98e4211b9da1231c31ed69058a27d91a4f1d1a90e67beac98",
         "tests/public.json": "sha256:a0ed302313b0651834e4ed7e10e0a1fa182b3a4af01ab4e23eadc388eee540ff",
         "x86_64/code.hex": "sha256:3626cf4c503238b164d0131ff17c0528ec8d77a4e99250b4db22903ec3b99867"
       },
-      "bundle_digest": "sha256:9b1654f17dbd15c58d5c48c1037243ba8b5314312f301ccc509428ba67afd9c9",
+      "bundle_digest": "sha256:bfa0971454f2b4f3d1ff733b40cd079c2a62228d6d3f77bb1755c7fb8edae00e",
       "tests_digest": "sha256:ed252b54c0fb17e7208bccbdafb6c9351c3dc01391c457d896499c5a7aed803a"
     },
     "arm64": {
@@ -105,7 +106,7 @@
               "reg": "x0",
               "name": "proto",
               "kind": "int",
-              "width": 8,
+              "width": 64,
               "signed": false,
               "min": 0,
               "max": 255
@@ -174,9 +175,10 @@
       "files": {
         "arm64/code.hex": "sha256:372aa506cdd6e2dd36673d294fa8a5996b7ac9bf9abfe7cbbca58a8406fcbe5e",
         "intent.md": "sha256:029839d68ce91f5e6e7e75a18169220af2794c74fe23eb9d78bbb757b3e0ffe4",
+        "spec.json": "sha256:a114c134785f06b98e4211b9da1231c31ed69058a27d91a4f1d1a90e67beac98",
         "tests/public.json": "sha256:a0ed302313b0651834e4ed7e10e0a1fa182b3a4af01ab4e23eadc388eee540ff"
       },
-      "bundle_digest": "sha256:c834fa1e7fdb70355f72a2ee71e6c2de0ab1cd0a34fc5c24d4fb1f699bd90a08",
+      "bundle_digest": "sha256:cb97bf7ae4280e7d3ac66f2a5bb97a68e29011d36740f322d3f9f17838aa129c",
       "tests_digest": "sha256:ed252b54c0fb17e7208bccbdafb6c9351c3dc01391c457d896499c5a7aed803a"
     },
     "wasm32": {

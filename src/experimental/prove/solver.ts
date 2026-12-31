@@ -178,6 +178,7 @@ export type SolveVcOptions = {
   vc: VcSolveInput;
   timeoutMs: number;
   rlimit?: number | null;
+  seed?: number;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   disableLiaFastpath?: boolean;
@@ -233,14 +234,24 @@ export type VcSolveResult = {
 };
 
 const MIN_TIMEOUT_MS = 100;
-const MAX_TIMEOUT_MS = 60_000;
+export const MAX_SOLVER_TIMEOUT_MS = 180_000;
+const MAX_TIMEOUT_MS = MAX_SOLVER_TIMEOUT_MS;
 const HARD_KILL_GRACE_MS = 250;
 const SOFT_TIMEOUT_SLACK_MS = 25;
 const MAX_SOLVER_OUTPUT_BYTES = 1_048_576;
-const RLIMIT_SAFETY_WATCHDOG_MS = 120_000;
 
 export const MIN_SOLVER_RLIMIT = 1;
-export const MAX_SOLVER_RLIMIT = 100_000_000;
+export const MAX_SOLVER_RLIMIT = 1_000_000_000;
+export const DEFAULT_SOLVER_SEED = 0;
+export const MAX_SOLVER_SEED = 2_147_483_647;
+
+export function normalizeSolverSeed(seed: number | null | undefined): number {
+  if (seed === undefined || seed === null || !Number.isFinite(seed)) return DEFAULT_SOLVER_SEED;
+  const rounded = Math.floor(seed);
+  if (rounded < 0) return DEFAULT_SOLVER_SEED;
+  if (rounded > MAX_SOLVER_SEED) return MAX_SOLVER_SEED;
+  return rounded;
+}
 
 export function clampSolverRlimit(rlimit: number): number {
   if (!Number.isFinite(rlimit)) return 1_000_000;
@@ -373,15 +384,40 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   return true;
 }
 
-function solverArgv(solver: ActiveSolver, effectiveMs: number, rlimit: number | null): string[] {
+export function z3DeterministicArgv(seed: number = DEFAULT_SOLVER_SEED): string[] {
+  const s = String(normalizeSolverSeed(seed));
+  return [
+    "smt.random_seed=" + s,
+    "sat.random_seed=" + s,
+    "fp.spacer.random_seed=" + s,
+    "sat.threads=1",
+    "parallel.enable=false",
+  ];
+}
+
+export const Z3_DETERMINISTIC_ARGV: readonly string[] = [
+  "smt.random_seed=0",
+  "sat.random_seed=0",
+  "fp.spacer.random_seed=0",
+  "sat.threads=1",
+  "parallel.enable=false",
+];
+
+function solverArgv(
+  solver: ActiveSolver,
+  effectiveMs: number,
+  rlimit: number | null,
+  seed: number = DEFAULT_SOLVER_SEED,
+): string[] {
+  const normSeed = normalizeSolverSeed(seed);
   if (rlimit !== null) {
     return solver === "z3"
-      ? ["-in", "-smt2", "rlimit=" + String(rlimit), "smt.random_seed=0", "sat.random_seed=0", "-st"]
-      : ["--lang", "smt2", "--seed", "0", "--stats"];
+      ? ["-in", "-smt2", "rlimit=" + String(rlimit), "-t:" + String(effectiveMs), ...z3DeterministicArgv(normSeed), "-st"]
+      : ["--lang", "smt2", "--seed", String(normSeed), "--time-limit", String(effectiveMs), "--stats"];
   }
   return solver === "z3"
-    ? ["-in", "-smt2", "-t:" + String(effectiveMs)]
-    : ["--lang", "smt2", "--time-limit", String(effectiveMs)];
+    ? ["-in", "-smt2", "-t:" + String(effectiveMs), ...z3DeterministicArgv(normSeed)]
+    : ["--lang", "smt2", "--seed", String(normSeed), "--time-limit", String(effectiveMs)];
 }
 
 export type ParsedSolverStats = {
@@ -585,11 +621,23 @@ function interpretSolverExit(
       return { status: "timeout", ms, detail: "timeout", steps: stats.steps };
     }
     if (stats.verdict === "unknown") {
-      const detail =
-        stats.steps !== null && stats.steps >= rlimit
-          ? `z3 rlimit (${String(rlimit)}) exhausted at ${String(stats.steps)} steps`
-          : "unknown";
-      return { status: "unknown", ms, detail, steps: stats.steps };
+      if (stats.steps !== null && stats.steps >= rlimit) {
+        return {
+          status: "unknown",
+          ms,
+          detail: `z3 rlimit (${String(rlimit)}) exhausted at ${String(stats.steps)} steps`,
+          steps: stats.steps,
+        };
+      }
+      if (ms >= effectiveMs - SOFT_TIMEOUT_SLACK_MS) {
+        return {
+          status: "timeout",
+          ms,
+          detail: `${solver} timed out after ${String(effectiveMs)}ms`,
+          steps: stats.steps,
+        };
+      }
+      return { status: "unknown", ms, detail: "unknown", steps: stats.steps };
     }
     const errDetail = stats.unexpected ?? nonEmpty.join(" | ").slice(0, 400);
     return {
@@ -707,7 +755,7 @@ export function resolveSolverExecutable(
   const cwdReal = safeRealpath(cwdAbs);
 
   const exclRaw =
-    opts?.excludeDir !== undefined ? opts.excludeDir : (process.env[MCP_WORKSPACE_DIR_ENV] ?? null);
+    opts?.excludeDir !== undefined ? opts.excludeDir : (process.env["ZERO_MCP_WORKSPACE_DIR"] ?? null);
   const exclAbs = exclRaw !== null && exclRaw.length > 0 ? (isWin ? exclRaw : resolve(exclRaw)) : null;
   const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
 
@@ -928,23 +976,20 @@ function runSmt2ExactBudget(
   smt2: string,
   rawBudgetMs: number,
   rawRlimit?: number | null,
+  rawSeed?: number,
 ): SmtCheckResult {
   const rlimit = normalizeRlimit(rawRlimit);
+  const seed = normalizeSolverSeed(rawSeed);
   const budgetMs = Math.floor(rawBudgetMs);
-  if (rlimit === null && (!Number.isFinite(budgetMs) || budgetMs <= 0)) {
+  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
     return { status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` };
   }
-  const effectiveMs =
-    rlimit !== null
-      ? Math.max(Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : MAX_TIMEOUT_MS, RLIMIT_SAFETY_WATCHDOG_MS)
-      : budgetMs > MAX_TIMEOUT_MS
-        ? MAX_TIMEOUT_MS
-        : budgetMs;
+  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
   const exe = resolveSolverExecutable(solver);
   if (exe === null) {
     return { status: "error", ms: 0, detail: `${solver} executable not found on PATH outside working directory` };
   }
-  const args = solverArgv(solver, effectiveMs, rlimit);
+  const args = solverArgv(solver, effectiveMs, rlimit, seed);
 
   const effectiveSmt2 = upgradeSmtLogicForFp(smt2);
   const t0 = Date.now();
@@ -985,35 +1030,31 @@ export function runSmt2(
   timeoutMs: number,
   rlimit?: number | null,
 ): SmtCheckResult {
-  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit);
+  return runSmt2ExactBudget(solver, smt2, clampSolverTimeout(timeoutMs), rlimit, DEFAULT_SOLVER_SEED);
 }
 
 /**
- * Spawns one solver process asynchronously with an exact millisecond budget (or deterministic
- * solver step limit when `rlimit` is provided) and a `cancel()` handle that kills it with SIGKILL
- * immediately when a racing sibling wins.
+ * Spawns one solver process asynchronously with an exact millisecond budget, optional
+ * deterministic solver step limit, and explicit seed.
  */
-export function startSmt2Async(
+function startSmt2AsyncSeeded(
   solver: ActiveSolver,
   smt2: string,
   rawBudgetMs: number,
-  rawRlimit?: number | null,
+  rawRlimit: number | null | undefined,
+  rawSeed: number | undefined,
 ): AsyncSolverHandle {
   const rlimit = normalizeRlimit(rawRlimit);
+  const seed = normalizeSolverSeed(rawSeed);
   const budgetMs = Math.floor(rawBudgetMs);
-  if (rlimit === null && (!Number.isFinite(budgetMs) || budgetMs <= 0)) {
+  if (!Number.isFinite(budgetMs) || budgetMs <= 0) {
     return {
       solver,
       promise: Promise.resolve({ status: "timeout", ms: 0, detail: `${solver} cumulative VC time limit exhausted` }),
       cancel: () => {},
     };
   }
-  const effectiveMs =
-    rlimit !== null
-      ? Math.max(Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : MAX_TIMEOUT_MS, RLIMIT_SAFETY_WATCHDOG_MS)
-      : budgetMs > MAX_TIMEOUT_MS
-        ? MAX_TIMEOUT_MS
-        : budgetMs;
+  const effectiveMs = budgetMs > MAX_TIMEOUT_MS ? MAX_TIMEOUT_MS : budgetMs;
   const exe = resolveSolverExecutable(solver);
   if (exe === null) {
     return {
@@ -1026,7 +1067,7 @@ export function startSmt2Async(
       cancel: () => {},
     };
   }
-  const args = solverArgv(solver, effectiveMs, rlimit);
+  const args = solverArgv(solver, effectiveMs, rlimit, seed);
   const t0 = Date.now();
   const child = spawn(exe, args, {
     cwd: tmpdir(),
@@ -1129,6 +1170,20 @@ export function startSmt2Async(
   });
 
   return { solver, promise, cancel };
+}
+
+/**
+ * Spawns one solver process asynchronously with an exact millisecond budget (and optional
+ * deterministic solver step limit) and a `cancel()` handle that kills it with SIGKILL
+ * immediately when a racing sibling wins. Kept at exact 4-parameter `AsyncQueryStarter` arity.
+ */
+export function startSmt2Async(
+  solver: ActiveSolver,
+  smt2: string,
+  rawBudgetMs: number,
+  rawRlimit?: number | null,
+): AsyncSolverHandle {
+  return startSmt2AsyncSeeded(solver, smt2, rawBudgetMs, rawRlimit, DEFAULT_SOLVER_SEED);
 }
 
 /**
@@ -1561,7 +1616,9 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
   const scope = opts.roleScope ?? "main";
   const calleeTarget = opts.calleeTarget ?? null;
   const rlimit = normalizeRlimit(opts.rlimit);
-  const runner: QueryRunner = opts.runQuery ?? runSmt2ExactBudget;
+  const seed = normalizeSolverSeed(opts.seed);
+  const runner: QueryRunner =
+    opts.runQuery ?? ((solver, smt2, remMs, rl) => runSmt2ExactBudget(solver, smt2, remMs, rl, seed));
   const nowFn: () => number = opts.nowMs ?? Date.now;
   const vc = opts.vc;
 
@@ -2154,7 +2211,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
             allUnsat = false;
             break;
           }
-          if (deadline.limitMs - remainingBudgetMs(deadline, nowFn()) >= reductionBudgetMs) {
+          if (rlimit === null && deadline.limitMs - remainingBudgetMs(deadline, nowFn()) >= reductionBudgetMs) {
             allUnsat = false;
             break;
           }
@@ -2335,12 +2392,14 @@ export function solveVcBatchWithEvidence(opts: {
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
   rlimit?: number | null;
+  seed?: number;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink: SolvedQueryRecord[];
   runQuery?: QueryRunner;
   nowMs?: () => number;
 }): BatchVcOutcome {
+  const seed = normalizeSolverSeed(opts.seed);
   const vcResults: BatchVcOutcome["vcResults"] = [];
   let verdict: BatchVcOutcome["verdict"] = "PROVED";
   let code = "ok";
@@ -2353,6 +2412,7 @@ export function solveVcBatchWithEvidence(opts: {
       vc,
       timeoutMs: opts.timeoutMs,
       rlimit: opts.rlimit,
+      seed,
       roleScope: opts.roleScope,
       calleeTarget: opts.calleeTarget,
       evidenceSink: opts.evidenceSink,
@@ -2413,26 +2473,30 @@ export async function solveVcBatchWithEvidenceAsync(opts: {
   vcs: readonly VcSolveInput[];
   timeoutMs: number;
   rlimit?: number | null;
+  seed?: number;
   roleScope?: "main" | "callee" | "callee_entailment";
   calleeTarget?: string | null;
   evidenceSink: SolvedQueryRecord[];
   startQuery?: AsyncQueryStarter;
   nowMs?: () => number;
 }): Promise<BatchVcOutcome> {
+  const seed = normalizeSolverSeed(opts.seed);
   const crosscheckEnabled = opts.crosscheckSolver === true;
   const collectCe = opts.collectCounterexample ?? (opts.startQuery === undefined);
   const effectiveJobs = opts.jobs !== undefined ? Math.max(1, Math.min(32, Math.floor(opts.jobs))) : 1;
+  const seededStartSmt2Async: AsyncQueryStarter = (solver, smt2, remMs, rl) =>
+    startSmt2AsyncSeeded(solver, smt2, remMs, rl, seed);
   const wantPersistent =
     opts.usePersistentZ3 !== false &&
     opts.startQuery === undefined &&
     (opts.solver === "z3" || opts.solverMode === "portfolio");
-  const pool = wantPersistent ? new PersistentZ3Pool(effectiveJobs) : null;
-  const batchStarter: AsyncQueryStarter | undefined =
+  const pool = wantPersistent ? new PersistentZ3Pool(effectiveJobs, seed) : null;
+  const batchStarter: AsyncQueryStarter =
     opts.startQuery !== undefined
       ? opts.startQuery
       : pool !== null
-        ? pool.createStarter(startSmt2Async)
-        : undefined;
+        ? pool.createStarter(seededStartSmt2Async)
+        : seededStartSmt2Async;
 
   try {
     if (effectiveJobs <= 1 || opts.vcs.length <= 1) {

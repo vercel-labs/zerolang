@@ -1,31 +1,112 @@
 {
   "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "cp_cnt",
+      "elem": "u8",
+      "ptr": "buf",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "ne",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "elem"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u8",
+              "v": 192
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u8",
+            "v": 128
+          }
+        },
+        "then": {
+          "op": "add",
+          "a": {
+            "op": "acc"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "else": {
+          "op": "acc"
+        }
+      }
+    }
+  ],
   "requires": [],
   "ensures": [
     {
       "op": "mem_unchanged_all"
     },
     {
-      "op": "ule",
+      "op": "eq",
       "a": {
         "op": "result",
         "name": "count"
       },
       "b": {
-        "op": "lit",
-        "sort": "u64",
-        "v": 4096
-      }
-    },
-    {
-      "op": "ule",
-      "a": {
-        "op": "result",
-        "name": "count"
-      },
-      "b": {
-        "op": "param",
-        "name": "len"
+        "op": "ite",
+        "cond": {
+          "op": "ule",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "fold_at",
+              "name": "cp_cnt",
+              "index": {
+                "op": "param",
+                "name": "len"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8191
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4096
+          }
+        },
+        "then": {
+          "op": "bitand",
+          "a": {
+            "op": "fold_at",
+            "name": "cp_cnt",
+            "index": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8191
+          }
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 4096
+        }
       }
     }
   ]
