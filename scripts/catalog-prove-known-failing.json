@@ -51,13 +51,6 @@
       "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, shard 7)"
     },
     {
-      "id": "geom/frustum_cull_aabb@0.0.0:linux-x86_64",
-      "allowedVerdict": "UNKNOWN",
-      "codeSha256": "sha256:dddf8a841db3bcf409cc9a27581fd4772352a8369804eeed2b7c4ee1c92079e0",
-      "specSha256": "sha256:15a32d6dcbabc6bc5cdf67fc114e4b087926fa56310046ffe738b96b78d21de7",
-      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
-    },
-    {
       "id": "log/token_bucket_step@0.0.0:linux-x86_64",
       "allowedVerdict": "UNKNOWN",
       "codeSha256": "sha256:9678e068c61b8d5a2d93e693899b509015bdad4315462b9d9cc38fd4064daed7",
