@@ -575,11 +575,14 @@ test("S3 classifies a return-code-only Wasm writer with integer address params a
     schema: "zerolang-wasm-contract-v1",
     id: "img-wasm/pixel_convert",
     version: "0.0.0",
-    target: "wasm32-core",
-    profile: "zerolang-wasm-leaf-v1",
+    target: "wasm32-browser",
+    isa_profile: "zerolang-wasm32-browser-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 64,
+    export: "pixel_convert",
     memory: { shared: false, min_pages: 1, max_pages: 1, side_effect_class: "mem_write" },
     abi: {
-      export: "pixel_convert",
       params: [
         { index: 0, name: "dst", type: "i32" },
         { index: 1, name: "src", type: "i32" },
@@ -587,6 +590,7 @@ test("S3 classifies a return-code-only Wasm writer with integer address params a
       ],
       results: [{ index: 0, name: "rc", type: "i32" }],
     },
+    termination: { kind: "bounded_loop", max_iterations: 4096 },
   };
   const returnCodeOnlyWasmSpec = {
     schema: "zerolang-spec-v1",
@@ -689,6 +693,21 @@ test("S3 classifies a return-code-only Wasm writer with integer address params a
     assert.equal(parsedCli.ok, false);
     assert.equal(parsedCli.code, "spec-write-blind");
     assert.equal(parsedCli.classification, "safety-only");
+
+    // Negative control: malformed Wasm contract containing only schema MUST fail closed on both spec-strength and spec-check.
+    const badContractFile = join(cliDir, "bad-wasm-contract.json");
+    writeFileSync(badContractFile, JSON.stringify({ schema: "zerolang-wasm-contract-v1" }), "utf8");
+    for (const cmd of ["spec-strength", "spec-check"] as const) {
+      const args =
+        cmd === "spec-strength"
+          ? [join(ROOT, "src/cli.ts"), cmd, "--spec", specFile, "--contract", badContractFile, "--solver", "none", "--json"]
+          : [join(ROOT, "src/cli.ts"), cmd, "--spec", specFile, "--contract", badContractFile, "--json"];
+      const badRun = spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8" });
+      assert.notEqual(badRun.status, 0, `${cmd} must refuse malformed zerolang-wasm-contract-v1`);
+      const badParsed = JSON.parse(badRun.stdout) as { ok: boolean; code: string };
+      assert.equal(badParsed.ok, false);
+      assert.equal(badParsed.code, "contract-invalid");
+    }
   } finally {
     rmSync(cliDir, { recursive: true, force: true });
   }

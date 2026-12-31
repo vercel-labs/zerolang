@@ -24,6 +24,7 @@ import { MAX_JSON_CHARS, asObj, asString, canonicalJsonValue, objGet, parseJson 
 import { resolveV3BundleContext } from "../../catalog/layout.ts";
 import { readBundleContractJson } from "../../catalog/validate.ts";
 import { validateContract, type RoutineContract } from "../../catalog/schema.ts";
+import { validateWasmContract } from "../../catalog/wasm-contract.ts";
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/isa-policy.ts";
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
@@ -1686,11 +1687,27 @@ function loadSpecFromFlags(
   }
 
   let isWasmContract = false;
+  let wasmContractTarget: string | null = null;
   if (contractText !== null) {
     const cj = parseJson(contractText);
     const co = cj.ok ? asObj(cj.value) : null;
-    if (co !== null && asString(objGet(co, "schema")) === "zerolang-wasm-contract-v1") {
+    if (cj.ok && co !== null && asString(objGet(co, "schema")) === "zerolang-wasm-contract-v1") {
+      const wValid = validateWasmContract(cj.value);
+      if (!wValid.ok) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "contract-invalid",
+              message: wValid.errors.map((e) => (e.path.length > 0 ? `${e.path}: ${e.message}` : e.message)).join("; "),
+            }),
+          ),
+        };
+      }
       isWasmContract = true;
+      wasmContractTarget = wValid.value.target;
     }
   }
   const parsed = parseAndValidateSpec(specFile.text, isWasmContract ? null : contractText);
@@ -1701,10 +1718,11 @@ function loadSpecFromFlags(
     };
   }
   if (contractText !== null && targetRes.target !== null) {
-    const cJson = parseJson(contractText);
-    if (cJson.ok) {
-      const cValid = validateContract(cJson.value);
-      if (cValid.ok && cValid.value.target !== targetRes.target) {
+    if (wasmContractTarget !== null) {
+      const targetOk =
+        (targetRes.target === "wasm32" && wasmContractTarget.startsWith("wasm32")) ||
+        (targetRes.target === "wasm64" && wasmContractTarget.startsWith("wasm64"));
+      if (!targetOk) {
         return {
           ok: false,
           result: jsonOut(
@@ -1712,10 +1730,28 @@ function loadSpecFromFlags(
             JSON.stringify({
               ok: false,
               code: "spec-target-mismatch",
-              message: `contract target '${cValid.value.target}' does not match --target '${targetRes.target}'`,
+              message: `contract target '${wasmContractTarget}' does not match --target '${targetRes.target}'`,
             }),
           ),
         };
+      }
+    } else {
+      const cJson = parseJson(contractText);
+      if (cJson.ok) {
+        const cValid = validateContract(cJson.value);
+        if (cValid.ok && cValid.value.target !== targetRes.target) {
+          return {
+            ok: false,
+            result: jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                code: "spec-target-mismatch",
+                message: `contract target '${cValid.value.target}' does not match --target '${targetRes.target}'`,
+              }),
+            ),
+          };
+        }
       }
     }
   }
