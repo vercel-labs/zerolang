@@ -2,13 +2,6 @@
   "schema": "zerolang-catalog-prove-known-failing-v1",
   "entries": [
     {
-      "id": "arena/gen_slot_acquire@0.0.0:linux-x86_64",
-      "allowedVerdict": "UNKNOWN",
-      "codeSha256": "sha256:04374d1e8ec3258088ad531193b2c4307d09a4893d8ee24631ffa39a7eb102be",
-      "specSha256": "sha256:9494849eb3d76a05a486dc9938a3d3608159486efe179a6d27592ac586ca4b73",
-      "reason": "Pre-existing Z3 5.4.1 UNKNOWN under rlimit=100000000 (measured in PR #1700 run 52848595487, node & strict parity shard 1)"
-    },
-    {
       "id": "arena/pool64_free@0.0.0:linux-x86_64",
       "allowedVerdict": "UNKNOWN",
       "codeSha256": "sha256:d680072d9329c348e1263b32db19e17c41e26d288bcf9d375da53fc9637ea2cf",
