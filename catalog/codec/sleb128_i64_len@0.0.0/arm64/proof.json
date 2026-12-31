@@ -67,6 +67,153 @@
               "sort": "u64",
               "v": 10
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "ashr",
+              "a": {
+                "op": "param",
+                "name": "value"
+              },
+              "b": {
+                "op": "mul",
+                "a": {
+                  "op": "sub",
+                  "a": {
+                    "op": "reg",
+                    "name": "x1",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 7
+                }
+              }
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x1",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "ne",
+                    "a": {
+                      "op": "ashr",
+                      "a": {
+                        "op": "param",
+                        "name": "value"
+                      },
+                      "b": {
+                        "op": "sub",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "sub",
+                            "a": {
+                              "op": "reg",
+                              "name": "x1",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 7
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 0
+                    }
+                  },
+                  {
+                    "op": "ne",
+                    "a": {
+                      "op": "ashr",
+                      "a": {
+                        "op": "param",
+                        "name": "value"
+                      },
+                      "b": {
+                        "op": "sub",
+                        "a": {
+                          "op": "mul",
+                          "a": {
+                            "op": "sub",
+                            "a": {
+                              "op": "reg",
+                              "name": "x1",
+                              "sort": "u64"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u64",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u64",
+                            "v": 7
+                          }
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u64",
+                          "v": 1
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": "0xffffffffffffffff"
+                    }
+                  }
+                ]
+              }
+            ]
           }
         ]
       }
