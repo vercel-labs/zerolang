@@ -257,9 +257,15 @@ function stepArm64Regs(insn: DecodedInsn, codeBaseVa: number, regs: Map<string, 
     if (dst !== null) regs.delete(dst);
   };
 
-  if (dst === "xzr") return;
   if (insn.opClass === "syscall") {
     regs.clear();
+    return;
+  }
+  if (dst === "xzr") {
+    // `xzr`/`wzr` discards writes to itself, but multi-destination and writeback
+    // instructions (`ldp xzr, x0, [sp]`, `ldr xzr, [x0], #8`, etc.) still write
+    // other registers listed in `insn.writesRegs` and MUST invalidate them.
+    clearWritten();
     return;
   }
 

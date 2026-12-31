@@ -95,12 +95,99 @@
             {
               "op": "ult",
               "a": {
-                "op": "result",
-                "name": "addr_off"
+                "op": "add",
+                "a": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "addr_off"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
               },
               "b": {
-                "op": "param",
-                "name": "len"
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "param",
+                  "name": "len"
+                }
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "hdr",
+                "off": {
+                  "op": "sub",
+                  "a": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "result",
+                      "name": "addr_off"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 60
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "hdr",
+                "off": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "addr_off"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 60
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "hdr",
+                "off": {
+                  "op": "zext",
+                  "target": "u64",
+                  "x": {
+                    "op": "result",
+                    "name": "addr_off"
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 62
               }
             }
           ]
