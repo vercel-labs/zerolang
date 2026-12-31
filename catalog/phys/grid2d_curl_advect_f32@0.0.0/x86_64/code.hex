@@ -4,13 +4,13 @@
 0005: 41 56                           ; push r14
 0007: 41 57                           ; push r15
 0009: 48 85 d2                        ; test rdx, rdx                 ; w == 0?
-000c: 0f 84 33 03 00 00               ; jz ret_zero                   ; -> 0x0345
+000c: 0f 84 9b 03 00 00               ; jz ret_zero                   ; -> 0x03ad
 0012: 48 85 c9                        ; test rcx, rcx                 ; h == 0?
-0015: 0f 84 2a 03 00 00               ; jz ret_zero                   ; -> 0x0345
+0015: 0f 84 92 03 00 00               ; jz ret_zero                   ; -> 0x03ad
 001b: 48 81 fa 00 08 00 00            ; cmp rdx, 2048
-0022: 0f 87 1d 03 00 00               ; ja ret_zero                   ; -> 0x0345
+0022: 0f 87 85 03 00 00               ; ja ret_zero                   ; -> 0x03ad
 0028: 48 81 f9 00 08 00 00            ; cmp rcx, 2048
-002f: 0f 87 10 03 00 00               ; ja ret_zero                   ; -> 0x0345
+002f: 0f 87 78 03 00 00               ; ja ret_zero                   ; -> 0x03ad
 0035: 45 0f 57 c0                     ; xorps xmm8, xmm8              ; 0.0f
 0039: b8 00 00 80 3f                  ; mov eax, 0x3f800000           ; 1.0f
 003e: 66 44 0f 6e c8                  ; movd xmm9, eax
@@ -26,10 +26,10 @@
 0070: f3 45 0f 5c f1                  ; subss xmm14, xmm9             ; hm1 = h - 1
 0075: 45 31 c9                        ; xor r9d, r9d                  ; y = 0
 0078: 49 39 c9                        ; yloop: cmp r9, rcx
-007b: 0f 83 b3 02 00 00               ; jae done_all                  ; -> 0x0334
+007b: 0f 83 1b 03 00 00               ; jae done_all                  ; -> 0x039c
 0081: 45 31 d2                        ; xor r10d, r10d                ; x = 0
 0084: 49 39 d2                        ; xloop: cmp r10, rdx
-0087: 0f 83 9f 02 00 00               ; jae ynext                     ; -> 0x032c
+0087: 0f 83 07 03 00 00               ; jae ynext                     ; -> 0x0394
 008d: f3 49 0f 2a c2                  ; cvtsi2ss xmm0, r10            ; fx
 0092: f3 49 0f 2a c9                  ; cvtsi2ss xmm1, r9             ; fy
 0097: f3 41 0f 10 50 10               ; movss xmm2, [r8+16]           ; curl_freq
@@ -51,11 +51,11 @@
 00d9: 41 0f 28 f1                     ; movaps xmm6, xmm9
 00dd: f3 0f 5c f5                     ; subss xmm6, xmm5              ; 1 - |tu|
 00e1: f3 0f 59 f4                     ; mulss xmm6, xmm4              ; tu*(1-|tu|)
-00e5: f3 41 0f 59 f3                  ; mulss xmm6, xmm11             ; su = 4*tu*(1-|tu|)
+00e5: f3 41 0f 59 f3                  ; mulss xmm6, xmm11             ; su
 00ea: f3 0f 58 ed                     ; addss xmm5, xmm5              ; 2*|tu|
 00ee: 41 0f 28 f9                     ; movaps xmm7, xmm9
 00f2: f3 0f 5c fd                     ; subss xmm7, xmm5              ; 1 - 2*|tu|
-00f6: f3 41 0f 59 fb                  ; mulss xmm7, xmm11             ; spu = 4*(1-2*|tu|)
+00f6: f3 41 0f 59 fb                  ; mulss xmm7, xmm11             ; spu
 00fb: 0f 28 e1                        ; movaps xmm4, xmm1
 00fe: f3 0f 59 e2                     ; mulss xmm4, xmm2              ; fy * freq
 0102: f3 0f 5c e3                     ; subss xmm4, xmm3              ; v = fy*freq - phase
@@ -79,130 +79,165 @@
 014a: f3 0f 5c dd                     ; subss xmm3, xmm5
 014e: f3 41 0f 59 db                  ; mulss xmm3, xmm11             ; spv
 0153: f3 41 0f 10 60 0c               ; movss xmm4, [r8+12]           ; curl_amp
-0159: 0f 28 ee                        ; movaps xmm5, xmm6             ; su
-015c: f3 0f 59 eb                     ; mulss xmm5, xmm3              ; su * spv
-0160: f3 0f 59 ec                     ; mulss xmm5, xmm4              ; curl_amp * su * spv
-0164: f3 41 0f 58 68 04               ; addss xmm5, [r8+4]            ; vx = wind_x + ...
-016a: 0f 28 f7                        ; movaps xmm6, xmm7             ; spu
-016d: f3 0f 59 f2                     ; mulss xmm6, xmm2              ; spu * sv
-0171: f3 0f 59 f4                     ; mulss xmm6, xmm4              ; curl_amp * spu * sv
+0159: 0f 28 ee                        ; movaps xmm5, xmm6
+015c: f3 0f 59 eb                     ; mulss xmm5, xmm3
+0160: f3 0f 59 ec                     ; mulss xmm5, xmm4
+0164: f3 41 0f 58 68 04               ; addss xmm5, [r8+4]            ; vx
+016a: 0f 28 f7                        ; movaps xmm6, xmm7
+016d: f3 0f 59 f2                     ; mulss xmm6, xmm2
+0171: f3 0f 59 f4                     ; mulss xmm6, xmm4
 0175: f3 41 0f 10 78 08               ; movss xmm7, [r8+8]            ; buoyancy_y
-017b: f3 0f 5c fe                     ; subss xmm7, xmm6              ; vy = buoyancy_y - ...
-017f: 0f 28 f7                        ; movaps xmm6, xmm7             ; vy in xmm6
+017b: f3 0f 5c fe                     ; subss xmm7, xmm6              ; vy
+017f: 0f 28 f7                        ; movaps xmm6, xmm7
 0182: f3 41 0f 10 38                  ; movss xmm7, [r8]              ; dt
 0187: f3 0f 59 ef                     ; mulss xmm5, xmm7              ; step_x = vx * dt
-018b: f3 0f 59 f7                     ; mulss xmm6, xmm7              ; dy = vy * dt
-018f: 0f 28 d0                        ; movaps xmm2, xmm0             ; fx
+018b: f3 0f 59 f7                     ; mulss xmm6, xmm7              ; step_y = vy * dt
+018f: 0f 28 d0                        ; movaps xmm2, xmm0
 0192: f3 0f 5c d5                     ; subss xmm2, xmm5              ; back_x = fx - step_x
-0196: 0f 28 d9                        ; movaps xmm3, xmm1             ; fy
-0199: f3 0f 5c de                     ; subss xmm3, xmm6              ; by = fy - dy
-019d: f3 0f 58 c5                     ; addss xmm0, xmm5              ; fwd_x = fx + step_x
-01a1: f3 0f 58 ce                     ; addss xmm1, xmm6              ; fwd_y = fy + dy
-01a5: f3 41 0f 5f c0                  ; maxss xmm0, xmm8
-01aa: f3 41 0f 5d c5                  ; minss xmm0, xmm13
-01af: f3 41 0f 5f c8                  ; maxss xmm1, xmm8
-01b4: f3 41 0f 5d ce                  ; minss xmm1, xmm14
-01b9: f3 4c 0f 2c d8                  ; cvttss2si r11, xmm0           ; fx0
-01be: 49 81 e3 ff 07 00 00            ; and r11, 0x7ff
-01c5: 49 39 d3                        ; cmp r11, rdx
-01c8: 0f 83 77 01 00 00               ; jae ret_zero                  ; -> 0x0345
-01ce: f3 4c 0f 2c e1                  ; cvttss2si r12, xmm1           ; fy0
-01d3: 49 81 e4 ff 07 00 00            ; and r12, 0x7ff
-01da: 49 39 cc                        ; cmp r12, rcx
-01dd: 0f 83 62 01 00 00               ; jae ret_zero                  ; -> 0x0345
-01e3: 4c 0f af e2                     ; imul r12, rdx                 ; fy0 * w
-01e7: 4d 01 dc                        ; add r12, r11                  ; fwd_idx
-01ea: f3 46 0f 10 3c a7               ; movss xmm15, [rdi+r12*4]      ; phi_fwd in xmm15!
-01f0: f3 41 0f 5f d0                  ; maxss xmm2, xmm8              ; clamp back_x in [0, wm1]
-01f5: f3 41 0f 5d d5                  ; minss xmm2, xmm13
-01fa: f3 41 0f 5f d8                  ; maxss xmm3, xmm8              ; clamp by in [0, hm1]
-01ff: f3 41 0f 5d de                  ; minss xmm3, xmm14
-0204: f3 4c 0f 2c da                  ; cvttss2si r11, xmm2           ; x0
-0209: 49 81 e3 ff 07 00 00            ; and r11, 0x7ff
-0210: 49 39 d3                        ; cmp r11, rdx
-0213: 0f 83 2c 01 00 00               ; jae ret_zero                  ; -> 0x0345
-0219: f3 4c 0f 2c e3                  ; cvttss2si r12, xmm3           ; y0
-021e: 49 81 e4 ff 07 00 00            ; and r12, 0x7ff
-0225: 49 39 cc                        ; cmp r12, rcx
-0228: 0f 83 17 01 00 00               ; jae ret_zero                  ; -> 0x0345
-022e: f3 49 0f 2a e3                  ; cvtsi2ss xmm4, r11            ; f32(x0)
-0233: f3 0f 5c d4                     ; subss xmm2, xmm4              ; tx
-0237: f3 49 0f 2a e4                  ; cvtsi2ss xmm4, r12            ; f32(y0)
-023c: f3 0f 5c dc                     ; subss xmm3, xmm4              ; ty
-0240: 4d 8d 6b 01                     ; lea r13, [r11+1]              ; x1
-0244: 49 39 d5                        ; cmp r13, rdx
-0247: 72 03                           ; jb x1_ok
-0249: 4d 89 dd                        ; mov r13, r11
-024c: 49 39 d5                        ; x1_ok: cmp r13, rdx
-024f: 0f 83 f0 00 00 00               ; jae ret_zero                  ; -> 0x0345
-0255: 4d 8d 74 24 01                  ; lea r14, [r12+1]              ; y1
-025a: 49 39 ce                        ; cmp r14, rcx
-025d: 72 03                           ; jb y1_ok
-025f: 4d 89 e6                        ; mov r14, r12
-0262: 49 39 ce                        ; y1_ok: cmp r14, rcx
-0265: 0f 83 da 00 00 00               ; jae ret_zero                  ; -> 0x0345
-026b: 4d 89 e7                        ; mov r15, r12
-026e: 4c 0f af fa                     ; imul r15, rdx                 ; y0 * w
-0272: 4c 89 fb                        ; mov rbx, r15
-0275: 4c 01 db                        ; add rbx, r11                  ; idx
-0278: f3 0f 10 24 9f                  ; movss xmm4, [rdi+rbx*4]       ; p00
-027d: 4c 89 fb                        ; mov rbx, r15
-0280: 4c 01 eb                        ; add rbx, r13                  ; idx
-0283: f3 0f 10 2c 9f                  ; movss xmm5, [rdi+rbx*4]       ; p10
-0288: 4d 89 f7                        ; mov r15, r14
-028b: 4c 0f af fa                     ; imul r15, rdx                 ; y1 * w
-028f: 4c 89 fb                        ; mov rbx, r15
-0292: 4c 01 db                        ; add rbx, r11                  ; idx
-0295: f3 0f 10 34 9f                  ; movss xmm6, [rdi+rbx*4]       ; p01
-029a: 4c 89 fb                        ; mov rbx, r15
-029d: 4c 01 eb                        ; add rbx, r13                  ; idx
-02a0: f3 0f 10 3c 9f                  ; movss xmm7, [rdi+rbx*4]       ; p11
-02a5: 0f 28 c4                        ; movaps xmm0, xmm4             ; phi_min
-02a8: f3 0f 5d c5                     ; minss xmm0, xmm5
-02ac: f3 0f 5d c6                     ; minss xmm0, xmm6
-02b0: f3 0f 5d c7                     ; minss xmm0, xmm7
-02b4: 0f 28 cc                        ; movaps xmm1, xmm4             ; phi_max
-02b7: f3 0f 5f cd                     ; maxss xmm1, xmm5
-02bb: f3 0f 5f ce                     ; maxss xmm1, xmm6
-02bf: f3 0f 5f cf                     ; maxss xmm1, xmm7
-02c3: f3 0f 5c ec                     ; subss xmm5, xmm4              ; p10 - p00
-02c7: f3 0f 59 ea                     ; mulss xmm5, xmm2              ; * tx
-02cb: f3 0f 58 e5                     ; addss xmm4, xmm5              ; row0
-02cf: f3 0f 5c fe                     ; subss xmm7, xmm6              ; p11 - p01
-02d3: f3 0f 59 fa                     ; mulss xmm7, xmm2              ; * tx
-02d7: f3 0f 58 f7                     ; addss xmm6, xmm7              ; row1
-02db: f3 0f 5c f4                     ; subss xmm6, xmm4              ; row1 - row0
-02df: f3 0f 59 f3                     ; mulss xmm6, xmm3              ; * ty
-02e3: f3 0f 58 e6                     ; addss xmm4, xmm6              ; phi_hat in xmm4
-02e7: 4d 89 cf                        ; mov r15, r9                   ; y
-02ea: 4c 0f af fa                     ; imul r15, rdx                 ; y * w
-02ee: 4d 01 d7                        ; add r15, r10                  ; dst_idx = y*w + x
-02f1: f3 42 0f 10 2c bf               ; movss xmm5, [rdi+r15*4]       ; phi_orig
-02f7: f3 41 0f 5c ef                  ; subss xmm5, xmm15             ; phi_orig - phi_fwd
-02fc: f3 41 0f 59 ea                  ; mulss xmm5, xmm10             ; err = 0.5 * (...)
-0301: f3 41 0f 59 68 1c               ; mulss xmm5, [r8+28]           ; * bfecc_gain
-0307: f3 0f 58 e5                     ; addss xmm4, xmm5              ; phi_mc
-030b: f3 0f 5f e0                     ; maxss xmm4, xmm0              ; >= phi_min
-030f: f3 0f 5d e1                     ; minss xmm4, xmm1              ; <= phi_max
-0313: f3 41 0f 59 60 14               ; mulss xmm4, [r8+20]           ; * decay
-0319: f3 41 0f 5f e0                  ; maxss xmm4, xmm8              ; >= 0.0
-031e: f3 42 0f 11 24 be               ; movss [rsi+r15*4], xmm4       ; dst[y*w + x]
-0324: 49 ff c2                        ; inc r10
-0327: e9 58 fd ff ff                  ; jmp xloop                     ; -> 0x0084
-032c: 49 ff c1                        ; ynext: inc r9
-032f: e9 44 fd ff ff                  ; jmp yloop                     ; -> 0x0078
-0334: 48 89 d0                        ; done_all: mov rax, rdx
-0337: 48 0f af c1                     ; imul rax, rcx                 ; w * h
-033b: 41 5f                           ; pop r15
-033d: 41 5e                           ; pop r14
-033f: 41 5d                           ; pop r13
-0341: 41 5c                           ; pop r12
-0343: 5b                              ; pop rbx
-0344: c3                              ; ret
-0345: 31 c0                           ; ret_zero: xor eax, eax
-0347: 41 5f                           ; pop r15
-0349: 41 5e                           ; pop r14
-034b: 41 5d                           ; pop r13
-034d: 41 5c                           ; pop r12
-034f: 5b                              ; pop rbx
-0350: c3                              ; ret
+0196: 0f 28 d9                        ; movaps xmm3, xmm1
+0199: f3 0f 5c de                     ; subss xmm3, xmm6              ; back_y = fy - step_y
+019d: f3 41 0f 5f d0                  ; maxss xmm2, xmm8              ; clamp back_x in [0, wm1]
+01a2: f3 41 0f 5d d5                  ; minss xmm2, xmm13
+01a7: f3 41 0f 5f d8                  ; maxss xmm3, xmm8              ; clamp back_y in [0, hm1]
+01ac: f3 41 0f 5d de                  ; minss xmm3, xmm14
+01b1: f3 4c 0f 2c da                  ; cvttss2si r11, xmm2           ; x0
+01b6: 49 81 e3 ff 07 00 00            ; and r11, 0x7ff
+01bd: 49 39 d3                        ; cmp r11, rdx
+01c0: 0f 83 e7 01 00 00               ; jae ret_zero                  ; -> 0x03ad
+01c6: f3 4c 0f 2c e3                  ; cvttss2si r12, xmm3           ; y0
+01cb: 49 81 e4 ff 07 00 00            ; and r12, 0x7ff
+01d2: 49 39 cc                        ; cmp r12, rcx
+01d5: 0f 83 d2 01 00 00               ; jae ret_zero                  ; -> 0x03ad
+01db: f3 49 0f 2a e3                  ; cvtsi2ss xmm4, r11            ; f32(x0)
+01e0: f3 0f 5c d4                     ; subss xmm2, xmm4              ; tx
+01e4: f3 49 0f 2a e4                  ; cvtsi2ss xmm4, r12            ; f32(y0)
+01e9: f3 0f 5c dc                     ; subss xmm3, xmm4              ; ty
+01ed: 4d 8d 6b 01                     ; lea r13, [r11+1]              ; x1
+01f1: 49 39 d5                        ; cmp r13, rdx
+01f4: 72 03                           ; jb x1_ok
+01f6: 4d 89 dd                        ; mov r13, r11
+01f9: 49 39 d5                        ; x1_ok: cmp r13, rdx
+01fc: 0f 83 ab 01 00 00               ; jae ret_zero                  ; -> 0x03ad
+0202: 4d 8d 74 24 01                  ; lea r14, [r12+1]              ; y1
+0207: 49 39 ce                        ; cmp r14, rcx
+020a: 72 03                           ; jb y1_ok
+020c: 4d 89 e6                        ; mov r14, r12
+020f: 49 39 ce                        ; y1_ok: cmp r14, rcx
+0212: 0f 83 95 01 00 00               ; jae ret_zero                  ; -> 0x03ad
+0218: 4d 89 e7                        ; mov r15, r12
+021b: 4c 0f af fa                     ; imul r15, rdx                 ; y0 * w
+021f: 4c 89 fb                        ; mov rbx, r15
+0222: 4c 01 db                        ; add rbx, r11                  ; idx00
+0225: f3 0f 10 24 9f                  ; movss xmm4, [rdi+rbx*4]       ; p00
+022a: 4c 89 fb                        ; mov rbx, r15
+022d: 4c 01 eb                        ; add rbx, r13                  ; idx10
+0230: f3 0f 10 2c 9f                  ; movss xmm5, [rdi+rbx*4]       ; p10
+0235: 4d 89 f7                        ; mov r15, r14
+0238: 4c 0f af fa                     ; imul r15, rdx                 ; y1 * w
+023c: 4c 89 fb                        ; mov rbx, r15
+023f: 4c 01 db                        ; add rbx, r11                  ; idx01
+0242: f3 0f 10 34 9f                  ; movss xmm6, [rdi+rbx*4]       ; p01
+0247: 4c 89 fb                        ; mov rbx, r15
+024a: 4c 01 eb                        ; add rbx, r13                  ; idx11
+024d: f3 0f 10 3c 9f                  ; movss xmm7, [rdi+rbx*4]       ; p11
+0252: 0f 28 c4                        ; movaps xmm0, xmm4             ; phi_min
+0255: f3 0f 5d c5                     ; minss xmm0, xmm5
+0259: f3 0f 5d c6                     ; minss xmm0, xmm6
+025d: f3 0f 5d c7                     ; minss xmm0, xmm7
+0261: 0f 28 cc                        ; movaps xmm1, xmm4             ; phi_max
+0264: f3 0f 5f cd                     ; maxss xmm1, xmm5
+0268: f3 0f 5f ce                     ; maxss xmm1, xmm6
+026c: f3 0f 5f cf                     ; maxss xmm1, xmm7
+0270: f3 0f 5c ec                     ; subss xmm5, xmm4              ; p10 - p00
+0274: f3 0f 59 ea                     ; mulss xmm5, xmm2              ; * tx
+0278: f3 0f 58 e5                     ; addss xmm4, xmm5              ; row0
+027c: f3 0f 5c fe                     ; subss xmm7, xmm6              ; p11 - p01
+0280: f3 0f 59 fa                     ; mulss xmm7, xmm2              ; * tx
+0284: f3 0f 58 f7                     ; addss xmm6, xmm7              ; row1
+0288: f3 0f 5c f4                     ; subss xmm6, xmm4              ; row1 - row0
+028c: f3 0f 59 f3                     ; mulss xmm6, xmm3              ; * ty
+0290: f3 0f 58 e6                     ; addss xmm4, xmm6              ; phi_hat in xmm4
+0294: 4c 89 d8                        ; mov rax, r11                  ; x0m = (x0 > 0) ? x0 - 1 : 0
+0297: 48 85 c0                        ; test rax, rax
+029a: 74 03                           ; jz x0m_ok
+029c: 48 ff c8                        ; dec rax
+029f: 48 39 d0                        ; x0m_ok: cmp rax, rdx
+02a2: 0f 83 05 01 00 00               ; jae ret_zero                  ; -> 0x03ad
+02a8: 4d 89 e7                        ; mov r15, r12
+02ab: 4c 0f af fa                     ; imul r15, rdx                 ; y0 * w
+02af: 4c 89 fb                        ; mov rbx, r15
+02b2: 48 01 c3                        ; add rbx, rax                  ; y0*w + x0m
+02b5: f3 0f 10 2c 9f                  ; movss xmm5, [rdi+rbx*4]       ; src[x0m, y0]
+02ba: 49 8d 45 01                     ; lea rax, [r13+1]              ; x1p = (x1 + 1 < w) ? x1 + 1 : x1
+02be: 48 39 d0                        ; cmp rax, rdx
+02c1: 72 03                           ; jb x1p_ok
+02c3: 4c 89 e8                        ; mov rax, r13
+02c6: 48 39 d0                        ; x1p_ok: cmp rax, rdx
+02c9: 0f 83 de 00 00 00               ; jae ret_zero                  ; -> 0x03ad
+02cf: 4c 89 fb                        ; mov rbx, r15
+02d2: 48 01 c3                        ; add rbx, rax                  ; y0*w + x1p
+02d5: f3 0f 10 34 9f                  ; movss xmm6, [rdi+rbx*4]       ; src[x1p, y0]
+02da: f3 0f 58 ee                     ; addss xmm5, xmm6
+02de: f3 41 0f 59 ea                  ; mulss xmm5, xmm10             ; 0.5 * (...)
+02e3: f3 0f 5c ec                     ; subss xmm5, xmm4              ; lap_x
+02e7: 41 0f 28 f1                     ; movaps xmm6, xmm9
+02eb: f3 0f 5c f2                     ; subss xmm6, xmm2              ; 1 - tx
+02ef: f3 0f 59 f2                     ; mulss xmm6, xmm2              ; wx = tx * (1 - tx)
+02f3: f3 0f 59 ee                     ; mulss xmm5, xmm6              ; wx * lap_x in xmm5
+02f7: 4c 89 e0                        ; mov rax, r12                  ; y0m = (y0 > 0) ? y0 - 1 : 0
+02fa: 48 85 c0                        ; test rax, rax
+02fd: 74 03                           ; jz y0m_ok
+02ff: 48 ff c8                        ; dec rax
+0302: 48 39 c8                        ; y0m_ok: cmp rax, rcx
+0305: 0f 83 a2 00 00 00               ; jae ret_zero                  ; -> 0x03ad
+030b: 48 0f af c2                     ; imul rax, rdx                 ; y0m * w
+030f: 48 89 c3                        ; mov rbx, rax
+0312: 4c 01 db                        ; add rbx, r11                  ; y0m*w + x0
+0315: f3 0f 10 34 9f                  ; movss xmm6, [rdi+rbx*4]       ; src[x0, y0m]
+031a: 49 8d 46 01                     ; lea rax, [r14+1]              ; y1p = (y1 + 1 < h) ? y1 + 1 : y1
+031e: 48 39 c8                        ; cmp rax, rcx
+0321: 72 03                           ; jb y1p_ok
+0323: 4c 89 f0                        ; mov rax, r14
+0326: 48 39 c8                        ; y1p_ok: cmp rax, rcx
+0329: 0f 83 7e 00 00 00               ; jae ret_zero                  ; -> 0x03ad
+032f: 48 0f af c2                     ; imul rax, rdx                 ; y1p * w
+0333: 48 89 c3                        ; mov rbx, rax
+0336: 4c 01 db                        ; add rbx, r11                  ; y1p*w + x0
+0339: f3 0f 10 3c 9f                  ; movss xmm7, [rdi+rbx*4]       ; src[x0, y1p]
+033e: f3 0f 58 f7                     ; addss xmm6, xmm7
+0342: f3 41 0f 59 f2                  ; mulss xmm6, xmm10             ; 0.5 * (...)
+0347: f3 0f 5c f4                     ; subss xmm6, xmm4              ; lap_y
+034b: 41 0f 28 f9                     ; movaps xmm7, xmm9
+034f: f3 0f 5c fb                     ; subss xmm7, xmm3              ; 1 - ty
+0353: f3 0f 59 fb                     ; mulss xmm7, xmm3              ; wy = ty * (1 - ty)
+0357: f3 0f 59 f7                     ; mulss xmm6, xmm7              ; wy * lap_y
+035b: f3 0f 58 ee                     ; addss xmm5, xmm6              ; wx*lap_x + wy*lap_y
+035f: f3 41 0f 59 68 1c               ; mulss xmm5, [r8+28]           ; * bfecc_gain
+0365: f3 0f 5c e5                     ; subss xmm4, xmm5              ; phi_mc = phi_hat - ...
+0369: f3 0f 5f e0                     ; maxss xmm4, xmm0              ; >= phi_min
+036d: f3 0f 5d e1                     ; minss xmm4, xmm1              ; <= phi_max
+0371: f3 41 0f 59 60 14               ; mulss xmm4, [r8+20]           ; * decay
+0377: f3 41 0f 5f e0                  ; maxss xmm4, xmm8              ; >= 0.0
+037c: 4d 89 cf                        ; mov r15, r9                   ; y
+037f: 4c 0f af fa                     ; imul r15, rdx                 ; y * w
+0383: 4d 01 d7                        ; add r15, r10                  ; dst_idx = y*w + x
+0386: f3 42 0f 11 24 be               ; movss [rsi+r15*4], xmm4       ; dst[y*w + x]
+038c: 49 ff c2                        ; inc r10
+038f: e9 f0 fc ff ff                  ; jmp xloop                     ; -> 0x0084
+0394: 49 ff c1                        ; ynext: inc r9
+0397: e9 dc fc ff ff                  ; jmp yloop                     ; -> 0x0078
+039c: 48 89 d0                        ; done_all: mov rax, rdx
+039f: 48 0f af c1                     ; imul rax, rcx                 ; w * h
+03a3: 41 5f                           ; pop r15
+03a5: 41 5e                           ; pop r14
+03a7: 41 5d                           ; pop r13
+03a9: 41 5c                           ; pop r12
+03ab: 5b                              ; pop rbx
+03ac: c3                              ; ret
+03ad: 31 c0                           ; ret_zero: xor eax, eax
+03af: 41 5f                           ; pop r15
+03b1: 41 5e                           ; pop r14
+03b3: 41 5d                           ; pop r13
+03b5: 41 5c                           ; pop r12
+03b7: 5b                              ; pop rbx
+03b8: c3                              ; ret
