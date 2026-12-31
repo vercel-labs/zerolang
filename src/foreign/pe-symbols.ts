@@ -20,6 +20,7 @@ const MAX_PE_EXPORTS = 65_536;
 const MAX_PE_IMPORTS = 65_536;
 const MAX_PE_IMPORT_DLLS = 512;
 const MAX_PE_PDATA_ENTRIES = 131_072;
+const MAX_PE_STRING_BYTES_TOTAL = 4 * 1024 * 1024;
 
 export const IMAGE_FILE_MACHINE_AMD64 = 0x8664;
 export const IMAGE_FILE_MACHINE_ARM64 = 0xaa64;
@@ -220,45 +221,91 @@ function readMappedRvaBytes(
   return out;
 }
 
+type PeStringReadBudget = {
+  bytesRead: number;
+  readonly maxBytes: number;
+  readonly cache: Map<number, string | null>;
+  exceeded: boolean;
+};
+
 /**
- * Reads a NUL-terminated ASCII string starting at `startRva`, stepping across RVA-contiguous
- * sections even when their file offsets are non-adjacent. Returns `null` if any byte before
- * NUL is unmapped or the string exceeds `maxChars`.
+ * Reads a NUL-terminated ASCII string starting at `startRva`, resolving each containing section
+ * ONCE and scanning linearly inside it (crossing to the next section only at its end).
+ * Uses a per-image RVA cache so aliased export/import names decode once in O(1), and charges
+ * every scanned byte against a global `budget` (failing closed if exceeded).
  */
 function readMappedCStringBounded(
   bytes: Uint8Array,
   sections: readonly PeSectionInfo[],
   startRva: number,
   maxChars: number,
+  budget: PeStringReadBudget,
 ): string | null {
-  if (startRva < 0 || maxChars <= 0) return null;
+  if (startRva < 0 || maxChars <= 0 || budget.exceeded) return null;
+  const cached = budget.cache.get(startRva);
+  if (cached !== undefined) {
+    return cached !== null && cached.length <= maxChars ? cached : null;
+  }
   let out = "";
   let curRva = startRva;
-  for (let count = 0; count <= maxChars; count++) {
-    let found = false;
-    let ch = 0;
+  let charsRead = 0;
+  while (charsRead <= maxChars) {
+    let sec: PeSectionInfo | null = null;
     for (let i = 0; i < sections.length; i++) {
       const s = sections[i]!;
       const span = Math.max(s.virtual_size, s.raw_size);
       if (curRva >= s.virtual_address && curRva < s.virtual_address + span) {
-        const rel = curRva - s.virtual_address;
-        if (rel < s.raw_size) {
-          const fOff = s.raw_ptr + rel;
-          if (fOff >= bytes.length) return null;
-          ch = bytes[fOff]!;
-        } else {
-          ch = 0;
-        }
-        found = true;
+        sec = s;
         break;
       }
     }
-    if (!found) return null;
-    if (ch === 0) return out;
-    if (count >= maxChars) return null;
-    out += ch < 0x20 || ch > 0x7e ? "?" : String.fromCharCode(ch);
-    curRva++;
+    if (sec === null) {
+      budget.cache.set(startRva, null);
+      return null;
+    }
+    const rel = curRva - sec.virtual_address;
+    if (rel >= sec.raw_size) {
+      // Virtual zero-filled tail immediately terminates the C-string with NUL.
+      budget.cache.set(startRva, out);
+      return out;
+    }
+    const fStart = sec.raw_ptr + rel;
+    if (fStart >= bytes.length) {
+      budget.cache.set(startRva, null);
+      return null;
+    }
+    const secBytesAvail = Math.min(sec.raw_size - rel, bytes.length - fStart);
+    const maxStep = Math.min(secBytesAvail, maxChars - charsRead + 1);
+    for (let k = 0; k < maxStep; k++) {
+      budget.bytesRead++;
+      if (budget.bytesRead > budget.maxBytes) {
+        budget.exceeded = true;
+        return null;
+      }
+      const ch = bytes[fStart + k]!;
+      if (ch === 0) {
+        budget.cache.set(startRva, out);
+        return out;
+      }
+      if (charsRead >= maxChars) {
+        budget.cache.set(startRva, null);
+        return null;
+      }
+      out += ch < 0x20 || ch > 0x7e ? "?" : String.fromCharCode(ch);
+      charsRead++;
+      curRva++;
+    }
+    if (charsRead > maxChars) {
+      budget.cache.set(startRva, null);
+      return null;
+    }
+    // If we hit EOF before the end of the section's raw bytes without NUL, fail closed.
+    if (fStart + maxStep >= bytes.length && rel + maxStep < sec.raw_size) {
+      budget.cache.set(startRva, null);
+      return null;
+    }
   }
+  budget.cache.set(startRva, null);
   return null;
 }
 
@@ -515,6 +562,12 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
 
   const callableEntrySet = new Set<number>();
   let hasUnparseableCallableTable = false;
+  const stringBudget: PeStringReadBudget = {
+    bytesRead: 0,
+    maxBytes: MAX_PE_STRING_BYTES_TOTAL,
+    cache: new Map<number, string | null>(),
+    exceeded: false,
+  };
   if (entryRva !== null && entryRva > 0) {
     callableEntrySet.add(entryRva);
   }
@@ -679,7 +732,10 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             if (addrOff + (ord + 1) * 4 > bytes.length) continue;
             const fnRva = readU32LE(bytes, addrOff + ord * 4);
             if (fnRva >= expRva && fnRva < expRva + expSize) continue;
-            const name = readMappedCStringBounded(bytes, sections, strRva, 512);
+            const name = readMappedCStringBounded(bytes, sections, strRva, 512, stringBudget);
+            if (stringBudget.exceeded) {
+              return { ok: false, code: "pe-string-budget-exceeded", message: "PE32+ export string scan exceeded fail-closed byte cap" };
+            }
             if (name !== null && name.length > 0) {
               exportSyms.push({ name, rva: fnRva });
             }
@@ -919,7 +975,14 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             message: `${delayLoad ? "delay-load " : ""}import hint/name RVA 0x${hnRva.toString(16)} for ${dllName} is out of bounds`,
           };
         }
-        const fnName = readMappedCStringBounded(bytes, sections, hnRva + 2, 512);
+        const fnName = readMappedCStringBounded(bytes, sections, hnRva + 2, 512, stringBudget);
+        if (stringBudget.exceeded) {
+          return {
+            ok: false,
+            code: "pe-string-budget-exceeded",
+            message: "PE32+ import string scan exceeded fail-closed byte cap",
+          };
+        }
         if (fnName === null || fnName.length === 0) {
           return {
             ok: false,
@@ -965,7 +1028,10 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
           };
         }
         descIdx++;
-        const dllName = readMappedCStringBounded(bytes, sections, nameRva, 256) ?? "";
+        const dllName = readMappedCStringBounded(bytes, sections, nameRva, 256, stringBudget) ?? "";
+        if (stringBudget.exceeded) {
+          return { ok: false, code: "pe-string-budget-exceeded", message: "PE32+ import DLL name scan exceeded fail-closed byte cap" };
+        }
         if (dllName.length === 0) {
           return { ok: false, code: "pe-bad-imports", message: `import descriptor #${String(descIdx)} has invalid DLL name RVA` };
         }
@@ -1021,7 +1087,10 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
             message: `delay-load descriptor #${String(descIdx)} has invalid DLL/INT/IAT address`,
           };
         }
-        const dllName = readMappedCStringBounded(bytes, sections, dllNameRva, 256) ?? "";
+        const dllName = readMappedCStringBounded(bytes, sections, dllNameRva, 256, stringBudget) ?? "";
+        if (stringBudget.exceeded) {
+          return { ok: false, code: "pe-string-budget-exceeded", message: "PE32+ delay-load DLL name scan exceeded fail-closed byte cap" };
+        }
         if (dllName.length === 0) {
           return {
             ok: false,

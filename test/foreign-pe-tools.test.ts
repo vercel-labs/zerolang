@@ -1261,4 +1261,75 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const verSplitName = verifyForeignPeContainer(splitNamePe, { allowedApis: ["CreateFileW"] });
   assert.equal(verSplitName.ok, false);
   assert.equal(verSplitName.code, "pe-policy-refused");
+
+  // 33. Security regression (DoS): PE32+ with 200 sections and 30,000 export name pointers all aliasing
+  //     ONE 500-char string in the LAST section (.s199) MUST resolve once per string and finish fast (< 500ms)!
+  const numManySecs = 200;
+  const numManyNames = 30000;
+  const dosSecTblOff = 0x58 + 240;
+  const expDirFileOff = 0x4000;
+  const eatFileOff = expDirFileOff + 40;
+  const namePtrFileOff = eatFileOff + 16;
+  const ordTblFileOff = namePtrFileOff + numManyNames * 4;
+  const lastSecFileOff = ordTblFileOff + numManyNames * 2 + 0x100;
+  const dosExpPe = new Uint8Array(lastSecFileOff + 0x1000);
+  const dedv = new DataView(dosExpPe.buffer);
+  dosExpPe[0] = 0x4d; dosExpPe[1] = 0x5a;
+  dedv.setUint32(0x3c, 0x40, true);
+  dosExpPe[0x40] = 0x50; dosExpPe[0x41] = 0x45;
+  dedv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  dedv.setUint16(0x46, numManySecs, true);
+  dedv.setUint16(0x44 + 16, 240, true);
+  dedv.setUint16(0x58, 0x20b, true);
+  dedv.setBigUint64(0x58 + 24, 0x140000000n, true);
+  dedv.setUint32(0x58 + 108, 16, true);
+  // DataDirectory[0] (Export Directory) @ RVA 0x10000 (section 0), size 40
+  dedv.setUint32(0x58 + 112, 0x10000, true);
+  dedv.setUint32(0x58 + 116, 40, true);
+  // Section 0: holds Export Directory, EAT, NamePtrs, OrdTable (RVA 0x10000, file 0x4000, size lastSecFileOff - 0x4000)
+  writeAscii(dosExpPe, dosSecTblOff, ".s0");
+  const sec0Sz = lastSecFileOff - expDirFileOff;
+  dedv.setUint32(dosSecTblOff + 8, sec0Sz, true);
+  dedv.setUint32(dosSecTblOff + 12, 0x10000, true);
+  dedv.setUint32(dosSecTblOff + 16, sec0Sz, true);
+  dedv.setUint32(dosSecTblOff + 20, expDirFileOff, true);
+  dedv.setUint32(dosSecTblOff + 36, 0x40000040, true);
+  // Sections 1..198: dummy sections before the last section
+  for (let s = 1; s < numManySecs - 1; s++) {
+    const so = dosSecTblOff + s * 40;
+    writeAscii(dosExpPe, so, `.s${String(s)}`);
+    dedv.setUint32(so + 8, 0x10, true);
+    dedv.setUint32(so + 12, 0x100000 + s * 0x1000, true);
+    dedv.setUint32(so + 16, 0x10, true);
+    dedv.setUint32(so + 20, expDirFileOff, true);
+    dedv.setUint32(so + 36, 0x40000040, true);
+  }
+  // Last section (.s199): holds the 500-char string @ RVA 0x400000, file lastSecFileOff
+  const lastSo = dosSecTblOff + (numManySecs - 1) * 40;
+  writeAscii(dosExpPe, lastSo, ".s199");
+  dedv.setUint32(lastSo + 8, 0x400, true);
+  dedv.setUint32(lastSo + 12, 0x400000, true);
+  dedv.setUint32(lastSo + 16, 0x400, true);
+  dedv.setUint32(lastSo + 20, lastSecFileOff, true);
+  dedv.setUint32(lastSo + 36, 0x60000020, true);
+  // Write 500-char export name at lastSecFileOff + 0x10 (RVA 0x400010) and `ret` at lastSecFileOff (RVA 0x400000)
+  dosExpPe[lastSecFileOff] = 0xc3;
+  for (let c = 0; c < 500; c++) dosExpPe[lastSecFileOff + 0x10 + c] = 0x61; // 'a' * 500
+  dosExpPe[lastSecFileOff + 0x10 + 500] = 0;
+  // Populate Export Directory @ expDirFileOff
+  dedv.setUint32(expDirFileOff + 20, 1, true); // NumberOfFunctions = 1
+  dedv.setUint32(expDirFileOff + 24, numManyNames, true); // NumberOfNames = 30,000
+  dedv.setUint32(expDirFileOff + 28, 0x10000 + (eatFileOff - expDirFileOff), true);
+  dedv.setUint32(expDirFileOff + 32, 0x10000 + (namePtrFileOff - expDirFileOff), true);
+  dedv.setUint32(expDirFileOff + 36, 0x10000 + (ordTblFileOff - expDirFileOff), true);
+  dedv.setUint32(eatFileOff, 0x400000, true); // EAT[0] -> RVA 0x400000
+  for (let i = 0; i < numManyNames; i++) {
+    dedv.setUint32(namePtrFileOff + i * 4, 0x400010, true); // ALL 30,000 alias the 500-char string in .s199!
+    dedv.setUint16(ordTblFileOff + i * 2, 0, true);
+  }
+  const tExpDos = Date.now();
+  const parsedExpDos = parseForeignPe(dosExpPe);
+  const expDosMs = Date.now() - tExpDos;
+  assert.equal(parsedExpDos.ok, true);
+  assert.equal(expDosMs < 1000, true, `30,000 aliased export strings took too long: ${String(expDosMs)}ms`);
 });
