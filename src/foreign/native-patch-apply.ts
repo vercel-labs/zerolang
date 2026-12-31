@@ -468,6 +468,8 @@ export function applyNativePatch(
       : "sha256:" + "0".repeat(64);
   const expectedBinding = {
     target: manifest.target,
+    abi: manifest.abi,
+    arg_contract_kind: argContract.kind,
     target_symbol: manifest.target_symbol,
     target_vaddr: manifest.target_vaddr,
     input_binary_sha256: actualInputSha,

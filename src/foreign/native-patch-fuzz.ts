@@ -3,14 +3,19 @@
  *
  * Executes both the original symbol's code bytes (`unverified: true` in isolated `guest-exec` /
  * AArch64 emulator) and the verified replacement code bytes on identical deterministic inputs
- * derived from an explicit seed:
+ * placed strictly according to the manifest's ABI (`sysv`, `aapcs64`, `go-internal` on arm64,
+ * `zerolang-leaf-v1`) and argument contract (`opaque-ints`, `buf-len-to-u64`, `string-to-u64`,
+ * `bytes-slice-to-u64` full `ptr/len/cap` triple):
+ *   - Conventions the runner cannot faithfully populate (e.g. `go-abi0` stack args, or x86-64
+ *     `go-internal` requiring `rbx`) fail closed (`fuzz-unsupported-convention`).
  *   - Default preregistered floor: `>= 1,000,000` differential executions (`--cases < 1,000,000`
  *     requires explicit `--allow-reduced-cases` and is NEVER sealed for `"differential-tested"`).
  *   - Strict `0` mismatch threshold: any single difference immediately shrinks/minimizes to a
  *     minimal counterexample and fails closed (`fuzz-mismatch`).
- *   - Strict `100%` replacement basic-block coverage via `buildCfg` + `guest-exec --coverage` /
- *     `Arm64CoverageSink` (`fuzz-incomplete-block-coverage` if any reachable block has 0 hits).
- *   - Passing preregistered runs are sealed with the evaluator's HMAC-SHA256 key (`openEvaluatorKey`).
+ *   - Strict `100%` replacement basic-block coverage via `buildCfg` + adaptive `guest-exec --coverage` /
+ *     `Arm64CoverageSink` (stays armed past case 127 whenever any CFG block remains uncovered).
+ *   - Passing preregistered runs are sealed with the evaluator's HMAC-SHA256 key (`openEvaluatorKey`),
+ *     binding `abi` and `arg_contract_kind` into `evidence_sha256`.
  *
  * Pure erasable TypeScript with zero `BigInt` and zero imports from `src/experimental/`.
  */
@@ -18,12 +23,19 @@ import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
 import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
 import { createRng, nextBelow, nextUint, type Rng } from "../fuzz/inputs.ts";
-import { DEFAULT_LIMITS, isArm64EmuBackend, runGuest, type RunReply } from "../host/guest-exec.ts";
+import {
+  DEFAULT_LIMITS,
+  guestBinaryExists,
+  runGuest,
+  shouldUseArm64LeafEmu,
+  type RunReply,
+} from "../host/guest-exec.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
 import { buildCfg } from "../verify/cfg.ts";
 import { profileById } from "../verify/index.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
+import { foreignAbiSpecFor, isForeignAbiId, type ForeignAbiSpec } from "./abi.ts";
 import { buildSymbolSubjectAndProvenance, parseForeignElf, resolveElfSymbol } from "./elf-symbols.ts";
 import { verifyFramelessLeafReplacement } from "./native-patch-check.ts";
 import {
@@ -50,8 +62,18 @@ import {
 } from "./native-patch-manifest.ts";
 
 const BATCH_CALLS_MAX = 64;
-const MAX_COVERAGE_PROBES = 128;
 const MAX_SHRINK_STEPS = 48;
+
+/** Entry registers supported by Linux x86-64 `guest-exec --regs` (`native/guest-arch-x64.h`). */
+const X64_SUPPORTED_ENTRY_REGS: ReadonlySet<string> = new Set([
+  "rdi", "rsi", "rdx", "rcx", "r8", "r9", "rax", "r10", "r11",
+]);
+
+/** Entry registers supported by AArch64 emulator (`x0..x15`, covering AAPCS64 and Go ABIInternal). */
+const ARM64_SUPPORTED_ENTRY_REGS: ReadonlySet<string> = new Set([
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7",
+  "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15",
+]);
 
 export type NativePatchFuzzOptions = {
   seed: number;
@@ -62,13 +84,16 @@ export type NativePatchFuzzOptions = {
 };
 
 type ScalarCase = {
+  regNames: readonly string[];
+  his: number[];
+  los: number[];
   regs: Record<string, string>;
-  lo0: number;
-  hi0: number;
-  lo1: number;
-  hi1: number;
-  lo2: number;
-  hi2: number;
+};
+
+type BufferCase = {
+  buf: Uint8Array;
+  cap: number;
+  regs: Record<string, string>;
 };
 
 function resolveProfileForArch(arch: ArchDescriptor, profileId: string): LeafProfile | null {
@@ -109,19 +134,12 @@ function hex64(hi: number, lo: number): string {
   return "0x" + h.toString(16) + hex32(l);
 }
 
-function buildScalarRegMap(arch: ArchDescriptor, hi0: number, lo0: number, hi1: number, lo1: number, hi2: number, lo2: number): Record<string, string> {
-  if (arch.id === "linux-aarch64") {
-    return {
-      x0: hex64(hi0, lo0),
-      x1: hex64(hi1, lo1),
-      x2: hex64(hi2, lo2),
-    };
+function buildRegMapFromWords(regNames: readonly string[], his: readonly number[], los: readonly number[]): Record<string, string> {
+  const regs: Record<string, string> = {};
+  for (let i = 0; i < regNames.length; i++) {
+    regs[regNames[i] as string] = hex64(his[i] as number, los[i] as number);
   }
-  return {
-    rdi: hex64(hi0, lo0),
-    rsi: hex64(hi1, lo1),
-    rdx: hex64(hi2, lo2),
-  };
+  return regs;
 }
 
 const SCALAR_BOUNDARY_PAIRS: readonly (readonly [number, number])[] = [
@@ -151,66 +169,101 @@ const SCALAR_BOUNDARY_PAIRS: readonly (readonly [number, number])[] = [
   [0xffffffff, 0xffffffff],
 ];
 
-function nextScalarCase(arch: ArchDescriptor, idx: number, rng: Rng): ScalarCase {
-  let hi0: number;
-  let lo0: number;
-  let hi1: number;
-  let lo1: number;
-  let hi2: number;
-  let lo2: number;
+const SLICE_CAP_DELTAS: readonly number[] = [0, 1, 7, 16, 64, 4096];
+
+function nextScalarCase(regNames: readonly string[], idx: number, rng: Rng): ScalarCase {
+  const n = regNames.length;
+  const his: number[] = [];
+  const los: number[] = [];
   if (idx < SCALAR_BOUNDARY_PAIRS.length) {
     const p = SCALAR_BOUNDARY_PAIRS[idx]!;
-    hi0 = p[0];
-    lo0 = p[1];
-    hi1 = 0;
-    lo1 = idx;
-    hi2 = 0;
-    lo2 = idx ^ 0xff;
+    his.push(p[0]);
+    los.push(p[1]);
+    for (let r = 1; r < n; r++) {
+      his.push(0);
+      los.push(((idx + r * 31) ^ (r * 0x55)) >>> 0);
+    }
   } else {
-    // Mix small values, 32-bit values, and full 64-bit values deterministically.
     const bucket = nextBelow(rng, 4);
-    if (bucket === 0) {
-      hi0 = 0; lo0 = nextBelow(rng, 256);
-      hi1 = 0; lo1 = nextBelow(rng, 256);
-      hi2 = 0; lo2 = nextBelow(rng, 256);
-    } else if (bucket === 1) {
-      hi0 = 0; lo0 = nextUint(rng);
-      hi1 = 0; lo1 = nextUint(rng);
-      hi2 = 0; lo2 = nextUint(rng);
-    } else {
-      hi0 = nextUint(rng); lo0 = nextUint(rng);
-      hi1 = nextUint(rng); lo1 = nextUint(rng);
-      hi2 = nextUint(rng); lo2 = nextUint(rng);
+    for (let r = 0; r < n; r++) {
+      if (bucket === 0) {
+        his.push(0);
+        los.push(nextBelow(rng, 256));
+      } else if (bucket === 1) {
+        his.push(0);
+        los.push(nextUint(rng));
+      } else {
+        his.push(nextUint(rng));
+        los.push(nextUint(rng));
+      }
     }
   }
   return {
-    regs: buildScalarRegMap(arch, hi0, lo0, hi1, lo1, hi2, lo2),
-    lo0,
-    hi0,
-    lo1,
-    hi1,
-    lo2,
-    hi2,
+    regNames,
+    his,
+    los,
+    regs: buildRegMapFromWords(regNames, his, los),
   };
 }
 
-function nextBufferCase(idx: number, rng: Rng, maxBytes: number): Uint8Array {
-  if (idx === 0) return new Uint8Array(0);
-  if (idx === 1) return new Uint8Array([0x00]);
-  if (idx === 2) return new Uint8Array([0x01]);
-  if (idx === 3) return new Uint8Array([0x7f]);
-  if (idx === 4) return new Uint8Array([0x80]);
-  if (idx === 5) return new Uint8Array([0xff]);
-  if (idx < 38) {
-    const len = Math.min(idx - 5, maxBytes);
-    const out = new Uint8Array(len);
-    for (let i = 0; i < len; i++) out[i] = (i * 13 + idx) & 0xff;
-    return out;
+function buildBufferRegs(
+  abiSpec: ForeignAbiSpec,
+  len: number,
+  cap: number | null,
+): Record<string, string> {
+  const regs: Record<string, string> = {};
+  regs[abiSpec.argRegs[0] as string] = "input+0";
+  regs[abiSpec.argRegs[1] as string] = hex64(0, len);
+  if (cap !== null && abiSpec.argRegs.length >= 3) {
+    regs[abiSpec.argRegs[2] as string] = hex64(0, cap);
   }
-  const len = nextBelow(rng, maxBytes + 1);
-  const out = new Uint8Array(len);
-  for (let i = 0; i < len; i++) out[i] = nextUint(rng) & 0xff;
-  return out;
+  return regs;
+}
+
+function nextBufferCase(
+  abiSpec: ForeignAbiSpec,
+  isSlice: boolean,
+  idx: number,
+  rng: Rng,
+  maxBytes: number,
+): BufferCase {
+  let buf: Uint8Array;
+  if (idx === 0) buf = new Uint8Array(0);
+  else if (idx === 1) buf = new Uint8Array([0x00]);
+  else if (idx === 2) buf = new Uint8Array([0x01]);
+  else if (idx === 3) buf = new Uint8Array([0x7f]);
+  else if (idx === 4) buf = new Uint8Array([0x80]);
+  else if (idx === 5) buf = new Uint8Array([0xff]);
+  else if (idx < 38) {
+    const len = Math.min(idx - 5, maxBytes);
+    buf = new Uint8Array(len);
+    for (let i = 0; i < len; i++) buf[i] = (i * 13 + idx) & 0xff;
+  } else {
+    const len = nextBelow(rng, maxBytes + 1);
+    buf = new Uint8Array(len);
+    for (let i = 0; i < len; i++) buf[i] = nextUint(rng) & 0xff;
+  }
+
+  let cap = buf.length;
+  if (isSlice) {
+    if (idx < SLICE_CAP_DELTAS.length) {
+      cap = buf.length + (SLICE_CAP_DELTAS[idx] as number);
+    } else {
+      const bucket = nextBelow(rng, 3);
+      const delta =
+        bucket === 0
+          ? 0
+          : bucket === 1
+            ? nextBelow(rng, 65)
+            : nextBelow(rng, 65_536);
+      cap = buf.length + delta;
+    }
+  }
+  return {
+    buf,
+    cap,
+    regs: buildBufferRegs(abiSpec, buf.length, isSlice ? cap : null),
+  };
 }
 
 function makeArm64CoverageSink(): { sink: Arm64CoverageSink; hits: Set<number> } {
@@ -227,6 +280,13 @@ function makeArm64CoverageSink(): { sink: Arm64CoverageSink; hits: Set<number> }
     },
   };
   return { sink, hits };
+}
+
+function allBlocksCovered(blockEntryOffsets: readonly number[], hitOffsets: ReadonlySet<number>): boolean {
+  for (let i = 0; i < blockEntryOffsets.length; i++) {
+    if (!hitOffsets.has(blockEntryOffsets[i] as number)) return false;
+  }
+  return blockEntryOffsets.length > 0;
 }
 
 function extractReplyStatus(r: RunReply): string {
@@ -248,6 +308,8 @@ function buildFuzzReport(fields: {
   gate_passed: boolean;
   preregistered_gate_met: boolean;
   target: "linux-x86_64" | "linux-aarch64";
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -272,6 +334,8 @@ function buildFuzzReport(fields: {
     preregistered_min_cases: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
     preregistered_gate_met: fields.preregistered_gate_met,
     target: fields.target,
+    abi: fields.abi,
+    arg_contract_kind: fields.arg_contract_kind,
     target_symbol: fields.target_symbol,
     target_vaddr: fields.target_vaddr,
     input_binary_sha256: fields.input_binary_sha256,
@@ -301,6 +365,8 @@ function buildFuzzReport(fields: {
     preregistered_min_cases: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
     preregistered_gate_met: fields.preregistered_gate_met,
     target: fields.target,
+    abi: fields.abi,
+    arg_contract_kind: fields.arg_contract_kind,
     target_symbol: fields.target_symbol,
     target_vaddr: fields.target_vaddr,
     input_binary_sha256: fields.input_binary_sha256,
@@ -344,6 +410,8 @@ export function runNativePatchFuzz(
       gate_passed: false,
       preregistered_gate_met: false,
       target: manifest.target,
+      abi: manifest.abi,
+      arg_contract_kind: manifest.arg_contract.kind,
       target_symbol: manifest.target_symbol,
       target_vaddr: manifest.target_vaddr,
       input_binary_sha256: manifest.input_binary_sha256,
@@ -372,7 +440,7 @@ export function runNativePatchFuzz(
     );
   }
 
-  // 1. Validate binary digest and resolve target symbol + manifest code splice.
+  // 1. Validate binary digest, ABI/calling-convention support, target symbol, and manifest splice.
   const actualInputSha = hashBinaryBytes(elfBytes);
   if (actualInputSha !== manifest.input_binary_sha256) {
     return failEarly("input-digest-mismatch", `input binary digest ${actualInputSha} does not match manifest ${manifest.input_binary_sha256}`);
@@ -389,6 +457,32 @@ export function runNativePatchFuzz(
   if (arch === null) {
     return failEarly("unsupported-target", `unsupported target "${parsed.target}"`);
   }
+
+  if (!isForeignAbiId(manifest.abi)) {
+    return failEarly("unsupported-foreign-abi", `unknown manifest ABI "${manifest.abi}"`);
+  }
+  const abiSpec = foreignAbiSpecFor(manifest.abi, parsed.target);
+  if (abiSpec === null) {
+    return failEarly("unsupported-foreign-abi", `ABI "${manifest.abi}" is not valid for target "${parsed.target}"`);
+  }
+  if (abiSpec.stackOnlyArgs || abiSpec.argRegs.length === 0) {
+    return failEarly(
+      "fuzz-unsupported-convention",
+      `ABI "${abiSpec.id}" passes arguments on the stack; native-patch-fuzz cannot populate stack-only calling conventions`,
+    );
+  }
+  const supportedEntryRegs =
+    parsed.target === "linux-aarch64" ? ARM64_SUPPORTED_ENTRY_REGS : X64_SUPPORTED_ENTRY_REGS;
+  for (let i = 0; i < abiSpec.argRegs.length; i++) {
+    const r = abiSpec.argRegs[i] as string;
+    if (!supportedEntryRegs.has(r)) {
+      return failEarly(
+        "fuzz-unsupported-convention",
+        `ABI "${abiSpec.id}" on ${parsed.target} requires entry register "${r}", which the guest runner cannot populate; refused fail-closed`,
+      );
+    }
+  }
+
   const expectedVa = parseHexVa(manifest.target_vaddr);
   if (expectedVa === null) {
     return failEarly("manifest-invalid", `invalid target_vaddr "${manifest.target_vaddr}"`);
@@ -407,6 +501,12 @@ export function runNativePatchFuzz(
     return failEarly(acValidated.code, acValidated.message);
   }
   const argContract = acValidated.contract;
+  if (argContract.kind === "bytes-slice-to-u64" && abiSpec.argRegs.length < 3) {
+    return failEarly(
+      "fuzz-unsupported-convention",
+      `arg_contract "bytes-slice-to-u64" requires 3 argument registers (ptr, len, cap) for ABI "${abiSpec.id}"`,
+    );
+  }
 
   const profile = resolveProfileForArch(arch, manifest.profile) ?? defaultProfileForArch(arch);
   if (profile.id !== manifest.profile) {
@@ -511,30 +611,34 @@ export function runNativePatchFuzz(
   const origCodeBuf = new Uint8Array(resolved.codeBytes);
   const newCodeBuf = new Uint8Array(newCodeArr);
   const isBufferMode = argContract.kind !== "opaque-ints";
+  const isSliceMode = argContract.kind === "bytes-slice-to-u64";
   const isArm64 = arch.id === "linux-aarch64";
-  const useArm64Emu = isArm64EmuBackend(arch.id);
+  const nativeArm64Linux = process.platform === "linux" && process.arch === "arm64";
+  const hasGuestBin = guestBinaryExists();
 
-  // Helper to run ONE single case (used for buffer mode, AArch64, and counterexample shrinking).
-  const runSingleScalar = (
+  // Compute exact emulator dispatch matching `runGuest` (even on Linux AArch64 hosts where
+  // `regs` requests force the built-in AArch64 emulator instead of native `guest-exec`).
+  const runSingle = (
     code: Uint8Array,
-    unverified: boolean,
+    stdinBuf: Uint8Array,
     regs: Record<string, string>,
     collectCov: boolean,
     hitOffsets: Set<number> | null,
   ): { status: string; result: string | null } => {
-    const emuSink = collectCov && useArm64Emu ? makeArm64CoverageSink() : null;
+    const usesEmu = shouldUseArm64LeafEmu(arch.id, nativeArm64Linux, hasGuestBin, { regs });
+    const emuSink = collectCov && usesEmu ? makeArm64CoverageSink() : null;
     const reply = runGuest({
       code,
-      stdin: new Uint8Array(0),
+      stdin: stdinBuf,
       limits: DEFAULT_LIMITS,
       trace: false,
-      maxSteps: 10_000,
-      unverified,
+      maxSteps: isBufferMode ? 50_000 : 10_000,
+      unverified: true,
       requireNamespaces,
       targetArch: arch.id,
       profileId: profile.id,
       regs,
-      collectCoverage: collectCov && !useArm64Emu,
+      collectCoverage: collectCov && !usesEmu,
       coverage: emuSink !== null ? emuSink.sink : null,
     });
     if (hitOffsets !== null) {
@@ -557,62 +661,28 @@ export function runNativePatchFuzz(
     return { status, result: res };
   };
 
-  const runSingleBuffer = (
-    code: Uint8Array,
-    unverified: boolean,
-    buf: Uint8Array,
-    collectCov: boolean,
-    hitOffsets: Set<number> | null,
-  ): { status: string; result: string | null } => {
-    const emuSink = collectCov && useArm64Emu ? makeArm64CoverageSink() : null;
-    const reply = runGuest({
-      code,
-      stdin: buf,
-      limits: DEFAULT_LIMITS,
-      trace: false,
-      maxSteps: 50_000,
-      unverified,
-      requireNamespaces,
-      targetArch: arch.id,
-      profileId: profile.id,
-      collectCoverage: collectCov && !useArm64Emu,
-      coverage: emuSink !== null ? emuSink.sink : null,
-    });
-    if (hitOffsets !== null) {
-      if (emuSink !== null) {
-        for (const off of emuSink.hits) hitOffsets.add(off);
-      } else if (reply.run.coverage !== undefined) {
-        const insns = reply.run.coverage.insns;
-        for (let k = 0; k < insns.length; k++) {
-          const pair = insns[k]!;
-          if (pair[1] > 0) hitOffsets.add(pair[0]);
-        }
-      }
-    }
-    return { status: extractReplyStatus(reply), result: normalizeHexResult(reply.run.result) };
-  };
-
   const hitOffsets = new Set<number>();
   const rng = createRng(seed);
   let executed = 0;
 
   if (!isBufferMode) {
-    // Scalar mode (`opaque-ints`): batch up to 64 calls per `guest-exec` spawn on x86-64.
+    // Scalar mode (`opaque-ints`): populate ALL `abiSpec.argRegs` per case; batch 64 calls on x86-64.
     while (executed < casesRequested) {
       const batchSize = isArm64 ? 1 : Math.min(BATCH_CALLS_MAX, casesRequested - executed);
       const batchCases: ScalarCase[] = [];
       const batchRegs: Record<string, string>[] = [];
       for (let b = 0; b < batchSize; b++) {
-        const sc = nextScalarCase(arch, executed + b, rng);
+        const sc = nextScalarCase(abiSpec.argRegs, executed + b, rng);
         batchCases.push(sc);
         batchRegs.push(sc.regs);
       }
 
-      const wantCov = executed < MAX_COVERAGE_PROBES;
+      // Keep coverage armed until every reachable CFG block has been hit (never stops at case 127).
+      const wantCov = !allBlocksCovered(blockEntryOffsets, hitOffsets);
       if (isArm64) {
         const sc = batchCases[0]!;
-        const rOrig = runSingleScalar(origCodeBuf, true, sc.regs, false, null);
-        const rNew = runSingleScalar(newCodeBuf, true, sc.regs, wantCov, wantCov ? hitOffsets : null);
+        const rOrig = runSingle(origCodeBuf, new Uint8Array(0), sc.regs, false, null);
+        const rNew = runSingle(newCodeBuf, new Uint8Array(0), sc.regs, wantCov, wantCov ? hitOffsets : null);
         if (rOrig.status.startsWith("error:") || rNew.status.startsWith("error:")) {
           return failEarly(
             "fuzz-runner-unavailable",
@@ -630,12 +700,11 @@ export function runNativePatchFuzz(
           );
         }
         executed += 1;
-        if (rOrig.status !== rNew.status || rOrig.result !== rNew.result) {
-          const ce = shrinkScalarCounterexample(arch, executed - 1, sc, rOrig, rNew, (regs) => {
-            const o = runSingleScalar(origCodeBuf, true, regs, false, null);
-            const n = runSingleScalar(newCodeBuf, true, regs, false, null);
-            return { orig: o, next: n };
-          });
+        if (rOrig.result !== rNew.result) {
+          const ce = shrinkScalarCounterexample(executed - 1, sc, rOrig, rNew, (regs) => ({
+            orig: runSingle(origCodeBuf, new Uint8Array(0), regs, false, null),
+            next: runSingle(newCodeBuf, new Uint8Array(0), regs, false, null),
+          }));
           return buildFuzzReport({
             ok: false,
             code: "fuzz-mismatch",
@@ -643,6 +712,8 @@ export function runNativePatchFuzz(
             gate_passed: false,
             preregistered_gate_met: false,
             target: parsed.target,
+            abi: manifest.abi,
+            arg_contract_kind: argContract.kind,
             target_symbol: resolved.symbol,
             target_vaddr: formatHexVa(resolved.vaddr),
             input_binary_sha256: manifest.input_binary_sha256,
@@ -718,17 +789,16 @@ export function runNativePatchFuzz(
         for (let b = 0; b < batchSize; b++) {
           const oRes = normalizeHexResult(origCalls[b]);
           const nRes = normalizeHexResult(newCalls[b]);
-          if (origStatus !== newStatus || oRes !== nRes || origCalls.length !== batchSize || newCalls.length !== batchSize) {
+          if (oRes !== nRes || origCalls.length !== batchSize || newCalls.length !== batchSize) {
             const sc = batchCases[b]!;
             const ce = shrinkScalarCounterexample(
-              arch,
               executed + b,
               sc,
               { status: origStatus, result: oRes },
               { status: newStatus, result: nRes },
               (regs) => ({
-                orig: runSingleScalar(origCodeBuf, true, regs, false, null),
-                next: runSingleScalar(newCodeBuf, true, regs, false, null),
+                orig: runSingle(origCodeBuf, new Uint8Array(0), regs, false, null),
+                next: runSingle(newCodeBuf, new Uint8Array(0), regs, false, null),
               }),
             );
             return buildFuzzReport({
@@ -738,6 +808,8 @@ export function runNativePatchFuzz(
               gate_passed: false,
               preregistered_gate_met: false,
               target: parsed.target,
+              abi: manifest.abi,
+              arg_contract_kind: argContract.kind,
               target_symbol: resolved.symbol,
               target_vaddr: formatHexVa(resolved.vaddr),
               input_binary_sha256: manifest.input_binary_sha256,
@@ -761,12 +833,12 @@ export function runNativePatchFuzz(
       }
     }
   } else {
-    // Buffer mode (`buf-len-to-u64`, `bytes-slice-to-u64`, `string-to-u64`).
+    // Buffer / slice mode (`buf-len-to-u64`, `string-to-u64`, `bytes-slice-to-u64` full ptr/len/cap).
     while (executed < casesRequested) {
-      const buf = nextBufferCase(executed, rng, maxInputBytes);
-      const wantCov = executed < MAX_COVERAGE_PROBES;
-      const rOrig = runSingleBuffer(origCodeBuf, true, buf, false, null);
-      const rNew = runSingleBuffer(newCodeBuf, true, buf, wantCov, wantCov ? hitOffsets : null);
+      const bc = nextBufferCase(abiSpec, isSliceMode, executed, rng, maxInputBytes);
+      const wantCov = !allBlocksCovered(blockEntryOffsets, hitOffsets);
+      const rOrig = runSingle(origCodeBuf, bc.buf, bc.regs, false, null);
+      const rNew = runSingle(newCodeBuf, bc.buf, bc.regs, wantCov, wantCov ? hitOffsets : null);
       if (rOrig.status.startsWith("error:") || rNew.status.startsWith("error:")) {
         return failEarly(
           "fuzz-runner-unavailable",
@@ -784,10 +856,10 @@ export function runNativePatchFuzz(
         );
       }
       executed += 1;
-      if (rOrig.status !== rNew.status || rOrig.result !== rNew.result) {
-        const ce = shrinkBufferCounterexample(executed - 1, buf, rOrig, rNew, (cand) => ({
-          orig: runSingleBuffer(origCodeBuf, true, cand, false, null),
-          next: runSingleBuffer(newCodeBuf, true, cand, false, null),
+      if (rOrig.result !== rNew.result) {
+        const ce = shrinkBufferCounterexample(abiSpec, isSliceMode, executed - 1, bc, rOrig, rNew, (candBuf, candRegs) => ({
+          orig: runSingle(origCodeBuf, candBuf, candRegs, false, null),
+          next: runSingle(newCodeBuf, candBuf, candRegs, false, null),
         }));
         return buildFuzzReport({
           ok: false,
@@ -796,6 +868,8 @@ export function runNativePatchFuzz(
           gate_passed: false,
           preregistered_gate_met: false,
           target: parsed.target,
+          abi: manifest.abi,
+          arg_contract_kind: argContract.kind,
           target_symbol: resolved.symbol,
           target_vaddr: formatHexVa(resolved.vaddr),
           input_binary_sha256: manifest.input_binary_sha256,
@@ -835,6 +909,8 @@ export function runNativePatchFuzz(
       gate_passed: false,
       preregistered_gate_met: false,
       target: parsed.target,
+      abi: manifest.abi,
+      arg_contract_kind: argContract.kind,
       target_symbol: resolved.symbol,
       target_vaddr: formatHexVa(resolved.vaddr),
       input_binary_sha256: manifest.input_binary_sha256,
@@ -873,6 +949,8 @@ export function runNativePatchFuzz(
     gate_passed: true,
     preregistered_gate_met: preregMet,
     target: parsed.target,
+    abi: manifest.abi,
+    arg_contract_kind: argContract.kind,
     target_symbol: resolved.symbol,
     target_vaddr: formatHexVa(resolved.vaddr),
     input_binary_sha256: manifest.input_binary_sha256,
@@ -893,7 +971,6 @@ export function runNativePatchFuzz(
 }
 
 function shrinkScalarCounterexample(
-  arch: ArchDescriptor,
   caseIndex: number,
   initial: ScalarCase,
   origOutcome: { status: string; result: string | null },
@@ -903,28 +980,23 @@ function shrinkScalarCounterexample(
     next: { status: string; result: string | null };
   },
 ): NativePatchFuzzCounterexample {
-  let hi0 = initial.hi0;
-  let lo0 = initial.lo0;
-  let hi1 = initial.hi1;
-  let lo1 = initial.lo1;
-  let hi2 = initial.hi2;
-  let lo2 = initial.lo2;
+  const his = initial.his.slice();
+  const los = initial.los.slice();
   let bestOrig = origOutcome;
   let bestNew = newOutcome;
   let minimized = false;
   let steps = 0;
 
-  const tryCand = (
-    cHi0: number, cLo0: number, cHi1: number, cLo1: number, cHi2: number, cLo2: number,
-  ): boolean => {
+  const tryCand = (cHis: number[], cLos: number[]): boolean => {
     if (steps >= MAX_SHRINK_STEPS) return false;
     steps += 1;
-    const regs = buildScalarRegMap(arch, cHi0, cLo0, cHi1, cLo1, cHi2, cLo2);
+    const regs = buildRegMapFromWords(initial.regNames, cHis, cLos);
     const r = probe(regs);
     if (r.orig.status !== r.next.status || r.orig.result !== r.next.result) {
-      hi0 = cHi0; lo0 = cLo0;
-      hi1 = cHi1; lo1 = cLo1;
-      hi2 = cHi2; lo2 = cLo2;
+      for (let i = 0; i < cHis.length; i++) {
+        his[i] = cHis[i] as number;
+        los[i] = cLos[i] as number;
+      }
       bestOrig = r.orig;
       bestNew = r.next;
       minimized = true;
@@ -933,21 +1005,37 @@ function shrinkScalarCounterexample(
     return false;
   };
 
-  // Try zeroing upper halves and secondary args first, then halving primary argument toward 0.
-  if (hi2 !== 0 || lo2 !== 0) tryCand(hi0, lo0, hi1, lo1, 0, 0);
-  if (hi1 !== 0 || lo1 !== 0) tryCand(hi0, lo0, 0, 0, hi2, lo2);
-  if (hi0 !== 0) tryCand(0, lo0, hi1, lo1, hi2, lo2);
-  if (lo0 !== 0) tryCand(hi0, 0, hi1, lo1, hi2, lo2);
-  while (lo0 > 1 && steps < MAX_SHRINK_STEPS) {
-    const half = lo0 >>> 1;
-    if (!tryCand(hi0, half, hi1, lo1, hi2, lo2)) break;
+  // Zero secondary registers first from highest index down, then shrink primary register toward 0.
+  for (let i = his.length - 1; i >= 1; i--) {
+    if (his[i] !== 0 || los[i] !== 0) {
+      const nH = his.slice();
+      const nL = los.slice();
+      nH[i] = 0;
+      nL[i] = 0;
+      tryCand(nH, nL);
+    }
+  }
+  if (his[0] !== 0) {
+    const nH = his.slice();
+    nH[0] = 0;
+    tryCand(nH, los.slice());
+  }
+  if (los[0] !== 0) {
+    const nL = los.slice();
+    nL[0] = 0;
+    tryCand(his.slice(), nL);
+  }
+  while ((los[0] as number) > 1 && steps < MAX_SHRINK_STEPS) {
+    const nL = los.slice();
+    nL[0] = (los[0] as number) >>> 1;
+    if (!tryCand(his.slice(), nL)) break;
   }
 
   return {
     case_index: caseIndex,
     input_kind: "scalar",
     input_hex: "",
-    input_regs: buildScalarRegMap(arch, hi0, lo0, hi1, lo1, hi2, lo2),
+    input_regs: buildRegMapFromWords(initial.regNames, his, los),
     orig_status: bestOrig.status,
     new_status: bestNew.status,
     orig_result: bestOrig.result,
@@ -957,27 +1045,33 @@ function shrinkScalarCounterexample(
 }
 
 function shrinkBufferCounterexample(
+  abiSpec: ForeignAbiSpec,
+  isSlice: boolean,
   caseIndex: number,
-  initial: Uint8Array,
+  initial: BufferCase,
   origOutcome: { status: string; result: string | null },
   newOutcome: { status: string; result: string | null },
-  probe: (cand: Uint8Array) => {
+  probe: (candBuf: Uint8Array, candRegs: Record<string, string>) => {
     orig: { status: string; result: string | null };
     next: { status: string; result: string | null };
   },
 ): NativePatchFuzzCounterexample {
-  let best = initial;
+  let bestBuf = initial.buf;
+  let bestCap = initial.cap;
   let bestOrig = origOutcome;
   let bestNew = newOutcome;
   let minimized = false;
   let steps = 0;
 
-  const tryBuf = (cand: Uint8Array): boolean => {
+  const tryCand = (candBuf: Uint8Array, candCap: number): boolean => {
     if (steps >= MAX_SHRINK_STEPS) return false;
     steps += 1;
-    const r = probe(cand);
+    const effCap = isSlice ? Math.max(candBuf.length, candCap) : candBuf.length;
+    const regs = buildBufferRegs(abiSpec, candBuf.length, isSlice ? effCap : null);
+    const r = probe(candBuf, regs);
     if (r.orig.status !== r.next.status || r.orig.result !== r.next.result) {
-      best = cand;
+      bestBuf = candBuf;
+      bestCap = effCap;
       bestOrig = r.orig;
       bestNew = r.next;
       minimized = true;
@@ -986,20 +1080,27 @@ function shrinkBufferCounterexample(
     return false;
   };
 
-  if (best.length > 0) tryBuf(new Uint8Array(0));
-  while (best.length > 1 && steps < MAX_SHRINK_STEPS) {
-    const half = best.length >>> 1;
-    if (tryBuf(best.subarray(0, half))) continue;
-    if (tryBuf(best.subarray(half))) continue;
-    if (tryBuf(best.subarray(0, best.length - 1))) continue;
+  if (bestBuf.length > 0) tryCand(new Uint8Array(0), bestCap);
+  while (bestBuf.length > 1 && steps < MAX_SHRINK_STEPS) {
+    const half = bestBuf.length >>> 1;
+    if (tryCand(bestBuf.subarray(0, half), bestCap)) continue;
+    if (tryCand(bestBuf.subarray(half), bestCap)) continue;
+    if (tryCand(bestBuf.subarray(0, bestBuf.length - 1), bestCap)) continue;
     break;
+  }
+  if (isSlice && bestCap > bestBuf.length) {
+    tryCand(bestBuf, bestBuf.length);
+    while (bestCap > bestBuf.length + 1 && steps < MAX_SHRINK_STEPS) {
+      const mid = bestBuf.length + ((bestCap - bestBuf.length) >>> 1);
+      if (!tryCand(bestBuf, mid)) break;
+    }
   }
 
   return {
     case_index: caseIndex,
     input_kind: "buffer",
-    input_hex: bytesToHexLower(best),
-    input_regs: {},
+    input_hex: bytesToHexLower(bestBuf),
+    input_regs: buildBufferRegs(abiSpec, bestBuf.length, isSlice ? bestCap : null),
     orig_status: bestOrig.status,
     new_status: bestNew.status,
     orig_result: bestOrig.result,

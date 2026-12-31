@@ -49,6 +49,8 @@ export type NativePatchFuzzEvidence = {
   preregistered_min_cases: number;
   preregistered_gate_met: boolean;
   target: ForeignTargetId;
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -89,6 +91,8 @@ export type NativePatchProofEvidence = {
 
 export type EvidenceExpectedBinding = {
   target: ForeignTargetId;
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -121,6 +125,8 @@ const FUZZ_EVIDENCE_KEYS: readonly string[] = [
   "preregistered_min_cases",
   "preregistered_gate_met",
   "target",
+  "abi",
+  "arg_contract_kind",
   "target_symbol",
   "target_vaddr",
   "input_binary_sha256",
@@ -207,6 +213,8 @@ export function computeFuzzEvidenceSha256(ev: {
   preregistered_min_cases: number;
   preregistered_gate_met: boolean;
   target: ForeignTargetId;
+  abi: string;
+  arg_contract_kind: string;
   target_symbol: string;
   target_vaddr: string;
   input_binary_sha256: string;
@@ -223,13 +231,15 @@ export function computeFuzzEvidenceSha256(ev: {
   uncovered_block_offsets: readonly number[];
 }): string {
   const lines = [
-    NATIVE_PATCH_FUZZ_SCHEMA,
+    NATIVE_PATCH_FUZZ_SCHEMA + ":abi-bound",
     ev.ok ? "1" : "0",
     ev.code,
     ev.gate_passed ? "1" : "0",
     String(ev.preregistered_min_cases),
     ev.preregistered_gate_met ? "1" : "0",
     ev.target,
+    ev.abi,
+    ev.arg_contract_kind,
     ev.target_symbol,
     ev.target_vaddr,
     ev.input_binary_sha256,
@@ -330,6 +340,8 @@ export function parseFuzzEvidenceJson(
   const minCases = asSafeInt(objGet(root, "preregistered_min_cases"));
   const preregMet = asBool(objGet(root, "preregistered_gate_met"));
   const targetRaw = asString(objGet(root, "target"));
+  const abi = asString(objGet(root, "abi"));
+  const argContractKind = asString(objGet(root, "arg_contract_kind"));
   const targetSymbol = asString(objGet(root, "target_symbol"));
   const targetVaddr = asString(objGet(root, "target_vaddr"));
   const inputSha = asString(objGet(root, "input_binary_sha256"));
@@ -362,6 +374,8 @@ export function parseFuzzEvidenceJson(
     minCases === null ||
     preregMet === null ||
     (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") ||
+    abi === null || abi.length === 0 ||
+    argContractKind === null || argContractKind.length === 0 ||
     targetSymbol === null ||
     targetVaddr === null ||
     inputSha === null || !isSha256Prefixed(inputSha) ||
@@ -410,6 +424,8 @@ export function parseFuzzEvidenceJson(
       preregistered_min_cases: minCases,
       preregistered_gate_met: preregMet,
       target: targetRaw,
+      abi,
+      arg_contract_kind: argContractKind,
       target_symbol: targetSymbol,
       target_vaddr: targetVaddr,
       input_binary_sha256: inputSha,
@@ -552,6 +568,8 @@ export function validateFuzzEvidenceForApply(
   }
   if (
     ev.target !== expected.target ||
+    ev.abi !== expected.abi ||
+    ev.arg_contract_kind !== expected.arg_contract_kind ||
     ev.target_symbol !== expected.target_symbol ||
     ev.target_vaddr !== expected.target_vaddr ||
     ev.input_binary_sha256 !== expected.input_binary_sha256 ||

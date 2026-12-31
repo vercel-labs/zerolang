@@ -1692,13 +1692,18 @@ refused as `cov-empty-target`.
     - `zero native-patch-fuzz --elf <path> --manifest <path> --seed <u32> [--cases <n>]
       [--allow-reduced-cases] [--max-input <bytes>] [--require-namespaces] [--out <evidence.json>]`
       executes both `orig` (`unverified: true`) and verified `new` bytes in isolated `guest-exec` /
-      AArch64 emulator runs on identical deterministic inputs derived from `--seed`, enforcing
+      AArch64 emulator runs on identical deterministic inputs placed strictly according to the
+      manifest's ABI (`sysv`, `aapcs64`, `go-internal` on AArch64, `zerolang-leaf-v1`) and argument
+      contract (`opaque-ints` across all ABI arg regs, `buf-len-to-u64`/`string-to-u64`, and
+      `bytes-slice-to-u64` full `ptr/len/cap` triple; refusing unsupported conventions such as
+      `go-abi0` or x86-64 `go-internal` fail-closed with `fuzz-unsupported-convention`), enforcing
       preregistered floor `PREREGISTERED_DIFF_FUZZ_MIN_CASES = 1,000,000` (refusing `< 1,000,000`
       with `fuzz-below-preregistered-floor` unless `--allow-reduced-cases` is passed, which leaves
       `preregistered_gate_met: false` and `seal_hmac_sha256: null`), strict `0` mismatches
       (shrinking any discrepancy to a minimized counterexample and exiting 1 with `fuzz-mismatch`),
-      and `100%` replacement CFG basic-block coverage (`fuzz-incomplete-block-coverage` otherwise).
-      Passing preregistered runs are sealed with `openEvaluatorKey()` (`seal_hmac_sha256`).
+      and `100%` replacement CFG basic-block coverage (staying armed until every CFG block is hit;
+      `fuzz-incomplete-block-coverage` otherwise). Passing preregistered runs bind `abi` and
+      `arg_contract_kind` into `evidence_sha256` and seal with `openEvaluatorKey()`.
     - `native-patch-apply` strictly enforces all three receipt tiers (`safety-only`,
       `differential-tested`, `proved-equivalent`): `"differential-tested"` requires a bound,
       evaluator-sealed `--fuzz-evidence <path>` meeting `cases_executed >= 1,000,000`,

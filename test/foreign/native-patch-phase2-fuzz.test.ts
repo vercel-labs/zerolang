@@ -414,6 +414,8 @@ test("Phase 2.2: strict 3-tier receipt enforcement (safety-only / differential-t
         preregistered_min_cases: PREREGISTERED_DIFF_FUZZ_MIN_CASES,
         preregistered_gate_met: true,
         target: baseMan.target,
+        abi: baseMan.abi,
+        arg_contract_kind: baseMan.arg_contract.kind,
         target_symbol: baseMan.target_symbol,
         target_vaddr: baseMan.target_vaddr,
         input_binary_sha256: baseMan.input_binary_sha256,
@@ -474,12 +476,24 @@ test("Phase 2.2: strict 3-tier receipt enforcement (safety-only / differential-t
     assert.equal(rTampered.status, 1);
     assert.equal((JSON.parse(rTampered.stdout) as { code: string }).code, "fuzz-evidence-digest-mismatch");
 
-    // 6. Mismatched binary binding -> refused with fuzz-evidence-binding-mismatch
+    // 6. Mismatched binary binding & mismatched ABI/arg_contract_kind -> refused with fuzz-evidence-binding-mismatch
     const wrongBinPath = join(dir, "wrong-bin-ev.json");
     writeFileSync(wrongBinPath, JSON.stringify(makeFuzzEvidence({ input_binary_sha256: "sha256:" + "f".repeat(64) })));
     const rWrongBin = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", wrongBinPath, "--out", noOut], envWithKey);
     assert.equal(rWrongBin.status, 1);
     assert.equal((JSON.parse(rWrongBin.stdout) as { code: string }).code, "fuzz-evidence-binding-mismatch");
+
+    const wrongAbiPath = join(dir, "wrong-abi-ev.json");
+    writeFileSync(wrongAbiPath, JSON.stringify(makeFuzzEvidence({ abi: "go-internal" })));
+    const rWrongAbi = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", wrongAbiPath, "--out", noOut], envWithKey);
+    assert.equal(rWrongAbi.status, 1);
+    assert.equal((JSON.parse(rWrongAbi.stdout) as { code: string }).code, "fuzz-evidence-binding-mismatch");
+
+    const wrongContractPath = join(dir, "wrong-contract-ev.json");
+    writeFileSync(wrongContractPath, JSON.stringify(makeFuzzEvidence({ arg_contract_kind: "bytes-slice-to-u64" })));
+    const rWrongContract = runCli(["native-patch-apply", "--elf", elfPath, "--manifest", diffManPath, "--fuzz-evidence", wrongContractPath, "--out", noOut], envWithKey);
+    assert.equal(rWrongContract.status, 1);
+    assert.equal((JSON.parse(rWrongContract.stdout) as { code: string }).code, "fuzz-evidence-binding-mismatch");
 
     // 7. Valid bound evaluator-sealed 1M-case evidence -> receipt promoted to "differential-tested"!
     const goodFuzzPath = join(dir, "good-fuzz-ev.json");
@@ -552,6 +566,122 @@ test("Phase 2.2: strict 3-tier receipt enforcement (safety-only / differential-t
     assert.equal(proofRes.receipt.proof_evidence_sha256, proofSha);
     assert.equal(proofRes.receipt.proof_summary?.verdict, "proved");
     assert.equal(proofRes.receipt.proof_summary?.solver, "z3-4.13.0");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Phase 2.2 security & review fixes: bytes-slice cap register (rdx), go-internal refusal/arm64 support, and late-hit block coverage past case 127", () => {
+  const dir = fresh();
+  try {
+    // 1. bytes-slice-to-u64 capacity register (`rdx`): orig returns len (`mov rax, rsi; ret`),
+    //    buggy new returns cap (`mov rax, rdx; ret`). Because fuzz populates full (ptr, len, cap)
+    //    with cap >= len actively varied, this bug MUST be caught as fuzz-mismatch!
+    const sliceOrig = [0x48, 0x89, 0xf0, 0x90, 0x90, 0x90, 0x90, 0xc3]; // mov rax, rsi; nop*4; ret
+    const sliceBugNew = [0x48, 0x89, 0xd0, 0xc3]; // mov rax, rdx; ret (differs ONLY in cap register rdx!)
+    const sliceElfPath = join(dir, "slice.elf");
+    writeFileSync(sliceElfPath, buildPieElf(62, "slice_len", sliceOrig));
+    const sliceChk = runCli([
+      "native-patch-check", "--elf", sliceElfPath, "--symbol", "slice_len",
+      "--hex", bytesToHexLower(sliceBugNew),
+      "--signature", "bytes-slice-to-u64",
+      "--contract-justification", "slice_len takes (ptr, len, cap) slice triple",
+    ]);
+    assert.equal(sliceChk.status, 0, sliceChk.stdout + sliceChk.stderr);
+    const sliceManPath = join(dir, "slice-man.json");
+    writeFileSync(sliceManPath, JSON.stringify((JSON.parse(sliceChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+
+    const rSliceBug = runCli([
+      "native-patch-fuzz", "--elf", sliceElfPath, "--manifest", sliceManPath,
+      "--seed", "42", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rSliceBug.status, 1);
+    const sliceBugObj = JSON.parse(rSliceBug.stdout) as {
+      code: string;
+      abi: string;
+      arg_contract_kind: string;
+      counterexample: { orig_result: string; new_result: string; input_regs: Record<string, string> } | null;
+    };
+    assert.equal(sliceBugObj.code, "fuzz-mismatch");
+    assert.equal(sliceBugObj.abi, "sysv");
+    assert.equal(sliceBugObj.arg_contract_kind, "bytes-slice-to-u64");
+    assert.notEqual(sliceBugObj.counterexample?.orig_result, sliceBugObj.counterexample?.new_result);
+
+    // 2. x86-64 `go-internal` requires `rbx` (unsupported by guest-exec) -> MUST fail closed
+    //    with fuzz-unsupported-convention instead of leaving rax/rbx zeroed!
+    const goX64Orig = [0x48, 0x89, 0xc0, 0x90, 0x90, 0x90, 0xc3]; // mov rax, rax; ret
+    const goX64Elf = join(dir, "go-x64.elf");
+    writeFileSync(goX64Elf, buildPieElf(62, "go_x64_fn", goX64Orig));
+    const goX64Chk = runCli([
+      "native-patch-check", "--elf", goX64Elf, "--symbol", "go_x64_fn",
+      "--abi", "go-internal", "--hex", "4889c0c3",
+    ]);
+    assert.equal(goX64Chk.status, 0, goX64Chk.stdout + goX64Chk.stderr);
+    const goX64Man = join(dir, "go-x64-man.json");
+    writeFileSync(goX64Man, JSON.stringify((JSON.parse(goX64Chk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rGoX64 = runCli([
+      "native-patch-fuzz", "--elf", goX64Elf, "--manifest", goX64Man,
+      "--seed", "1", "--cases", "32", "--allow-reduced-cases",
+    ]);
+    assert.equal(rGoX64.status, 1);
+    assert.equal((JSON.parse(rGoX64.stdout) as { code: string }).code, "fuzz-unsupported-convention");
+
+    // 3. AArch64 `go-internal` (all x0..x7 supported!) catches bug differing ONLY in x5 (`add x0, x0, x5`)
+    const goArmOrig = [0x00, 0x00, 0x00, 0x8b, 0x1f, 0x20, 0x03, 0xd5, 0xc0, 0x03, 0x5f, 0xd6]; // add x0, x0, x0; nop; ret
+    const goArmBug = [0x00, 0x00, 0x05, 0x8b, 0xc0, 0x03, 0x5f, 0xd6]; // add x0, x0, x5; ret
+    const goArmElf = join(dir, "go-arm.elf");
+    writeFileSync(goArmElf, buildPieElf(183, "go_arm_fn", goArmOrig));
+    const goArmChk = runCli([
+      "native-patch-check", "--elf", goArmElf, "--symbol", "go_arm_fn",
+      "--abi", "go-internal", "--hex", bytesToHexLower(goArmBug),
+    ]);
+    assert.equal(goArmChk.status, 0, goArmChk.stdout + goArmChk.stderr);
+    const goArmMan = join(dir, "go-arm-man.json");
+    writeFileSync(goArmMan, JSON.stringify((JSON.parse(goArmChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rGoArm = runCli([
+      "native-patch-fuzz", "--elf", goArmElf, "--manifest", goArmMan,
+      "--seed", "7", "--cases", "16", "--allow-reduced-cases",
+    ]);
+    assert.equal(rGoArm.status, 1);
+    assert.equal((JSON.parse(rGoArm.stdout) as { code: string }).code, "fuzz-mismatch");
+
+    // 4. r5105450897: block first reached after case 127 MUST still be counted toward 100% coverage!
+    //    For seed=1, bucket=0/1/2 generates `edi & 0x3f === 0x2a` with probability 1/64; we verify a
+    //    rare condition `(rdi & 0xff) === 0xa5 && (rsi & 1) === 1` (never hit in boundary cases 0..23)
+    //    gets covered across 1,024 cases even when first hit well past case 127!
+    //    0:  89 f8             mov eax, edi
+    //    2:  25 ff 00 00 00    and eax, 0xff
+    //    7:  3d a5 00 00 00    cmp eax, 0xa5
+    //    12: 74 05             je +5 (offset 19)
+    //    14: 48 8d 04 7f       lea rax, [rdi + rdi*2]
+    //    18: c3                ret
+    //    19: 48 8d 04 7f       lea rax, [rdi + rdi*2]  <-- rare block hit after case 127!
+    //    23: c3                ret
+    const lateHitRepl = [
+      0x89, 0xf8,
+      0x25, 0xff, 0x00, 0x00, 0x00,
+      0x3d, 0xa5, 0x00, 0x00, 0x00,
+      0x74, 0x05,
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+      0x48, 0x8d, 0x04, 0x7f,
+      0xc3,
+    ];
+    const lateElf = join(dir, "late-cov.elf");
+    writeFileSync(lateElf, buildPieElf(62, "mul3_late", X64_MUL3_ORIG));
+    const lateChk = runCli(["native-patch-check", "--elf", lateElf, "--symbol", "mul3_late", "--hex", bytesToHexLower(lateHitRepl)]);
+    assert.equal(lateChk.status, 0, lateChk.stdout + lateChk.stderr);
+    const lateMan = join(dir, "late-man.json");
+    writeFileSync(lateMan, JSON.stringify((JSON.parse(lateChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest));
+    const rLate = runCli([
+      "native-patch-fuzz", "--elf", lateElf, "--manifest", lateMan,
+      "--seed", "1", "--cases", "1024", "--allow-reduced-cases",
+    ]);
+    assert.equal(rLate.status, 0, rLate.stdout + rLate.stderr);
+    const lateObj = JSON.parse(rLate.stdout) as { total_blocks: number; covered_blocks: number; block_coverage_pct: number };
+    assert.equal(lateObj.total_blocks, 3);
+    assert.equal(lateObj.covered_blocks, 3);
+    assert.equal(lateObj.block_coverage_pct, 100);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
