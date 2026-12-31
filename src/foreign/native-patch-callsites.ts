@@ -1044,20 +1044,44 @@ export function enumerateDirectCallSites(
       if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
       let cursor = seg.vaddr;
       const segEnd = seg.vaddr + seg.fileSize;
+      const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
       const checkGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
         const gSize = gEnd - gStart;
-        if (gSize < 5) return { ok: true };
+        if (gSize <= 0) return { ok: true };
         const gOff = seg.fileOffset + (gStart - seg.vaddr);
-        for (let k = 0; k + 5 <= gSize; k++) {
-          const rb = elfBytes[gOff + k] as number;
-          if (rb === 0xe8 || rb === 0xe9) {
-            const disp = readI32LE(elfBytes, gOff + k + 1);
+        for (let k = 0; k < gSize; k++) {
+          const pos = gOff + k;
+          const rb = elfBytes[pos] as number;
+          if ((rb === 0xe8 || rb === 0xe9) && pos + 5 <= segFileEnd) {
+            const disp = readI32LE(elfBytes, pos + 1);
             if (gStart + k + 5 + disp === targetVa) {
               return {
                 ok: false,
                 code: "call-site-unsymbolized-caller",
                 message: `unsymbolized executable gap at ${formatHexVa(gStart + k)} contains a direct call/jmp to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
               };
+            }
+          } else if ((rb === 0xeb || (rb >= 0x70 && rb <= 0x7f) || (rb >= 0xe0 && rb <= 0xe3)) && pos + 2 <= segFileEnd) {
+            const raw = elfBytes[pos + 1] as number;
+            const rel8 = raw >= 128 ? raw - 256 : raw;
+            if (gStart + k + 2 + rel8 === targetVa) {
+              return {
+                ok: false,
+                code: "call-site-unsymbolized-caller",
+                message: `unsymbolized executable gap at ${formatHexVa(gStart + k)} contains a short branch/tail-jump to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+              };
+            }
+          } else if (rb === 0x0f && pos + 6 <= segFileEnd) {
+            const b1 = elfBytes[pos + 1] as number;
+            if (b1 >= 0x80 && b1 <= 0x8f) {
+              const disp = readI32LE(elfBytes, pos + 2);
+              if (gStart + k + 6 + disp === targetVa) {
+                return {
+                  ok: false,
+                  code: "call-site-unsymbolized-caller",
+                  message: `unsymbolized executable gap at ${formatHexVa(gStart + k)} contains a conditional branch to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+                };
+              }
             }
           }
         }

@@ -954,6 +954,33 @@ test("Phase 3.1: fail-closed security matrix (.bss overlap, page misalignment, W
     assert.equal(rShortChk.status, 1, "check must refuse short tail-jump jmp rel8 to target");
     assert.equal((JSON.parse(rShortChk.stdout) as { code: string }).code, "call-site-short-branch-unsupported");
 
+    // 12b. Short tail jump (`eb f8`) inside a 2-byte UNSYMBOLIZED gap targeting `fn_target` MUST
+    //      also be refused fail-closed (`call-site-unsymbolized-caller`)!
+    //      0x1000..0x1005: fn_target (5 B)
+    //      0x1005..0x1008: 3-byte UNSYMBOLIZED gap holding `eb f9` at 0x1005 -> 0x1007 - 7 = 0x1000!
+    //      0x1008..0x1010: symbolized caller with `call 0x1000`
+    const gapShortCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3,
+      0xeb, 0xf9, 0x90, // unsymbolized 3-byte gap with `jmp 0x1000`!
+      0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3, 0x90, 0x90,
+    ];
+    const gapShortElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: gapShortCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+    });
+    const gapShortPath = join(dir, "gap-short-jmp.elf");
+    writeFileSync(gapShortPath, gapShortElf);
+    const rGapShort = runCli([
+      "native-patch-check", "--elf", gapShortPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rGapShort.status, 1, "check must refuse short tail-jump in unsymbolized gap");
+    assert.equal((JSON.parse(rGapShort.stdout) as { code: string }).code, "call-site-unsymbolized-caller");
+
     // 13. Agent Review r5113107995: manifest that omits a discovered direct call site MUST be
     //     refused by apply with `call-site-missing`!
     //     Two direct `call 0x1000` sites in `caller` (at 0x1008 and 0x100d).
