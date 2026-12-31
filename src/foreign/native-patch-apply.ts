@@ -412,6 +412,7 @@ export function applyNativePatch(
     }
 
     const decodedSplicesNs: { splice: NativePatchSplice; newBytes: number[] }[] = [];
+    const seenCallSiteOffsets = new Set<number>();
     const origSlotStart = resolved.fileOffset;
     const origSlotEnd = resolved.fileOffset + resolved.size;
 
@@ -493,8 +494,21 @@ export function applyNativePatch(
         if (excl.ok === false) {
           return { ok: false, code: excl.code, message: excl.message, offset: excl.offset };
         }
+        seenCallSiteOffsets.add(sp.file_offset);
       }
       decodedSplicesNs.push({ splice: sp, newBytes });
+    }
+
+    // Fail closed if the manifest omitted any discovered direct call site targeting `orig_va`.
+    for (const [siteOff, siteInfo] of verifiedSiteByOff) {
+      if (!seenCallSiteOffsets.has(siteOff)) {
+        return {
+          ok: false,
+          code: "call-site-missing",
+          message: `manifest omits verified direct call site at ${formatHexVa(siteInfo.vaddr)} (file offset ${String(siteOff)}) targeting "${resolved.symbol}"`,
+          offset: siteOff,
+        };
+      }
     }
 
     const padCheckNs = checkEntryLandingPad(arch, resolved.codeBytes, codeRxBytes);

@@ -926,6 +926,75 @@ test("Phase 3.1: fail-closed security matrix (.bss overlap, page misalignment, W
     const rMidApp = applyNativePatch(elfBytes, midMan);
     assert.equal(rMidApp.ok, false, "apply must refuse branch targeting displacement bytes of fallback jmp");
     if (rMidApp.ok === false) assert.equal(rMidApp.code, "patch-mid-instruction-branch");
+
+    // 12. Agent Review r5113107991: caller with a short tail jump (`jmp rel8`, `eb f4`) targeting
+    //     `fn_target` MUST be refused fail-closed with `call-site-short-branch-unsupported`!
+    //     0x1000..0x1005: fn_target (`lea rax, [rdi+rdi*2]; ret`)
+    //     0x1008..0x1010: caller (`call 0x1000` at 0x1008 = `e8 f3 ff ff ff`; `jmp 0x1000` at 0x100d = `eb f1` -> 0x100f - 15 = 0x1000!)
+    const shortJmpCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90,
+      0xe8, 0xf3, 0xff, 0xff, 0xff,
+      0xeb, 0xf1, // jmp rel8 (-15): 0x100f - 15 = 0x1000!
+      0xc3,
+    ];
+    const shortJmpElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: shortJmpCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+    });
+    const shortJmpPath = join(dir, "short-jmp.elf");
+    writeFileSync(shortJmpPath, shortJmpElf);
+    const rShortChk = runCli([
+      "native-patch-check", "--elf", shortJmpPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rShortChk.status, 1, "check must refuse short tail-jump jmp rel8 to target");
+    assert.equal((JSON.parse(rShortChk.stdout) as { code: string }).code, "call-site-short-branch-unsupported");
+
+    // 13. Agent Review r5113107995: manifest that omits a discovered direct call site MUST be
+    //     refused by apply with `call-site-missing`!
+    //     Two direct `call 0x1000` sites in `caller` (at 0x1008 and 0x100d).
+    const twoCallCode = [
+      0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90,
+      0xe8, 0xf3, 0xff, 0xff, 0xff, // 0x1008: call 0x1000
+      0xe8, 0xee, 0xff, 0xff, 0xff, // 0x100d: call 0x1000
+      0xc3, 0x90,
+    ];
+    const twoCallElf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: twoCallCode,
+      symbols: [
+        { name: "fn_target", off: 0, size: 5, binding: "local" },
+        { name: "caller", off: 8, size: 12, binding: "global" },
+      ],
+    });
+    const twoCallPath = join(dir, "two-calls.elf");
+    writeFileSync(twoCallPath, twoCallElf);
+    const rTwoChk = runCli([
+      "native-patch-check", "--elf", twoCallPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", replHex,
+    ]);
+    assert.equal(rTwoChk.status, 0, rTwoChk.stdout + rTwoChk.stderr);
+    const twoFullMan = (JSON.parse(rTwoChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest;
+    const callSplices = twoFullMan.splices.filter((s) => s.kind === "call_site");
+    assert.equal(callSplices.length, 2);
+
+    // Drop the second call_site splice and re-sign expected_output_sha256 -> apply MUST refuse `call-site-missing`!
+    const partialSplices = twoFullMan.splices.filter((s) => s.label !== callSplices[1]!.label);
+    const partialDigest = computeExpectedOutputDigest(twoCallElf, partialSplices, twoFullMan.append_pages);
+    assert.equal(partialDigest.ok, true);
+    const partialMan: NativePatchManifest = {
+      ...twoFullMan,
+      splices: partialSplices,
+      expected_output_sha256: partialDigest.sha256,
+      expected_output_bytes: partialDigest.outputBytes,
+    };
+    const rPartialApp = applyNativePatch(twoCallElf, partialMan);
+    assert.equal(rPartialApp.ok, false, "apply must refuse manifest that omits a discovered direct call site");
+    if (rPartialApp.ok === false) assert.equal(rPartialApp.code, "call-site-missing");
     void computeExpectedOutputDigest;
     void formatHexVa;
     void existsSync;

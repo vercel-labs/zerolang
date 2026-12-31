@@ -876,18 +876,35 @@ export function enumerateDirectCallSites(
         const w = readU32LE(elfBytes, seg.fileOffset + off);
         const isBl = ((w & 0xfc000000) >>> 0) === 0x94000000;
         const isB = ((w & 0xfc000000) >>> 0) === 0x14000000;
-        if (!isBl && !isB) continue;
-        const dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
-        if (dest === targetVa) {
-          const foff = seg.fileOffset + off;
-          const exp = [
-            elfBytes[foff] as number,
-            elfBytes[foff + 1] as number,
-            elfBytes[foff + 2] as number,
-            elfBytes[foff + 3] as number,
-          ];
-          const reg = registerSite(isBl ? "bl" : "b", pc, foff, 4, exp);
-          if (reg.ok === false) return reg;
+        if (isBl || isB) {
+          const dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
+          if (dest === targetVa) {
+            const foff = seg.fileOffset + off;
+            const exp = [
+              elfBytes[foff] as number,
+              elfBytes[foff + 1] as number,
+              elfBytes[foff + 2] as number,
+              elfBytes[foff + 3] as number,
+            ];
+            const reg = registerSite(isBl ? "bl" : "b", pc, foff, 4, exp);
+            if (reg.ok === false) return reg;
+          }
+          continue;
+        }
+        // Fail closed on non-retargetable AArch64 conditional branches targeting `targetVa`
+        // (`b.cond`, `cbz`/`cbnz`, `tbz`/`tbnz`).
+        let condDest: number | null = null;
+        if (((w & 0xff000010) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
+          condDest = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+        } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
+          condDest = pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4;
+        }
+        if (condDest === targetVa) {
+          return {
+            ok: false,
+            code: "call-site-short-branch-unsupported",
+            message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
+          };
         }
       }
     }
@@ -948,13 +965,44 @@ export function enumerateDirectCallSites(
           off += 5;
           continue;
         }
+        // Fail closed on short tail jumps (`eb rel8`), short conditional branches (`70..7f rel8`,
+        // `e0..e3 rel8`), or near conditional branches (`0f 80..8f rel32`) targeting `targetVa`
+        // (cannot be widened/retargeted safely without leaving direct callers on `orig_va`).
+        if ((b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f) || (b0 >= 0xe0 && b0 <= 0xe3)) && off + 2 <= slice.length) {
+          const raw = slice[off + 1] as number;
+          const rel8 = raw >= 128 ? raw - 256 : raw;
+          if (s.vaddr + off + 2 + rel8 === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-short-branch-unsupported",
+              message: `caller "${s.name}" has a short branch/tail-jump at ${formatHexVa(s.vaddr + off)} targeting ${formatHexVa(targetVa)} that cannot be widened for new-segment retargeting`,
+            };
+          }
+          off += 2;
+          continue;
+        }
+        if (b0 === 0x0f && off + 6 <= slice.length) {
+          const b1 = slice[off + 1] as number;
+          if (b1 >= 0x80 && b1 <= 0x8f) {
+            const disp = readI32LE(elfBytes, e.fileOffset + off + 2);
+            if (s.vaddr + off + 6 + disp === targetVa) {
+              return {
+                ok: false,
+                code: "call-site-short-branch-unsupported",
+                message: `caller "${s.name}" has a conditional branch at ${formatHexVa(s.vaddr + off)} targeting ${formatHexVa(targetVa)} that is not retargeted in Phase 3.1`,
+              };
+            }
+            off += 6;
+            continue;
+          }
+        }
         const dec = decodeOneX64(slice, off);
         if ("ok" in dec || dec.length <= 0 || off + dec.length > slice.length) {
-          // Decoding lost sync inside a sibling function; check if ANY remaining raw `e8`/`e9`
+          // Decoding lost sync inside a sibling function; check if ANY remaining raw branch/call
           // in this symbol targets `targetVa`. If so, fail closed rather than patching blindly.
-          for (let k = off; k + 5 <= slice.length; k++) {
+          for (let k = off; k < slice.length; k++) {
             const rb = slice[k] as number;
-            if (rb === 0xe8 || rb === 0xe9) {
+            if ((rb === 0xe8 || rb === 0xe9) && k + 5 <= slice.length) {
               const disp = readI32LE(elfBytes, e.fileOffset + k + 1);
               if (s.vaddr + k + 5 + disp === targetVa) {
                 return {
@@ -963,9 +1011,26 @@ export function enumerateDirectCallSites(
                   message: `caller "${s.name}" has an undecodable instruction before a call/jmp to target at ${formatHexVa(s.vaddr + k)}; refusing unsafe call-site retarget`,
                 };
               }
+            } else if ((rb === 0xeb || (rb >= 0x70 && rb <= 0x7f) || (rb >= 0xe0 && rb <= 0xe3)) && k + 2 <= slice.length) {
+              const raw = slice[k + 1] as number;
+              const rel8 = raw >= 128 ? raw - 256 : raw;
+              if (s.vaddr + k + 2 + rel8 === targetVa) {
+                return {
+                  ok: false,
+                  code: "call-site-undecodable-caller",
+                  message: `caller "${s.name}" has an undecodable instruction before a short branch to target at ${formatHexVa(s.vaddr + k)}; refusing unsafe call-site retarget`,
+                };
+              }
             }
           }
           break;
+        }
+        if (dec.branchTarget !== null && s.vaddr + dec.branchTarget === targetVa) {
+          return {
+            ok: false,
+            code: "call-site-short-branch-unsupported",
+            message: `caller "${s.name}" has an unsupported direct branch "${dec.opName}" at ${formatHexVa(s.vaddr + off)} targeting ${formatHexVa(targetVa)}`,
+          };
         }
         off += dec.length;
       }
