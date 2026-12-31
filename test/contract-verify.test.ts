@@ -1048,16 +1048,6 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "utf8/nth_char_off", code: "capacity-overflow" },
   { id: "utf8/lossy_copy", code: "capacity-overflow" },
   { id: "utf8-arm64/lossy_copy", code: "illegal-memory-access" },
-  // Stdlib Area 16 (`json`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
-  { id: "json/compact", code: "capacity-overflow" },
-  { id: "json/write_i64", code: "capacity-overflow" },
-  { id: "json/parse_i64", code: "capacity-overflow" },
-  { id: "json/validate", code: "capacity-overflow" },
-  { id: "json/skip_value", code: "capacity-overflow" },
-  { id: "json/array_count", code: "capacity-overflow" },
-  { id: "json/object_count", code: "capacity-overflow" },
-  { id: "json/array_elem_off", code: "capacity-overflow" },
-  { id: "json/find_key", code: "capacity-overflow" },
   // Stdlib Area 18 (`xml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "xml/escape_byte", code: "capacity-overflow" },
   { id: "xml/ns_split_qname", code: "capacity-overflow" },
@@ -1068,6 +1058,16 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "xml/tag_end_off", code: "capacity-overflow" },
   { id: "xml/attr_count", code: "capacity-overflow" },
   { id: "xml/unescape_text", code: "capacity-overflow" },
+  // Stdlib Area 16 (`json`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "json/compact", code: "capacity-overflow" },
+  { id: "json/write_i64", code: "capacity-overflow" },
+  { id: "json/parse_i64", code: "capacity-overflow" },
+  { id: "json/validate", code: "capacity-overflow" },
+  { id: "json/skip_value", code: "capacity-overflow" },
+  { id: "json/array_count", code: "capacity-overflow" },
+  { id: "json/object_count", code: "capacity-overflow" },
+  { id: "json/array_elem_off", code: "capacity-overflow" },
+  { id: "json/find_key", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
