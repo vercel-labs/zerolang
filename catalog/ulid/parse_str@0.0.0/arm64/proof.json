@@ -22,18 +22,7 @@
         "op": "and",
         "args": [
           {
-            "op": "frame_outside",
-            "ptr": "dst",
-            "off": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 0
-            },
-            "len": {
-              "op": "lit",
-              "sort": "u64",
-              "v": 16
-            }
+            "op": "mem_unchanged_all"
           },
           {
             "op": "eq",
@@ -70,6 +59,85 @@
               "op": "lit",
               "sort": "u64",
               "v": 26
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "uge",
+              "a": {
+                "op": "reg",
+                "name": "x2",
+                "sort": "u64"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "then": {
+              "op": "let",
+              "name": "v0"
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "x2",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 26
+                  }
+                },
+                {
+                  "op": "let",
+                  "name": "d25dig"
+                }
+              ]
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "bitand",
+                "a": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 31
+                }
+              },
+              "b": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "let",
+                  "name": "d25"
+                }
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
             }
           }
         ]
