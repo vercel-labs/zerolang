@@ -603,4 +603,36 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   assert.equal(invOverlap.ok, true);
   assert.equal(invOverlap.raw_syscall_count, 1);
   assert.equal(verifyForeignPeContainer(manySecPe).ok, false);
+
+  // 10. Security regression: two adjacent ARM64 COFF executable sections with DIFFERENT mod-4 phases
+  //     (section 1 @ 0x100 phase 0 length 6; section 2 @ 0x106 phase 2 starting with `svc #0; ret`),
+  //     zero symbols -> MUST preserve section 2's own 4-byte phase and refuse fail-closed!
+  const phasedCoff = new Uint8Array(0x200);
+  const pdv = new DataView(phasedCoff.buffer);
+  pdv.setUint16(0, IMAGE_FILE_MACHINE_ARM64, true);
+  pdv.setUint16(2, 2, true); // 2 executable sections, 0 symbols
+  pdv.setUint16(16, 0, true); // SizeOfOptionalHeader = 0
+  // Section 1 @ 20: .tx0 at file_offset 0x100 (phase 0), raw_size 6
+  writeAscii(phasedCoff, 20, ".tx0");
+  pdv.setUint32(20 + 16, 6, true);
+  pdv.setUint32(20 + 20, 0x100, true);
+  pdv.setUint32(20 + 36, 0x60000020, true);
+  // Section 2 @ 60: .tx1 at file_offset 0x106 (phase 2), raw_size 8
+  writeAscii(phasedCoff, 60, ".tx1");
+  pdv.setUint32(60 + 16, 8, true);
+  pdv.setUint32(60 + 20, 0x106, true);
+  pdv.setUint32(60 + 36, 0x60000020, true);
+  // Section 1 bytes: `add w0, w0, w1` + 2 padding bytes
+  phasedCoff[0x100] = 0x00; phasedCoff[0x101] = 0x00; phasedCoff[0x102] = 0x01; phasedCoff[0x103] = 0x0b;
+  phasedCoff[0x104] = 0x00; phasedCoff[0x105] = 0x00;
+  // Section 2 bytes @ 0x106: `svc #0; ret` (`01 00 00 d4 c0 03 5f d6`)
+  phasedCoff[0x106] = 0x01; phasedCoff[0x107] = 0x00; phasedCoff[0x108] = 0x00; phasedCoff[0x109] = 0xd4;
+  phasedCoff[0x10a] = 0xc0; phasedCoff[0x10b] = 0x03; phasedCoff[0x10c] = 0x5f; phasedCoff[0x10d] = 0xd6;
+  const invPhased = buildForeignPeSyscallInventory(phasedCoff);
+  assert.equal(invPhased.ok, true);
+  assert.equal(invPhased.raw_syscall_count, 1);
+  assert.equal(invPhased.raw_syscalls[0]!.file_offset, 0x106);
+  const verPhased = verifyForeignPeContainer(phasedCoff);
+  assert.equal(verPhased.ok, false);
+  assert.equal(verPhased.code, "pe-policy-refused");
 });

@@ -331,42 +331,62 @@ function buildPeInventoryFromParsed(
     }
 
     // Merge executable file ranges into disjoint intervals so overlapping sections are scanned ONCE.
-    rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+    // On ARM64, partition by file-offset phase mod 4 (`start & 3`) before merging so two adjacent
+    // differently-phased executable COFF sections never shift the later section off its 4-byte
+    // instruction grid while keeping total merged work strictly O(4 * image) under one shared budget.
     const disjointExec: { start: number; end: number; rvaBase: number }[] = [];
-    for (let i = 0; i < rawExecSpans.length; i++) {
-      const sp = rawExecSpans[i]!;
-      if (disjointExec.length === 0) {
-        disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
-      } else {
-        const prev = disjointExec[disjointExec.length - 1]!;
-        if (sp.start <= prev.end) {
-          if (sp.end > prev.end) prev.end = sp.end;
-        } else {
+    if (pe.target === "win32-aarch64") {
+      for (let phase = 0; phase < 4; phase++) {
+        const bucket = rawExecSpans
+          .filter((sp) => (sp.start & 3) === phase)
+          .sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+        for (let i = 0; i < bucket.length; i++) {
+          const sp = bucket[i]!;
+          if (disjointExec.length === 0 || (disjointExec[disjointExec.length - 1]!.start & 3) !== phase) {
+            disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+          } else {
+            const prev = disjointExec[disjointExec.length - 1]!;
+            if (sp.start <= prev.end) {
+              if (sp.end > prev.end) prev.end = sp.end;
+            } else {
+              disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+            }
+          }
+        }
+      }
+    } else {
+      rawExecSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+      for (let i = 0; i < rawExecSpans.length; i++) {
+        const sp = rawExecSpans[i]!;
+        if (disjointExec.length === 0) {
           disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+        } else {
+          const prev = disjointExec[disjointExec.length - 1]!;
+          if (sp.start <= prev.end) {
+            if (sp.end > prev.end) prev.end = sp.end;
+          } else {
+            disjointExec.push({ start: sp.start, end: sp.end, rvaBase: sp.rvaBase });
+          }
         }
       }
     }
 
     allCoveredSpans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
-    let covIdx = 0;
     for (let i = 0; i < disjointExec.length; i++) {
       if (truncated) break;
       const iv = disjointExec[i]!;
       let cursor = iv.start;
-      while (covIdx < allCoveredSpans.length && allCoveredSpans[covIdx]!.end <= iv.start) {
-        covIdx++;
-      }
-      let k = covIdx;
-      while (k < allCoveredSpans.length && allCoveredSpans[k]!.start < iv.end) {
+      for (let k = 0; k < allCoveredSpans.length; k++) {
         if (truncated) break;
         const cov = allCoveredSpans[k]!;
+        if (cov.end <= iv.start) continue;
+        if (cov.start >= iv.end) break;
         if (cov.start > cursor) {
           const gapEnd = Math.min(cov.start, iv.end);
           const rel = cursor - iv.start;
           scanRange(null, iv.rvaBase + rel, pe.image_base + iv.rvaBase + rel, cursor, gapEnd - cursor, false);
         }
         if (cov.end > cursor) cursor = Math.min(cov.end, iv.end);
-        k++;
       }
       if (!truncated && cursor < iv.end) {
         const rel = cursor - iv.start;
