@@ -1287,7 +1287,48 @@
                 }
               },
               "else": {
-                "op": "acc"
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "bitand",
+                    "a": {
+                      "op": "acc"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 15
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 6
+                  }
+                },
+                "then": {
+                  "op": "bitor",
+                  "a": {
+                    "op": "bitand",
+                    "a": {
+                      "op": "acc"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 137438953456
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 8
+                  }
+                },
+                "else": {
+                  "op": "acc"
+                }
               }
             }
           }
