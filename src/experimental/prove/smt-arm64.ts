@@ -553,6 +553,101 @@ function readFlagByName(st: Arm64SymState, name: string): string | null {
   return null;
 }
 
+function parseArm64VecIdx(reg: string): number | null {
+  if (reg.length < 2 || reg.length > 3 || reg.charCodeAt(0) !== 0x76) return null;
+  let val = 0;
+  for (let i = 1; i < reg.length; i++) {
+    const ch = reg.charCodeAt(i);
+    if (ch < 0x30 || ch > 0x39) return null;
+    if (i === 1 && reg.length === 3 && ch === 0x30) return null;
+    val = val * 10 + (ch - 0x30);
+  }
+  return val >= 0 && val <= 31 ? val : null;
+}
+
+function isHex32(s: string): boolean {
+  if (s.length !== 32) return false;
+  for (let i = 0; i < 32; i++) {
+    const ch = s.charCodeAt(i);
+    const isDigit = ch >= 0x30 && ch <= 0x39;
+    const isLower = ch >= 0x61 && ch <= 0x66;
+    const isUpper = ch >= 0x41 && ch <= 0x46;
+    if (!isDigit && !isLower && !isUpper) return false;
+  }
+  return true;
+}
+
+function hintExprUsesVec(expr: SpecExpr): boolean {
+  switch (expr.op) {
+    case "vec_broadcast_eq":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return true;
+    case "param":
+    case "result":
+    case "let":
+    case "var":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+      return false;
+    case "bin":
+    case "cmp":
+    case "fp_bin":
+    case "fp_cmp":
+      return hintExprUsesVec(expr.a) || hintExprUsesVec(expr.b);
+    case "fp_fma":
+      return hintExprUsesVec(expr.a) || hintExprUsesVec(expr.b) || hintExprUsesVec(expr.c);
+    case "bitnot":
+    case "zext":
+    case "sext":
+    case "trunc":
+    case "not":
+    case "fp_un":
+    case "fp_pred":
+    case "fp_cast":
+      return hintExprUsesVec(expr.x);
+    case "and":
+    case "or": {
+      for (let i = 0; i < expr.args.length; i++) {
+        if (hintExprUsesVec(expr.args[i] as SpecExpr)) return true;
+      }
+      return false;
+    }
+    case "ite":
+      return hintExprUsesVec(expr.cond) || hintExprUsesVec(expr.thenExpr) || hintExprUsesVec(expr.elseExpr);
+    case "load":
+      return hintExprUsesVec(expr.off);
+    case "quant":
+      return hintExprUsesVec(expr.lo) || hintExprUsesVec(expr.hi) || hintExprUsesVec(expr.body);
+    case "fold_at":
+      return hintExprUsesVec(expr.index);
+    case "frame_outside":
+      return hintExprUsesVec(expr.off) || hintExprUsesVec(expr.len);
+  }
+}
+
+function hintsUseVec(hints: ProofHints | null): boolean {
+  if (hints === null) return false;
+  for (let i = 0; i < hints.invariants.length; i++) {
+    const inv = hints.invariants[i] as (typeof hints.invariants)[number];
+    if (hintExprUsesVec(inv.expr)) return true;
+    if (inv.ranking !== null && hintExprUsesVec(inv.ranking)) return true;
+  }
+  if (hints.retExprs !== undefined) {
+    for (let i = 0; i < hints.retExprs.length; i++) {
+      if (hintExprUsesVec((hints.retExprs[i] as (typeof hints.retExprs)[number]).expr)) return true;
+    }
+  }
+  return false;
+}
+
 function readVecIdx(st: Arm64SymState, index: number): string | null {
   if (st.vecs === null) return null;
   const vn = ARM64_REG_V[index & 31] as string;
@@ -2696,7 +2791,58 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
         st.loc = { kind: "at", offset: nextOff };
         return { ok: true, next: [st] };
       }
+      if ((opcode === 8 || opcode === 10 || opcode === 12) && size <= 2) {
+        const vn = readVecIdx(st, rn);
+        const vm = readVecIdx(st, rm);
+        const isAdd = opcode === 8;
+        const isSub = opcode === 10;
+        const vd = isAdd || isSub ? readVecIdx(st, rd) : null;
+        if (vn === null || vm === null || ((isAdd || isSub) && vd === null)) return unmodeled(ins);
+        const srcBits = 8 << size;
+        const dstBits = srcBits * 2;
+        const nLanes = 64 / srcBits;
+        const baseLane = qBit === 1 ? nLanes : 0;
+        const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+        const outLanes: string[] = [];
+        for (let i = 0; i < nLanes; i++) {
+          const la = "((_ " + extOp + " " + String(srcBits) + ") " + extractLane(vn, baseLane + i, srcBits) + ")";
+          const lb = "((_ " + extOp + " " + String(srcBits) + ") " + extractLane(vm, baseLane + i, srcBits) + ")";
+          const prod = bindBv(st, dstBits, "(bvmul " + la + " " + lb + ")");
+          if (isAdd || isSub) {
+            const acc = extractLane(vd as string, i, dstBits);
+            outLanes.push(bindBv(st, dstBits, (isAdd ? "(bvadd " : "(bvsub ") + acc + " " + prod + ")"));
+          } else {
+            outLanes.push(prod);
+          }
+        }
+        if (!writeVecIdx(st, rd, concatLanes(outLanes, 128))) return unmodeled(ins);
+        st.loc = { kind: "at", offset: nextOff };
+        return { ok: true, next: [st] };
+      }
       return unmodeled(ins);
+    }
+
+    // ARMv8.2-A DotProd vector (`sdot`/`udot`): bits[23:21] = 100 (size=2, bit21=0), bits[15:10] = 100101
+    if (bits(word, 23, 21) === 4 && bits(word, 15, 10) === 0x25) {
+      const vd = readVecIdx(st, rd);
+      const vn = readVecIdx(st, rn);
+      const vm = readVecIdx(st, rm);
+      if (vd === null || vn === null || vm === null) return unmodeled(ins);
+      const numLanes = qBit === 1 ? 4 : 2;
+      const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+      const outLanes: string[] = [];
+      for (let i = 0; i < numLanes; i++) {
+        let sum = extractLane(vd, i, 32);
+        for (let k = 0; k < 4; k++) {
+          const ba = "((_ " + extOp + " 24) " + extractLane(vn, i * 4 + k, 8) + ")";
+          const bb = "((_ " + extOp + " 24) " + extractLane(vm, i * 4 + k, 8) + ")";
+          sum = bindBv(st, 32, "(bvadd " + sum + " (bvmul " + ba + " " + bb + "))");
+        }
+        outLanes.push(sum);
+      }
+      if (!writeVecIdx(st, rd, concatLanes(outLanes, totalBits))) return unmodeled(ins);
+      st.loc = { kind: "at", offset: nextOff };
+      return { ok: true, next: [st] };
     }
 
     // Copy: bits[23:21] = 000, bit 15 = 0, bit 10 = 1
@@ -3895,48 +4041,41 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       return t === null ? null : { term: t, safe: "true" };
     }
     case "vec_broadcast_eq": {
-      const m = /^v(\d+)$/.exec(expr.reg);
-      if (m === null) return null;
-      const idx = Number.parseInt(m[1] as string, 10);
-      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
-      const vecTerm = readVecIdx(ctx.curState, idx);
+      const vecIdx = parseArm64VecIdx(expr.reg);
+      if (vecIdx === null) return null;
+      const vecTerm = readVecIdx(ctx.curState, vecIdx);
       if (vecTerm === null) return null;
       const val = lowerExprChecked(expr.value, ctx);
       if (val === null) return null;
       const valSort = exprSort(expr.value, ctx);
       const byteTerm = valSort === "u8" ? val.term : "((_ extract 7 0) " + val.term + ")";
-      const lanes: string[] = [];
-      for (let i = 0; i < 16; i++) lanes.push(byteTerm);
-      return { term: "(= " + vecTerm + " " + concatLanes(lanes, 128) + ")", safe: val.safe };
+      const parts: string[] = [];
+      for (let i = 0; i < 16; i++) parts.push(byteTerm);
+      return { term: "(= " + vecTerm + " " + concatLanes(parts, 128) + ")", safe: val.safe };
     }
     case "vec_eq": {
-      const m = /^v(\d+)$/.exec(expr.reg);
-      if (m === null || expr.hex.length !== 32) return null;
-      const idx = Number.parseInt(m[1] as string, 10);
-      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
-      const vecTerm = readVecIdx(ctx.curState, idx);
+      if (!isHex32(expr.hex)) return null;
+      const vecIdx = parseArm64VecIdx(expr.reg);
+      if (vecIdx === null) return null;
+      const vecTerm = readVecIdx(ctx.curState, vecIdx);
       if (vecTerm === null) return null;
       return { term: "(= " + vecTerm + " #x" + expr.hex.toLowerCase() + ")", safe: "true" };
     }
     case "vec_lane": {
-      const m = /^v(\d+)$/.exec(expr.reg);
-      if (m === null) return null;
-      const idx = Number.parseInt(m[1] as string, 10);
-      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+      const vecIdx = parseArm64VecIdx(expr.reg);
+      if (vecIdx === null) return null;
       const maxLanes = 128 / expr.laneBits;
       if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) return null;
-      const vecTerm = readVecIdx(ctx.curState, idx);
+      const vecTerm = readVecIdx(ctx.curState, vecIdx);
       if (vecTerm === null) return null;
       const raw = extractLane(vecTerm, expr.index, expr.laneBits);
       if (expr.laneBits === 16) return { term: "((_ zero_extend 16) " + raw + ")", safe: "true" };
       return { term: raw, safe: "true" };
     }
     case "vec_lane_sum": {
-      const m = /^v(\d+)$/.exec(expr.reg);
-      if (m === null) return null;
-      const idx = Number.parseInt(m[1] as string, 10);
-      if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
-      const vecTerm = readVecIdx(ctx.curState, idx);
+      const vecIdx = parseArm64VecIdx(expr.reg);
+      if (vecIdx === null) return null;
+      const vecTerm = readVecIdx(ctx.curState, vecIdx);
       if (vecTerm === null) return null;
       const nLanes = 128 / expr.laneBits;
       let sum = bv64Int(0);
@@ -4708,7 +4847,7 @@ export function emitArm64ProofVcs(
     spec.params.some((p) => p.kind === "float") ||
     spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
   const allowArm64Fp = fpModel === "ieee" || specHasFloat;
-  const useNeon = routineUsesNeon(decoded.insns) || allowArm64Fp;
+  const useNeon = routineUsesNeon(decoded.insns) || allowArm64Fp || hintsUseVec(hints);
   const termBudgetLimit = useNeon ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS;
   const nextSym = { n: 0 };
   const termBudget = { remaining: termBudgetLimit };

@@ -35,6 +35,16 @@ import {
   checkTargetSymbolIsolation,
   verifyFramelessLeafReplacement,
 } from "./native-patch-check.ts";
+import { readEvaluatorKey } from "../receipt/key.ts";
+import {
+  computeCodeSpliceSha256,
+  validateFuzzEvidenceForApply,
+  validateProofEvidenceForApply,
+  type NativePatchFuzzEvidence,
+  type NativePatchProofEvidence,
+  type ReceiptFuzzSummary,
+  type ReceiptProofSummary,
+} from "./native-patch-evidence.ts";
 import {
   NATIVE_PATCH_RECEIPT_SCHEMA,
   computeArgContractSha256,
@@ -62,10 +72,16 @@ import {
 } from "./patch-contract.ts";
 import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
 
+export type ApplyNativePatchOptions = {
+  fuzzEvidence?: NativePatchFuzzEvidence | null;
+  proofEvidence?: NativePatchProofEvidence | null;
+  evaluatorKey?: string | null;
+};
+
 export type NativePatchReceipt = {
   schema: "zerolang-native-patch-receipt-v1";
   whole_image_verified: false;
-  assurance_tier: "safety-only";
+  assurance_tier: NativePatchAssuranceTier;
   manifest_assurance_tier: NativePatchAssuranceTier;
   target: ForeignTargetId;
   container: "elf64";
@@ -85,6 +101,10 @@ export type NativePatchReceipt = {
   output_binary_bytes: number;
   manifest_sha256: string;
   verification_subject_digest: string;
+  fuzz_evidence_sha256: string | null;
+  fuzz_summary: ReceiptFuzzSummary | null;
+  proof_evidence_sha256: string | null;
+  proof_summary: ReceiptProofSummary | null;
   splices: NativePatchSplice[];
 };
 
@@ -180,6 +200,7 @@ function bytesEqualSlice(buf: Uint8Array, offset: number, expected: readonly num
 export function applyNativePatch(
   elfBytes: Uint8Array,
   manifest: NativePatchManifest,
+  options: ApplyNativePatchOptions = {},
 ): ApplyNativePatchResult {
   // 1. Input digest & size pin.
   if (elfBytes.length !== manifest.input_binary_bytes) {
@@ -541,10 +562,113 @@ export function applyNativePatch(
     verifiedCallees: [],
   });
 
+  // 7. Strict 3-tier assurance enforcement (`safety-only` / `differential-tested` / `proved-equivalent`).
+  //    Never trust `manifest.assurance_tier` without bound, evaluator-sealed evidence.
+  let codeSpliceForEvidence: NativePatchSplice | null = null;
+  for (let i = 0; i < manifest.splices.length; i++) {
+    const sp = manifest.splices[i] as NativePatchSplice;
+    if (sp.kind === "code") {
+      codeSpliceForEvidence = sp;
+      break;
+    }
+  }
+  const codeSpliceSha =
+    codeSpliceForEvidence !== null
+      ? computeCodeSpliceSha256(
+          codeSpliceForEvidence.file_offset,
+          codeSpliceForEvidence.vaddr,
+          codeSpliceForEvidence.expected_hex,
+          codeSpliceForEvidence.new_hex,
+        )
+      : "sha256:" + "0".repeat(64);
+  const expectedBinding = {
+    target: manifest.target,
+    abi: manifest.abi,
+    arg_contract_kind: argContract.kind,
+    target_symbol: manifest.target_symbol,
+    target_vaddr: manifest.target_vaddr,
+    input_binary_sha256: actualInputSha,
+    expected_output_sha256: actualOutSha,
+    code_splice_sha256: codeSpliceSha,
+    verification_subject_digest: provenance.subject.verification_subject_digest,
+  };
+  const fuzzEv = options.fuzzEvidence ?? null;
+  const proofEv = options.proofEvidence ?? null;
+  const evalKey = options.evaluatorKey !== undefined ? options.evaluatorKey : readEvaluatorKey();
+
+  let verifiedTier: NativePatchAssuranceTier = "safety-only";
+  let fuzzEvidenceSha: string | null = null;
+  let fuzzSummary: ReceiptFuzzSummary | null = null;
+  let proofEvidenceSha: string | null = null;
+  let proofSummary: ReceiptProofSummary | null = null;
+
+  if (manifest.assurance_tier === "safety-only") {
+    if (fuzzEv !== null || proofEv !== null) {
+      return {
+        ok: false,
+        code: "unexpected-assurance-evidence",
+        message: 'manifest declares assurance_tier "safety-only", which does not accept --fuzz-evidence or --proof-evidence',
+      };
+    }
+    verifiedTier = "safety-only";
+  } else if (manifest.assurance_tier === "differential-tested") {
+    if (normalizedStructBounds !== null) {
+      return {
+        ok: false,
+        code: "fuzz-unsupported-convention",
+        message: 'manifest declares struct_bounds, which native-patch-fuzz does not synthesize; "differential-tested" assurance is refused for struct-bound patches',
+      };
+    }
+    if (proofEv !== null) {
+      return {
+        ok: false,
+        code: "unexpected-assurance-evidence",
+        message: 'manifest declares assurance_tier "differential-tested", which does not accept --proof-evidence',
+      };
+    }
+    if (fuzzEv === null) {
+      return {
+        ok: false,
+        code: "assurance-evidence-required",
+        message: 'manifest declares assurance_tier "differential-tested"; pass bound evaluator-sealed --fuzz-evidence <path>',
+      };
+    }
+    const fuzzRes = validateFuzzEvidenceForApply(fuzzEv, expectedBinding, evalKey);
+    if (fuzzRes.ok === false) {
+      return { ok: false, code: fuzzRes.code, message: fuzzRes.message };
+    }
+    verifiedTier = "differential-tested";
+    fuzzEvidenceSha = fuzzEv.evidence_sha256;
+    fuzzSummary = fuzzRes.summary;
+  } else {
+    // manifest.assurance_tier === "proved-equivalent"
+    if (fuzzEv !== null) {
+      return {
+        ok: false,
+        code: "unexpected-assurance-evidence",
+        message: 'manifest declares assurance_tier "proved-equivalent", which does not accept --fuzz-evidence',
+      };
+    }
+    if (proofEv === null) {
+      return {
+        ok: false,
+        code: "assurance-evidence-required",
+        message: 'manifest declares assurance_tier "proved-equivalent"; pass bound evaluator-sealed --proof-evidence <path>',
+      };
+    }
+    const proofRes = validateProofEvidenceForApply(proofEv, expectedBinding, evalKey);
+    if (proofRes.ok === false) {
+      return { ok: false, code: proofRes.code, message: proofRes.message };
+    }
+    verifiedTier = "proved-equivalent";
+    proofEvidenceSha = proofEv.evidence_sha256;
+    proofSummary = proofRes.summary;
+  }
+
   const receipt: NativePatchReceipt = {
     schema: NATIVE_PATCH_RECEIPT_SCHEMA,
     whole_image_verified: false,
-    assurance_tier: "safety-only",
+    assurance_tier: verifiedTier,
     manifest_assurance_tier: manifest.assurance_tier,
     target: manifest.target,
     container: "elf64",
@@ -564,6 +688,10 @@ export function applyNativePatch(
     output_binary_bytes: output.length,
     manifest_sha256: computeManifestSha256(manifest),
     verification_subject_digest: provenance.subject.verification_subject_digest,
+    fuzz_evidence_sha256: fuzzEvidenceSha,
+    fuzz_summary: fuzzSummary,
+    proof_evidence_sha256: proofEvidenceSha,
+    proof_summary: proofSummary,
     splices: manifest.splices,
   };
 

@@ -24,6 +24,9 @@ import test from "node:test";
 
 import { AARCH64_ARCH } from "../../src/arch/descriptor.ts";
 import { isMnemonicForArch } from "../../src/arch/dispatch.ts";
+import { stepCpu } from "../../src/arm64/emu/cpu.ts";
+import { EmuMemory, PERM_R, PERM_X } from "../../src/arm64/emu/memory.ts";
+import { Arm64Cpu, SIGILL, STEP_ILL } from "../../src/arm64/emu/state.ts";
 import {
   emitArm64DiffCheckSmt2,
   emitArm64ProofVcs,
@@ -1371,6 +1374,439 @@ test("widening NEON ops (ushll/sshll/uxtl/sxtl/shll/uaddl/saddl/uaddw/saddw): or
     [0x000180ff, 0x00000000, 0xffffffff, 0xffffffff],
     [0xff800000, 0x7fff0006, 0x00000000, 0x00000000],
   );
+});
+
+test("widening NEON multiply/accumulate (smull/umull/smlal/umlal/smlsl + *2) and +dotprod (sdot/udot): 3-way differential, aliasing, and SMT", () => {
+  const forms: readonly { word: number; mnem: string; operands: string; reads: readonly string[]; formId: string }[] = [
+    { word: 0x0e22c020, mnem: "smull", operands: "v0.8h, v1.8b, v2.8b", reads: ["v1", "v2"], formId: "neon/smull" },
+    { word: 0x4e22c020, mnem: "smull2", operands: "v0.8h, v1.16b, v2.16b", reads: ["v1", "v2"], formId: "neon/smull2" },
+    { word: 0x2e62c020, mnem: "umull", operands: "v0.4s, v1.4h, v2.4h", reads: ["v1", "v2"], formId: "neon/umull" },
+    { word: 0x6ea2c020, mnem: "umull2", operands: "v0.2d, v1.4s, v2.4s", reads: ["v1", "v2"], formId: "neon/umull2" },
+    { word: 0x0e228020, mnem: "smlal", operands: "v0.8h, v1.8b, v2.8b", reads: ["v0", "v1", "v2"], formId: "neon/smlal" },
+    { word: 0x4e628020, mnem: "smlal2", operands: "v0.4s, v1.8h, v2.8h", reads: ["v0", "v1", "v2"], formId: "neon/smlal2" },
+    { word: 0x2ea28020, mnem: "umlal", operands: "v0.2d, v1.2s, v2.2s", reads: ["v0", "v1", "v2"], formId: "neon/umlal" },
+    { word: 0x6e228020, mnem: "umlal2", operands: "v0.8h, v1.16b, v2.16b", reads: ["v0", "v1", "v2"], formId: "neon/umlal2" },
+    { word: 0x0e22a020, mnem: "smlsl", operands: "v0.8h, v1.8b, v2.8b", reads: ["v0", "v1", "v2"], formId: "neon/smlsl" },
+    { word: 0x4e62a020, mnem: "smlsl2", operands: "v0.4s, v1.8h, v2.8h", reads: ["v0", "v1", "v2"], formId: "neon/smlsl2" },
+    { word: 0x2ea2a020, mnem: "umlsl", operands: "v0.2d, v1.2s, v2.2s", reads: ["v0", "v1", "v2"], formId: "neon/umlsl" },
+    { word: 0x6e22a020, mnem: "umlsl2", operands: "v0.8h, v1.16b, v2.16b", reads: ["v0", "v1", "v2"], formId: "neon/umlsl2" },
+    { word: 0x0e829420, mnem: "sdot", operands: "v0.2s, v1.8b, v2.8b", reads: ["v0", "v1", "v2"], formId: "neon/sdot" },
+    { word: 0x4e829420, mnem: "sdot", operands: "v0.4s, v1.16b, v2.16b", reads: ["v0", "v1", "v2"], formId: "neon/sdot" },
+    { word: 0x2e829420, mnem: "udot", operands: "v0.2s, v1.8b, v2.8b", reads: ["v0", "v1", "v2"], formId: "neon/udot" },
+    { word: 0x6e829420, mnem: "udot", operands: "v0.4s, v1.16b, v2.16b", reads: ["v0", "v1", "v2"], formId: "neon/udot" },
+  ];
+  for (const f of forms) {
+    const bytes = wordsToBytes([f.word]);
+    const ora = decodeArm64WithOracle(bytes);
+    assert.equal(ora.ok, true, `${f.mnem} ${f.operands}: oracle decode failed`);
+    if (ora.ok) {
+      assert.equal(ora.insns[0]!.mnemonic, f.mnem);
+      assert.equal(ora.insns[0]!.operands, f.operands);
+    }
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${f.mnem} ${f.operands}: primary decode failed`);
+    if (dec.ok) {
+      assert.deepEqual(dec.insns[0]!.readsRegs, f.reads);
+      assert.deepEqual(dec.insns[0]!.writesRegs, ["v0"]);
+      const xc = crossCheckArm64(bytes, dec.insns);
+      assert.equal(xc.ok, true, `${f.mnem} ${f.operands}: cross-check failed`);
+      const lf = liftAndCheckArm64(dec.insns);
+      assert.equal(lf.ok, true, `${f.mnem} ${f.operands}: lift failed`);
+      if (lf.ok) {
+        assert.equal(classifyExactArm64FormId(dec.insns[0]!, lf.lifted[0]!), f.formId);
+      }
+    }
+    assert.equal(isMnemonicForArch(AARCH64_ARCH, f.mnem), true, `missing lint mnemonic ${f.mnem}`);
+  }
+
+  const makeBaseRegs = (): U64Word[] => {
+    const regs: U64Word[] = [];
+    for (let r = 0; r < 32; r++) regs.push(u64FromLoHi(r === 31 ? ARM64_SCRATCH_BASE_LO + 16 : ARM64_SCRATCH_BASE_LO, 0));
+    return regs;
+  };
+  const check3Way = (
+    label: string,
+    word: number,
+    v0Init: [number, number, number, number],
+    v1Init: [number, number, number, number],
+    v2Init: [number, number, number, number],
+    v0Expected: [number, number, number, number],
+  ): void => {
+    const bytes = wordsToBytes([word]);
+    const vecs = new Uint32Array(128);
+    vecs[0] = v0Init[0] >>> 0; vecs[1] = v0Init[1] >>> 0; vecs[2] = v0Init[2] >>> 0; vecs[3] = v0Init[3] >>> 0;
+    vecs[4] = v1Init[0] >>> 0; vecs[5] = v1Init[1] >>> 0; vecs[6] = v1Init[2] >>> 0; vecs[7] = v1Init[3] >>> 0;
+    vecs[8] = v2Init[0] >>> 0; vecs[9] = v2Init[1] >>> 0; vecs[10] = v2Init[2] >>> 0; vecs[11] = v2Init[3] >>> 0;
+    const input: Arm64InputCase = { regs: makeBaseRegs(), vecs, flags: zeroFlags(), mem: new Uint8Array(ARM64_SCRATCH_SIZE) };
+    const emuOut = runArm64BatchOnOldEmu(word, "linear", [input])[0]!;
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${label}: decode failed`);
+    if (!dec.ok) return;
+    const lifted = liftAndCheckArm64(dec.insns);
+    assert.equal(lifted.ok, true, `${label}: lift failed`);
+    if (!lifted.ok) return;
+    const pre = makeEvalState(input);
+    const irOut = evalArm64Ir(lifted.lifted[0]!, pre);
+    assert.equal(irOut.ok, true, `${label}: IR eval failed`);
+    if (!irOut.ok) return;
+
+    for (let w = 0; w < 4; w++) {
+      assert.equal(emuOut.vecs[w], v0Expected[w]! >>> 0, `${label}: emu v0[${w}]`);
+      assert.equal(irOut.state.v[w], v0Expected[w]! >>> 0, `${label}: ir v0[${w}]`);
+    }
+
+    const smt = emitArm64DiffCheckSmt2(
+      wordsToBytes([word, 0xd65f03c0]),
+      toSmtDiffState(pre),
+      toSmtDiffState(irOut.state),
+      [],
+    );
+    assert.equal(smt.ok, true, `${label}: SMT emit failed: ${smt.ok ? "" : smt.message}`);
+    if (smt.ok) {
+      assertValidSmt2(smt.smt2, label);
+      if (HAS_Z3) assert.equal(z3Status(smt.smt2), "unsat", `${label}: Z3 diff mismatch`);
+    }
+  };
+
+  // smull v0.8h, v1.8b, v2.8b: (-128)*(-128)=0x4000, (-1)*127=0xff81, 127*(-128)=0xc080, 3*4=12
+  check3Way(
+    "smull_8b_signed",
+    0x0e22c020,
+    [0xdeadbeef, 0xdeadbeef, 0xdeadbeef, 0xdeadbeef],
+    [0x037fff80, 0x00000000, 0xffffffff, 0xffffffff],
+    [0x04807f80, 0x00000000, 0xffffffff, 0xffffffff],
+    [0xff814000, 0x000cc080, 0x00000000, 0x00000000],
+  );
+  // umull2 v0.2d, v1.4s, v2.4s: 0xffffffff * 0xffffffff = 0xfffffffe_00000001; 0x80000000 * 2 = 0x1_00000000
+  check3Way(
+    "umull2_4s_wide",
+    0x6ea2c020,
+    [0, 0, 0, 0],
+    [0x11111111, 0x22222222, 0xffffffff, 0x80000000],
+    [0x33333333, 0x44444444, 0xffffffff, 0x00000002],
+    [0x00000001, 0xfffffffe, 0x00000000, 0x00000001],
+  );
+  // smlal2 v0.2d, v1.4s, v2.4s: (-2^31)*(-2^31) + 5 = 0x40000000_00000005; (-1)*3 + 1 = -2 (0xffffffff_fffffffe)
+  check3Way(
+    "smlal2_4s_signed",
+    0x4ea28020,
+    [0x00000005, 0x00000000, 0x00000001, 0x00000000],
+    [0xdeadbeef, 0xdeadbeef, 0x80000000, 0xffffffff],
+    [0xdeadbeef, 0xdeadbeef, 0x80000000, 0x00000003],
+    [0x00000005, 0x40000000, 0xfffffffe, 0xffffffff],
+  );
+  // smlsl v0.4s, v1.4h, v2.4h with Rd==Rn aliasing (`smlsl v0.4s, v0.4h, v2.4h` = 0x0e62a000):
+  // lane 0: acc=0x0002000a (from v0[0]), v0.h[0]=10, v2.h[0]=3 -> 0x2000a - 30 = 0x0001ffec
+  // lane 1: acc=0x00000005 (from v0[1]), v0.h[1]=2, v2.h[1]=-4 -> 5 - (-8) = 13
+  // lane 2: acc=0x00000000 (from v0[2]), v0.h[2]=5, v2.h[2]=1 -> 0 - 5 = -5 (0xfffffffb)
+  // lane 3: acc=0x00000010 (from v0[3]), v0.h[3]=0, v2.h[3]=7 -> 16 - 0 = 16
+  check3Way(
+    "smlsl_4h_alias",
+    0x0e62a000,
+    [0x0002000a, 0x00000005, 0x00000000, 0x00000010],
+    [0, 0, 0, 0],
+    [0xfffc0003, 0x00070001, 0, 0],
+    [0x0001ffec, 0x0000000d, 0xfffffffb, 0x00000010],
+  );
+  // sdot v0.2s, v1.8b, v2.8b (Q=0 zeros upper 64 bits!):
+  // lane 0: 100 + (1*2 + 3*4 + (-1)*(-2) + (-128)*1) = 100 + (2 + 12 + 2 - 128) = -12 (0xfffffff4)
+  // lane 1: 0 + (2*3 + 4*5 + 6*7 + 8*9) = 6 + 20 + 42 + 72 = 140 (0x8c)
+  check3Way(
+    "sdot_2s_zero_hi64",
+    0x0e829420,
+    [100, 0, 0xdeadbeef, 0xcafebabe],
+    [0x80ff0301, 0x08060402, 0xffffffff, 0xffffffff],
+    [0x01fe0402, 0x09070503, 0xffffffff, 0xffffffff],
+    [0xfffffff4, 0x0000008c, 0x00000000, 0x00000000],
+  );
+  // udot v0.4s, v1.16b, v2.16b:
+  // lane 0: 1 + 4*(255*255) = 1 + 260100 = 260101 (0x0003f805)
+  // lane 1: 0xffffffff + (1*2 + 0 + 0 + 0) = 1 (32-bit wraparound)
+  // lane 2: 0 + (10*20 + 30*40 + 50*60 + 70*80) = 200+1200+3000+5600 = 10000 (0x2710)
+  // lane 3: 7 + (0xff*1 + 0x80*2 + 0 + 0) = 7 + 255 + 256 = 518 (0x206)
+  check3Way(
+    "udot_4s_wrap",
+    0x6e829420,
+    [1, 0xffffffff, 0, 7],
+    [0xffffffff, 0x00000001, 0x46321e0a, 0x000080ff],
+    [0xffffffff, 0x00000002, 0x503c2814, 0x00000201],
+    [0x0003f805, 0x00000001, 0x00002710, 0x00000206],
+  );
+});
+
+test("across-lanes saddlv/uaddlv: 3-way differential across 8b/16b/4h/8h/4s and fail-closed SIGILL on unallocated 2s/size=3", () => {
+  // Positive: saddlv d0, v1.4s (`0x4eb03820`) and uaddlv d0, v1.4s (`0x6eb03820`)
+  const checkAcross = (label: string, word: number, v1: [number, number, number, number], v0Exp: [number, number, number, number]): void => {
+    const bytes = wordsToBytes([word]);
+    const regs: U64Word[] = [];
+    for (let r = 0; r < 32; r++) regs.push(u64FromLoHi(ARM64_SCRATCH_BASE_LO + 16, 0));
+    const vecs = new Uint32Array(128);
+    vecs[0] = 0xdeadbeef; vecs[1] = 0xdeadbeef; vecs[2] = 0xdeadbeef; vecs[3] = 0xdeadbeef;
+    vecs[4] = v1[0] >>> 0; vecs[5] = v1[1] >>> 0; vecs[6] = v1[2] >>> 0; vecs[7] = v1[3] >>> 0;
+    const input: Arm64InputCase = { regs, vecs, flags: zeroFlags(), mem: new Uint8Array(ARM64_SCRATCH_SIZE) };
+    const emuOut = runArm64BatchOnOldEmu(word, "linear", [input])[0]!;
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${label}: decode failed`);
+    if (!dec.ok) return;
+    const lf = liftAndCheckArm64(dec.insns);
+    assert.equal(lf.ok, true, `${label}: lift failed`);
+    if (!lf.ok) return;
+    const pre = makeEvalState(input);
+    const irOut = evalArm64Ir(lf.lifted[0]!, pre);
+    assert.equal(irOut.ok, true, `${label}: IR eval failed`);
+    if (!irOut.ok) return;
+    for (let w = 0; w < 4; w++) {
+      assert.equal(emuOut.vecs[w], v0Exp[w]! >>> 0, `${label}: emu v0[${w}]`);
+      assert.equal(irOut.state.v[w], v0Exp[w]! >>> 0, `${label}: ir v0[${w}]`);
+    }
+    const smt = emitArm64DiffCheckSmt2(wordsToBytes([word, 0xd65f03c0]), toSmtDiffState(pre), toSmtDiffState(irOut.state), []);
+    assert.equal(smt.ok, true, `${label}: SMT emit failed`);
+    if (smt.ok) {
+      assertValidSmt2(smt.smt2, label);
+      if (HAS_Z3) assert.equal(z3Status(smt.smt2), "unsat", `${label}: Z3 diff mismatch`);
+    }
+  };
+  // saddlv d0, v1.4s: (-2^31) + (-2^31) + (-1) + 5 = -4294967292 (0xffffffff_00000004)
+  checkAcross("saddlv_4s", 0x4eb03820, [0x80000000, 0x80000000, 0xffffffff, 0x00000005], [0x00000004, 0xffffffff, 0, 0]);
+  // uaddlv d0, v1.4s: 4 * 0xffffffff = 0x3_fffffffc
+  checkAcross("uaddlv_4s", 0x6eb03820, [0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff], [0xfffffffc, 0x00000003, 0, 0]);
+  // saddlv h0, v1.16b: 16 * (-128) = -2048 (0xf800 zero-extended in s0, upper bits 0)
+  checkAcross("saddlv_16b", 0x4e303820, [0x80808080, 0x80808080, 0x80808080, 0x80808080], [0x0000f800, 0, 0, 0]);
+
+  // Negative: unallocated across-lanes (size=2 Q=0 and size=3 Q=0/1) MUST raise SIGILL in Arm64Cpu!
+  const unallocAcross = [
+    0x0eb03820, // saddlv 2s (Q=0, size=2)
+    0x2eb03820, // uaddlv 2s (Q=0, size=2)
+    0x4ef03820, // saddlv size=3 (Q=1)
+    0x6ef03820, // uaddlv size=3 (Q=1)
+    0x0eb1b820, // addv 2s (Q=0, size=2)
+    0x4ef1b820, // addv size=3 (Q=1)
+  ];
+  for (const w of unallocAcross) {
+    const mem = new EmuMemory(65536);
+    mem.mapPages(0x1000, 0x1000, PERM_R | PERM_X);
+    mem.loadBytes(0x1000, new Uint8Array(wordsToBytes([w])));
+    const cpu = new Arm64Cpu();
+    cpu.setPc(0x1000);
+    const st = stepCpu(cpu, mem);
+    assert.equal(st, STEP_ILL, `expected STEP_ILL for unallocated across-lanes 0x${w.toString(16)}`);
+    assert.equal(cpu.faultSignal, SIGILL, `expected SIGILL for unallocated across-lanes 0x${w.toString(16)}`);
+  }
+});
+
+test("ARM64 zerolang-proof-hints-v1 NEON vector ops (vec_lane, vec_lane_sum, vec_eq, vec_broadcast_eq) on v0..v31: live Z3 proof and negative controls", () => {
+  // Looping NEON accumulator kernel exercising all four vector hint ops + uaddlv:
+  //   0x00: movi v4.4s, #0           (0x4f000404)
+  //   0x04: movi v2.4s, #3           (0x4f000462)
+  //   0x08: movi v3.16b, #0x5a       (0x4f02e743)
+  //   0x0c: cbz  x1, +16 (0x1c)      (0xb4000081)
+  //   0x10: add  v4.4s, v4.4s, v2.4s (0x4ea28484)   <-- loop cutpoint 0x10
+  //   0x14: subs x1, x1, #1          (0xf1000421)
+  //   0x18: b.ne -8 (0x10)           (0x54ffffc1)
+  //   0x1c: uaddlv d4, v4.4s         (0x6eb03884)
+  //   0x20: fmov x0, d4              (0x9e660080)
+  //   0x24: ret                      (0xd65f03c0)
+  const accumWords = [
+    0x4f000404, 0x4f000462, 0x4f02e743, 0xb4000081,
+    0x4ea28484, 0xf1000421, 0x54ffffc1, 0x6eb03884,
+    0x9e660080, 0xd65f03c0,
+  ];
+  const accumBytes = wordsToBytes(accumWords);
+  const specJson = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "n", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "res", sort: "u64" }],
+    requires: [
+      { op: "ule", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: 100000 } },
+    ],
+    ensures: [
+      { op: "eq", a: { op: "result", name: "res" }, b: { op: "mul", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: 12 } } },
+    ],
+  });
+  const specRes = parseAndValidateSpec(specJson, null);
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+
+  const done = { op: "sub", a: { op: "param", name: "n" }, b: { op: "reg", name: "x1", sort: "u64" } };
+  const laneEq = (idx: number) => ({
+    op: "eq",
+    a: { op: "zext", target: "u64", x: { op: "vec_lane", reg: "v4", lane_bits: 32, index: idx } },
+    b: { op: "mul", a: done, b: { op: "lit", sort: "u64", v: 3 } },
+  });
+
+  const goodHintsJson = JSON.stringify({
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-aarch64",
+    reg_bindings: { n: "x1" },
+    ret_bindings: { res: "x0" },
+    invariants: [
+      {
+        label: "loop",
+        offset: "0x10",
+        ranking: { op: "reg", name: "x1", sort: "u64" },
+        expr: {
+          op: "and",
+          args: [
+            { op: "ule", a: { op: "reg", name: "x1", sort: "u64" }, b: { op: "param", name: "n" } },
+            { op: "ugt", a: { op: "reg", name: "x1", sort: "u64" }, b: { op: "lit", sort: "u64", v: 0 } },
+            { op: "eq", a: { op: "vec_lane_sum", reg: "v4", lane_bits: 32 }, b: { op: "mul", a: done, b: { op: "lit", sort: "u64", v: 12 } } },
+            laneEq(0),
+            laneEq(1),
+            laneEq(2),
+            laneEq(3),
+            { op: "vec_eq", reg: "v2", hex: "00000003000000030000000300000003" },
+            { op: "vec_broadcast_eq", reg: "v3", value: { op: "lit", sort: "u8", v: 90 } },
+          ],
+        },
+      },
+    ],
+  });
+  const goodHintsRes = parseProofHints(goodHintsJson, specRes.spec);
+  assert.equal(goodHintsRes.ok, true, goodHintsRes.ok ? "" : goodHintsRes.message);
+  if (!goodHintsRes.ok) return;
+
+  const emitted = emitArm64ProofVcs(accumBytes, specRes.spec, goodHintsRes.hints);
+  assert.equal(emitted.ok, true, emitted.ok ? "" : emitted.message);
+  if (emitted.ok) {
+    assert.ok(emitted.vcs.length >= 3);
+    for (const vc of emitted.vcs) {
+      assertValidSmt2(vc.smt2, `neon_vec_hints/${vc.name}`);
+    }
+  }
+
+  if (HAS_Z3) {
+    const tmp = mkdtempSync(join(tmpdir(), "zero-neon-vechints-"));
+    try {
+      const hexFile = join(tmp, "accum.hex");
+      const specFile = join(tmp, "accum.spec.json");
+      const goodHintsFile = join(tmp, "accum.good.proof.json");
+      const badBroadcastFile = join(tmp, "accum.bad-bcast.proof.json");
+      const badLaneSumFile = join(tmp, "accum.bad-sum.proof.json");
+      writeFileSync(hexFile, wordsToHex(accumWords));
+      writeFileSync(specFile, specJson);
+      writeFileSync(goodHintsFile, goodHintsJson);
+      writeFileSync(badBroadcastFile, goodHintsJson.replace('"v":90', '"v":91'));
+      writeFileSync(badLaneSumFile, goodHintsJson.replace('"v":12', '"v":13'));
+
+      const goodRes = runZero([
+        "prove", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1",
+        "--hex", hexFile, "--spec", specFile, "--hints", goodHintsFile, "--solver", "z3", "--timeout-ms", "30000",
+      ]);
+      assert.equal(goodRes.status, 0, `neon_vec_hints live Z3 failed: ${goodRes.stdout}${goodRes.stderr}`);
+      assert.equal((JSON.parse(goodRes.stdout) as { verdict: string }).verdict, "PROVED");
+
+      for (const [label, badFile] of [["bad_broadcast", badBroadcastFile], ["bad_lane_sum", badLaneSumFile]] as const) {
+        const badRes = runZero([
+          "prove", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1",
+          "--hex", hexFile, "--spec", specFile, "--hints", badFile, "--solver", "z3", "--timeout-ms", "30000",
+        ]);
+        assert.notEqual(badRes.status, 0, `${label} must fail`);
+        assert.equal((JSON.parse(badRes.stdout) as { verdict: string }).verdict, "REFUTED", `${label} verdict`);
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  // Negative parser checks (fail-closed): bad hex length on v0, out-of-range vec_lane index, invalid v32/v00
+  const negHintCases: readonly { label: string; expr: unknown }[] = [
+    { label: "vec_eq 64-hex on v0", expr: { op: "vec_eq", reg: "v0", hex: "0".repeat(64) } },
+    { label: "vec_lane index 4 on v0 32-bit", expr: { op: "eq", a: { op: "vec_lane", reg: "v0", lane_bits: 32, index: 4 }, b: { op: "lit", sort: "u32", v: 0 } } },
+    { label: "vec_eq v32 out of range", expr: { op: "vec_eq", reg: "v32", hex: "0".repeat(32) } },
+    { label: "vec_eq v00 leading zero", expr: { op: "vec_eq", reg: "v00", hex: "0".repeat(32) } },
+  ];
+  for (const nc of negHintCases) {
+    const raw = JSON.stringify({
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      reg_bindings: { n: "x0" },
+      ret_bindings: { res: "x0" },
+      invariants: [{ label: "loop", offset: "0x10", ranking: { op: "reg", name: "x0", sort: "u64" }, expr: nc.expr }],
+    });
+    const parsed = parseProofHints(raw, specRes.spec);
+    assert.equal(parsed.ok, false, `expected parseProofHints to reject ${nc.label}`);
+  }
+
+  // Negative SMT boundary check: programmatic non-hex 32-char vec_eq MUST fail closed in emitArm64ProofVcs (no SMT injection).
+  for (const badHex of ["g".repeat(32), ") (assert false) (".padEnd(32, "a")]) {
+    const badDirect = emitArm64ProofVcs(accumBytes, specRes.spec, {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-aarch64",
+      regBindings: [{ param: "n", reg: "x1" }],
+      retBindings: [{ result: "res", loc: "x0" }],
+      invariants: [
+        {
+          label: "loop",
+          offset: 0x10,
+          ranking: { op: "reg", name: "x1", sort: "u64" },
+          expr: { op: "vec_eq", reg: "v2", hex: badHex },
+        },
+      ],
+    });
+    assert.equal(badDirect.ok, false, `expected emitArm64ProofVcs to reject non-hex vec_eq '${badHex}'`);
+  }
+
+  // Positive P3 check: scalar-only routine whose sole vector reference is nested under an FP node activates NEON state cleanly.
+  const scalarRetBytes = wordsToBytes([0xd65f03c0]); // ret
+  const scalarSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "out", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "param", name: "x" } }],
+    }),
+    null,
+  );
+  assert.equal(scalarSpecRes.ok, true);
+  if (scalarSpecRes.ok) {
+    const fpVecEmitted = emitArm64ProofVcs(
+      scalarRetBytes,
+      scalarSpecRes.spec,
+      {
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-aarch64",
+        regBindings: [{ param: "x", reg: "x0" }],
+        retBindings: [],
+        retExprs: [
+          {
+            result: "out",
+            expr: {
+              op: "ite",
+              cond: {
+                op: "fp_pred",
+                pred: "is_nan",
+                sort: "f32",
+                x: {
+                  op: "fp_cast",
+                  kind: "from_bv",
+                  fromSort: "u32",
+                  toSort: "f32",
+                  rm: "RNE",
+                  x: { op: "vec_lane", reg: "v0", laneBits: 32, index: 0, sort: "u32" },
+                },
+              },
+              thenExpr: { op: "reg", name: "x0", sort: "u64" },
+              elseExpr: { op: "reg", name: "x0", sort: "u64" },
+            },
+          },
+        ],
+        invariants: [],
+      },
+    );
+    assert.equal(fpVecEmitted.ok, true, fpVecEmitted.ok ? "" : fpVecEmitted.message);
+    if (fpVecEmitted.ok) {
+      for (const vc of fpVecEmitted.vcs) {
+        assertValidSmt2(vc.smt2, `scalar_fp_nested_vec/${vc.name}`);
+        if (HAS_Z3) {
+          const want = vc.kind === "proof" ? "unsat" : "sat";
+          assert.equal(z3Status(vc.smt2), want, `scalar_fp_nested_vec/${vc.name} expected ${want}`);
+        }
+      }
+    }
+  }
 });
 
 test("ZL-P1-5 ARM64 NEON vector-invariant ops (vec_broadcast_eq, vec_eq, vec_lane, vec_lane_sum) prove live under Z3 and reject invalid hints", () => {

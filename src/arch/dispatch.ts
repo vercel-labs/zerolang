@@ -387,6 +387,8 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "mla", "mls", "abs", "uqadd", "sqadd", "uqsub", "sqsub",
   "umin", "umax", "smin", "smax", "uminv", "umaxv", "sminv", "smaxv", "addv", "addp", "saddlv", "uaddlv", "saddlp", "uaddlp", "sadalp", "uadalp",
   "saddl", "saddl2", "uaddl", "uaddl2", "saddw", "saddw2", "uaddw", "uaddw2",
+  "smull2", "umull2", "smlal", "smlal2", "umlal", "umlal2", "smlsl", "smlsl2", "umlsl", "umlsl2",
+  "sdot", "udot",
   "cmeq", "cmgt", "cmhi", "cmge", "cmhs", "cmtst", "cmle", "cmlt",
   "shl", "sshr", "ushr", "shrn", "shrn2", "sli", "sri", "usra", "ssra", "xtn", "xtn2",
   "sshll", "sshll2", "ushll", "ushll2", "sxtl", "sxtl2", "uxtl", "uxtl2", "shll", "shll2",

@@ -1246,6 +1246,69 @@ function evalArm64VecExpr(state: Arm64ConcreteState, tmps: Map<number, U64Word>,
       }
       return out;
     }
+    case "vecWidenMul": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = evalArm64VecExpr(state, tmps, expr.b);
+      const acc = expr.acc !== undefined ? evalArm64VecExpr(state, tmps, expr.acc) : null;
+      if (a === null || b === null) return null;
+      if ((expr.op === "smlal" || expr.op === "umlal" || expr.op === "smlsl" || expr.op === "umlsl") && acc === null) {
+        return null;
+      }
+      const signed = expr.op === "smull" || expr.op === "smlal" || expr.op === "smlsl";
+      const isAdd = expr.op === "smlal" || expr.op === "umlal";
+      const isSub = expr.op === "smlsl" || expr.op === "umlsl";
+      const srcElemBytes = 1 << expr.srcSize;
+      const nLanes = 8 / srcElemBytes;
+      const baseLane = expr.q === 1 ? nLanes : 0;
+      if (expr.srcSize === 2) {
+        for (let i = 0; i < nLanes; i++) {
+          const al = vecReadLaneU32(a, baseLane + i, 2);
+          const bl = vecReadLaneU32(b, baseLane + i, 2);
+          const a64: U64Word = { lo: al, hi: signed && (al & 0x80000000) !== 0 ? 0xffffffff : 0 };
+          const b64: U64Word = { lo: bl, hi: signed && (bl & 0x80000000) !== 0 ? 0xffffffff : 0 };
+          let res = mulU64(a64, b64);
+          if (isAdd || isSub) {
+            const d64 = vecReadLaneU64(acc as Vec128, i);
+            res = isAdd ? addU64(d64, res) : subU64(d64, res);
+          }
+          vecWriteLaneU64(out, i, res);
+        }
+        return out;
+      }
+      const dstSize = (expr.srcSize + 1) as 1 | 2;
+      for (let i = 0; i < nLanes; i++) {
+        const rawA = vecReadLaneU32(a, baseLane + i, expr.srcSize);
+        const rawB = vecReadLaneU32(b, baseLane + i, expr.srcSize);
+        const va = signed ? signExtLane32(rawA, expr.srcSize) : rawA;
+        const vb = signed ? signExtLane32(rawB, expr.srcSize) : rawB;
+        let res = Math.imul(va, vb) >>> 0;
+        if (isAdd || isSub) {
+          const vd = vecReadLaneU32(acc as Vec128, i, dstSize);
+          res = isAdd ? ((vd + res) >>> 0) : ((vd - res) >>> 0);
+        }
+        vecWriteLaneU32(out, i, dstSize, res);
+      }
+      return out;
+    }
+    case "vecDot": {
+      const acc = evalArm64VecExpr(state, tmps, expr.acc);
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      const b = evalArm64VecExpr(state, tmps, expr.b);
+      if (acc === null || a === null || b === null) return null;
+      const lanes = expr.q === 1 ? 4 : 2;
+      for (let i = 0; i < lanes; i++) {
+        let sum = vecReadLaneU32(acc, i, 2);
+        for (let k = 0; k < 4; k++) {
+          const rawA = vecReadLaneU32(a, i * 4 + k, 0);
+          const rawB = vecReadLaneU32(b, i * 4 + k, 0);
+          const va = expr.signed ? signExtLane32(rawA, 0) : rawA;
+          const vb = expr.signed ? signExtLane32(rawB, 0) : rawB;
+          sum = (sum + Math.imul(va, vb)) >>> 0;
+        }
+        vecWriteLaneU32(out, i, 2, sum);
+      }
+      return out;
+    }
   }
 }
 

@@ -1211,6 +1211,9 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
     "mov", "fmov", "movi", "mvni", "umov", "smov", "ins",
     "add", "sub", "addp", "saddlp", "uaddlp", "sadalp", "uadalp",
     "saddl", "saddl2", "uaddl", "uaddl2", "saddw", "saddw2", "uaddw", "uaddw2",
+    "smull", "smull2", "umull", "umull2",
+    "smlal", "smlal2", "umlal", "umlal2",
+    "smlsl", "smlsl2", "umlsl", "umlsl2",
     "mul", "mla", "mls", "neg", "abs", "cnt",
     "sqadd", "uqadd", "sqsub", "uqsub",
     "smax", "umax", "smin", "umin", "sabd", "uabd",
@@ -1222,6 +1225,15 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
     "shl", "sshr", "ushr", "sli", "sri", "usra", "ssra",
     "sshll", "sshll2", "ushll", "ushll2", "sxtl", "sxtl2", "uxtl", "uxtl2", "shll", "shll2",
   ], ["reg", "mem", "lit"], neonArm64Exact);
+  // Opt-in ARMv8.2-A DotProd vector 8-bit -> 32-bit dot-product accumulate (`+dotprod` + `hwcap_asimddp`)
+  addForms(m, "neon", ["sdot", "udot"], ["reg"], {
+    verifyProfileMin: "zerolang-neon-arm64-v1",
+    requiredProfileFeatures: ["dotprod"],
+    requiredCpuLevel: "armv8-a",
+    requiredCpuFeatures: ["hwcap_asimddp"],
+    proveExact: true,
+    ctEligible: true,
+  });
   addForms(m, "neon", [
     "fadd", "fsub", "fmul", "fmulx", "fnmul", "fdiv",
     "fmadd", "fmsub", "fnmadd", "fnmsub", "fmla", "fmls",

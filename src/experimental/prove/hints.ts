@@ -449,7 +449,7 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
         }
       }
     } else if (target === "linux-aarch64") {
-      const m = /^v(\d+)$/.exec(expr.reg);
+      const m = /^v(0|[1-9]\d?)$/.exec(expr.reg);
       const n = m !== null ? Number.parseInt(m[1] as string, 10) : -1;
       if (m === null || n < 0 || n > 31) {
         return `vector register '${expr.reg}' is not a valid aarch64 v0..v31 register`;
