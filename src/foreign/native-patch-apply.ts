@@ -26,6 +26,7 @@ import {
   buildSymbolSubjectAndProvenance,
   parseForeignElf,
   resolveElfSymbol,
+  type ElfSymbolEntry,
 } from "./elf-symbols.ts";
 import { inspectForeignElf, type InspectElfHardeningFailure } from "./inspect-elf.ts";
 import {
@@ -34,9 +35,20 @@ import {
   checkTargetSymbolIsolation,
   verifyFramelessLeafReplacement,
 } from "./native-patch-check.ts";
+import { readEvaluatorKey } from "../receipt/key.ts";
+import {
+  computeCodeSpliceSha256,
+  validateFuzzEvidenceForApply,
+  validateProofEvidenceForApply,
+  type NativePatchFuzzEvidence,
+  type NativePatchProofEvidence,
+  type ReceiptFuzzSummary,
+  type ReceiptProofSummary,
+} from "./native-patch-evidence.ts";
 import {
   NATIVE_PATCH_RECEIPT_SCHEMA,
   computeArgContractSha256,
+  computeExtraContractsSha256,
   computeManifestSha256,
   formatHexVa,
   hashBinaryBytes,
@@ -44,26 +56,56 @@ import {
   inspectEhFrameFdeForTarget,
   parseHexVa,
   validateArgContract,
+  type NativePatchAppendPage,
   type NativePatchArgContract,
   type NativePatchAssuranceTier,
+  type NativePatchClobberAssumption,
   type NativePatchManifest,
+  type NativePatchPlacement,
   type NativePatchSplice,
+  type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
-import type { ForeignTargetId } from "./subject.ts";
+import {
+  auditTargetAddressTaken,
+  collectRelocTargetVaRanges,
+  enumerateDirectCallSites,
+  readElf64LayoutForNewSegment,
+  validateAppendedPagesAndHeaders,
+  validateCallSiteSplice,
+  validateNewSegmentReplacementAndFallback,
+} from "./native-patch-callsites.ts";
+import {
+  MAX_ORIG_CONTRACT_DECODE_BYTES,
+  validateClobberAssumption,
+  validateStructBounds,
+  verifyEmpiricalPatchContract,
+  type EmpiricalContractSummary,
+} from "./patch-contract.ts";
+import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
+
+export type ApplyNativePatchOptions = {
+  fuzzEvidence?: NativePatchFuzzEvidence | null;
+  proofEvidence?: NativePatchProofEvidence | null;
+  evaluatorKey?: string | null;
+};
 
 export type NativePatchReceipt = {
   schema: "zerolang-native-patch-receipt-v1";
   whole_image_verified: false;
-  assurance_tier: "safety-only";
+  assurance_tier: NativePatchAssuranceTier;
   manifest_assurance_tier: NativePatchAssuranceTier;
   target: ForeignTargetId;
   container: "elf64";
-  placement: "in-place";
+  placement: NativePatchPlacement;
   target_symbol: string;
   target_vaddr: string;
+  fast_vaddr?: string;
+  direct_callers_only?: boolean;
   profile: string;
   abi: string;
   arg_contract: NativePatchArgContract;
+  empirical_contract: EmpiricalContractSummary;
+  assumptions: string[];
   pre_hardening_ok: true;
   post_hardening_ok: true;
   input_binary_sha256: string;
@@ -72,6 +114,10 @@ export type NativePatchReceipt = {
   output_binary_bytes: number;
   manifest_sha256: string;
   verification_subject_digest: string;
+  fuzz_evidence_sha256: string | null;
+  fuzz_summary: ReceiptFuzzSummary | null;
+  proof_evidence_sha256: string | null;
+  proof_summary: ReceiptProofSummary | null;
   splices: NativePatchSplice[];
 };
 
@@ -167,6 +213,7 @@ function bytesEqualSlice(buf: Uint8Array, offset: number, expected: readonly num
 export function applyNativePatch(
   elfBytes: Uint8Array,
   manifest: NativePatchManifest,
+  options: ApplyNativePatchOptions = {},
 ): ApplyNativePatchResult {
   // 1. Input digest & size pin.
   if (elfBytes.length !== manifest.input_binary_bytes) {
@@ -227,6 +274,13 @@ export function applyNativePatch(
     return { ok: false, code: resolvedRes.code, message: resolvedRes.message };
   }
   const resolved = resolvedRes.resolved;
+  if (resolved.size > MAX_ORIG_CONTRACT_DECODE_BYTES) {
+    return {
+      ok: false,
+      code: "patch-orig-too-large",
+      message: `target symbol "${resolved.symbol}" is ${String(resolved.size)} bytes, exceeding the ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
+    };
+  }
 
   // 2b. Re-run target isolation checks inside apply (ICF aliases, tail sharing, sibling interior
   //     branches) so a hand-written manifest can never bypass check's isolation invariants.
@@ -253,12 +307,445 @@ export function applyNativePatch(
   }
   const argContract = acValidated.contract;
 
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
+  let normalizedClobberAssumption: NativePatchClobberAssumption | null = null;
+  if (manifest.clobber_assumption !== undefined) {
+    const caRes = validateClobberAssumption(manifest.clobber_assumption, manifest.target, symbolBinding);
+    if (caRes.ok === false) {
+      return { ok: false, code: caRes.code, message: caRes.message };
+    }
+    normalizedClobberAssumption = caRes.normalized;
+  }
+
+  let normalizedStructBounds: NativePatchStructBounds | null = null;
+  if (manifest.struct_bounds !== undefined) {
+    const sbRes = validateStructBounds(manifest.struct_bounds, manifest.target, manifest.abi, argContract);
+    if (sbRes.ok === false) {
+      return { ok: false, code: sbRes.code, message: sbRes.message };
+    }
+    normalizedStructBounds = sbRes.normalized;
+  }
+
   const profile = resolveProfileForArch(arch, manifest.profile) ?? defaultProfileForArch(arch);
   if (profile.id !== manifest.profile) {
     return {
       ok: false,
       code: "unknown-profile",
       message: `unknown profile "${manifest.profile}" for target ${arch.id}`,
+    };
+  }
+
+  if (manifest.placement === "new-segment") {
+    const layoutRes = readElf64LayoutForNewSegment(elfBytes, manifest.target);
+    if (layoutRes.ok === false) {
+      return { ok: false, code: layoutRes.code, message: layoutRes.message };
+    }
+    const layout = layoutRes.layout;
+    const fastVa = manifest.fast_vaddr !== undefined ? parseHexVa(manifest.fast_vaddr) : null;
+    if (fastVa === null || manifest.append_pages === undefined) {
+      return { ok: false, code: "manifest-invalid", message: "new-segment manifest requires fast_vaddr and append_pages" };
+    }
+
+    const apRes = validateAppendedPagesAndHeaders(
+      elfBytes,
+      layout,
+      manifest.splices,
+      manifest.append_pages,
+      fastVa,
+    );
+    if (apRes.ok === false) {
+      return { ok: false, code: apRes.code, message: apRes.message };
+    }
+    const codeRxBytes = apRes.codeRxBytes;
+
+    // Re-run address-taken audit inside apply (fail-closed unless manifest declares direct_callers_only: true).
+    const addrRes = auditTargetAddressTaken(
+      elfBytes,
+      parsed,
+      arch,
+      resolved.vaddr,
+      resolved.vaddr + resolved.size,
+    );
+    if (addrRes.ok === false) {
+      return { ok: false, code: addrRes.code, message: addrRes.message };
+    }
+    if (addrRes.refs.length > 0 && manifest.direct_callers_only !== true) {
+      const firstRef = addrRes.refs[0]!;
+      return {
+        ok: false,
+        code: "target-address-taken",
+        message: `target "${resolved.symbol}" is address-taken or exported (${firstRef.kind} at ${firstRef.vaddr}); manifest must opt into direct_callers_only: true`,
+      };
+    }
+
+    const relocRes = collectRelocTargetVaRanges(elfBytes);
+    if (relocRes.ok === false) {
+      return { ok: false, code: relocRes.code, message: relocRes.message };
+    }
+
+    // Re-enumerate verified direct call sites inside apply so a hand-crafted manifest cannot
+    // splice a non-executable section (.rodata/.data) or an `0xe8` byte inside an immediate.
+    const verifiedSitesRes = enumerateDirectCallSites(
+      elfBytes,
+      parsed,
+      arch,
+      layout,
+      resolved.vaddr,
+      resolved.vaddr + resolved.size,
+      fastVa,
+    );
+    if (verifiedSitesRes.ok === false) {
+      return { ok: false, code: verifiedSitesRes.code, message: verifiedSitesRes.message };
+    }
+    const verifiedSiteByOff = new Map<number, { vaddr: number; length: number }>();
+    for (let i = 0; i < verifiedSitesRes.sites.length; i++) {
+      const vs = verifiedSitesRes.sites[i]!;
+      verifiedSiteByOff.set(vs.fileOffset, { vaddr: vs.vaddr, length: vs.length });
+    }
+
+    const decodedSplicesNs: { splice: NativePatchSplice; newBytes: number[] }[] = [];
+    const seenCallSiteOffsets = new Set<number>();
+    const origSlotStart = resolved.fileOffset;
+    const origSlotEnd = resolved.fileOffset + resolved.size;
+
+    for (let i = 0; i < manifest.splices.length; i++) {
+      const sp = manifest.splices[i] as NativePatchSplice;
+      const expBytes = hexToBytesStrict(sp.expected_hex);
+      const newBytes = hexToBytesStrict(sp.new_hex);
+      if (expBytes === null || newBytes === null) {
+        return { ok: false, code: "manifest-invalid", message: `bad hex in splice "${sp.label}"` };
+      }
+      if (!bytesEqualSlice(elfBytes, sp.file_offset, expBytes)) {
+        return {
+          ok: false,
+          code: "expected-bytes-mismatch",
+          message: `splice "${sp.label}" expected_hex does not match input binary at offset ${String(sp.file_offset)}`,
+          offset: sp.file_offset,
+        };
+      }
+      // Untouched original invariant: no splice in new-segment mode may modify `[orig_va, orig_va + orig_size)`.
+      if (sp.file_offset < origSlotEnd && origSlotStart < sp.file_offset + sp.length) {
+        return {
+          ok: false,
+          code: "orig-slot-must-stay-untouched",
+          message: `splice "${sp.label}" overlaps untouched original target "${resolved.symbol}" at file offset ${String(sp.file_offset)}`,
+          offset: sp.file_offset,
+        };
+      }
+      // RELRO protection: no splice may modify PT_GNU_RELRO bytes.
+      for (let r = 0; r < layout.relroFileRanges.length; r++) {
+        const rr = layout.relroFileRanges[r]!;
+        if (sp.file_offset < rr.end && rr.start < sp.file_offset + sp.length) {
+          return {
+            ok: false,
+            code: "elf-relro-or-nx-violated",
+            message: `splice "${sp.label}" overlaps PT_GNU_RELRO`,
+            offset: sp.file_offset,
+          };
+        }
+      }
+      if (sp.kind === "call_site") {
+        const verifiedEntry = verifiedSiteByOff.get(sp.file_offset);
+        const siteVaCheck = parseHexVa(sp.vaddr);
+        if (
+          verifiedEntry === undefined ||
+          siteVaCheck === null ||
+          verifiedEntry.vaddr !== siteVaCheck ||
+          verifiedEntry.length !== sp.length
+        ) {
+          return {
+            ok: false,
+            code: "call-site-unverified",
+            message: `call_site "${sp.label}" at offset ${String(sp.file_offset)} (vaddr ${sp.vaddr}) is not a verified direct call/tail-jump instruction targeting "${resolved.symbol}"`,
+            offset: sp.file_offset,
+          };
+        }
+        const csCheck = validateCallSiteSplice(elfBytes, arch, sp, resolved.vaddr, fastVa);
+        if (csCheck.ok === false) {
+          return { ok: false, code: csCheck.code, message: csCheck.message, offset: sp.file_offset };
+        }
+        const siteVa = parseHexVa(sp.vaddr) as number;
+        for (let r = 0; r < relocRes.ranges.length; r++) {
+          const rr = relocRes.ranges[r]!;
+          if (siteVa < rr.end && rr.start < siteVa + sp.length) {
+            return {
+              ok: false,
+              code: "reloc-overlap",
+              message: `call_site "${sp.label}" overlaps a dynamic relocation`,
+              offset: sp.file_offset,
+            };
+          }
+        }
+        const excl = checkSpliceFileMappingExclusivity(
+          parsed.loadSegments,
+          sp.file_offset,
+          sp.length,
+          siteVa,
+          sp.label,
+        );
+        if (excl.ok === false) {
+          return { ok: false, code: excl.code, message: excl.message, offset: excl.offset };
+        }
+        seenCallSiteOffsets.add(sp.file_offset);
+      }
+      decodedSplicesNs.push({ splice: sp, newBytes });
+    }
+
+    // Fail closed if the manifest omitted any discovered direct call site targeting `orig_va`.
+    for (const [siteOff, siteInfo] of verifiedSiteByOff) {
+      if (!seenCallSiteOffsets.has(siteOff)) {
+        return {
+          ok: false,
+          code: "call-site-missing",
+          message: `manifest omits verified direct call site at ${formatHexVa(siteInfo.vaddr)} (file offset ${String(siteOff)}) targeting "${resolved.symbol}"`,
+          offset: siteOff,
+        };
+      }
+    }
+
+    const padCheckNs = checkEntryLandingPad(arch, resolved.codeBytes, codeRxBytes);
+    if (padCheckNs.ok === false) {
+      return { ok: false, code: padCheckNs.code, message: padCheckNs.message, offset: padCheckNs.offset };
+    }
+
+    const replRes = validateNewSegmentReplacementAndFallback(
+      arch,
+      codeRxBytes,
+      fastVa,
+      resolved.vaddr,
+      profile,
+      manifest.abi,
+      argContract,
+      normalizedStructBounds,
+    );
+    if (replRes.ok === false) {
+      return { ok: false, code: replRes.code, message: replRes.message };
+    }
+
+    const empResNs = verifyEmpiricalPatchContract({
+      arch,
+      origBytes: resolved.codeBytes,
+      replacementInsns: replRes.decodedInsns,
+      replacementByteLength: codeRxBytes.length,
+      replacementStackBytes: 0,
+      abiId: manifest.abi,
+      argContract,
+      clobberAssumption: normalizedClobberAssumption,
+      structBounds: normalizedStructBounds,
+    });
+    if (empResNs.ok === false) {
+      return { ok: false, code: empResNs.code, message: empResNs.message };
+    }
+
+    // Stamp ONLY author-committed splices and append_pages (zero synthesis).
+    const outputNs = new Uint8Array(manifest.expected_output_bytes);
+    outputNs.set(elfBytes, 0);
+    for (let i = 0; i < decodedSplicesNs.length; i++) {
+      const entry = decodedSplicesNs[i]!;
+      const off = entry.splice.file_offset;
+      for (let k = 0; k < entry.newBytes.length; k++) {
+        outputNs[off + k] = entry.newBytes[k] as number;
+      }
+    }
+    for (let i = 0; i < manifest.append_pages.length; i++) {
+      const ap = manifest.append_pages[i] as NativePatchAppendPage;
+      const pb = hexToBytesStrict(ap.hex);
+      if (pb === null) {
+        return { ok: false, code: "manifest-invalid", message: `bad hex in append_pages "${ap.label}"` };
+      }
+      for (let k = 0; k < pb.length; k++) {
+        outputNs[ap.file_offset + k] = pb[k] as number;
+      }
+    }
+
+    const actualOutShaNs = hashBinaryBytes(outputNs);
+    if (actualOutShaNs !== manifest.expected_output_sha256) {
+      return {
+        ok: false,
+        code: "rederivation-mismatch",
+        message: `patched output digest ${actualOutShaNs} does not match manifest expected_output_sha256 ${manifest.expected_output_sha256}`,
+      };
+    }
+
+    const postInspectNs = inspectForeignElf(outputNs, {
+      expectedTarget: manifest.target,
+      requireHardening: true,
+      maxSymbols: 0,
+    });
+    if (postInspectNs.ok === false) {
+      return {
+        ok: false,
+        code: postInspectNs.code,
+        message: `post-splice hardening check failed: ${postInspectNs.message}`,
+        failed_checks: "failed_checks" in postInspectNs ? postInspectNs.failed_checks : undefined,
+      };
+    }
+
+    const combinedContractShaNs =
+      normalizedClobberAssumption === null && normalizedStructBounds === null
+        ? computeArgContractSha256(argContract)
+        : sha256TextHex(
+            computeArgContractSha256(argContract) +
+              "\n" +
+              computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+          );
+    const provenanceNs = buildSymbolSubjectAndProvenance(resolved, {
+      profileId: profile.id,
+      abiId: manifest.abi,
+      signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
+      callerStackBytes: 0,
+      contractSha256: combinedContractShaNs,
+      verifiedCallees: [],
+    });
+
+    const codePage = manifest.append_pages.find((p) => p.kind === "code_rx")!;
+    const codeSpliceShaNs = computeCodeSpliceSha256(
+      codePage.file_offset,
+      codePage.vaddr,
+      "",
+      codePage.hex,
+    );
+
+    const fuzzEvNs = options.fuzzEvidence ?? null;
+    const proofEvNs = options.proofEvidence ?? null;
+    const evalKeyNs = options.evaluatorKey !== undefined ? options.evaluatorKey : readEvaluatorKey();
+    const expectedBindingNs = {
+      target: manifest.target,
+      abi: manifest.abi,
+      arg_contract_kind: argContract.kind,
+      target_symbol: resolved.symbol,
+      target_vaddr: formatHexVa(resolved.vaddr),
+      input_binary_sha256: manifest.input_binary_sha256,
+      expected_output_sha256: manifest.expected_output_sha256,
+      code_splice_sha256: codeSpliceShaNs,
+      verification_subject_digest: provenanceNs.subject.verification_subject_digest,
+    };
+
+    let verifiedTierNs: NativePatchAssuranceTier = "safety-only";
+    let fuzzEvidenceShaNs: string | null = null;
+    let proofEvidenceShaNs: string | null = null;
+    let fuzzSummaryNs: ReceiptFuzzSummary | null = null;
+    let proofSummaryNs: ReceiptProofSummary | null = null;
+
+    if (manifest.assurance_tier === "safety-only") {
+      if (fuzzEvNs !== null || proofEvNs !== null) {
+        return {
+          ok: false,
+          code: "unexpected-assurance-evidence",
+          message: 'manifest declares assurance_tier "safety-only", which does not accept --fuzz-evidence or --proof-evidence',
+        };
+      }
+      verifiedTierNs = "safety-only";
+    } else if (manifest.assurance_tier === "differential-tested") {
+      if (normalizedStructBounds !== null) {
+        return {
+          ok: false,
+          code: "fuzz-unsupported-convention",
+          message: 'manifest declares struct_bounds, which native-patch-fuzz does not synthesize; "differential-tested" assurance is refused',
+        };
+      }
+      if (proofEvNs !== null) {
+        return {
+          ok: false,
+          code: "unexpected-assurance-evidence",
+          message: 'manifest declares assurance_tier "differential-tested", which does not accept --proof-evidence',
+        };
+      }
+      if (fuzzEvNs === null) {
+        return {
+          ok: false,
+          code: "assurance-evidence-required",
+          message: 'manifest declares assurance_tier "differential-tested"; pass bound evaluator-sealed --fuzz-evidence <path>',
+        };
+      }
+      const fuzzResNs = validateFuzzEvidenceForApply(fuzzEvNs, expectedBindingNs, evalKeyNs);
+      if (fuzzResNs.ok === false) {
+        return { ok: false, code: fuzzResNs.code, message: fuzzResNs.message };
+      }
+      verifiedTierNs = "differential-tested";
+      fuzzEvidenceShaNs = fuzzEvNs.evidence_sha256;
+      fuzzSummaryNs = fuzzResNs.summary;
+    } else {
+      if (fuzzEvNs !== null) {
+        return {
+          ok: false,
+          code: "unexpected-assurance-evidence",
+          message: 'manifest declares assurance_tier "proved-equivalent", which does not accept --fuzz-evidence',
+        };
+      }
+      if (proofEvNs === null) {
+        return {
+          ok: false,
+          code: "assurance-evidence-required",
+          message: 'manifest declares assurance_tier "proved-equivalent"; pass bound evaluator-sealed --proof-evidence <path>',
+        };
+      }
+      const proofResNs = validateProofEvidenceForApply(proofEvNs, expectedBindingNs, evalKeyNs);
+      if (proofResNs.ok === false) {
+        return { ok: false, code: proofResNs.code, message: proofResNs.message };
+      }
+      verifiedTierNs = "proved-equivalent";
+      proofEvidenceShaNs = proofEvNs.evidence_sha256;
+      proofSummaryNs = proofResNs.summary;
+    }
+
+    const callSiteCount = manifest.splices.filter((s) => s.kind === "call_site").length;
+    const assumptionsNs = empResNs.assumptions.slice();
+    assumptionsNs.push(
+      `placement:new-segment fast_va=${formatHexVa(fastVa)} call_sites=${String(callSiteCount)} fallback_jumps=${String(replRes.fallbackCount)}`,
+    );
+    if (manifest.direct_callers_only === true && addrRes.refs.length > 0) {
+      assumptionsNs.push(
+        `direct_callers_only:true address_taken_refs=${String(addrRes.refs.length)} (untouched orig_va serves indirect callers)`,
+      );
+    }
+
+    const receiptNs: NativePatchReceipt = {
+      schema: NATIVE_PATCH_RECEIPT_SCHEMA,
+      whole_image_verified: false,
+      assurance_tier: verifiedTierNs,
+      manifest_assurance_tier: manifest.assurance_tier,
+      target: manifest.target,
+      container: "elf64",
+      placement: "new-segment",
+      target_symbol: resolved.symbol,
+      target_vaddr: formatHexVa(resolved.vaddr),
+      fast_vaddr: formatHexVa(fastVa),
+      profile: profile.id,
+      abi: manifest.abi,
+      arg_contract: argContract,
+      empirical_contract: empResNs.summary,
+      assumptions: assumptionsNs,
+      pre_hardening_ok: true,
+      post_hardening_ok: true,
+      input_binary_sha256: actualInputSha,
+      input_binary_bytes: elfBytes.length,
+      output_binary_sha256: actualOutShaNs,
+      output_binary_bytes: outputNs.length,
+      manifest_sha256: computeManifestSha256(manifest),
+      verification_subject_digest: provenanceNs.subject.verification_subject_digest,
+      fuzz_evidence_sha256: fuzzEvidenceShaNs,
+      fuzz_summary: fuzzSummaryNs,
+      proof_evidence_sha256: proofEvidenceShaNs,
+      proof_summary: proofSummaryNs,
+      splices: manifest.splices,
+    };
+    if (manifest.direct_callers_only === true) receiptNs.direct_callers_only = true;
+
+    return {
+      ok: true,
+      code: "applied",
+      message: `applied ${String(manifest.splices.length)} splice(s) and ${String(manifest.append_pages.length)} appended segment page(s) to "${resolved.symbol}" (fast_va=${formatHexVa(fastVa)}, orig_va untouched) and re-derived exact output digest`,
+      outputBytes: outputNs,
+      receipt: receiptNs,
     };
   }
 
@@ -277,6 +764,8 @@ export function applyNativePatch(
 
   const decodedSplices: { splice: NativePatchSplice; newBytes: number[] }[] = [];
   let hasEhFrameCfaSplice = false;
+  let empiricalSummary: EmpiricalContractSummary | null = null;
+  let assumptionsLedger: string[] = [];
   for (let i = 0; i < manifest.splices.length; i++) {
     const sp = manifest.splices[i] as NativePatchSplice;
     const expBytes = hexToBytesStrict(sp.expected_hex);
@@ -350,6 +839,7 @@ export function applyNativePatch(
         profile,
         manifest.abi,
         argContract,
+        normalizedStructBounds,
       );
       if (leafCheck.ok === false) {
         return {
@@ -360,6 +850,28 @@ export function applyNativePatch(
           bytes_hex: leafCheck.bytes_hex,
         };
       }
+      const empiricalRes = verifyEmpiricalPatchContract({
+        arch,
+        origBytes: resolved.codeBytes,
+        replacementInsns: leafCheck.decodedInsns,
+        replacementByteLength: stripped.length,
+        replacementStackBytes: leafCheck.stackBytes,
+        abiId: leafCheck.abiId,
+        argContract,
+        clobberAssumption: normalizedClobberAssumption,
+        structBounds: normalizedStructBounds,
+      });
+      if (empiricalRes.ok === false) {
+        return {
+          ok: false,
+          code: empiricalRes.code,
+          message: empiricalRes.message,
+          offset: empiricalRes.offset,
+          bytes_hex: empiricalRes.bytes_hex,
+        };
+      }
+      empiricalSummary = empiricalRes.summary;
+      assumptionsLedger = empiricalRes.assumptions;
     } else {
       hasEhFrameCfaSplice = true;
       // `eh_frame_cfa` splice: must match the exact FDE CFA range and write strictly DW_CFA_nop (0x00).
@@ -443,19 +955,139 @@ export function applyNativePatch(
     };
   }
 
+  if (empiricalSummary === null) {
+    return {
+      ok: false,
+      code: "manifest-invalid",
+      message: 'manifest must include a validated "code" splice',
+    };
+  }
+
+  const combinedContractSha =
+    normalizedClobberAssumption === null && normalizedStructBounds === null
+      ? computeArgContractSha256(argContract)
+      : sha256TextHex(
+          computeArgContractSha256(argContract) +
+            "\n" +
+            computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+        );
+
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: profile.id,
     abiId: manifest.abi,
     signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: computeArgContractSha256(argContract),
+    contractSha256: combinedContractSha,
     verifiedCallees: [],
   });
+
+  // 7. Strict 3-tier assurance enforcement (`safety-only` / `differential-tested` / `proved-equivalent`).
+  //    Never trust `manifest.assurance_tier` without bound, evaluator-sealed evidence.
+  let codeSpliceForEvidence: NativePatchSplice | null = null;
+  for (let i = 0; i < manifest.splices.length; i++) {
+    const sp = manifest.splices[i] as NativePatchSplice;
+    if (sp.kind === "code") {
+      codeSpliceForEvidence = sp;
+      break;
+    }
+  }
+  const codeSpliceSha =
+    codeSpliceForEvidence !== null
+      ? computeCodeSpliceSha256(
+          codeSpliceForEvidence.file_offset,
+          codeSpliceForEvidence.vaddr,
+          codeSpliceForEvidence.expected_hex,
+          codeSpliceForEvidence.new_hex,
+        )
+      : "sha256:" + "0".repeat(64);
+  const expectedBinding = {
+    target: manifest.target,
+    abi: manifest.abi,
+    arg_contract_kind: argContract.kind,
+    target_symbol: manifest.target_symbol,
+    target_vaddr: manifest.target_vaddr,
+    input_binary_sha256: actualInputSha,
+    expected_output_sha256: actualOutSha,
+    code_splice_sha256: codeSpliceSha,
+    verification_subject_digest: provenance.subject.verification_subject_digest,
+  };
+  const fuzzEv = options.fuzzEvidence ?? null;
+  const proofEv = options.proofEvidence ?? null;
+  const evalKey = options.evaluatorKey !== undefined ? options.evaluatorKey : readEvaluatorKey();
+
+  let verifiedTier: NativePatchAssuranceTier = "safety-only";
+  let fuzzEvidenceSha: string | null = null;
+  let fuzzSummary: ReceiptFuzzSummary | null = null;
+  let proofEvidenceSha: string | null = null;
+  let proofSummary: ReceiptProofSummary | null = null;
+
+  if (manifest.assurance_tier === "safety-only") {
+    if (fuzzEv !== null || proofEv !== null) {
+      return {
+        ok: false,
+        code: "unexpected-assurance-evidence",
+        message: 'manifest declares assurance_tier "safety-only", which does not accept --fuzz-evidence or --proof-evidence',
+      };
+    }
+    verifiedTier = "safety-only";
+  } else if (manifest.assurance_tier === "differential-tested") {
+    if (normalizedStructBounds !== null) {
+      return {
+        ok: false,
+        code: "fuzz-unsupported-convention",
+        message: 'manifest declares struct_bounds, which native-patch-fuzz does not synthesize; "differential-tested" assurance is refused for struct-bound patches',
+      };
+    }
+    if (proofEv !== null) {
+      return {
+        ok: false,
+        code: "unexpected-assurance-evidence",
+        message: 'manifest declares assurance_tier "differential-tested", which does not accept --proof-evidence',
+      };
+    }
+    if (fuzzEv === null) {
+      return {
+        ok: false,
+        code: "assurance-evidence-required",
+        message: 'manifest declares assurance_tier "differential-tested"; pass bound evaluator-sealed --fuzz-evidence <path>',
+      };
+    }
+    const fuzzRes = validateFuzzEvidenceForApply(fuzzEv, expectedBinding, evalKey);
+    if (fuzzRes.ok === false) {
+      return { ok: false, code: fuzzRes.code, message: fuzzRes.message };
+    }
+    verifiedTier = "differential-tested";
+    fuzzEvidenceSha = fuzzEv.evidence_sha256;
+    fuzzSummary = fuzzRes.summary;
+  } else {
+    // manifest.assurance_tier === "proved-equivalent"
+    if (fuzzEv !== null) {
+      return {
+        ok: false,
+        code: "unexpected-assurance-evidence",
+        message: 'manifest declares assurance_tier "proved-equivalent", which does not accept --fuzz-evidence',
+      };
+    }
+    if (proofEv === null) {
+      return {
+        ok: false,
+        code: "assurance-evidence-required",
+        message: 'manifest declares assurance_tier "proved-equivalent"; pass bound evaluator-sealed --proof-evidence <path>',
+      };
+    }
+    const proofRes = validateProofEvidenceForApply(proofEv, expectedBinding, evalKey);
+    if (proofRes.ok === false) {
+      return { ok: false, code: proofRes.code, message: proofRes.message };
+    }
+    verifiedTier = "proved-equivalent";
+    proofEvidenceSha = proofEv.evidence_sha256;
+    proofSummary = proofRes.summary;
+  }
 
   const receipt: NativePatchReceipt = {
     schema: NATIVE_PATCH_RECEIPT_SCHEMA,
     whole_image_verified: false,
-    assurance_tier: "safety-only",
+    assurance_tier: verifiedTier,
     manifest_assurance_tier: manifest.assurance_tier,
     target: manifest.target,
     container: "elf64",
@@ -465,6 +1097,8 @@ export function applyNativePatch(
     profile: manifest.profile,
     abi: manifest.abi,
     arg_contract: argContract,
+    empirical_contract: empiricalSummary,
+    assumptions: assumptionsLedger,
     pre_hardening_ok: true,
     post_hardening_ok: true,
     input_binary_sha256: actualInputSha,
@@ -473,6 +1107,10 @@ export function applyNativePatch(
     output_binary_bytes: output.length,
     manifest_sha256: computeManifestSha256(manifest),
     verification_subject_digest: provenance.subject.verification_subject_digest,
+    fuzz_evidence_sha256: fuzzEvidenceSha,
+    fuzz_summary: fuzzSummary,
+    proof_evidence_sha256: proofEvidenceSha,
+    proof_summary: proofSummary,
     splices: manifest.splices,
   };
 
@@ -510,7 +1148,41 @@ export function revertNativePatch(
     };
   }
 
-  const reverted = new Uint8Array(patchedBytes);
+  if (manifest.placement === "new-segment") {
+    if (manifest.append_pages === undefined || manifest.append_pages.length === 0) {
+      return { ok: false, code: "manifest-invalid", message: "new-segment manifest missing append_pages" };
+    }
+    const coveredTail = new Uint8Array(patchedBytes.length - manifest.input_binary_bytes);
+    for (let i = 0; i < manifest.append_pages.length; i++) {
+      const ap = manifest.append_pages[i] as NativePatchAppendPage;
+      const pb = hexToBytesStrict(ap.hex);
+      if (pb === null) {
+        return { ok: false, code: "manifest-invalid", message: `bad hex in append_pages "${ap.label}"` };
+      }
+      if (!bytesEqualSlice(patchedBytes, ap.file_offset, pb)) {
+        return {
+          ok: false,
+          code: "patched-bytes-mismatch",
+          message: `append_pages "${ap.label}" bytes do not match patched binary at offset ${String(ap.file_offset)}`,
+          offset: ap.file_offset,
+        };
+      }
+      const relStart = ap.file_offset - manifest.input_binary_bytes;
+      for (let k = 0; k < pb.length; k++) coveredTail[relStart + k] = 1;
+    }
+    for (let k = 0; k < coveredTail.length; k++) {
+      if (coveredTail[k] === 0 && patchedBytes[manifest.input_binary_bytes + k] !== 0) {
+        return {
+          ok: false,
+          code: "patched-padding-mismatch",
+          message: `non-zero byte in appended alignment gap at offset ${String(manifest.input_binary_bytes + k)}`,
+          offset: manifest.input_binary_bytes + k,
+        };
+      }
+    }
+  }
+
+  const reverted = new Uint8Array(patchedBytes.subarray(0, manifest.input_binary_bytes));
   for (let i = 0; i < manifest.splices.length; i++) {
     const sp = manifest.splices[i] as NativePatchSplice;
     const newBytes = hexToBytesStrict(sp.new_hex);

@@ -32,25 +32,51 @@ import {
   bytesToHexLower,
   computeArgContractSha256,
   computeExpectedOutputDigest,
+  computeExtraContractsSha256,
   formatHexVa,
   hashBinaryBytes,
   inspectEhFrameFdeForTarget,
+  type NativePatchAppendPage,
   type NativePatchArgContract,
+  type NativePatchClobberAssumption,
   type NativePatchManifest,
+  type NativePatchPlacement,
   type NativePatchSplice,
+  type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
-import type { ForeignTargetId } from "./subject.ts";
+import {
+  auditTargetAddressTaken,
+  buildElfHeaderPhdrSplices,
+  buildRelocatedPhtBytes,
+  enumerateDirectCallSites,
+  readElf64LayoutForNewSegment,
+  validateNewSegmentReplacementAndFallback,
+  type AddressTakenRef,
+} from "./native-patch-callsites.ts";
+import {
+  MAX_ORIG_CONTRACT_DECODE_BYTES,
+  applyStructBoundsToVerifyContext,
+  validateClobberAssumption,
+  validateStructBounds,
+  verifyEmpiricalPatchContract,
+  type EmpiricalContractSummary,
+} from "./patch-contract.ts";
+import { sha256TextHex, type ForeignTargetId } from "./subject.ts";
 
-const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
+export const MAX_SIBLING_SCAN_BYTES = 16 * 1024 * 1024;
 
 export type NativePatchCheckOptions = {
   symbol: string;
   symbolVa?: number | null;
   replacementBytes: readonly number[];
   expectedTarget?: ForeignTargetId | null;
+  placement?: NativePatchPlacement;
+  allowDirectCallersOnly?: boolean;
   abi?: string | null;
   profile?: LeafProfile | null;
   argContract?: NativePatchArgContract;
+  clobberAssumption?: NativePatchClobberAssumption | null;
+  structBounds?: NativePatchStructBounds | null;
 };
 
 export type NativePatchCheckSuccess = {
@@ -83,11 +109,17 @@ export type NativePatchCheckSuccess = {
     stack_bytes: 0;
     calls: 0;
   };
+  empirical_contract: EmpiricalContractSummary;
+  assumptions: string[];
   eh_frame: {
     fde_found: boolean;
     cfa_updated: boolean;
   };
   verification_subject_digest: string;
+  fast_vaddr?: string;
+  direct_call_sites?: number;
+  fallback_jumps?: number;
+  address_taken_refs?: AddressTakenRef[];
   proposed_manifest: NativePatchManifest;
 };
 
@@ -111,6 +143,8 @@ export type FramelessLeafCheckResult =
       instructionCount: number;
       profileId: string;
       abiId: string;
+      decodedInsns: readonly DecodedInsn[];
+      stackBytes: number;
     }
   | {
       ok: false;
@@ -274,6 +308,7 @@ export function verifyFramelessLeafReplacement(
   profile: LeafProfile,
   abiArg: string | null,
   argContract: NativePatchArgContract = { kind: "opaque-ints" },
+  structBounds: NativePatchStructBounds | null = null,
 ): FramelessLeafCheckResult {
   if (replacementBytes.length === 0) {
     return { ok: false, code: "empty-replacement", message: "replacement bytes must be non-empty" };
@@ -394,6 +429,8 @@ export function verifyFramelessLeafReplacement(
     return { ok: false, code: abiCtx.code, message: abiCtx.message };
   }
 
+  const verifyCtxWithBounds = applyStructBoundsToVerifyContext(abiCtx.verifyCtx, structBounds);
+
   const verified = verifyLeaf(
     replacementBytes,
     effectiveProfile,
@@ -403,7 +440,7 @@ export function verifyFramelessLeafReplacement(
     "bytes",
     null,
     null,
-    abiCtx.verifyCtx,
+    verifyCtxWithBounds,
   );
   if (verified.ok === false) {
     return {
@@ -427,6 +464,8 @@ export function verifyFramelessLeafReplacement(
     instructionCount: decoded.insns.length,
     profileId: effectiveProfile.id,
     abiId: abiCtx.spec.id,
+    decodedInsns: decoded.insns,
+    stackBytes: verified.facts.stackBytes,
   };
 }
 
@@ -522,8 +561,11 @@ function x64RawBranchInteriorTarget(
  * for any direct branch or call targeting `(targetVa, targetEnd)`.
  *
  * Because unsymbolized regions have no guaranteed instruction boundary at offset 0 on
- * variable-length ISAs, x86-64 checks every byte offset for relative branch/call opcodes
- * while AArch64 checks every 4-byte aligned instruction word.
+ * variable-length ISAs, x86-64 checks every byte offset starting in `[0, size)` while allowing
+ * instruction bytes/displacements to read up to `segFileEnd` (the end of the containing
+ * executable `PT_LOAD` segment) so an instruction starting in a gap whose displacement bytes
+ * straddle into the following symbol is still decoded in full. AArch64 checks every 4-byte
+ * aligned instruction word starting in `[0, size)` up to `segFileEnd`.
  */
 function scanUnsymbolizedRegionForInteriorBranch(
   arch: ArchDescriptor,
@@ -531,23 +573,24 @@ function scanUnsymbolizedRegionForInteriorBranch(
   fileOffset: number,
   baseVa: number,
   size: number,
+  segFileEnd: number,
   targetVa: number,
   targetEnd: number,
 ): number | null {
   if (size <= 0 || fileOffset < 0 || fileOffset + size > elfBytes.length) {
     return null;
   }
+  const bufEnd = Math.min(elfBytes.length, Math.max(fileOffset + size, segFileEnd));
   if (arch.id === "linux-aarch64") {
     const rem = baseVa % 4;
     const startOff = rem === 0 ? 0 : 4 - rem;
-    for (let off = startOff; off + 4 <= size; off += 4) {
+    for (let off = startOff; off < size && fileOffset + off + 4 <= bufEnd; off += 4) {
       const word = readU32LE(elfBytes, fileOffset + off);
       const hit = arm64InteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
       if (hit !== null) return hit;
     }
     return null;
   }
-  const bufEnd = fileOffset + size;
   for (let off = 0; off < size; off++) {
     const hit = x64RawBranchInteriorTarget(elfBytes, fileOffset, bufEnd, off, baseVa, targetVa, targetEnd);
     if (hit !== null) return hit;
@@ -559,11 +602,15 @@ function scanUnsymbolizedRegionForInteriorBranch(
  * Scans a sibling byte range `[fileOffset, fileOffset + size)` at `baseVa` for any direct
  * branch or call landing inside `(targetVa, targetEnd)`.
  *
+ * Allows decoding instructions that start inside `[0, size)` to read trailing displacement
+ * bytes past `size` up to `segFileEnd` (max 15 bytes on x86-64, 4 bytes on AArch64) so
+ * symbol metadata splitting an instruction across a symbol boundary cannot hide a branch.
+ *
  * Never aborts or skips a sibling when an unsupported instruction is encountered:
- * - On AArch64, walks every 4-byte word checking all architectural PC-relative branch encodings.
+ * - On AArch64, walks every 4-byte word starting in `[0, size)` checking all architectural PC-relative branches.
  * - On x86-64, decodes instruction-by-instruction via `decodeOneX64`; if an unsupported
- *   instruction fails to decode at `off`, checks raw relative branch/call opcodes at `off`
- *   and steps forward by 1 byte to re-synchronize rather than skipping the rest of the sibling.
+ *   instruction fails to decode at `off`, checks raw relative branch/call opcodes for every
+ *   remaining byte offset starting in `[off, size)` up to `bufEnd`.
  */
 function scanSiblingForInteriorBranch(
   arch: ArchDescriptor,
@@ -571,14 +618,16 @@ function scanSiblingForInteriorBranch(
   fileOffset: number,
   baseVa: number,
   size: number,
+  segFileEnd: number,
   targetVa: number,
   targetEnd: number,
 ): number | null {
   if (size <= 0 || fileOffset < 0 || fileOffset + size > elfBytes.length) {
     return null;
   }
+  const bufEnd = Math.min(elfBytes.length, Math.max(fileOffset + size, segFileEnd));
   if (arch.id === "linux-aarch64") {
-    for (let off = 0; off + 4 <= size; off += 4) {
+    for (let off = 0; off < size && fileOffset + off + 4 <= bufEnd; off += 4) {
       const word = readU32LE(elfBytes, fileOffset + off);
       const hit = arm64InteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
       if (hit !== null) return hit;
@@ -586,16 +635,19 @@ function scanSiblingForInteriorBranch(
     return null;
   }
 
+  // Read up to 15 trailing bytes past `size` (clamped by `bufEnd`) so an x86-64 instruction
+  // starting near the end of `[0, size)` can still finish decoding across a symbol boundary.
+  const readLen = Math.min(bufEnd - fileOffset, size + 15);
   const slice: number[] = [];
-  for (let k = 0; k < size; k++) slice.push(elfBytes[fileOffset + k] as number);
+  for (let k = 0; k < readLen; k++) slice.push(elfBytes[fileOffset + k] as number);
   let off = 0;
-  while (off < slice.length) {
+  while (off < size) {
     const dec = decodeOneX64(slice, off);
     if ("ok" in dec || dec.length <= 0 || off + dec.length > slice.length) {
       // Instruction-boundary sync is lost after an unsupported instruction; scan every
-      // remaining byte offset so trailing bytes of the unsupported instruction (e.g. `0b`
-      // in `ud2` `0f 0b`) can never falsely swallow a subsequent branch opcode.
-      for (let k = off; k < slice.length; k++) {
+      // remaining byte offset starting in `[off, size)` (allowing displacement reads up to
+      // `slice.length`) so trailing bytes or symbol boundaries cannot hide a branch opcode.
+      for (let k = off; k < size; k++) {
         const rawHit = x64RawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
         if (rawHit !== null) return rawHit;
       }
@@ -604,6 +656,16 @@ function scanSiblingForInteriorBranch(
     if (dec.branchTarget !== null) {
       const dest = baseVa + dec.branchTarget;
       if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    if (off + dec.length > size) {
+      // Instruction straddles the symbol's declared end boundary: always run the raw bytewise
+      // interior-branch scan across its bytes in `[off, size)` so an embedded branch (e.g.
+      // `eb rel8` inside a straddling immediate) cannot hide behind read-ahead decoding.
+      for (let k = off; k < size; k++) {
+        const rawHit = x64RawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
+        if (rawHit !== null) return rawHit;
+      }
+      return null;
     }
     off += dec.length;
   }
@@ -713,10 +775,10 @@ export function checkTargetSymbolIsolation(
     const entry = execSyms[i]!;
     const s = entry.sym;
     if (s.vaddr === targetVa) continue;
+    const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
+    if (seg === null) continue;
     let spanSize = s.size;
     if (spanSize <= 0) {
-      const seg = findContainingExecSegment(parsed.loadSegments, s.vaddr);
-      if (seg === null) continue;
       let endVa = seg.vaddr + seg.fileSize;
       const nh = nextHigherVa[i] as number;
       if (nh > s.vaddr && nh < endVa) {
@@ -728,11 +790,12 @@ export function checkTargetSymbolIsolation(
       spanSize = endVa - s.vaddr;
       if (spanSize <= 0) continue;
     }
+    const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
     coveredIntervals.push({ start: s.vaddr, end: s.vaddr + spanSize });
-    // Key dedupe by `(vaddr, fileOffset, spanSize)`: relative branch targets depend on the
-    // instruction's virtual address, so identical file bytes mapped at a different executable
-    // VA must still be scanned independently.
-    const spanKey = String(s.vaddr) + ":" + String(entry.fileOffset) + ":" + String(spanSize);
+    // Key dedupe by `(vaddr, fileOffset, spanSize, segFileEnd)`: relative branch targets depend on
+    // the instruction's virtual address, and straddling instructions read up to `segFileEnd`.
+    const spanKey =
+      String(s.vaddr) + ":" + String(entry.fileOffset) + ":" + String(spanSize) + ":" + String(segFileEnd);
     if (seenSpans.has(spanKey)) continue;
     seenSpans.add(spanKey);
 
@@ -757,6 +820,7 @@ export function checkTargetSymbolIsolation(
       entry.fileOffset,
       s.vaddr,
       spanSize,
+      segFileEnd,
       targetVa,
       targetEnd,
     );
@@ -807,12 +871,14 @@ export function checkTargetSymbolIsolation(
           message: `executable code exceeds ${String(MAX_SIBLING_SCAN_BYTES)}-byte isolation scan cap`,
         };
       }
+      const segFileEnd = Math.min(elfBytes.length, seg.fileOffset + seg.fileSize);
       const hit = scanUnsymbolizedRegionForInteriorBranch(
         arch,
         elfBytes,
         gapFileOffset,
         gapStart,
         gapSize,
+        segFileEnd,
         targetVa,
         targetEnd,
       );
@@ -957,6 +1023,261 @@ export function checkNativePatch(
     });
   }
   const resolved = resolvedRes.resolved;
+  if (resolved.size > MAX_ORIG_CONTRACT_DECODE_BYTES) {
+    return failCheck(
+      "patch-orig-too-large",
+      `target symbol "${resolved.symbol}" is ${String(resolved.size)} bytes, exceeding the ${String(MAX_ORIG_CONTRACT_DECODE_BYTES)}-byte empirical decode cap`,
+    );
+  }
+
+  const placement: NativePatchPlacement = options.placement ?? "in-place";
+
+  if (placement === "new-segment") {
+    // Phase 3 PR 3.1: keep `orig_va` 100% untouched, place replacement at `fast_va` in a new
+    // `PF_R|PF_X` `PT_LOAD` past `.bss` (with relocated PHT in a new `PF_R` `PT_LOAD`), audit
+    // address-taken references fail-closed unless `--allow-direct-callers-only` is set, and
+    // retarget every verified direct call/tail-jump site from `orig_va` to `fast_va`.
+    const layoutRes = readElf64LayoutForNewSegment(elfBytes, parsed.target);
+    if (layoutRes.ok === false) {
+      return failCheck(layoutRes.code, layoutRes.message);
+    }
+    const layout = layoutRes.layout;
+
+    // Entry landing-pad preservation (if `orig_va` starts with endbr64/bti, require it on `fast_va`).
+    const padCheckNs = checkEntryLandingPad(arch, resolved.codeBytes, options.replacementBytes);
+    if (padCheckNs.ok === false) {
+      return failCheck(padCheckNs.code, padCheckNs.message, {
+        offset: padCheckNs.offset,
+        bytes_hex: padCheckNs.bytes_hex,
+      });
+    }
+
+    let symbolBindingNs: "local" | "global" | "weak" | "other" = "other";
+    for (let i = 0; i < parsed.symbols.length; i++) {
+      const s = parsed.symbols[i] as ElfSymbolEntry;
+      if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+        symbolBindingNs = s.binding;
+        break;
+      }
+    }
+
+    const argContractNs: NativePatchArgContract = options.argContract ?? { kind: "opaque-ints" };
+    let normalizedClobberNs: NativePatchClobberAssumption | null = null;
+    if (options.clobberAssumption !== undefined && options.clobberAssumption !== null) {
+      const caRes = validateClobberAssumption(options.clobberAssumption, parsed.target, symbolBindingNs);
+      if (caRes.ok === false) return failCheck(caRes.code, caRes.message);
+      normalizedClobberNs = caRes.normalized;
+    }
+
+    const abiIdNs = options.abi ?? (arch.id === "linux-aarch64" ? "aapcs64" : "sysv");
+    const profileNs = options.profile ?? defaultProfileForArch(arch);
+
+    let normalizedStructNs: NativePatchStructBounds | null = null;
+    if (options.structBounds !== undefined && options.structBounds !== null) {
+      const sbRes = validateStructBounds(options.structBounds, parsed.target, abiIdNs, argContractNs);
+      if (sbRes.ok === false) return failCheck(sbRes.code, sbRes.message);
+      normalizedStructNs = sbRes.normalized;
+    }
+
+    const addrRes = auditTargetAddressTaken(
+      elfBytes,
+      parsed,
+      arch,
+      resolved.vaddr,
+      resolved.vaddr + resolved.size,
+    );
+    if (addrRes.ok === false) {
+      return failCheck(addrRes.code, addrRes.message);
+    }
+    const allowDirectOnly = options.allowDirectCallersOnly === true;
+    if (addrRes.refs.length > 0 && !allowDirectOnly) {
+      const firstRef = addrRes.refs[0]!;
+      return failCheck(
+        "target-address-taken",
+        `target "${resolved.symbol}" at ${formatHexVa(resolved.vaddr)} is address-taken or exported (${firstRef.kind} at ${firstRef.vaddr}: ${firstRef.detail}); pass --allow-direct-callers-only to retarget only verified direct callers`,
+      );
+    }
+
+    const replRes = validateNewSegmentReplacementAndFallback(
+      arch,
+      options.replacementBytes,
+      layout.rxVaddr,
+      resolved.vaddr,
+      profileNs,
+      abiIdNs,
+      argContractNs,
+      normalizedStructNs,
+    );
+    if (replRes.ok === false) {
+      return failCheck(replRes.code, replRes.message);
+    }
+
+    const empiricalResNs = verifyEmpiricalPatchContract({
+      arch,
+      origBytes: resolved.codeBytes,
+      replacementInsns: replRes.decodedInsns,
+      replacementByteLength: options.replacementBytes.length,
+      replacementStackBytes: 0,
+      abiId: abiIdNs,
+      argContract: argContractNs,
+      clobberAssumption: normalizedClobberNs,
+      structBounds: normalizedStructNs,
+    });
+    if (empiricalResNs.ok === false) {
+      return failCheck(empiricalResNs.code, empiricalResNs.message);
+    }
+
+    const sitesRes = enumerateDirectCallSites(
+      elfBytes,
+      parsed,
+      arch,
+      layout,
+      resolved.vaddr,
+      resolved.vaddr + resolved.size,
+      layout.rxVaddr,
+    );
+    if (sitesRes.ok === false) {
+      return failCheck(sitesRes.code, sitesRes.message);
+    }
+
+    const hdrSplices = buildElfHeaderPhdrSplices(elfBytes, layout);
+    const allSplices: NativePatchSplice[] = [];
+    for (let i = 0; i < hdrSplices.length; i++) allSplices.push(hdrSplices[i]!);
+    for (let i = 0; i < sitesRes.sites.length; i++) {
+      const st = sitesRes.sites[i]!;
+      allSplices.push({
+        label: st.label,
+        kind: "call_site",
+        file_offset: st.fileOffset,
+        vaddr: formatHexVa(st.vaddr),
+        length: st.length,
+        expected_hex: bytesToHexLower(st.expectedBytes),
+        new_hex: bytesToHexLower(st.newBytes),
+      });
+    }
+
+    const phtBytes = buildRelocatedPhtBytes(elfBytes, layout, options.replacementBytes.length);
+    const appendPages: NativePatchAppendPage[] = [
+      {
+        label: "relocated_pht_ro",
+        kind: "pht_ro",
+        file_offset: layout.roFileOffset,
+        vaddr: formatHexVa(layout.roVaddr),
+        flags: 4,
+        length: phtBytes.length,
+        hex: bytesToHexLower(phtBytes),
+      },
+      {
+        label: "fast_path_rx",
+        kind: "code_rx",
+        file_offset: layout.rxFileOffset,
+        vaddr: formatHexVa(layout.rxVaddr),
+        flags: 5,
+        length: options.replacementBytes.length,
+        hex: bytesToHexLower(options.replacementBytes),
+      },
+    ];
+
+    const inputShaNs = hashBinaryBytes(elfBytes);
+    const outDigestNs = computeExpectedOutputDigest(elfBytes, allSplices, appendPages);
+    if (outDigestNs.ok === false) {
+      return failCheck("manifest-proposal-failed", outDigestNs.message);
+    }
+
+    const proposedManifestNs: NativePatchManifest = {
+      schema: NATIVE_PATCH_MANIFEST_SCHEMA,
+      target: parsed.target,
+      container: "elf64",
+      placement: "new-segment",
+      target_symbol: resolved.symbol,
+      target_vaddr: formatHexVa(resolved.vaddr),
+      fast_vaddr: formatHexVa(layout.rxVaddr),
+      profile: profileNs.id,
+      abi: abiIdNs,
+      arg_contract: argContractNs,
+      assurance_tier: "safety-only",
+      input_binary_sha256: inputShaNs,
+      input_binary_bytes: elfBytes.length,
+      expected_output_sha256: outDigestNs.sha256,
+      expected_output_bytes: outDigestNs.outputBytes,
+      splices: allSplices,
+      append_pages: appendPages,
+    };
+    if (allowDirectOnly) proposedManifestNs.direct_callers_only = true;
+    if (normalizedClobberNs !== null) proposedManifestNs.clobber_assumption = normalizedClobberNs;
+    if (normalizedStructNs !== null) proposedManifestNs.struct_bounds = normalizedStructNs;
+
+    const combinedContractShaNs =
+      normalizedClobberNs === null && normalizedStructNs === null
+        ? computeArgContractSha256(argContractNs)
+        : sha256TextHex(
+            computeArgContractSha256(argContractNs) +
+              "\n" +
+              computeExtraContractsSha256(normalizedClobberNs, normalizedStructNs),
+          );
+    const provenanceNs = buildSymbolSubjectAndProvenance(resolved, {
+      profileId: profileNs.id,
+      abiId: abiIdNs,
+      signatureId: argContractNs.kind === "opaque-ints" ? "u64-to-u64" : argContractNs.kind,
+      callerStackBytes: 0,
+      contractSha256: combinedContractShaNs,
+      verifiedCallees: [],
+    });
+
+    const assumptionsNs = empiricalResNs.assumptions.slice();
+    assumptionsNs.push(
+      `placement:new-segment fast_va=${formatHexVa(layout.rxVaddr)} call_sites=${String(sitesRes.sites.length)} fallback_jumps=${String(replRes.fallbackCount)}`,
+    );
+    if (allowDirectOnly && addrRes.refs.length > 0) {
+      assumptionsNs.push(
+        `direct_callers_only:true address_taken_refs=${String(addrRes.refs.length)} (untouched orig_va serves indirect callers)`,
+      );
+    }
+
+    return {
+      schema: NATIVE_PATCH_CHECK_SCHEMA,
+      ok: true,
+      code: "checked",
+      message: `verified Phase 3 new-segment replacement for "${resolved.symbol}" at ${formatHexVa(layout.rxVaddr)} (${String(sitesRes.sites.length)} direct call site(s), ${String(replRes.fallbackCount)} fallback jump(s); orig_va untouched)`,
+      whole_image_verified: false,
+      pre_hardening_ok: true,
+      assurance_tier: "safety-only",
+      target: parsed.target,
+      elf_type: "ET_DYN",
+      input_binary_sha256: inputShaNs,
+      input_binary_bytes: elfBytes.length,
+      expected_output_sha256: outDigestNs.sha256,
+      target_symbol: {
+        name: resolved.symbol,
+        vaddr: formatHexVa(resolved.vaddr),
+        file_offset: resolved.fileOffset,
+        size: resolved.size,
+        binding: symbolBindingNs,
+      },
+      replacement: {
+        bytes: options.replacementBytes.length,
+        pad_bytes: 0,
+        instruction_count: replRes.decodedInsns.length,
+        profile: profileNs.id,
+        abi: abiIdNs,
+        arg_contract: argContractNs,
+        stack_bytes: 0,
+        calls: 0,
+      },
+      eh_frame: {
+        fde_found: false,
+        cfa_updated: false,
+      },
+      empirical_contract: empiricalResNs.summary,
+      assumptions: assumptionsNs,
+      verification_subject_digest: provenanceNs.subject.verification_subject_digest,
+      fast_vaddr: formatHexVa(layout.rxVaddr),
+      direct_call_sites: sitesRes.sites.length,
+      fallback_jumps: replRes.fallbackCount,
+      address_taken_refs: addrRes.refs,
+      proposed_manifest: proposedManifestNs,
+    };
+  }
 
   // 4. Single-entry target isolation checks (ICF, tail sharing, sibling interior branches).
   const iso = checkTargetSymbolIsolation(
@@ -1004,8 +1325,36 @@ export function checkNativePatch(
     });
   }
 
-  // 6. Verify replacement bytes as a strictly frameless leaf fitting in the target slot.
+  // 6. Validate explicit assumptions (`clobber_assumption`, `struct_bounds`), verify
+  //    replacement bytes as a strictly frameless leaf, and check empirical `orig` contract.
+  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
+  for (let i = 0; i < parsed.symbols.length; i++) {
+    const s = parsed.symbols[i] as ElfSymbolEntry;
+    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
+      symbolBinding = s.binding;
+      break;
+    }
+  }
+
   const argContract: NativePatchArgContract = options.argContract ?? { kind: "opaque-ints" };
+  let normalizedClobberAssumption: NativePatchClobberAssumption | null = null;
+  if (options.clobberAssumption !== undefined && options.clobberAssumption !== null) {
+    const caRes = validateClobberAssumption(options.clobberAssumption, parsed.target, symbolBinding);
+    if (caRes.ok === false) {
+      return failCheck(caRes.code, caRes.message);
+    }
+    normalizedClobberAssumption = caRes.normalized;
+  }
+
+  let normalizedStructBounds: NativePatchStructBounds | null = null;
+  if (options.structBounds !== undefined && options.structBounds !== null) {
+    const sbRes = validateStructBounds(options.structBounds, parsed.target, options.abi ?? null, argContract);
+    if (sbRes.ok === false) {
+      return failCheck(sbRes.code, sbRes.message);
+    }
+    normalizedStructBounds = sbRes.normalized;
+  }
+
   const profile = options.profile ?? defaultProfileForArch(arch);
   const leafCheck = verifyFramelessLeafReplacement(
     arch,
@@ -1014,11 +1363,30 @@ export function checkNativePatch(
     profile,
     options.abi ?? null,
     argContract,
+    normalizedStructBounds,
   );
   if (leafCheck.ok === false) {
     return failCheck(leafCheck.code, leafCheck.message, {
       offset: leafCheck.offset,
       bytes_hex: leafCheck.bytes_hex,
+    });
+  }
+
+  const empiricalRes = verifyEmpiricalPatchContract({
+    arch,
+    origBytes: resolved.codeBytes,
+    replacementInsns: leafCheck.decodedInsns,
+    replacementByteLength: options.replacementBytes.length,
+    replacementStackBytes: leafCheck.stackBytes,
+    abiId: leafCheck.abiId,
+    argContract,
+    clobberAssumption: normalizedClobberAssumption,
+    structBounds: normalizedStructBounds,
+  });
+  if (empiricalRes.ok === false) {
+    return failCheck(empiricalRes.code, empiricalRes.message, {
+      offset: empiricalRes.offset,
+      bytes_hex: empiricalRes.bytes_hex,
     });
   }
 
@@ -1093,24 +1461,30 @@ export function checkNativePatch(
     expected_output_bytes: elfBytes.length,
     splices,
   };
+  if (normalizedClobberAssumption !== null) {
+    proposedManifest.clobber_assumption = normalizedClobberAssumption;
+  }
+  if (normalizedStructBounds !== null) {
+    proposedManifest.struct_bounds = normalizedStructBounds;
+  }
+
+  const combinedContractSha =
+    normalizedClobberAssumption === null && normalizedStructBounds === null
+      ? computeArgContractSha256(argContract)
+      : sha256TextHex(
+          computeArgContractSha256(argContract) +
+            "\n" +
+            computeExtraContractsSha256(normalizedClobberAssumption, normalizedStructBounds),
+        );
 
   const provenance = buildSymbolSubjectAndProvenance(resolved, {
     profileId: leafCheck.profileId,
     abiId: leafCheck.abiId,
     signatureId: argContract.kind === "opaque-ints" ? "u64-to-u64" : argContract.kind,
     callerStackBytes: 0,
-    contractSha256: computeArgContractSha256(argContract),
+    contractSha256: combinedContractSha,
     verifiedCallees: [],
   });
-
-  let symbolBinding: "local" | "global" | "weak" | "other" = "other";
-  for (let i = 0; i < parsed.symbols.length; i++) {
-    const s = parsed.symbols[i] as ElfSymbolEntry;
-    if (s.vaddr === resolved.vaddr && s.name === resolved.symbol) {
-      symbolBinding = s.binding;
-      break;
-    }
-  }
 
   return {
     schema: NATIVE_PATCH_CHECK_SCHEMA,
@@ -1142,6 +1516,8 @@ export function checkNativePatch(
       stack_bytes: 0,
       calls: 0,
     },
+    empirical_contract: empiricalRes.summary,
+    assumptions: empiricalRes.assumptions,
     eh_frame: {
       fde_found: fde.found,
       cfa_updated: cfaUpdated,

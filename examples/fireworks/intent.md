@@ -17,9 +17,9 @@ The AArch64 program (`src/aarch64/fireworks.hex`) is static, uses no libc and dr
 
 1. The show is the same every time: 1,080 steps of 1/60 second, 66 star emissions and an 18-second stereo soundtrack at 48 kHz
 2. The picture follows the sound. When a device falls behind, the page skips drawing but never skips a simulation step
-3. Sound starts only after the visitor presses the start button
-4. The smoke is lit by the bursts. After the last burst it fades to a faint glow from the city
-5. The picture fills the window at any shape with no bars and no stretching, framed as in `ocean-wasm`, and is drawn in device pixels up to 2 for each CSS pixel. At 1080x1080 it is the original square, pixel for pixel
+3. The city and the water move from page load. The fireworks and the sound start only after the visitor presses Play
+4. The smoke is lit by the bursts. After the last burst it fades to a faint glow from the city, then drifts away within 14 seconds. The picture never freezes, and Play comes back for as many shows as the visitor wants
+5. The camera stands still. The picture fills the window at any shape with no bars and no stretching, framed as in `ocean-wasm`, and is drawn in device pixels up to 2 for each CSS pixel. At 1080x1080 each canvas pixel is two by two scene pixels, so nothing above the water is resampled. The water is smooth, with no cells, steps or single-pixel noise at any size, and small sharp glints on its crests reflect the city lights and the fireworks
 6. The threaded module gives the same result as the single-threaded one with any number of workers
 7. The page works on one thread without the cross-origin headers, and shows a message without WebGPU
 8. Every function in both modules passes `zero verify-wasm-leaf`, and the AArch64 program passes `zero verify-elf`

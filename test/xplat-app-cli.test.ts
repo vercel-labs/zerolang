@@ -228,10 +228,14 @@ test("xplat-app-pack and xplat-app-run fail closed on symlinks, bad slots/target
     const arcadeArm = join(ROOT, "examples", "app-arcade-v1", "aarch64", "core.hex");
     const arcadeX64 = join(ROOT, "examples", "app-arcade-v1", "x86_64", "core.hex");
 
-    // 1. Unknown target -> exit 2 (usage)
+    // 1. Unknown target -> exit 2 (usage); win32-aarch64 is now a supported target -> exit 0
     assert.equal(
-      runCli(["xplat-app-pack", "--target", "win32-aarch64", "--file", arcadeArm, "--out", join(dir, "x.pay")]).status,
+      runCli(["xplat-app-pack", "--target", "bogus-target", "--file", arcadeArm, "--out", join(dir, "x.pay")]).status,
       2,
+    );
+    assert.equal(
+      runCli(["xplat-app-pack", "--target", "win32-aarch64", "--file", arcadeArm, "--out", join(dir, "win-arm.pay")]).status,
+      0,
     );
     assert.equal(runCli(["xplat-app-run", "--target", "bogus", "--file", arcadeArm]).status, 2);
 

@@ -1221,6 +1221,18 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     "2010624e c0035fd6", // saddw2 v0.4s, v1.4s, v2.8h; ret
     "2010a22e c0035fd6", // uaddw v0.2d, v1.2d, v2.2s; ret
     "2010a26e c0035fd6", // uaddw2 v0.2d, v1.2d, v2.4s; ret
+    "20c0220e c0035fd6", // smull v0.8h, v1.8b, v2.8b; ret
+    "20c0624e c0035fd6", // smull2 v0.4s, v1.8h, v2.8h; ret
+    "20c0a22e c0035fd6", // umull v0.2d, v1.2s, v2.2s; ret
+    "20c0a26e c0035fd6", // umull2 v0.2d, v1.4s, v2.4s; ret
+    "2080220e c0035fd6", // smlal v0.8h, v1.8b, v2.8b; ret
+    "2080624e c0035fd6", // smlal2 v0.4s, v1.8h, v2.8h; ret
+    "2080a22e c0035fd6", // umlal v0.2d, v1.2s, v2.2s; ret
+    "2080a26e c0035fd6", // umlal2 v0.2d, v1.4s, v2.4s; ret
+    "20a0220e c0035fd6", // smlsl v0.8h, v1.8b, v2.8b; ret
+    "20a0624e c0035fd6", // smlsl2 v0.4s, v1.8h, v2.8h; ret
+    "20a0a22e c0035fd6", // umlsl v0.2d, v1.2s, v2.2s; ret
+    "20a0a26e c0035fd6", // umlsl2 v0.2d, v1.4s, v2.4s; ret
   ];
   for (const hex of neonOnlyWords) {
     const leafRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1", "--hex", hex]);
@@ -1228,6 +1240,31 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     assert.equal(parseJsonOut(leafRes.stdout).code, "opcode-not-allowed", `leaf-arm64-v1 ${hex}`);
     const neonRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", hex]);
     assert.equal(neonRes.status, 0, `expected neon-arm64-v1 to accept ${hex}: ${neonRes.stdout}`);
+  }
+
+  // ARMv8.2-A DotProd (`sdot`/`udot`) requires `+dotprod` and fails closed on plain `zerolang-neon-arm64-v1` and `zerolang-leaf-arm64-v1`.
+  const dotprodWords: readonly string[] = [
+    "2094820e c0035fd6", // sdot v0.2s, v1.8b, v2.8b; ret
+    "2094824e c0035fd6", // sdot v0.4s, v1.16b, v2.16b; ret
+    "2094822e c0035fd6", // udot v0.2s, v1.8b, v2.8b; ret
+    "2094826e c0035fd6", // udot v0.4s, v1.16b, v2.16b; ret
+  ];
+  for (const hex of dotprodWords) {
+    const leafRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1", "--hex", hex]);
+    assert.equal(leafRes.status, 1, `expected leaf-arm64-v1 to refuse ${hex}`);
+    assert.equal(parseJsonOut(leafRes.stdout).code, "opcode-not-allowed", `leaf-arm64-v1 ${hex}`);
+    const leafDpRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1+dotprod", "--hex", hex]);
+    assert.equal(leafDpRes.status, 1, `expected leaf-arm64-v1+dotprod to refuse ${hex}`);
+    const leafDpJson = parseJsonOut(leafDpRes.stdout);
+    assert.equal(leafDpJson.code, "opcode-not-allowed", `leaf-arm64-v1+dotprod ${hex}`);
+    assert.equal(leafDpJson.requiredProfile, "zerolang-neon-arm64-v1+dotprod", `leaf-arm64-v1+dotprod requiredProfile for ${hex}`);
+    const neonRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1", "--hex", hex]);
+    assert.equal(neonRes.status, 1, `expected plain neon-arm64-v1 to refuse ${hex}`);
+    const neonJson = parseJsonOut(neonRes.stdout);
+    assert.equal(neonJson.code, "opcode-not-allowed", `plain neon-arm64-v1 ${hex}`);
+    assert.equal(neonJson.requiredProfile, "zerolang-neon-arm64-v1+dotprod", `requiredProfile for ${hex}`);
+    const dpRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-neon-arm64-v1+dotprod", "--hex", hex]);
+    assert.equal(dpRes.status, 0, `expected neon-arm64-v1+dotprod to accept ${hex}: ${dpRes.stdout}`);
   }
 
   // Issue #1294: movz x2, #0, lsl #48 seeds counter loop identically to mov x2, #0; nonzero shift-48 immediates stay unknown.
