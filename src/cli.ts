@@ -45,6 +45,8 @@ const EVALUATOR_COMMANDS: readonly string[] = [
   "native-patch-revert",
   "verify-pe",
   "pe-patch-check",
+  "verify-macho",
+  "macho-patch-check",
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",

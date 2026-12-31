@@ -436,8 +436,6 @@ export function patchPinnedMachOAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "aarch64", verifyOpts);
-  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
@@ -449,6 +447,18 @@ export function patchPinnedMachOAppImage(
   if (magic !== 0xfeedfacf) {
     return { ok: false, code: "app-image-macho-bad-magic", message: `expected Mach-O 64-bit LE magic 0xfeedfacf, got 0x${magic.toString(16)}` };
   }
+  const cputype = dv.getUint32(4, true);
+  const machoIsa =
+    cputype === 0x0100000c ? "aarch64" : cputype === 0x01000007 ? "x86_64" : null;
+  if (machoIsa === null) {
+    return {
+      ok: false,
+      code: "app-image-macho-unsupported-arch",
+      message: `unsupported Mach-O template cputype 0x${cputype.toString(16)} (expected arm64 0x100000c or x86_64 0x1000007)`,
+    };
+  }
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, machoIsa, verifyOpts);
+  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
   const ncmds = dv.getUint32(16, true);
   const sizeofcmds = dv.getUint32(20, true);
   if (BigInt(32) + BigInt(sizeofcmds) > fileLenBig) {

@@ -186,6 +186,19 @@ import {
   buildForeignPeSyscallInventory,
   verifyForeignPeContainer,
 } from "./foreign/pe-syscall-inventory.ts";
+import {
+  MAX_FOREIGN_MACHO_BYTES,
+  checkAndApplyMachOSymbolPatch,
+  parseForeignMachO,
+  readForeignMachOFileBounded,
+  resolveMachOSymbol,
+  type ParsedForeignMachO,
+  type ResolvedMachOSymbol,
+} from "./foreign/macho-symbols.ts";
+import {
+  buildForeignMachOSyscallInventory,
+  verifyForeignMachOContainer,
+} from "./foreign/macho-syscall-inventory.ts";
 import { parseStructBoundsJson } from "./foreign/patch-contract.ts";
 import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { arm64ProfileById } from "./verify/isa-arm64.ts";
@@ -872,6 +885,7 @@ function writePeBinaryAtomically(
 function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
+  const machoArg = flagValue(args, "--macho");
   const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const extractArg = flagValue(args, "--extract");
@@ -884,9 +898,111 @@ function symbolsCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
-  const srcCount = (elfArg !== null ? 1 : 0) + (peArg !== null ? 1 : 0) + (wasmArg !== null ? 1 : 0);
+  const srcCount =
+    (elfArg !== null ? 1 : 0) +
+    (peArg !== null ? 1 : 0) +
+    (machoArg !== null ? 1 : 0) +
+    (wasmArg !== null ? 1 : 0);
   if (srcCount > 1) {
-    return usageError("symbols: pass only one of --elf, --pe, or --wasm");
+    return usageError("symbols: pass only one of --elf, --pe, --macho, or --wasm");
+  }
+  if (machoArg !== null) {
+    if (machoArg.length === 0) {
+      return usageError("symbols needs --macho <path>");
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "macho-too-large",
+          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsed = parseForeignMachO(read.bytes);
+    if (parsed.ok === false) {
+      process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const macho = parsed.macho;
+    if (extractArg !== null) {
+      let symbolVa: number | null = null;
+      if (symbolVaArg !== null) {
+        const n = parseNonNegativeInt(symbolVaArg);
+        if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+        symbolVa = n;
+      }
+      const res = resolveMachOSymbol(read.bytes, macho, extractArg, symbolVa);
+      if (res.ok === false) {
+        process.stdout.write((compact ? JSON.stringify(res) : JSON.stringify(res, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      const hexPairs = res.bytes.map((b) => b.toString(16).padStart(2, "0"));
+      const hexText = hexPairs.join(" ") + "\n";
+      if (outArg !== null) {
+        const w = writeExtractedHexAtomically(outArg, hexText);
+        if (w.ok === false) {
+          process.stdout.write((compact ? JSON.stringify(w) : JSON.stringify(w, null, 2)) + "\n");
+          return EXIT_REJECTED;
+        }
+      }
+      if (raw) {
+        process.stdout.write(hexText);
+        return EXIT_OK;
+      }
+      const obj = {
+        ok: true,
+        code: "extracted",
+        target: macho.target,
+        filetype: macho.filetype,
+        macho_sha256: macho.macho_sha256,
+        symbol: res.symbol.name,
+        vaddr: "0x" + res.symbol.vaddr.toString(16),
+        file_offset: res.symbol.file_offset,
+        size: res.symbol.size,
+        code_sha256: res.code_sha256,
+        hex: hexPairs.join(" "),
+        ...(outArg !== null ? { out: outArg } : {}),
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_OK;
+    }
+    const filtered = macho.symbols.filter((s) => {
+      if (matchArg === null || matchArg.length === 0) return true;
+      return s.name.indexOf(matchArg) >= 0 || s.unprefixed_name.indexOf(matchArg) >= 0;
+    });
+    const obj = {
+      ok: true,
+      code: "symbols",
+      target: macho.target,
+      filetype: macho.filetype,
+      pie: macho.pie,
+      macho_sha256: macho.macho_sha256,
+      function_starts_present: macho.function_starts_present,
+      code_signature: macho.code_signature,
+      wx_violations: macho.wx_violations,
+      dylibs: macho.dylibs,
+      segment_count: macho.segments.length,
+      section_count: macho.sections.length,
+      stub_count: macho.stubs.length,
+      symbol_count: filtered.length,
+      symbols: filtered.map((s) => ({
+        name: s.name,
+        unprefixed_name: s.unprefixed_name,
+        section: s.section_name,
+        vaddr: "0x" + s.vaddr.toString(16),
+        file_offset: s.file_offset,
+        size: s.size,
+        external: s.external,
+        is_text: s.is_text,
+      })),
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_OK;
   }
   if (peArg !== null) {
     if (peArg.length === 0) {
@@ -1341,6 +1457,7 @@ function symbolsCommand(args: readonly string[]): number {
 function syscallsInventoryCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
+  const machoArg = flagValue(args, "--macho");
   const wasmArg = flagValue(args, "--wasm");
   const matchArg = flagValue(args, "--match");
   const mode = resolveOutputMode(args);
@@ -1349,9 +1466,34 @@ function syscallsInventoryCommand(args: readonly string[]): number {
   }
   const compact = mode.compact;
 
-  const inputCount = (elfArg !== null ? 1 : 0) + (peArg !== null ? 1 : 0) + (wasmArg !== null ? 1 : 0);
+  const inputCount =
+    (elfArg !== null ? 1 : 0) +
+    (peArg !== null ? 1 : 0) +
+    (machoArg !== null ? 1 : 0) +
+    (wasmArg !== null ? 1 : 0);
   if (inputCount > 1) {
-    return usageError("syscalls-inventory: pass only one of --elf, --pe, or --wasm");
+    return usageError("syscalls-inventory: pass only one of --elf, --pe, --macho, or --wasm");
+  }
+  if (machoArg !== null) {
+    if (machoArg.length === 0) {
+      return usageError("syscalls-inventory needs --macho <path>");
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "macho-too-large",
+          message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const report = buildForeignMachOSyscallInventory(read.bytes, matchArg);
+    process.stdout.write((compact ? JSON.stringify(report) : JSON.stringify(report, null, 2)) + "\n");
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
   if (peArg !== null) {
     if (peArg.length === 0) {
@@ -1763,11 +1905,195 @@ function pePatchCheckCommand(args: readonly string[]): number {
   return EXIT_OK;
 }
 
+function verifyMachOCommand(args: readonly string[]): number {
+  const machoArg = flagValue(args, "--macho");
+  const allowSyscallsArg = flagValue(args, "--allow-syscalls");
+  const requireCodeSignature = args.indexOf("--require-code-signature") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) return usageError(mode.detail);
+  const compact = mode.compact;
+
+  if (machoArg === null || machoArg.length === 0) {
+    return usageError("verify-macho needs --macho <path>");
+  }
+  const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "macho-too-large",
+        message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  let allowedSyscalls: readonly string[] | undefined = undefined;
+  if (allowSyscallsArg !== null) {
+    allowedSyscalls = allowSyscallsArg
+      .split(",")
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+  }
+  const res = verifyForeignMachOContainer(read.bytes, {
+    ...(allowedSyscalls !== undefined ? { allowedSyscalls } : {}),
+    requireCodeSignature,
+  });
+  process.stdout.write((compact ? JSON.stringify(res) : JSON.stringify(res, null, 2)) + "\n");
+  return res.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function machoPatchCheckCommand(args: readonly string[]): number {
+  const machoArg = flagValue(args, "--macho");
+  const symbolArg = flagValue(args, "--symbol");
+  const symbolVaArg = flagValue(args, "--symbol-va");
+  const replHexArg = flagValue(args, "--replacement-hex");
+  const abiArg = flagValue(args, "--abi");
+  const signatureArg = flagValue(args, "--signature");
+  const callerStackBytesArg = flagValue(args, "--caller-stack-bytes");
+  const outArg = flagValue(args, "--out");
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) return usageError(mode.detail);
+  const compact = mode.compact;
+
+  if (machoArg === null || machoArg.length === 0) {
+    return usageError("macho-patch-check needs --macho <path>");
+  }
+  if (symbolArg === null || symbolArg.length === 0) {
+    return usageError("macho-patch-check needs --symbol <name>");
+  }
+  if (replHexArg === null || replHexArg.length === 0) {
+    return usageError("macho-patch-check needs --replacement-hex <hex>");
+  }
+  if (signatureArg === null || signatureArg.length === 0) {
+    return usageError(
+      "macho-patch-check requires an explicit --signature <id> (e.g. u64-to-u64, buf-len-to-u64) and native --abi",
+    );
+  }
+  if (abiArg === "zerolang-leaf-v1") {
+    return usageError(
+      "macho-patch-check refuses implicit zerolang-leaf-v1 ABI; pass native --abi sysv (x86-64) or --abi aapcs64 (arm64)",
+    );
+  }
+  let callerStackBytes = 0;
+  if (callerStackBytesArg !== null) {
+    const n = parseNonNegativeInt(callerStackBytesArg);
+    if (n === null) return usageError(`invalid --caller-stack-bytes value: ${callerStackBytesArg}`);
+    callerStackBytes = n;
+  }
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    const n = parseNonNegativeInt(symbolVaArg);
+    if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+    symbolVa = n;
+  }
+  const parsedHex = parseHexInput(replHexArg);
+  if (parsedHex.ok === false) {
+    const obj = { ok: false, code: parsedHex.error.code, message: parsedHex.error.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "macho-too-large",
+        message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  const parsed = parseForeignMachO(read.bytes);
+  if (parsed.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(parsed) : JSON.stringify(parsed, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const arch = archById(parsed.macho.arch_id) ?? DEFAULT_ARCH;
+  const profile = defaultProfileForArch(arch);
+  const effectiveAbi = abiArg ?? (parsed.macho.target === "darwin-aarch64" ? "aapcs64" : "sysv");
+  const resolvedAbi = resolveForeignAbiContext({
+    abi: effectiveAbi,
+    target: parsed.macho.arch_id,
+    signature: signatureArg,
+    callerStackBytes,
+    profile,
+    hasExplicitContract: false,
+  });
+  if (resolvedAbi.ok === false) {
+    if (resolvedAbi.isUsage) return usageError(resolvedAbi.message);
+    const obj = { ok: false, code: resolvedAbi.code, message: resolvedAbi.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const leafCheck = verifyLeaf(
+    parsedHex.bytes,
+    profile,
+    null,
+    null,
+    null,
+    "bytes",
+    null,
+    null,
+    resolvedAbi.verifyCtx,
+  );
+  if (leafCheck.ok === false) {
+    const obj = {
+      ok: false,
+      code: leafCheck.code,
+      message: `replacement failed static leaf verification: ${leafCheck.message}`,
+      offset: leafCheck.offset,
+      bytesHex: leafCheck.bytesHex,
+    };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  const patchRes = checkAndApplyMachOSymbolPatch(
+    read.bytes,
+    parsed.macho,
+    symbolArg,
+    parsedHex.bytes,
+    symbolVa,
+  );
+  if (patchRes.ok === false) {
+    process.stdout.write((compact ? JSON.stringify(patchRes) : JSON.stringify(patchRes, null, 2)) + "\n");
+    return EXIT_REJECTED;
+  }
+  if (outArg !== null) {
+    const w = writePeBinaryAtomically(outArg, patchRes.patched_bytes);
+    if (w.ok === false) {
+      process.stdout.write((compact ? JSON.stringify(w) : JSON.stringify(w, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+  }
+  const outObj = {
+    ok: true,
+    code: patchRes.code,
+    target: patchRes.target,
+    symbol: patchRes.symbol,
+    vaddr: patchRes.vaddr,
+    file_offset: patchRes.file_offset,
+    original_size: patchRes.original_size,
+    replacement_size: patchRes.replacement_size,
+    slack_bytes: patchRes.slack_bytes,
+    original_sha256: patchRes.original_sha256,
+    patched_sha256: patchRes.patched_sha256,
+    outside_span_mutations: patchRes.outside_span_mutations,
+    ...(outArg !== null ? { out: outArg } : {}),
+  };
+  process.stdout.write((compact ? JSON.stringify(outObj) : JSON.stringify(outObj, null, 2)) + "\n");
+  return EXIT_OK;
+}
+
 function verifyCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
   const elfArg = flagValue(args, "--elf");
   const peArg = flagValue(args, "--pe");
+  const machoArg = flagValue(args, "--macho");
   const symbolArg = flagValue(args, "--symbol");
   const symbolVaArg = flagValue(args, "--symbol-va");
   const abiArg = flagValue(args, "--abi");
@@ -1788,15 +2114,16 @@ function verifyCommand(args: readonly string[]): number {
     (hexArg !== null ? 1 : 0) +
     (fileArg !== null ? 1 : 0) +
     (elfArg !== null ? 1 : 0) +
-    (peArg !== null ? 1 : 0);
+    (peArg !== null ? 1 : 0) +
+    (machoArg !== null ? 1 : 0);
   if (inputCount > 1) {
-    return usageError("pass only one of --hex, --file, --elf, or --pe");
+    return usageError("pass only one of --hex, --file, --elf, --pe, or --macho");
   }
   if (inputCount === 0) {
-    return usageError("verify-leaf needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, or --pe <path> --symbol <name>");
+    return usageError("verify-leaf needs --hex \"<bytes>\", --file <path>, --elf <path> --symbol <name>, --pe <path> --symbol <name>, or --macho <path> --symbol <name>");
   }
-  if (elfArg === null && peArg === null && (symbolArg !== null || symbolVaArg !== null)) {
-    return usageError("--symbol and --symbol-va require --elf <path> or --pe <path>");
+  if (elfArg === null && peArg === null && machoArg === null && (symbolArg !== null || symbolVaArg !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>, --pe <path>, or --macho <path>");
   }
   if (elfCallsArg !== null) {
     if (elfArg === null) {
@@ -1812,12 +2139,50 @@ function verifyCommand(args: readonly string[]): number {
   let resolvedParsedElf: ParsedForeignElf | null = null;
   let resolvedPeSymbol: ResolvedPeSymbol | null = null;
   let resolvedParsedPe: ParsedForeignPe | null = null;
+  let resolvedMachOSymbol: ResolvedMachOSymbol | null = null;
+  let resolvedParsedMachO: ParsedForeignMachO | null = null;
   if (elfArg !== null) {
     const res = resolveForeignSymbolFromFlags(elfArg, symbolArg, symbolVaArg, targetArg);
     if (res.ok === false) return res.status;
     resolvedSymbol = res.resolved;
     resolvedElfBytes = res.elfBytes;
     resolvedParsedElf = res.parsedElf;
+  } else if (machoArg !== null) {
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("verify-leaf --macho requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaArg !== null) {
+      const n = parseNonNegativeInt(symbolVaArg);
+      if (n === null) return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+      symbolVa = n;
+    }
+    const read = readForeignMachOFileBounded(machoArg, MAX_FOREIGN_MACHO_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: "macho-too-large",
+            message: `${machoArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_MACHO_BYTES)}-byte limit`,
+          }) + "\n",
+        );
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedM = parseForeignMachO(read.bytes);
+    if (parsedM.ok === false) {
+      process.stdout.write(JSON.stringify(parsedM, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    const symM = resolveMachOSymbol(read.bytes, parsedM.macho, symbolArg, symbolVa);
+    if (symM.ok === false) {
+      process.stdout.write(JSON.stringify(symM, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    resolvedMachOSymbol = symM;
+    resolvedParsedMachO = parsedM.macho;
   } else if (peArg !== null) {
     if (symbolArg === null || symbolArg.length === 0) {
       return usageError("verify-leaf --pe requires --symbol <name>");
@@ -1860,16 +2225,20 @@ function verifyCommand(args: readonly string[]): number {
   }
 
   const effectiveTargetArg =
-    resolvedPeSymbol !== null && targetArg === resolvedPeSymbol.target
-      ? resolvedPeSymbol.arch_id
-      : targetArg;
+    resolvedMachOSymbol !== null && targetArg === resolvedMachOSymbol.target
+      ? resolvedMachOSymbol.arch_id
+      : resolvedPeSymbol !== null && targetArg === resolvedPeSymbol.target
+        ? resolvedPeSymbol.arch_id
+        : targetArg;
   const target =
     effectiveTargetArg ??
     (resolvedSymbol !== null
       ? resolvedSymbol.target
-      : resolvedPeSymbol !== null
-        ? resolvedPeSymbol.arch_id
-        : TARGET);
+      : resolvedMachOSymbol !== null
+        ? resolvedMachOSymbol.arch_id
+        : resolvedPeSymbol !== null
+          ? resolvedPeSymbol.arch_id
+          : TARGET);
   if (isKnownTarget(target) === false) {
     return usageError(`unknown target "${target}"; known targets are ${KNOWN_TARGETS.join(", ")}`);
   }
@@ -1979,6 +2348,8 @@ function verifyCommand(args: readonly string[]): number {
 
   if (resolvedSymbol !== null) {
     bytesToVerify = resolvedSymbol.codeBytes;
+  } else if (resolvedMachOSymbol !== null) {
+    bytesToVerify = resolvedMachOSymbol.bytes;
   } else if (resolvedPeSymbol !== null) {
     bytesToVerify = resolvedPeSymbol.bytes;
   } else {
@@ -2014,9 +2385,11 @@ function verifyCommand(args: readonly string[]): number {
   let callerVa: number | null =
     resolvedSymbol !== null
       ? resolvedSymbol.vaddr
-      : resolvedPeSymbol !== null
-        ? resolvedPeSymbol.symbol.vaddr
-        : null;
+      : resolvedMachOSymbol !== null
+        ? resolvedMachOSymbol.symbol.vaddr
+        : resolvedPeSymbol !== null
+          ? resolvedPeSymbol.symbol.vaddr
+          : null;
   if (callerVaArg !== null) {
     callerVa = parseNonNegativeInt(callerVaArg);
     if (callerVa === null) {
@@ -2218,6 +2591,49 @@ function verifyCommand(args: readonly string[]): number {
     return usageError(mode.detail);
   }
   const compact = mode.compact;
+  if (resolvedMachOSymbol !== null && resolvedParsedMachO !== null) {
+    const machoProv = {
+      macho_sha256: resolvedParsedMachO.macho_sha256,
+      target: resolvedMachOSymbol.target,
+      filetype: resolvedParsedMachO.filetype,
+      symbol: resolvedMachOSymbol.symbol.name,
+      vaddr: "0x" + resolvedMachOSymbol.symbol.vaddr.toString(16),
+      file_offset: resolvedMachOSymbol.symbol.file_offset,
+      size: resolvedMachOSymbol.bytes.length,
+      code_sha256: resolvedMachOSymbol.code_sha256,
+    };
+    if (compact) {
+      if (result.ok) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            code: result.code,
+            bytes: result.leaf.bytes,
+            profile: result.leaf.profile,
+            instructions: result.instructions.length,
+            macho_symbol: machoProv,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: result.code,
+            message: result.message,
+            offset: result.offset,
+            bytesHex: result.bytesHex,
+            violatedInvariant: result.violatedInvariant,
+            macho_symbol: machoProv,
+          }) + "\n",
+        );
+      }
+      return result.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    process.stdout.write(
+      JSON.stringify({ ...result, macho_symbol: machoProv }, null, 2) + "\n",
+    );
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   if (resolvedPeSymbol !== null && resolvedParsedPe !== null) {
     const peProv = {
       pe_sha256: resolvedParsedPe.pe_sha256,
@@ -5215,6 +5631,12 @@ export function runEvaluator(argv: readonly string[]): number {
   }
   if (command === "pe-patch-check") {
     return pePatchCheckCommand(args.slice(1));
+  }
+  if (command === "verify-macho") {
+    return verifyMachOCommand(args.slice(1));
+  }
+  if (command === "macho-patch-check") {
+    return machoPatchCheckCommand(args.slice(1));
   }
 
   if (command === "verify-wasm-leaf") {
