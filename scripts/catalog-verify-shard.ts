@@ -7,9 +7,15 @@
  * bundle's manifest seal on every run (`validateBundleDir`) before consulting the cache, and
  * verifies uncached bundles in-process via `verifyCatalogBundle`.
  *
+ * `--paths-from FILE` narrows the target set to the bundles that contain one of the
+ * repo-relative paths listed in FILE (one per line), which is how a pull-request run
+ * verifies only the bundles the pull request touches. `--reconcile` still checks the
+ * whole catalog layout.
+ *
  * Usage:
  *   node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile]
  *     [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR]
+ *     [--paths-from FILE]
  */
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import {
@@ -23,7 +29,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { MAX_JSON_CHARS, asArr, asObj, asString, objGet, parseJson } from "../src/catalog/json.ts";
@@ -90,6 +96,9 @@ export type CatalogVerifyShardReport = {
   readonly runCases: boolean;
   readonly verifierFingerprint: string;
   readonly elapsedMs: number;
+  readonly selectionPaths: readonly string[] | null;
+  readonly selectedBundles: number | null;
+  readonly unmatchedPaths: readonly string[];
   readonly results: readonly CatalogVerifyOutcome[];
 };
 
@@ -226,6 +235,62 @@ export function selectBundleShard(
     }
   }
   return out;
+}
+
+function normalizeRepoRelative(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function pathIsInsideDir(dirRel: string, pathRel: string): boolean {
+  return pathRel === dirRel || pathRel.startsWith(dirRel + "/");
+}
+
+/**
+ * The directory a bundle is owned by: a v3 bundle lives at `<area>/<name>@<ver>/<arch>/`,
+ * so a change anywhere in the versioned bundle belongs to every arch bundle under it.
+ */
+function bundleOwnershipDir(bundleDir: string): string {
+  let dir = resolve(bundleDir);
+  for (let depth = 0; depth < 3; depth++) {
+    if (basename(dir).includes("@")) return dir;
+    const parent = dirname(dir);
+    if (parent === dir) break;
+    dir = parent;
+  }
+  return resolve(bundleDir);
+}
+
+/**
+ * Selects every bundle that contains at least one of `paths` (repo-relative), in the same
+ * canonical order as `discoverCatalogBundles`. Paths that fall inside the catalog but outside
+ * every bundle (for example `catalog/yanked.json`) are reported back, never silently dropped.
+ */
+export function selectChangedBundles(
+  all: readonly CatalogVerifyTarget[],
+  paths: readonly string[],
+  repoRoot: string = ROOT,
+): { readonly selected: CatalogVerifyTarget[]; readonly unmatched: string[] } {
+  const bundleDirs = all.map((t) => normalizeRepoRelative(relative(resolve(repoRoot), bundleOwnershipDir(t.bundleDir))));
+  const selected: CatalogVerifyTarget[] = [];
+  const chosen = new Set<string>();
+  const unmatched: string[] = [];
+  for (let i = 0; i < paths.length; i++) {
+    const pathRel = normalizeRepoRelative(paths[i]!.trim());
+    if (pathRel.length === 0) continue;
+    let hit = false;
+    for (let b = 0; b < all.length; b++) {
+      if (!pathIsInsideDir(bundleDirs[b]!, pathRel)) continue;
+      hit = true;
+      const target = all[b]!;
+      if (!chosen.has(target.bundleId)) {
+        chosen.add(target.bundleId);
+        selected.push(target);
+      }
+    }
+    if (!hit) unmatched.push(pathRel);
+  }
+  selected.sort((a, b) => (a.bundleId < b.bundleId ? -1 : a.bundleId > b.bundleId ? 1 : 0));
+  return { selected, unmatched };
 }
 
 /** Verifies disjoint full coverage across all shards with zero omissions, duplicates, or empty shards. */
@@ -428,6 +493,8 @@ export type RunCatalogVerifyShardOptions = {
   readonly noCache?: boolean;
   readonly runCases?: boolean;
   readonly verifierFingerprintOverride?: string;
+  /** Restricts verification to the bundles containing one of these repo-relative paths. */
+  readonly pathsFrom?: readonly string[] | null;
 };
 
 /** Executes one shard of catalog verification in-process with fail-closed seal re-validation. */
@@ -440,7 +507,11 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
     opts.verifierFingerprintOverride ?? computeVerifierTreeFingerprint(repoRoot);
 
   const all = discoverCatalogBundles(catalogDir);
-  const items = selectBundleShard(all, opts.shard, opts.shards);
+  const selection =
+    opts.pathsFrom === undefined || opts.pathsFrom === null
+      ? null
+      : selectChangedBundles(all, opts.pathsFrom, repoRoot);
+  const items = selectBundleShard(selection !== null ? selection.selected : all, opts.shard, opts.shards);
 
   const blockedRoots = buildBlockedCacheRoots(repoRoot, catalogDir);
   const requestedCacheDir =
@@ -580,7 +651,9 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
 
   return {
     schema: CATALOG_VERIFY_SHARD_SCHEMA,
-    ok: items.length > 0 && failed === 0,
+    // A paths-from run verifies only what the change touched, so an empty selection is a
+    // pass: there is nothing in the catalog to re-verify for this change.
+    ok: failed === 0 && (selection !== null || items.length > 0),
     shard: opts.shard,
     shards: opts.shards,
     totalBundles: all.length,
@@ -591,6 +664,9 @@ export function runCatalogVerifyShard(opts: RunCatalogVerifyShardOptions): Catal
     runCases,
     verifierFingerprint,
     elapsedMs: Date.now() - started,
+    selectionPaths: selection !== null ? opts.pathsFrom ?? [] : null,
+    selectedBundles: selection !== null ? selection.selected.length : null,
+    unmatchedPaths: selection !== null ? selection.unmatched : [],
     results,
   };
 }
@@ -607,6 +683,21 @@ function parseWholePositive(raw: string | undefined, fallback: number, name: str
   return n;
 }
 
+/**
+ * Reads a newline-separated path list. A missing file is an error rather than an empty
+ * selection: silently verifying nothing would report a pass for a broken workflow.
+ */
+function readPathsFile(path: string | undefined): readonly string[] | null {
+  if (path === undefined || path.length === 0) return null;
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (err) {
+    throw new Error(`--paths-from ${path}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length > 0);
+}
+
 function runCli(argv: readonly string[]): number {
   const flag = (name: string): string | undefined => {
     const idx = argv.indexOf(name);
@@ -617,7 +708,7 @@ function runCli(argv: readonly string[]): number {
 
   if (has("--help") || has("-h")) {
     process.stdout.write(
-      "Usage: node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile] [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR]\n",
+      "Usage: node scripts/catalog-verify-shard.ts [--shard N] [--shards M] [--list] [--reconcile] [--cache-dir DIR] [--no-cache] [--static-only] [--json] [--catalog-dir DIR] [--paths-from FILE]\n",
     );
     return 0;
   }
@@ -679,14 +770,21 @@ function runCli(argv: readonly string[]): number {
     return items.length > 0 ? 0 : 1;
   }
 
-  const report = runCatalogVerifyShard({
-    shard,
-    shards,
-    catalogDir,
-    cacheDir: flag("--cache-dir") ?? null,
-    noCache: has("--no-cache"),
-    runCases: !has("--static-only"),
-  });
+  let report: CatalogVerifyShardReport;
+  try {
+    report = runCatalogVerifyShard({
+      shard,
+      shards,
+      catalogDir,
+      cacheDir: flag("--cache-dir") ?? null,
+      noCache: has("--no-cache"),
+      runCases: !has("--static-only"),
+      pathsFrom: readPathsFile(flag("--paths-from")),
+    });
+  } catch (err) {
+    process.stderr.write((err instanceof Error ? err.message : String(err)) + "\n");
+    return 2;
+  }
 
   if (jsonOut) {
     process.stdout.write(JSON.stringify(report) + "\n");
@@ -694,8 +792,20 @@ function runCli(argv: readonly string[]): number {
     process.stdout.write(
       `catalog-verify-shard ${String(report.shard)}/${String(report.shards)}: ` +
         `verified=${String(report.verified)} cached=${String(report.cached)} failed=${String(report.failed)} ` +
-        `total=${String(report.totalBundles)} (${String(report.elapsedMs)} ms)\n`,
+        `total=${String(report.totalBundles)}` +
+        (report.selectedBundles !== null
+          ? ` selected=${String(report.selectedBundles)}/${String(report.selectionPaths?.length ?? 0)} paths`
+          : "") +
+        ` (${String(report.elapsedMs)} ms)\n`,
     );
+    if (report.selectedBundles === 0) {
+      process.stdout.write("no catalog bundle is touched by the given paths; nothing to verify\n");
+    }
+    for (let i = 0; i < report.unmatchedPaths.length; i++) {
+      process.stdout.write(
+        `note: ${report.unmatchedPaths[i]!} is not inside any catalog bundle; the full catalog gate covers it on push to main\n`,
+      );
+    }
     for (const r of report.results) {
       if (!r.ok) {
         process.stderr.write(`FAIL ${r.bundleId}: ${r.code ?? "error"} — ${r.message ?? ""}\n`);

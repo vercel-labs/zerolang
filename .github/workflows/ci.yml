@@ -2,6 +2,9 @@ name: CI
 
 on:
   pull_request:
+    # `labeled` is what makes an opt-in heavy run possible: a pull request carrying the
+    # ci:full label runs the heavy shards too, on the next synchronize or label event.
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
   push:
     branches:
@@ -13,13 +16,29 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to the same pull request supersedes the run before it. A merge push does not:
+  # the heavy tier is the only place the full suite runs for that commit, so a run that has
+  # started on main is allowed to finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # pull_request, merge_group, and push to next run the full suite (except docs/CHANGELOG-only PRs).
-  # push to main runs a fast subset (static/assurance checks, AX/hex smoke, and
-  # cached catalog verification) since merge_group already gated the commit and
-  # main-release-smoke.yml builds and smoke-tests all release binaries on main.
+  # Two tiers, one switch. The `changes` job computes a `heavy` output and every heavy job
+  # reads it, so the split lives in one place:
+  #
+  #   light tier  pull_request, merge_group, and push to main/next. Build, lint/typecheck and
+  #               the static assurance checks, the fast unit tests, catalog verification of
+  #               the bundles the change touches, the AX/hex gate, and the cross-checks.
+  #               Every light job is a couple of minutes at most, so a pull request finishes
+  #               inside five minutes.
+  #   heavy tier  push to main/next only, i.e. after the merge. The Node suite, the strict
+  #               binary suite, the Node/scriptc parity gate, the Z3/Bitwuzla proofs, the
+  #               catalog proof shards, and the full catalog verification. This is where a
+  #               regression that only the full suite can see is caught.
+  #
+  # ci-gate fails when a light job fails, and also when a heavy job runs outside the heavy
+  # tier, so "the heavy shards did not run on this pull request" is checked, not assumed.
+  #
+  # Docs/CHANGELOG-only pull requests skip every job except the tier decision.
   changes:
     name: Detect changed paths
     runs-on: ubuntu-latest
@@ -27,9 +46,12 @@ jobs:
     outputs:
       run_ci: ${{ steps.filter.outputs.run_ci }}
       docs_only: ${{ steps.filter.outputs.docs_only }}
+      heavy: ${{ steps.tier.outputs.heavy }}
+      catalog_changed: ${{ steps.filter.outputs.catalog_changed }}
+      catalog_paths: ${{ steps.filter.outputs.catalog_paths }}
     steps:
       - name: Check out PR commits for diff
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -39,18 +61,33 @@ jobs:
         shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" != "pull_request" ]; then
+          catalog_file="$RUNNER_TEMP/catalog-changed-paths.txt"
+          : > "$catalog_file"
+          emit_catalog_paths() {
+            echo "catalog_changed=$1" >> "$GITHUB_OUTPUT"
+            {
+              echo "catalog_paths<<ZEROLANG_CATALOG_PATHS"
+              cat "$catalog_file"
+              echo "ZEROLANG_CATALOG_PATHS"
+            } >> "$GITHUB_OUTPUT"
+          }
+          if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "merge_group" ]; then
             echo "run_ci=true" >> "$GITHUB_OUTPUT"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Non-PR event ($EVENT_NAME): running full CI."
+            emit_catalog_paths "true"
+            echo "Non-pull-request event ($EVENT_NAME): the heavy tier runs, nothing to narrow."
             exit 0
           fi
           if git rev-parse --verify HEAD^2 >/dev/null 2>&1; then
             diff_args=(HEAD^1 HEAD)
           else
+            if ! [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "cannot diff this $EVENT_NAME run: no base commit" >&2
+              exit 1
+            fi
             if ! git rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null 2>&1; then
               git fetch --no-tags --depth=1 origin "$BASE_SHA"
             fi
@@ -78,6 +115,17 @@ jobs:
                 ;;
             esac
           done < "$diff_file"
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              catalog/*) printf '%s\n' "$file" >> "$catalog_file" ;;
+            esac
+          done < "$diff_file"
+          if [ -s "$catalog_file" ]; then
+            emit_catalog_paths "true"
+            echo "Catalog paths touched: $(wc -l < "$catalog_file")"
+          else
+            emit_catalog_paths "false"
+          fi
           if [ "$seen_any" != "true" ]; then
             echo "run_ci=true" >> "$GITHUB_OUTPUT"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
@@ -87,32 +135,57 @@ jobs:
           if [ "$docs_only" = "true" ]; then
             echo "run_ci=false" >> "$GITHUB_OUTPUT"
             echo "docs_only=true" >> "$GITHUB_OUTPUT"
-            echo "Docs/CHANGELOG-only PR: skipping heavy CI jobs."
+            echo "Docs/CHANGELOG-only PR: skipping every check job."
           else
             echo "run_ci=true" >> "$GITHUB_OUTPUT"
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "Non-doc changes detected: running full CI."
+            echo "Non-doc changes detected: running the light tier (the heavy shards run after merge)."
           fi
 
-  build-zero:
-    name: Build (scriptc --strict binary)
+      - name: Choose CI tier
+        id: tier
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          heavy="false"
+          reason="pull requests and merge queues run the light tier only"
+          if [ "$EVENT_NAME" = "push" ]; then
+            case "$REF" in
+              refs/heads/main|refs/heads/next)
+                heavy="true"
+                reason="post-merge push to ${REF#refs/heads/} runs the light and heavy tiers"
+                ;;
+              *)
+                reason="push to ${REF#refs/heads/} is not a merge target; light tier only"
+                ;;
+            esac
+          fi
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            case ",${PR_LABELS}," in
+              *,ci:full,*)
+                heavy="true"
+                reason="pull request carries the ci:full label"
+                ;;
+            esac
+          fi
+          echo "heavy=$heavy" >> "$GITHUB_OUTPUT"
+          echo "CI tier: heavy=$heavy ($reason)."
+
+  static:
+    name: Lint, typecheck and static checks
     needs: changes
     if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
 
       - name: Enable Node compile cache for this job
         run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
-
-      - name: Install clang and lld
-        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang lld
-          clang --version
-          ld.lld --version
 
       - uses: pnpm/action-setup@v4
 
@@ -123,10 +196,6 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-
-      - name: Restore scriptc helper permissions
-        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
-        run: node scripts/fix-scriptc-modes.mjs
 
       - name: Typecheck
         run: pnpm run typecheck
@@ -164,11 +233,11 @@ jobs:
       - name: Check catalog spec-strength and no-new-safety-only ratchet
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           set -euo pipefail
           LIVE_BASE_SHA=""
-          if [ "$EVENT_NAME" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
             mapfile -t MERGE_PARENTS < <(git cat-file -p HEAD | awk '/^parent /{print $2}')
             if [ "${#MERGE_PARENTS[@]}" -ge 2 ] && [[ "${MERGE_PARENTS[0]}" =~ ^[0-9a-f]{40}$ ]]; then
               LIVE_BASE_SHA="${MERGE_PARENTS[0]}"
@@ -191,12 +260,51 @@ jobs:
       - name: Check blind soundness recall and Wasm conformance partition
         run: pnpm run check:blind-recall
 
+  build-zero:
+    name: Build (scriptc --strict binary)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - name: Install clang and lld if the image does not ship them
+        # ubuntu-24.04 images ship a clang, so the apt round trip is only paid when it is missing.
+        run: |
+          set -euo pipefail
+          if command -v clang >/dev/null && command -v ld.lld >/dev/null; then
+            clang --version
+            ld.lld --version
+            exit 0
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+          clang --version
+          ld.lld --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore scriptc helper permissions
+        run: node scripts/fix-scriptc-modes.mjs
+
       - name: Build zero with scriptc --strict
-        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
         run: pnpm run build
 
       - name: Upload built dist binaries
-        if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+        # Only the heavy tier consumes dist/ (parity, the strict suite, catalog-prove-strict).
+        if: needs.changes.outputs.heavy == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: zero-dist-linux-x64
@@ -204,10 +312,40 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+  fast-tests:
+    name: Verify (fast unit tests)
+    needs: changes
+    if: needs.changes.outputs.run_ci == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The fast tier is the lint/format suites, the CI-structure pins, and the pure unit
+      # suites that need neither dist/ nor the catalog. test:fast is the same list a
+      # contributor runs locally; test/ci-tier.test.ts keeps it wired to this workflow.
+      - name: Run the fast unit-test tier
+        run: pnpm run test:fast
+
   build-guest:
     name: Build (guest helpers)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    # The guest helpers are what the Node and strict suites run against, so they are built for
+    # the heavy tier only; the light tier needs neither.
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -237,7 +375,7 @@ jobs:
   verify-node:
     name: Verify (Node tests, shard ${{ matrix.shard }} of 4)
     needs: [changes, build-guest]
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     # Four shards of test:node in parallel against dist/guest-exec without waiting for build-zero;
     # parity runs once after all shards and build-zero succeed.
@@ -310,8 +448,8 @@ jobs:
 
   verify:
     name: Verify (Node and scriptc --strict parity)
-    needs: [build-zero, verify-node]
-    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
+    needs: [changes, build-zero, verify-node]
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -357,7 +495,7 @@ jobs:
   verify-strict:
     name: Verify (scriptc --strict binary tests, shard ${{ matrix.shard }} of 4)
     needs: [changes, build-zero]
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     # Four shards of test:strict:run in parallel against dist/zero, mirroring verify-node.
     timeout-minutes: 30
@@ -425,7 +563,7 @@ jobs:
   crosscheck:
     name: Verify (third decoder cross-check)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -466,7 +604,7 @@ jobs:
   arm64-crosscheck:
     name: Verify (AArch64 llvm-mc third decoder cross-check)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -500,7 +638,7 @@ jobs:
   wasm-crosscheck:
     name: Verify (wasm-tools 1.264.0 decode check)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -537,7 +675,7 @@ jobs:
   wasm-lockstep:
     name: Verify (Wasm interpreter lockstep against Wasmtime 51.0.1 and V8)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -580,7 +718,7 @@ jobs:
   prove:
     name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }}, shard ${{ matrix.shard }} of 3)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     # Three shards of the same suite, each on its own runner: the whole run outgrew a single
     # twenty-five minute job, and the budget stays where it is.
@@ -659,7 +797,7 @@ jobs:
   catalog-prove:
     name: Verify (catalog Z3 5.4.1 proofs, node, shard ${{ matrix.shard }} of 8)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -728,7 +866,7 @@ jobs:
   catalog-prove-strict:
     name: Verify (catalog Z3 5.4.1 proofs, scriptc --strict parity shard 1 of 8)
     needs: [changes, build-zero]
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -796,7 +934,7 @@ jobs:
   arm64-model-vs-cpu:
     name: Verify (ARM64 model vs real CPU)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -820,7 +958,7 @@ jobs:
   xplat-darwin-arm64:
     name: Verify (macOS Apple silicon non-admin launcher)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -849,7 +987,7 @@ jobs:
   xplat-win32-x64:
     name: Verify (Windows x86-64 non-admin launcher)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: windows-2025
     timeout-minutes: 10
     steps:
@@ -887,7 +1025,7 @@ jobs:
   xplat-win32-arm64:
     name: Verify (Windows ARM64 non-admin launcher)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+    if: needs.changes.outputs.run_ci == 'true'
     runs-on: windows-11-arm
     timeout-minutes: 10
     steps:
@@ -1015,7 +1153,7 @@ jobs:
   catalog-verify:
     name: Verify (catalog in-process shard ${{ matrix.shard }} of 4)
     needs: changes
-    if: needs.changes.outputs.run_ci == 'true'
+    if: needs.changes.outputs.run_ci == 'true' && needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
@@ -1061,11 +1199,70 @@ jobs:
             if (!r.ok) process.exit(1);
           '
 
+  catalog-verify-changed:
+    name: Verify (catalog in-process, changed bundles)
+    needs: changes
+    # The light tier re-verifies the bundles this change touches and still reconciles the whole
+    # catalog layout; the full four-shard verify runs on the merge push.
+    if: needs.changes.outputs.run_ci == 'true' && github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - name: Install clang and lld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang lld
+          clang --version
+          ld.lld --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build guest-exec helper
+        run: pnpm run build:guest
+
+      - name: Reconcile catalog verify shards
+        run: pnpm run test:catalog:verify:reconcile
+
+      - name: Run in-process catalog verification on the changed bundles
+        env:
+          CATALOG_CHANGED: ${{ needs.changes.outputs.catalog_changed }}
+          CATALOG_PATHS: ${{ needs.changes.outputs.catalog_paths }}
+        run: |
+          set -euo pipefail
+          paths_file="$RUNNER_TEMP/catalog-changed-paths.txt"
+          printf '%s\n' "$CATALOG_PATHS" > "$paths_file"
+          echo "catalog_changed=$CATALOG_CHANGED; $(grep -c . "$paths_file" || true) changed catalog path(s)"
+          node scripts/catalog-verify-shard.ts --no-cache --paths-from "$paths_file" --json > /tmp/catalog-verify-changed.json
+          node -e '
+            const fs = require("node:fs");
+            const r = JSON.parse(fs.readFileSync("/tmp/catalog-verify-changed.json", "utf8"));
+            console.log({ ok: r.ok, verified: r.verified, failed: r.failed, selectedBundles: r.selectedBundles, totalBundles: r.totalBundles, unmatchedPaths: r.unmatchedPaths, elapsedMs: r.elapsedMs });
+            for (const x of r.results.filter((y) => !y.ok)) {
+              console.error(`  FAIL ${x.bundleId} [${x.code ?? "error"}]: ${x.message ?? ""}`);
+            }
+            if (!r.ok) process.exit(1);
+          '
+
   ci-gate:
     name: CI Gate
     needs:
       - changes
+      - static
       - build-zero
+      - fast-tests
       - build-guest
       - verify-node
       - verify
@@ -1083,6 +1280,7 @@ jobs:
       - xplat-win32-arm64
       - ax-and-bench-gate
       - catalog-verify
+      - catalog-verify-changed
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -1094,22 +1292,46 @@ jobs:
           REF: ${{ github.ref }}
           RUN_CI: ${{ needs.changes.outputs.run_ci }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
+          HEAVY: ${{ needs.changes.outputs.heavy }}
           NEEDS_JSON: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
           node -e '
             const needs = JSON.parse(process.env.NEEDS_JSON);
             const eventName = process.env.EVENT_NAME;
-            const ref = process.env.REF;
+            const heavy = process.env.HEAVY === "true";
             const runCi = process.env.RUN_CI;
             const docsOnly = process.env.DOCS_ONLY;
+            // Every job ci-gate waits on belongs to exactly one tier. A job in neither set is a
+            // wiring bug, so it fails the gate rather than passing unnoticed.
+            const LIGHT = [
+              "static", "build-zero", "fast-tests", "crosscheck", "arm64-crosscheck",
+              "wasm-crosscheck", "wasm-lockstep", "arm64-model-vs-cpu", "xplat-darwin-arm64",
+              "xplat-win32-x64", "xplat-win32-arm64", "ax-and-bench-gate", "catalog-verify-changed",
+            ];
+            const HEAVY = [
+              "build-guest", "verify-node", "verify", "verify-strict", "prove",
+              "catalog-prove", "catalog-prove-strict", "catalog-verify",
+            ];
             if (needs.changes?.result !== "success") {
               console.error("changes job did not succeed:", needs.changes?.result);
               process.exit(1);
             }
             const entries = Object.entries(needs).filter(([k]) => k !== "changes");
-            for (const [job, info] of entries) {
-              console.log(`${job}: ${info.result}`);
+            const declared = new Set([...LIGHT, ...HEAVY]);
+            const undeclared = entries.filter(([k]) => !declared.has(k)).map(([k]) => k);
+            if (undeclared.length > 0) {
+              console.error("jobs missing from the CI tier lists:", undeclared.join(", "));
+              process.exit(1);
+            }
+            const missing = [...declared].filter((k) => !(k in needs));
+            if (missing.length > 0) {
+              console.error("tier jobs missing from ci-gate.needs:", missing.join(", "));
+              process.exit(1);
+            }
+            const result = (name) => needs[name]?.result ?? "missing";
+            for (const [job, info] of entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+              console.log(`${HEAVY.includes(job) ? "heavy" : "light"} ${job}: ${info.result}`);
             }
             if (runCi === "false" && docsOnly === "true") {
               const bad = entries.filter(([, info]) => info.result !== "skipped" && info.result !== "success");
@@ -1117,27 +1339,41 @@ jobs:
                 console.error("unexpected non-skipped failure on docs-only PR:", bad.map(([k, v]) => `${k}=${v.result}`).join(", "));
                 process.exit(1);
               }
-              console.log("Docs/CHANGELOG-only PR: heavy CI jobs skipped cleanly.");
+              console.log("Docs/CHANGELOG-only PR: every check job skipped cleanly.");
               process.exit(0);
             }
-            if (eventName === "push" && ref === "refs/heads/main") {
-              const requiredOnPushMain = new Set(["build-zero", "ax-and-bench-gate", "catalog-verify"]);
-              const bad = entries.filter(([job, info]) =>
-                requiredOnPushMain.has(job)
-                  ? info.result !== "success"
-                  : info.result !== "skipped" && info.result !== "success"
-              );
-              if (bad.length > 0) {
-                console.error("CI gate failed on push to main:", bad.map(([k, v]) => `${k}=${v.result}`).join(", "));
+            if (!heavy) {
+              // Pull request or merge queue: the light tier proves the change, and the heavy
+              // shards must not run here at all.
+              const badLight = LIGHT.filter((name) => result(name) !== "success");
+              if (badLight.length > 0) {
+                console.error(
+                  "CI gate failed; light jobs not successful:",
+                  badLight.map((name) => `${name}=${result(name)}`).join(", "),
+                );
                 process.exit(1);
               }
-              console.log("Push to main fast subset succeeded.");
+              const ranHeavy = HEAVY.filter((name) => result(name) !== "skipped");
+              if (ranHeavy.length > 0) {
+                console.error(
+                  "a heavy job ran outside the heavy tier:",
+                  ranHeavy.map((name) => `${name}=${result(name)}`).join(", "),
+                );
+                process.exit(1);
+              }
+              console.log(`Light tier succeeded (${eventName}); the heavy shards run after merge.`);
               process.exit(0);
             }
-            const notSuccess = entries.filter(([, info]) => info.result !== "success");
+            const notSuccess = entries.filter(([job, info]) => {
+              if (info.result === "success") return false;
+              // catalog-verify-changed is the pull-request gate for the catalog; a merge push
+              // runs the full four-shard verify instead, so a skip there is expected.
+              if (job === "catalog-verify-changed" && eventName === "push" && info.result === "skipped") return false;
+              return true;
+            });
             if (notSuccess.length > 0) {
               console.error("CI gate failed; non-success jobs:", notSuccess.map(([k, v]) => `${k}=${v.result}`).join(", "));
               process.exit(1);
             }
-            console.log("All CI jobs succeeded.");
+            console.log("Light and heavy tiers succeeded.");
           '
