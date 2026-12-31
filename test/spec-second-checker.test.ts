@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { arbitrateKernelCheckedVerdicts, type SingleCheckerVerdict } from "../src/verify/checker-arbiter.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
@@ -237,4 +238,93 @@ test("CLI: zero verify-leaf --second-checker runs independent spec second checke
   assert.equal(jScopedCompactDis.ok, false);
   assert.equal(jScopedCompactDis.code, "second-checker-rejected");
   assert.equal(jScopedCompactDis.second_checker?.accepted, false);
+});
+
+test("x86-64 second checker rejects invalid encodings (illegal prefixes/opcodes/ModRM) and agrees with primary decoder on fuzz sweep", () => {
+  const invalidEncodings: ReadonlyArray<{ readonly label: string; readonly bytes: readonly number[] }> = [
+    { label: "LOCK nop", bytes: [0xf0, 0x90, 0xc3] },
+    { label: "LOCK ret", bytes: [0xf0, 0xc3] },
+    { label: "LOCK xor reg, reg", bytes: [0xf0, 0x31, 0xc0, 0xc3] },
+    { label: "LOCK lea [rax]", bytes: [0xf0, 0x8d, 0x00, 0xc3] },
+    { label: "LOCK jmp", bytes: [0xf0, 0xeb, 0x00, 0xc3] },
+    { label: "LOCK cmove", bytes: [0xf0, 0x0f, 0x44, 0xc0, 0xc3] },
+    { label: "LOCK 0f 1f nop", bytes: [0xf0, 0x0f, 0x1f, 0xc0, 0xc3] },
+    { label: "lea reg, reg (mod=3 #UD)", bytes: [0x8d, 0xc0, 0xc3] },
+    { label: "REX.W lea reg, reg (mod=3 #UD)", bytes: [0x48, 0x8d, 0xc0, 0xc3] },
+    { label: "0x63 without REX.W (arpl)", bytes: [0x63, 0xc0, 0xc3] },
+    { label: "66 0x63 without REX.W", bytes: [0x66, 0x63, 0xc0, 0xc3] },
+    { label: "16-bit ret (66 c3)", bytes: [0x66, 0xc3] },
+    { label: "66 on 8-bit ALU op", bytes: [0x66, 0x00, 0xc0, 0xc3] },
+    { label: "66 on short jmp", bytes: [0x66, 0xeb, 0x00, 0xc3] },
+    { label: "66 on jcc", bytes: [0x66, 0x74, 0x00, 0xc3] },
+    { label: "66 + REX.W on scalar ALU", bytes: [0x66, 0x48, 0x31, 0xc0, 0xc3] },
+    { label: "66 + REX.W on lea", bytes: [0x66, 0x48, 0x8d, 0x00, 0xc3] },
+    { label: "66 + REX.W on ret", bytes: [0x66, 0x48, 0xc3] },
+    { label: "no-op REX on ret (40 c3)", bytes: [0x40, 0xc3] },
+    { label: "unused REX.B on ret (41 c3)", bytes: [0x41, 0xc3] },
+    { label: "unused REX.W on jmp (48 eb 00)", bytes: [0x48, 0xeb, 0x00, 0xc3] },
+    { label: "no-op REX on add al, al (40 00 c0)", bytes: [0x40, 0x00, 0xc0, 0xc3] },
+    { label: "unused REX.X without SIB (42 31 c0)", bytes: [0x42, 0x31, 0xc0, 0xc3] },
+    { label: "unused REX.R on nop (44 90)", bytes: [0x44, 0x90, 0xc3] },
+  ];
+
+  for (const tc of invalidEncodings) {
+    assert.equal(decodeLeaf(tc.bytes).ok, false, `primary decoder expected to reject ${tc.label}`);
+    const r2 = runSpecSecondChecker({ arch: "linux-x86_64", bytes: tc.bytes, statement_id: STMT_ID });
+    assert.equal(r2.verdict.accepted, false, `second checker must reject invalid encoding: ${tc.label}`);
+  }
+
+  // Positive controls: valid canonical encodings still accepted
+  const validEncodings: ReadonlyArray<{ readonly label: string; readonly bytes: readonly number[] }> = [
+    { label: "canonical 66 90 nop + ret", bytes: [0x66, 0x90, 0xc3] },
+    { label: "canonical 48 90 nop + ret", bytes: [0x48, 0x90, 0xc3] },
+    { label: "REX renaming spl (40 88 e0)", bytes: [0x40, 0x88, 0xe0, 0xc3] },
+    { label: "REX.W movsxd rax, edi", bytes: [0x48, 0x63, 0xc7, 0xc3] },
+    { label: "64-bit lea rax, [rdi + rsi*2]", bytes: [0x48, 0x8d, 0x04, 0x77, 0xc3] },
+  ];
+  for (const tc of validEncodings) {
+    assert.equal(decodeLeaf(tc.bytes).ok, true, `primary decoder expected to accept ${tc.label}`);
+    const r2 = runSpecSecondChecker({ arch: "linux-x86_64", bytes: tc.bytes, statement_id: STMT_ID });
+    assert.equal(r2.verdict.accepted, true, `second checker should accept valid ${tc.label}: ${r2.reason ?? ""}`);
+  }
+
+  // Deterministic fuzz-style negative sweep: no encoding accepted by second checker may be rejected by primary decoder.
+  let seed = 0x13579bdf;
+  const rng = (): number => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const prefixPool: readonly (readonly number[])[] = [
+    [], [0x66], [0x67], [0xf0], [0xf2], [0xf3],
+    [0x40], [0x41], [0x42], [0x44], [0x48], [0x49], [0x4c], [0x4f],
+    [0x66, 0x48], [0xf3, 0x48], [0xf2, 0x48], [0x2e], [0x3e], [0x64], [0x65],
+  ];
+  const checkNoAcceptOnPrimaryReject = (bytes: readonly number[], tag: string): void => {
+    const r2 = runSpecSecondChecker({ arch: "linux-x86_64", bytes, statement_id: STMT_ID });
+    if (!r2.verdict.accepted) return;
+    const d1 = decodeLeaf(bytes);
+    if (!d1.ok) {
+      const hex = bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+      assert.fail(`second checker accepted invalid encoding (${tag}: ${hex}) rejected by primary decoder (${d1.code}: ${d1.message})`);
+    }
+  };
+
+  // Targeted prefix x opcode sweep
+  for (let pi = 0; pi < prefixPool.length; pi++) {
+    const pfx = prefixPool[pi]!;
+    for (let op = 0; op < 256; op++) {
+      checkNoAcceptOnPrimaryReject([...pfx, op, 0xc3], "1B");
+      checkNoAcceptOnPrimaryReject([...pfx, op, 0xc0, 0xc3], "1B+modrm3");
+      checkNoAcceptOnPrimaryReject([...pfx, op, 0x00, 0xc3], "1B+modrm0");
+      checkNoAcceptOnPrimaryReject([...pfx, 0x0f, op, 0xc0, 0xc3], "2B+modrm3");
+    }
+  }
+  // 20,000 pseudo-random byte streams ending in ret
+  for (let t = 0; t < 20_000; t++) {
+    const len = 1 + (rng() % 8);
+    const bytes: number[] = [];
+    for (let k = 0; k < len; k++) bytes.push(rng() & 0xff);
+    bytes.push(0xc3);
+    checkNoAcceptOnPrimaryReject(bytes, `rand#${String(t)}`);
+  }
 });
