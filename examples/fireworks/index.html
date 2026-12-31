@@ -8,10 +8,14 @@
 <style>
   html, body { margin: 0; width: 100%; height: 100%; height: 100dvh; background: #000; overflow: hidden; overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; font-family: system-ui, -apple-system, sans-serif; }
   #stage { position: fixed; inset: 0; width: 100%; height: 100%; }
-  canvas { width: 100%; height: 100%; display: block; }
-  button { position: fixed; left: 50%; bottom: max(28px, calc(env(safe-area-inset-bottom) + 16px)); transform: translateX(-50%); min-height: 44px; padding: 0 22px; border: 0; border-radius: 999px; background: #fff; color: #000; font: 600 16px system-ui, -apple-system, sans-serif; cursor: pointer; }
-  button:focus-visible { outline: 3px solid #6ab0ff; outline-offset: 3px; }
-  button[hidden] { display: none; }
+  canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity 1s ease; }
+  canvas.on { opacity: 1; }
+  button { position: fixed; left: 50%; top: 40%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 22px 0 18px; border: 0; border-radius: 999px; background: #fff; color: #171717; font: 500 16px/1 Geist, "Geist Sans", system-ui, -apple-system, sans-serif; letter-spacing: -0.01em; cursor: pointer; opacity: 0; visibility: hidden; transition: opacity 0.5s ease, visibility 0.5s, background 0.15s ease; }
+  button.on { opacity: 1; visibility: visible; }
+  @media (hover: hover) { button:hover { background: #ebebeb; } }
+  button:active { background: #dcdcdc; }
+  button:focus-visible { outline: 2px solid #47a8ff; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { canvas, button { transition: none; } }
   #hud { position: fixed; left: max(12px, env(safe-area-inset-left)); top: max(12px, env(safe-area-inset-top)); color: rgba(255, 255, 255, 0.7); font-size: 12px; font-variant-numeric: tabular-nums; }
   #fallback { display: none; position: fixed; inset: 0; place-items: center; padding: 24px; color: #eee; background: #000; }
   #fallback.visible { display: grid; }
@@ -23,13 +27,13 @@
 <body>
 <div id="stage"><canvas id="c" role="img" aria-label="Fireworks over a city skyline and its reflection in the water"></canvas></div>
 <div id="hud"></div>
-<button id="go" hidden>Start with sound</button>
+<button id="go" type="button" aria-label="Play the fireworks, with sound"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14.5 8 3 14.6V1.4L14.5 8Z"/></svg>Play</button>
 <div id="fallback" role="status"><div><h1 id="ft"></h1><p id="fr"></p></div></div>
 <script type="module">
 // Loads fireworks.wasm (simulation, skyline, sound) and fireworks.wgsl (drawing), and keeps them in time.
 const $ = (id) => document.getElementById(id);
 const canvas = $("c"), go = $("go"), hud = $("hud"), query = new URLSearchParams(location.search);
-const LAST = 1079, FPS = 60, DPR_CAP = 2;
+const LAST = 1079, FPS = 60, DPR_CAP = 2, CLEAR = 14;
 const state = (window.__fireworks = { ready: false });
 
 // Canvas pixels for a window, in device pixels as in ocean-wasm: whole, even, and within what the GPU can hold.
@@ -130,7 +134,7 @@ async function createRenderer(device, code, format, first) {
   const buf = (size, usage) => device.createBuffer({ size, usage: usage | B.COPY_DST });
   const tex = (w, h, fmt, usage = T.RENDER_ATTACHMENT, d = 1) => device.createTexture({ size: [w, h, d], dimension: d > 1 ? "3d" : "2d", format: fmt, usage: usage | T.TEXTURE_BINDING });
   const uni = buf(64, B.UNIFORM), lights = buf(512, B.UNIFORM), eye = buf(64, B.UNIFORM), segs = buf(131072, B.STORAGE), dots = buf(135168, B.STORAGE);
-  const noise = tex(128, 128, "rgba32float", T.COPY_DST, 64), grid = tex(256, 256, "r32float", T.COPY_DST), layers = tex(540, 432, "rgba32float", T.COPY_DST), drift = tex(540, 432, "r32float", T.COPY_DST), strip = tex(2240, 216, "rgba32float", T.COPY_DST);
+  const noise = tex(128, 128, "rgba32float", T.COPY_DST, 64), grid = tex(256, 256, "r32float", T.COPY_DST), layers = tex(540, 432, "rgba32float", T.COPY_DST), drift = tex(540, 432, "r32float", T.COPY_DST), strip = tex(2240, 216, "rgba32float", T.COPY_DST), tide = tex(128, 512, "rgba32float");
   const none = buf(64, B.STORAGE);
 
   const vis = S.VERTEX | S.FRAGMENT, plain = { sampleType: "unfilterable-float" };
@@ -144,57 +148,66 @@ async function createRenderer(device, code, format, first) {
     ...[2, 3].map((binding) => ({ binding, visibility: S.FRAGMENT, buffer: { type: "read-only-storage" } })) ] });
   const G2 = device.createBindGroupLayout({ entries: [
     { binding: 0, visibility: S.COMPUTE, buffer: { type: "storage" } }, { binding: 1, visibility: S.COMPUTE, buffer: {} } ] });
-  const group = (layout, list) => device.createBindGroup({ layout, entries: list.map((r, binding) => ({ binding, resource: r instanceof GPUBuffer ? { buffer: r } : r.createView() })) });
+  const GW = device.createBindGroupLayout({ entries: [{ binding: 2, visibility: S.FRAGMENT, sampler: {} }, { binding: 3, visibility: S.FRAGMENT, texture: {} }] });
+  const soften = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", maxAnisotropy: 4 });
+  const group = (layout, list) => device.createBindGroup({ layout, entries: list.map((r, binding) => ({ binding, resource: r instanceof GPUBuffer ? { buffer: r } : r instanceof GPUTexture ? r.createView() : r })) });
   const shared = group(G0, [uni, lights, segs, dots, noise, grid, layers, drift, strip, eye]);
   const inputs = (a, b, x = none, y = none) => group(G1, [a, b, x, y]);
 
-  const draw2 = device.createPipelineLayout({ bindGroupLayouts: [G0, G1] }), comp = device.createPipelineLayout({ bindGroupLayouts: [G0, G1, G2] });
+  const draw2 = device.createPipelineLayout({ bindGroupLayouts: [G0, G1] }), comp = device.createPipelineLayout({ bindGroupLayouts: [G0, G1, G2] }), wet = device.createPipelineLayout({ bindGroupLayouts: [G0, G1, GW] });
   const one = (srcFactor, dstFactor) => ({ srcFactor, dstFactor, operation: "add" });
   const add = { color: one("one", "one"), alpha: one("one", "one") }, fade = { color: one("zero", "constant"), alpha: one("zero", "constant") }, over = { color: one("one", "one-minus-src-alpha"), alpha: one("one", "one-minus-src-alpha") };
   // Two sets of pipelines, compiled when first needed: one for exactly 1080x1080 and one for every other window.
   const sets = {};
   function pipelines(square, wait) {
     const constants = { SQUARE: square ? 1 : 0 };
-    const pipe = (vs, fs, format, blend, topology = "triangle-list") => device[wait ? "createRenderPipelineAsync" : "createRenderPipeline"]({ layout: draw2, vertex: { module, entryPoint: vs, constants }, fragment: { module, entryPoint: fs, constants, targets: [{ format, blend }] }, primitive: { topology } });
+    const pipe = (vs, fs, format, blend, topology = "triangle-list", layout = draw2) => device[wait ? "createRenderPipelineAsync" : "createRenderPipeline"]({ layout, vertex: { module, entryPoint: vs, constants }, fragment: { module, entryPoint: fs, constants, targets: [{ format, blend }] }, primitive: { topology } });
     const calc = (entryPoint) => device[wait ? "createComputePipelineAsync" : "createComputePipeline"]({ layout: comp, compute: { module, entryPoint, constants } });
     return { fade: pipe("vs", "fs_black", F32, fade), seg: pipe("vs_seg", "fs_flat", F32, add, "point-list"), fade2: pipe("vs", "fs_black", "rgba16float", fade), seg2: pipe("vs_seg", "fs_flat", "rgba16float", add, "point-list"),
       haze: pipe("vs", "fs_haze", "rgba32float"), cloud: pipe("vs", "fs_cloud", "r32float"), lit: pipe("vs", "fs_lit", "rgba32float"), scene: pipe("vs", "fs_scene", "rgba16float"), dot: pipe("vs_dot", "fs_dot", "rgba16float", add), strip: pipe("vs_strip", "fs_strip", "rgba16float", over, "triangle-strip"),
-      glow: pipe("vs", "fs_glow", "rgba16float"), water: pipe("vs", "fs_water", "rgba16float"), camera: pipe("vs", "fs_camera", format), small: calc("cs_small"), blur: calc("cs_blur") };
+      glow: pipe("vs", "fs_glow", "rgba16float"), half: pipe("vs", "fs_half", "rgba16float"), tide: pipe("vs", "fs_tide", "rgba32float"), water: pipe("vs", "fs_water", format, undefined, "triangle-list", wet), camera: pipe("vs", "fs_camera", format), small: calc("cs_small"), blur: calc("cs_blur") };
   }
   const isSquare = (w, h) => w === 1080 && h === 1080;
 
   const free = inputs(strip, strip);
   const start = pipelines(isSquare(...first), true), names = Object.keys(start), built = await Promise.all(Object.values(start));
   sets[isSquare(...first)] = Object.fromEntries(names.map((n, i) => [n, built[i]]));
-  let w = 0, h = 0, key = "", g, P;
+  let w = 0, h = 0, key = "", g, P, k = 2;
+  // What the page changes between and after shows.
+  const mood = { clock: 0, wind: 0, life: 0, smoke: 1 };
+  const look = () => device.queue.writeBuffer(eye, 0, new Float32Array([w, h, k, mood.clock, g.ox, g.oy, g.W, g.H, g.tx, g.ty, g.s, mood.wind, g.trails.width, g.trails.height, mood.life, mood.smoke]));
   // Everything whose size follows the window. Trails move to the new textures, so a resize does not clear the sky.
   function layout({ ox, oy, s }, square) {
     const old = g, W = 2240 + 2 * ox, H = 1800 + oy, qw = W / 4, qh = H / 4 + 110, [tx, ty] = [ox, oy].map((o) => (square ? 0 : Math.min(440, Math.ceil(o * 0.4612) + 24)));
     const line = qw * qh * 16, halo = buf(line, B.STORAGE | B.COPY_SRC), veil = buf(line, B.STORAGE);
     const trails = tex((1080 + 2 * tx) * s, (820 + ty) * s, s > 1 ? "rgba16float" : F32, T.RENDER_ATTACHMENT | T.COPY_SRC | T.COPY_DST);
     const haze = tex(qw, 448 + oy / 4, "rgba32float"), cloud = tex(qw, 448 + oy / 4, "r32float"), lit = tex(qw, 448 + oy / 4, "rgba32float");
-    const scene = tex(W, H, "rgba16float"), glow = tex(W, H, "rgba16float"), water = tex(W, 448 + oy, "rgba16float");
+    const scene = tex(W, H, "rgba16float"), glow = device.createTexture({ size: [W, H], format: "rgba16float", mipLevelCount: 8, usage: T.RENDER_ATTACHMENT | T.TEXTURE_BINDING });
+    const level = (n) => glow.createView({ baseMipLevel: n, mipLevelCount: 1 });
     const blur = (target, step, stride, pole, n) => { const b = buf(16, B.UNIFORM); device.queue.writeBuffer(b, 0, new Float32Array([step, stride, pole, n])); return group(G2, [target, b]); };
-    g = { ox, oy, s, W, H, qw, qh, tx, ty, line, halo, veil, trails, haze, cloud, lit, scene, glow, water, small: blur(halo, 0, 0, 0, 0),
+    g = { ox, oy, s, W, H, qw, qh, tx, ty, line, halo, veil, trails, haze, cloud, lit, scene, glow, top: level(0), small: blur(halo, 0, 0, 0, 0),
       sweeps: [[halo, 0.62], [veil, 0.955]].map(([b, k]) => [blur(b, 1, qw, k, qw), blur(b, qw, 1, k, qh)]),
-      inLit: inputs(haze, cloud), inScene: inputs(lit, trails), inGlow: inputs(scene, scene, halo, veil), inGlowSrc: inputs(scene, scene), inWater: inputs(glow, glow), inCamera: inputs(glow, water) };
+      inLit: inputs(haze, cloud), inScene: inputs(lit, trails), inGlow: inputs(scene, scene, halo, veil), inGlowSrc: inputs(scene, scene), inCamera: group(G1, [level(0), tide, none, none]),
+      halves: [1, 2, 3, 4, 5, 6, 7].map((n) => [level(n), group(G1, [level(n - 1), level(n - 1), none, none])]), inWater: device.createBindGroup({ layout: GW, entries: [{ binding: 2, resource: soften }, { binding: 3, resource: glow.createView() }] }) };
     if (!old) return;
     if (old.s === s) {
       const x = (tx - old.tx) * s, y = (ty - old.ty) * s, e = device.createCommandEncoder();
       e.copyTextureToTexture({ texture: old.trails, origin: [Math.max(0, -x), Math.max(0, -y)] }, { texture: trails, origin: [Math.max(0, x), Math.max(0, y)] }, [Math.min(old.trails.width, trails.width), Math.min(old.trails.height, trails.height)]);
       device.queue.submit([e.finish()]);
     }
-    for (const n of ["halo", "veil", "trails", "haze", "cloud", "lit", "scene", "glow", "water"]) old[n].destroy();
+    for (const n of ["halo", "veil", "trails", "haze", "cloud", "lit", "scene", "glow"]) old[n].destroy();
   }
 
   const put = (texture, data, w, h, bytes, z = 0) => device.queue.writeTexture({ texture, origin: [0, 0, z] }, data, { bytesPerRow: w * bytes, rowsPerImage: h }, [w, h, 1]);
-  const pass = (enc, view, pipeline, input, more, load = "clear") => {
+  const pass = (enc, view, pipeline, input, more, load = "clear", rows = 0) => {
     const p = enc.beginRenderPass({ colorAttachments: [{ view, loadOp: load, storeOp: "store", clearValue: [0, 0, 0, 0] }] });
     p.setBindGroup(0, shared); p.setBindGroup(1, input); p.setPipeline(pipeline);
     if (load === "load") p.setBlendConstant([0.875, 0.875, 0.875, 0.875]);
-    p.draw(3); more?.(p); p.end();
+    if (rows) p.setScissorRect(0, 0, w, rows);
+    p.draw(3); if (more) more(p); p.end();
   };
   return {
+    mood,
     noise: (z, data) => put(noise, data, 128, 128, 16, z),
     strip: (data) => put(strip, data, 2240, 216, 16),
     resize(nw, nh) {
@@ -203,7 +216,8 @@ async function createRenderer(device, code, format, first) {
       const v = frameView(w, h), square = isSquare(w, h), next = `${v.ox} ${v.oy} ${v.s} ${square}`;
       if (next !== key) { key = next; layout(v, square); }
       P = sets[square] ??= pipelines(square);
-      device.queue.writeBuffer(eye, 0, new Float32Array([w, h, v.k, 0, g.ox, g.oy, g.W, g.H, g.tx, g.ty, g.s, 0, g.trails.width, g.trails.height, 0, 0]));
+      k = v.k;
+      look();
       return true;
     },
     clear() { const e = device.createCommandEncoder(); pass(e, g.trails.createView(), g.s > 1 ? P.fade2 : P.fade, free); device.queue.submit([e.finish()]); },
@@ -213,27 +227,36 @@ async function createRenderer(device, code, format, first) {
       pass(e, g.trails.createView(), g.s > 1 ? P.fade2 : P.fade, free, (p) => { if (sim.count[0]) { p.setPipeline(g.s > 1 ? P.seg2 : P.seg); p.draw(g.s > 1 ? 108 : 96, sim.count[0]); } }, "load");
       device.queue.submit([e.finish()]);
     },
-    // Without sim, draws the last frame again from what is already on the GPU.
-    draw(sim, target = C.getCurrentTexture()) {
+    // Without sim, draws the last frame again from what is already on the GPU. calm: nothing in the sky, so only the city, its glow and the water.
+    draw(sim, target = C.getCurrentTexture(), calm = false) {
       const q = device.queue;
-      if (sim) {
+      look();
+      if (sim) q.writeBuffer(uni, 0, sim.view(UNI));
+      if (sim && !calm) {
         this.dots = sim.count[1];
-        q.writeBuffer(uni, 0, sim.view(UNI)); q.writeBuffer(lights, 0, sim.view(LIGHTS)); q.writeBuffer(dots, 0, sim.view(DOTS, Math.max(32, this.dots * 32)));
+        q.writeBuffer(lights, 0, sim.view(LIGHTS)); q.writeBuffer(dots, 0, sim.view(DOTS, Math.max(32, this.dots * 32)));
         put(grid, sim.view(GRID), 256, 256, 4); put(layers, sim.view(LAYERS), 540, 432, 16); put(drift, sim.view(DRIFT), 540, 432, 4);
       }
       const e = device.createCommandEncoder(), up = (n) => Math.ceil(n / 16);
-      pass(e, g.haze.createView(), P.haze, free);
-      pass(e, g.cloud.createView(), P.cloud, free);
-      pass(e, g.lit.createView(), P.lit, g.inLit);
+      if (!calm) {
+        pass(e, g.haze.createView(), P.haze, free);
+        pass(e, g.cloud.createView(), P.cloud, free);
+        pass(e, g.lit.createView(), P.lit, g.inLit);
+      }
       pass(e, g.scene.createView(), P.scene, g.inScene, (p) => { if (this.dots) { p.setPipeline(P.dot); p.draw(6, this.dots); } p.setPipeline(P.strip); p.draw(4); });
       const compute = (list) => { const p = e.beginComputePass(); p.setBindGroup(0, shared); p.setBindGroup(1, g.inGlowSrc); for (const [pl, b, x, y] of list) { p.setPipeline(pl); p.setBindGroup(2, b); p.dispatchWorkgroups(x, y); } p.end(); };
       const twice = ([a, b]) => [[P.blur, a, up(g.qh), 1], [P.blur, b, up(g.qw), 1], [P.blur, a, up(g.qh), 1], [P.blur, b, up(g.qw), 1]];
-      compute([[P.small, g.small, up(g.qw * 2), up(g.qh * 2)], ...twice(g.sweeps[0])]);
-      e.copyBufferToBuffer(g.halo, 0, g.veil, 0, g.line);
-      compute(twice(g.sweeps[1]));
-      pass(e, g.glow.createView(), P.glow, g.inGlow);
-      pass(e, g.water.createView(), P.water, g.inWater);
-      pass(e, target.createView(), P.camera, g.inCamera);
+      if (!calm) {
+        compute([[P.small, g.small, up(g.qw * 2), up(g.qh * 2)], ...twice(g.sweeps[0])]);
+        e.copyBufferToBuffer(g.halo, 0, g.veil, 0, g.line);
+        compute(twice(g.sweeps[1]));
+      }
+      pass(e, g.top, P.glow, g.inGlow);
+      pass(e, tide.createView(), P.tide, free);
+      for (const [to, from] of g.halves) pass(e, to, P.half, from);
+      // The water starts at scene row 1,792, seen through a camera that stands at 40.
+      const shore = Math.max(0, Math.min(h, Math.ceil(h / 2 + 672 / k - 0.001)));
+      pass(e, target.createView(), P.camera, g.inCamera, shore < h && ((p) => { p.setPipeline(P.water); p.setBindGroup(2, g.inWater); p.setScissorRect(0, shore, w, h - shore); p.draw(3); }), "clear", shore);
       q.submit([e.finish()]);
     },
     async read(sim) {
@@ -250,7 +273,7 @@ async function createRenderer(device, code, format, first) {
 }
 
 async function main() {
-  let code, module, gpu, runner, sound, fit;
+  let code, module, gpu, runner, sound, fit, quiet;
   try {
     [module, code] = await Promise.all([load("./fireworks.wasm", "arrayBuffer").then((b) => WebAssembly.compile(b)), load("./fireworks.wgsl", "text")]);
   } catch (err) { return fallback("The fireworks did not load", String(err.message || err)); }
@@ -262,7 +285,7 @@ async function main() {
     device.lost.then((i) => { if (i.reason !== "destroyed") fallback("The graphics device stopped", "Reload the page to try again."); });
     device.addEventListener("uncapturederror", (e) => { state.error ??= e.error.message; console.error(e.error.message); });
     state.adapter = `${adapter.info?.vendor ?? ""} ${adapter.info?.architecture ?? ""}`.trim();
-        const most = device.limits.maxTextureDimension2D, forced = ["w", "h"].map((n) => Number(query.get(n)) || (query.has("test") ? 1080 : 0));
+    const most = device.limits.maxTextureDimension2D, forced = ["w", "h"].map((n) => Number(query.get(n)) || (query.has("test") ? 1080 : 0));
     const size = () => { const r = $("stage").getBoundingClientRect(); return forced[0] && forced[1] ? canvasSize(...forced, 1, most) : canvasSize(r.width || innerWidth, r.height || innerHeight, window.devicePixelRatio, most); };
     gpu = await createRenderer(device, code, navigator.gpu.getPreferredCanvasFormat(), size());
     fit = () => gpu.resize(...size());
@@ -278,37 +301,88 @@ async function main() {
   const rewind = () => { runner.reset(); gpu.clear(); frame = -1; };
   const advance = async (to) => { while (frame < to) { await runner.step(frame + 1 === to); gpu.step(runner.sim); frame++; } };
   state.frameAt = async (n) => { if (n < frame) rewind(); await advance(n); return gpu.read(runner.sim); };
-  rewind(); await advance(0); gpu.draw(runner.sim);
   // The observer runs just before the browser paints, so the new shape never shows a blank or stretched frame.
   const refit = () => { if (fit()) gpu.draw(); };
   new ResizeObserver(refit).observe($("stage"));
   window.addEventListener("resize", refit);
+  rewind();
+  if (query.has("test")) { await advance(0); gpu.draw(runner.sim); canvas.classList.add("on"); state.ready = true; return; }
+
+  // The quiet city, seen from a frame when the last star is long gone. Its frame number runs on, and nothing is simulated.
+  const { mood } = gpu;
+  quiet = open(module);
+  const at = new Int32Array(quiet.wasm.memory.buffer, 0, 1);
+  quiet.wasm.clear(); at[0] = LAST + 1; quiet.wasm.step(); quiet.wasm.draw();
+  mood.life = 1;
+  let mode = "quiet", part = 0, after = 0, hurry = null, show = null, last = 0, times = [];
+  const calm = (n) => { at[0] += n; quiet.wasm.view(); gpu.draw(quiet, undefined, true); };
+  const settle = (from) => { mode = "quiet"; at[0] = from; quiet.wasm.view(); mood.wind = 0; mood.smoke = 1; gpu.clear(); gpu.draw(quiet); hurry?.(); hurry = null; };
+  settle(at[0]);
+
+  async function tick(now) {
+    if (state.fallback) return;
+    const seconds = last ? Math.min(0.1, (now - last) / 1000) : 0, t0 = performance.now();
+    if (last) times.push(now - last);
+    last = now;
+    part += seconds * FPS;
+    const n = Math.floor(part); part -= n;
+    if (mode === "quiet" && show) {
+      // The show follows the sound, and starts when the first sample is heard. The clock carries on from the quiet city.
+      if (show.frame() < 0) { if (n) calm(n); }
+      else { mode = "show"; mood.clock += at[0] + 1; times = []; }
+    } else if (mode === "quiet" && n) calm(n);
+    if (mode === "show") {
+      const want = Math.min(LAST, show.frame());
+      if (want > frame) {
+        await advance(want);
+        gpu.draw(runner.sim); show.cpu.push(performance.now() - t0);
+      }
+      if (frame === LAST) {
+        const mid = (l, p) => l.slice().sort((a, b) => a - b)[Math.floor((l.length - 1) * p)], { cpu } = show;
+        state.run = { threads: runner.threads, drawn: cpu.length, seconds: +(times.reduce((a, b) => a + b, 0) / 1000).toFixed(2), medianMs: mid(times, 0.5), p99Ms: mid(times, 0.99), cpuMs: mid(cpu, 0.5), cpuP99: mid(cpu, 0.99) };
+        mode = "after"; after = 0; show = null;
+      }
+    } else if (mode === "after") {
+      // The last stars fall, and the wind takes the smoke. A replay clears it sooner.
+      after += seconds;
+      const x = Math.min(1, after / CLEAR);
+      mood.wind = 170 * x * x;
+      mood.smoke = Math.max(0, hurry ? mood.smoke - seconds / 0.9 : 1 - x * x * (3 - 2 * x));
+      if (n) { await advance(frame + n); gpu.draw(runner.sim); }
+      if (after > 2 && !hurry) go.classList.add("on");
+      if (mood.smoke <= 0) settle(frame);
+    }
+    Object.assign(state, { mode, clock: mood.clock + (mode === "quiet" ? at[0] : frame) });
+    if (query.has("fps") && times.length % 30 === 0 && times.length) hud.textContent = `${(1000 * 30 / times.slice(-30).reduce((a, b) => a + b, 0)).toFixed(0)} fps`;
+    if (mode !== "show" && times.length > 600) times = times.slice(-30);
+    requestAnimationFrame(loop);
+  }
+  const loop = (now) => tick(now).catch((err) => { console.error(err); fallback("The fireworks stopped", String(err.message || err)); });
+  requestAnimationFrame(loop);
+  canvas.classList.add("on"); go.classList.add("on");
   state.ready = true;
-  if (query.has("test")) return;
 
   const makeSound = () => { const s = open(module); s.wasm.audio(); return s.view(WAV).slice().buffer; };
-  const wav = makeSound();
+  // Made in a worker, so the water does not stutter.
+  const wav = new Promise((yes, no) => {
+    const code = `onmessage = (e) => { const x = new WebAssembly.Instance(e.data).exports; x.audio(); const [at, size] = new Uint32Array(x.memory.buffer, x.tables() + ${8 * WAV}, 2), w = new Uint8Array(x.memory.buffer, at, size).slice().buffer; postMessage(w, [w]); };`;
+    const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" })), w = new Worker(url);
+    w.onmessage = (e) => { yes(e.data); w.terminate(); URL.revokeObjectURL(url); };
+    w.onerror = no;
+    w.postMessage(module);
+  }).catch(makeSound);
   let ctx;
-  go.hidden = false;
   go.onclick = async () => {
-    go.hidden = true;
+    if (!go.classList.contains("on")) return;
+    go.classList.remove("on");
     ctx ??= new (window.AudioContext || window.webkitAudioContext)();
-    const [, buffer] = await Promise.all([ctx.resume(), (sound ??= ctx.decodeAudioData(wav))]);
+    const gone = mode === "after" ? new Promise((r) => (hurry = r)) : null;
+    const [, buffer] = await Promise.all([ctx.resume(), (sound ??= wav.then((b) => ctx.decodeAudioData(b))), gone]);
     rewind();
     const src = ctx.createBufferSource(); src.buffer = buffer; src.connect(ctx.destination);
-    const at = ctx.currentTime + 0.1; src.start(at);
-    const dt = [], cpu = []; let last = 0;
-    const tick = async (now) => {
-      if (last) dt.push(now - last); last = now;
-      const t0 = performance.now(), want = Math.min(LAST, Math.floor((ctx.currentTime - (ctx.outputLatency || 0) - at) * FPS));
-      if (want > frame) { await advance(want); gpu.draw(runner.sim); cpu.push(performance.now() - t0); }
-      if (query.has("fps") && dt.length % 30 === 0) hud.textContent = `${(1000 * 30 / dt.slice(-30).reduce((a, b) => a + b, 0)).toFixed(0)} fps`;
-      if (frame < LAST) return requestAnimationFrame(tick);
-      const mid = (l, p) => l.slice().sort((a, b) => a - b)[Math.floor((l.length - 1) * p)];
-      state.run = { threads: runner.threads, drawn: cpu.length, seconds: +(dt.reduce((a, b) => a + b, 0) / 1000).toFixed(2), medianMs: mid(dt, 0.5), p99Ms: mid(dt, 0.99), cpuMs: mid(cpu, 0.5), cpuP99: mid(cpu, 0.99) };
-      go.textContent = "Replay"; go.hidden = false;
-    };
-    requestAnimationFrame(tick);
+    const start = ctx.currentTime + 0.1; src.start(start);
+    src.onended = () => setTimeout(() => { if (!show) ctx.suspend(); }, 1000);
+    show = { cpu: [], frame: () => Math.floor((ctx.currentTime - (ctx.outputLatency || 0) - start) * FPS) };
   };
 }
 main();
