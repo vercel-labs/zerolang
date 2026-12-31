@@ -1178,4 +1178,60 @@ test("PE delay-load imports (DataDirectory[13]) and ordinal imports are inventor
   const parsedHugeSym = parseForeignPe(hugeSymCoff);
   assert.equal(parsedHugeSym.ok, false);
   assert.equal(parsedHugeSym.code, "pe-too-many-symbols");
+
+  // 31. Regression (r5110335506): import thunk array crossing from `.rd0` (file 0x600..0x700, RVA 0x2000..0x2100)
+  //     into non-adjacent `.rd1` (file 0x900..0xa00, RVA 0x2100..0x2200) MUST map every thunk by RVA
+  //     (catching forbidden `CreateProcessW` in `.rd1` instead of reading zero bytes at file 0x700)!
+  const splitThunkPe = new Uint8Array(0x1000);
+  const stdv = new DataView(splitThunkPe.buffer);
+  splitThunkPe[0] = 0x4d; splitThunkPe[1] = 0x5a;
+  stdv.setUint32(0x3c, 0x40, true);
+  splitThunkPe[0x40] = 0x50; splitThunkPe[0x41] = 0x45;
+  stdv.setUint16(0x44, IMAGE_FILE_MACHINE_AMD64, true);
+  stdv.setUint16(0x46, 3, true); // .text, .rd0, .rd1
+  stdv.setUint16(0x44 + 16, 240, true);
+  stdv.setUint16(0x58, 0x20b, true);
+  stdv.setBigUint64(0x58 + 24, 0x140000000n, true);
+  stdv.setUint32(0x58 + 108, 16, true);
+  // DataDirectory[1] (Import Directory) @ RVA 0x2000, size 40
+  stdv.setUint32(0x58 + 112 + 8, 0x2000, true);
+  stdv.setUint32(0x58 + 112 + 12, 40, true);
+  const ststbl = 0x58 + 240;
+  // .text @ file 0x400..0x410 -> RVA 0x1000 (`xor eax, eax; ret`)
+  writeAscii(splitThunkPe, ststbl, ".text");
+  stdv.setUint32(ststbl + 8, 0x10, true); stdv.setUint32(ststbl + 12, 0x1000, true);
+  stdv.setUint32(ststbl + 16, 0x10, true); stdv.setUint32(ststbl + 20, 0x400, true);
+  stdv.setUint32(ststbl + 36, 0x60000020, true);
+  splitThunkPe[0x400] = 0x31; splitThunkPe[0x401] = 0xc0; splitThunkPe[0x402] = 0xc3;
+  // .rd0 @ file 0x600..0x700 -> RVA 0x2000..0x2100
+  writeAscii(splitThunkPe, ststbl + 40, ".rd0");
+  stdv.setUint32(ststbl + 40 + 8, 0x100, true); stdv.setUint32(ststbl + 40 + 12, 0x2000, true);
+  stdv.setUint32(ststbl + 40 + 16, 0x100, true); stdv.setUint32(ststbl + 40 + 20, 0x600, true);
+  stdv.setUint32(ststbl + 40 + 36, 0x40000040, true);
+  // .rd1 @ file 0x900..0xa00 (NON-ADJACENT in file!) -> RVA 0x2100..0x2200 (CONTIGUOUS in RVA!)
+  writeAscii(splitThunkPe, ststbl + 80, ".rd1");
+  stdv.setUint32(ststbl + 80 + 8, 0x100, true); stdv.setUint32(ststbl + 80 + 12, 0x2100, true);
+  stdv.setUint32(ststbl + 80 + 16, 0x100, true); stdv.setUint32(ststbl + 80 + 20, 0x900, true);
+  stdv.setUint32(ststbl + 80 + 36, 0x40000040, true);
+  // Import descriptor @ 0x600 (RVA 0x2000): ILT = 0x20f8 (last 8B of .rd0!), Name = 0x2040, IAT = 0x20f8
+  stdv.setUint32(0x600, 0x20f8, true);
+  stdv.setUint32(0x600 + 12, 0x2040, true);
+  stdv.setUint32(0x600 + 16, 0x20f8, true);
+  writeAscii(splitThunkPe, 0x640, "KERNEL32.dll");
+  // Hint/Name 1 @ 0x660 (RVA 0x2060): ExitProcess (benign)
+  writeAscii(splitThunkPe, 0x662, "ExitProcess");
+  // Hint/Name 2 @ 0x940 (RVA 0x2140): CreateProcessW (FORBIDDEN!)
+  writeAscii(splitThunkPe, 0x942, "CreateProcessW");
+  // ILT[0] @ 0x6f8 (RVA 0x20f8, end of .rd0) -> RVA 0x2060 (ExitProcess)
+  stdv.setUint32(0x6f8, 0x2060, true);
+  // (file 0x700..0x708 is ALL ZEROS! Old file-offset reader stopped here and missed ILT[1]!)
+  // ILT[1] @ 0x900 (RVA 0x2100, start of .rd1!) -> RVA 0x2140 (CreateProcessW)
+  stdv.setUint32(0x900, 0x2140, true);
+  // ILT[2] @ 0x908 (RVA 0x2108) -> 0 (terminator)
+  const parsedSplitThunk = parseForeignPe(splitThunkPe);
+  assert.equal(parsedSplitThunk.ok, true);
+  assert.equal(parsedSplitThunk.pe.imports.some((im) => im.name === "CreateProcessW"), true);
+  const verSplitThunk = verifyForeignPeContainer(splitThunkPe, { allowedApis: ["ExitProcess"] });
+  assert.equal(verSplitThunk.ok, false);
+  assert.equal(verSplitThunk.code, "pe-policy-refused");
 });

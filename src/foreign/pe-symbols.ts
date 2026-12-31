@@ -171,6 +171,55 @@ export function readForeignPeFileBounded(path: string, maxBytes: number = MAX_FO
   return readForeignElfFileBounded(path, maxBytes);
 }
 
+/**
+ * Maps `[rva, rva + len)` through `sections` into a freshly-read byte slice, supporting entries
+ * that cross between RVA-contiguous sections with non-adjacent file offsets. Returns `null` if
+ * any byte in `[rva, rva + len)` is unmapped or past EOF.
+ */
+function readMappedRvaBytes(
+  bytes: Uint8Array,
+  sections: readonly PeSectionInfo[],
+  rva: number,
+  len: number,
+): Uint8Array | null {
+  if (len <= 0 || rva < 0) return null;
+  // Fast path: entire range lies inside one section's file-backed raw bytes.
+  for (let i = 0; i < sections.length; i++) {
+    const s = sections[i]!;
+    if (s.raw_size <= 0) continue;
+    if (rva >= s.virtual_address && rva + len <= s.virtual_address + s.raw_size) {
+      const fOff = s.raw_ptr + (rva - s.virtual_address);
+      if (fOff + len > bytes.length) return null;
+      return bytes.subarray(fOff, fOff + len);
+    }
+  }
+  // Cross-section path: resolve each byte by its exact RVA (zero-filled virtual tail returns 0,
+  // unmapped RVA fails closed with null).
+  const out = new Uint8Array(len);
+  for (let k = 0; k < len; k++) {
+    const curRva = rva + k;
+    let found = false;
+    for (let i = 0; i < sections.length; i++) {
+      const s = sections[i]!;
+      const span = Math.max(s.virtual_size, s.raw_size);
+      if (curRva >= s.virtual_address && curRva < s.virtual_address + span) {
+        const rel = curRva - s.virtual_address;
+        if (rel < s.raw_size) {
+          const fOff = s.raw_ptr + rel;
+          if (fOff >= bytes.length) return null;
+          out[k] = bytes[fOff]!;
+        } else {
+          out[k] = 0;
+        }
+        found = true;
+        break;
+      }
+    }
+    if (!found) return null;
+  }
+  return out;
+}
+
 function rvaToFileOffset(sections: readonly PeSectionInfo[], rva: number): number | null {
   for (let i = 0; i < sections.length; i++) {
     const sec = sections[i]!;
@@ -777,18 +826,19 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
     delayLoad: boolean,
     rvaMode: boolean,
   ): { ok: true } | { ok: false; code: string; message: string } => {
-    const lookupOff = rvaToFileOffset(sections, lookupRva);
-    if (lookupOff === null) {
-      return {
-        ok: false,
-        code: delayLoad ? "pe-bad-delay-imports" : "pe-bad-imports",
-        message: `${delayLoad ? "delay-load " : ""}import lookup table RVA 0x${lookupRva.toString(16)} for ${dllName} is unmapped`,
-      };
-    }
     let thunkIdx = 0;
-    while (lookupOff + (thunkIdx + 1) * 8 <= bytes.length) {
-      const lo = readU32LE(bytes, lookupOff + thunkIdx * 8);
-      const hi = readU32LE(bytes, lookupOff + thunkIdx * 8 + 4);
+    while (true) {
+      const entryRva = lookupRva + thunkIdx * 8;
+      const thunkBytes = readMappedRvaBytes(bytes, sections, entryRva, 8);
+      if (thunkBytes === null) {
+        return {
+          ok: false,
+          code: delayLoad ? "pe-bad-delay-imports" : "pe-bad-imports",
+          message: `${delayLoad ? "delay-load " : ""}import lookup table RVA 0x${entryRva.toString(16)} for ${dllName} is unmapped or truncated`,
+        };
+      }
+      const lo = readU32LE(thunkBytes, 0);
+      const hi = readU32LE(thunkBytes, 4);
       if (lo === 0 && hi === 0) break;
       if (imports.length >= MAX_PE_IMPORTS) {
         return {
@@ -812,7 +862,7 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       } else {
         let hnRva = lo;
         if (!rvaMode) {
-          const fullVa = readU64LESafe(bytes, lookupOff + (thunkIdx - 1) * 8);
+          const fullVa = readU64LESafe(thunkBytes, 0);
           if (fullVa === null || fullVa < imageBase) {
             return {
               ok: false,
@@ -858,16 +908,15 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       if (impSize < 20) {
         return { ok: false, code: "pe-bad-imports", message: "PE32+ import directory shorter than 20 bytes" };
       }
-      const impOff = rvaToFileOffset(sections, impRva);
-      if (impOff === null) {
-        return { ok: false, code: "pe-bad-imports", message: `PE32+ import directory RVA 0x${impRva.toString(16)} is unmapped` };
-      }
       let descIdx = 0;
-      while (impOff + (descIdx + 1) * 20 <= bytes.length) {
-        const dOff = impOff + descIdx * 20;
-        const iltRva = readU32LE(bytes, dOff);
-        const nameRva = readU32LE(bytes, dOff + 12);
-        const iatRva = readU32LE(bytes, dOff + 16);
+      while (true) {
+        const descBytes = readMappedRvaBytes(bytes, sections, impRva + descIdx * 20, 20);
+        if (descBytes === null) {
+          return { ok: false, code: "pe-bad-imports", message: `PE32+ import descriptor #${String(descIdx)} is unmapped or truncated` };
+        }
+        const iltRva = readU32LE(descBytes, 0);
+        const nameRva = readU32LE(descBytes, 12);
+        const iatRva = readU32LE(descBytes, 16);
         if (iltRva === 0 && nameRva === 0 && iatRva === 0) break;
         if (descIdx >= MAX_PE_IMPORT_DLLS) {
           return {
@@ -899,17 +948,16 @@ export function parseForeignPe(bytes: Uint8Array): PeParseResult {
       if (delaySize < 32) {
         return { ok: false, code: "pe-bad-delay-imports", message: "PE32+ delay-load import directory shorter than 32 bytes" };
       }
-      const delayOff = rvaToFileOffset(sections, delayRva);
-      if (delayOff === null) {
-        return { ok: false, code: "pe-bad-delay-imports", message: `PE32+ delay-load directory RVA 0x${delayRva.toString(16)} is unmapped` };
-      }
       let descIdx = 0;
-      while (delayOff + (descIdx + 1) * 32 <= bytes.length) {
-        const dOff = delayOff + descIdx * 32;
-        const grAttrs = readU32LE(bytes, dOff + 0);
-        const rawDllName = readU32LE(bytes, dOff + 4);
-        const rawIat = readU32LE(bytes, dOff + 12);
-        const rawInt = readU32LE(bytes, dOff + 16);
+      while (true) {
+        const descBytes = readMappedRvaBytes(bytes, sections, delayRva + descIdx * 32, 32);
+        if (descBytes === null) {
+          return { ok: false, code: "pe-bad-delay-imports", message: `PE32+ delay-load descriptor #${String(descIdx)} is unmapped or truncated` };
+        }
+        const grAttrs = readU32LE(descBytes, 0);
+        const rawDllName = readU32LE(descBytes, 4);
+        const rawIat = readU32LE(descBytes, 12);
+        const rawInt = readU32LE(descBytes, 16);
         if (grAttrs === 0 && rawDllName === 0 && rawIat === 0 && rawInt === 0) break;
         if (descIdx >= MAX_PE_IMPORT_DLLS) {
           return {
