@@ -1,0 +1,112 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "offset"
+      },
+      "b": {
+        "op": "param",
+        "name": "len"
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "offset"
+          },
+          "b": {
+            "op": "param",
+            "name": "len"
+          }
+        },
+        {
+          "op": "not",
+          "x": {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "result",
+                    "name": "offset"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 32
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "result",
+                    "name": "offset"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 9
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "result",
+                    "name": "offset"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 10
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "result",
+                    "name": "offset"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 13
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

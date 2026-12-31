@@ -1,0 +1,379 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_fail",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "ws_only_fail",
+      "buffers": {
+        "buf": "2020090a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "number_eof",
+      "buffers": {
+        "buf": "3432"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "end_offset": 2
+      }
+    },
+    {
+      "name": "number_comma",
+      "buffers": {
+        "buf": "20202d31322e35652b322c203939"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 14
+        },
+        "len": 14
+      },
+      "returns": {
+        "end_offset": 10
+      }
+    },
+    {
+      "name": "number_bad_delim",
+      "buffers": {
+        "buf": "313233616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "true_comma",
+      "buffers": {
+        "buf": "20747275652c2066616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "end_offset": 5
+      }
+    },
+    {
+      "name": "false_eof",
+      "buffers": {
+        "buf": "66616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_offset": 5
+      }
+    },
+    {
+      "name": "null_rbrace",
+      "buffers": {
+        "buf": "6e756c6c7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "end_offset": 4
+      }
+    },
+    {
+      "name": "true_bad_delim",
+      "buffers": {
+        "buf": "7472756566616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "string_plain",
+      "buffers": {
+        "buf": "202268656c6c6f222c2031"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 11
+        },
+        "len": 11
+      },
+      "returns": {
+        "end_offset": 8
+      }
+    },
+    {
+      "name": "string_escaped",
+      "buffers": {
+        "buf": "22615c22625c753030343122202020"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "end_offset": 12
+      }
+    },
+    {
+      "name": "empty_obj",
+      "buffers": {
+        "buf": "207b7d202c2032"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_offset": 3
+      }
+    },
+    {
+      "name": "empty_arr",
+      "buffers": {
+        "buf": "205b5d202c2032"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_offset": 3
+      }
+    },
+    {
+      "name": "nested_obj_ndjson",
+      "buffers": {
+        "buf": "7b2261223a5b312c7b2262223a747275657d5d7d7b2263223a327d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 27
+        },
+        "len": 27
+      },
+      "returns": {
+        "end_offset": 20
+      }
+    },
+    {
+      "name": "nested_arr_trailing",
+      "buffers": {
+        "buf": "205b2031202c205b2032202c2033205d202c20227822205d20747261696c696e67"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 33
+        },
+        "len": 33
+      },
+      "returns": {
+        "end_offset": 24
+      }
+    },
+    {
+      "name": "depth_64_ok",
+      "buffers": {
+        "buf": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b305d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d2c31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 131
+        },
+        "len": 131
+      },
+      "returns": {
+        "end_offset": 129
+      }
+    },
+    {
+      "name": "depth_65_fail",
+      "buffers": {
+        "buf": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b305d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 131
+        },
+        "len": 131
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "trailing_comma_fail",
+      "buffers": {
+        "buf": "5b312c5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "unclosed_str_fail",
+      "buffers": {
+        "buf": "22616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "unclosed_obj_fail",
+      "buffers": {
+        "buf": "7b2261223a31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "mismatched_fail",
+      "buffers": {
+        "buf": "7b2261223a315d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    },
+    {
+      "name": "bad_escape_fail",
+      "buffers": {
+        "buf": "225c7822"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "end_offset": -1
+      }
+    }
+  ]
+}
