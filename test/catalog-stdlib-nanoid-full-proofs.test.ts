@@ -52,7 +52,10 @@ test("Stdlib Area (nanoid-full-proofs): hardened nanoid bundles prove live acros
   for (const b of BUNDLES) {
     for (const [arch, target] of [["x86_64", "linux-x86_64"], ["arm64", "linux-aarch64"]] as const) {
       const dir = join(AREA_DIR, b.dir, arch);
-      const out = runZero(["prove", "--target", target, "--dir", dir, "--solver", "z3", "--rlimit", "100000000", "--json"]);
+      const out = runZero([
+        "prove", "--target", target, "--dir", dir,
+        "--solver", "z3", "--rlimit", "100000000", "--timeout-ms", "60000", "--json",
+      ]);
       const receipt = JSON.parse(out) as { ok: boolean; verdict: string };
       assert.equal(receipt.ok, true, `nanoid/${b.dir}/${arch} prove failed`);
       assert.equal(receipt.verdict, "PROVED", `nanoid/${b.dir}/${arch} verdict=${receipt.verdict}`);
@@ -69,7 +72,7 @@ test("Stdlib Area (nanoid-full-proofs): hardened nanoid bundles prove live acros
         "prove", "--target", "wasm32", "--wasm", wasmPath, "--func", b.func,
         "--spec", join(dir, "wasm32", "spec.json"),
         "--hints", join(dir, "wasm32", "proof.json"),
-        "--solver", "z3", "--rlimit", "100000000", "--json",
+        "--solver", "z3", "--rlimit", "100000000", "--timeout-ms", "60000", "--json",
       ]);
       const receipt = JSON.parse(out) as { ok: boolean; verdict: string };
       assert.equal(receipt.ok, true, `nanoid/${b.dir}/wasm32 prove failed`);
