@@ -1068,6 +1068,10 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "json/object_count", code: "capacity-overflow" },
   { id: "json/array_elem_off", code: "capacity-overflow" },
   { id: "json/find_key", code: "capacity-overflow" },
+  // Phase 0 PR-03 (`zerolang-simd-v1` x86-64 ports); verified under their own profiles by `zero catalog verify --dir`.
+  { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
+  { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
+  { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
   // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
   { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
   { id: "yaml/classify_line", code: "capacity-overflow" },
