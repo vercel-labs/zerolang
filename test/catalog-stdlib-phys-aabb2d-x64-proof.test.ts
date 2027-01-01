@@ -31,6 +31,7 @@ describe("catalog/phys/ aabb2d_overlap_mtv x86_64 3-arch parity proof", () => {
     };
     const x64Contract = manifest.arches.x86_64?.contract;
     assert.ok(x64Contract, "missing x86_64 contract");
+    assert.equal(x64Contract.isa_profile, "zerolang-func-v2", "166-byte x86_64 routine requires zerolang-func-v2 profile");
     const loaded = parseAndValidateSpec(x64SpecRaw, JSON.stringify(x64Contract));
     assert.equal(loaded.ok, true, loaded.ok ? "" : loaded.message);
     // Disjoint boxes: [0,0,10,10] vs [20,0,10,10] -> hit=0, mtv=(0,0)
