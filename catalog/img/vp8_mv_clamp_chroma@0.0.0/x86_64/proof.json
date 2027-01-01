@@ -1,0 +1,28 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "in_buf": "rdi",
+    "out_mv": "rsi",
+    "mode": "rdx"
+  },
+  "ret_bindings": {
+    "status": "rax"
+  },
+  "invariants": [
+    {
+      "label": "pre_pack",
+      "offset": "0xd5",
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "mem_unchanged_all" },
+          { "op": "let", "name": "ok" },
+          { "op": "eq", "a": { "op": "reg", "name": "rsi", "sort": "u64" }, "b": { "op": "param", "name": "out_mv" } },
+          { "op": "eq", "a": { "op": "trunc", "target": "u32", "x": { "op": "reg", "name": "rax", "sort": "u64" } }, "b": { "op": "let", "name": "out_r" } },
+          { "op": "eq", "a": { "op": "trunc", "target": "u32", "x": { "op": "reg", "name": "rcx", "sort": "u64" } }, "b": { "op": "let", "name": "out_c" } }
+        ]
+      }
+    }
+  ]
+}

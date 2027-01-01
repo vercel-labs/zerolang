@@ -1,0 +1,73 @@
+0000: 48 83 fa 02                ; cmp rdx, 2
+0004: 0f 87 d8 00 00 00          ; ja .fail
+000a: 48 85 d2                   ; test rdx, rdx
+000d: 75 4b                      ; jne .chroma
+; mode 0: clamp (mv_r, mv_c) to [min_r..max_r], [min_c..max_c]
+000f: 0f bf 07                   ; movsx eax, word [rdi]
+0012: 0f bf 4f 02                ; movsx ecx, word [rdi+2]
+0016: 44 0f bf 47 04             ; movsx r8d, word [rdi+4]
+001b: 44 0f bf 4f 06             ; movsx r9d, word [rdi+6]
+0020: 44 0f bf 57 08             ; movsx r10d, word [rdi+8]
+0025: 44 0f bf 5f 0a             ; movsx r11d, word [rdi+10]
+002a: 45 39 c8                   ; cmp r8d, r9d
+002d: 0f 8f af 00 00 00          ; jg .fail
+0033: 45 39 da                   ; cmp r10d, r11d
+0036: 0f 8f a6 00 00 00          ; jg .fail
+003c: 44 39 c0                   ; cmp eax, r8d
+003f: 41 0f 4c c0                ; cmovl eax, r8d
+0043: 44 39 c8                   ; cmp eax, r9d
+0046: 41 0f 4f c1                ; cmovg eax, r9d
+004a: 44 39 d1                   ; cmp ecx, r10d
+004d: 41 0f 4c ca                ; cmovl ecx, r10d
+0051: 44 39 d9                   ; cmp ecx, r11d
+0054: 41 0f 4f cb                ; cmovg ecx, r11d
+0058: eb 7b                      ; jmp .pack_store
+; .chroma:
+005a: 0f bf 07                   ; movsx eax, word [rdi]      ; r0
+005d: 0f bf 4f 04                ; movsx ecx, word [rdi+4]    ; r1
+0061: 01 c8                      ; add eax, ecx
+0063: 0f bf 4f 08                ; movsx ecx, word [rdi+8]    ; r2
+0067: 01 c8                      ; add eax, ecx
+0069: 0f bf 4f 0c                ; movsx ecx, word [rdi+12]   ; r3
+006d: 01 c8                      ; add eax, ecx               ; sr
+006f: 44 8d 40 04                ; lea r8d, [rax+4]
+0073: 41 c1 f8 03                ; sar r8d, 3
+0077: 41 89 c1                   ; mov r9d, eax
+007a: 41 f7 d9                   ; neg r9d
+007d: 41 83 c1 04                ; add r9d, 4
+0081: 41 c1 f9 03                ; sar r9d, 3
+0085: 41 f7 d9                   ; neg r9d
+0088: 85 c0                      ; test eax, eax
+008a: 45 0f 48 c1                ; cmovs r8d, r9d             ; cr
+008e: 0f bf 4f 02                ; movsx ecx, word [rdi+2]    ; c0
+0092: 0f bf 47 06                ; movsx eax, word [rdi+6]    ; c1
+0096: 01 c1                      ; add ecx, eax
+0098: 0f bf 47 0a                ; movsx eax, word [rdi+10]   ; c2
+009c: 01 c1                      ; add ecx, eax
+009e: 0f bf 47 0e                ; movsx eax, word [rdi+14]   ; c3
+00a2: 01 c1                      ; add ecx, eax               ; sc
+00a4: 44 8d 51 04                ; lea r10d, [rcx+4]
+00a8: 41 c1 fa 03                ; sar r10d, 3
+00ac: 41 89 cb                   ; mov r11d, ecx
+00af: 41 f7 db                   ; neg r11d
+00b2: 41 83 c3 04                ; add r11d, 4
+00b6: 41 c1 fb 03                ; sar r11d, 3
+00ba: 41 f7 db                   ; neg r11d
+00bd: 85 c9                      ; test ecx, ecx
+00bf: 45 0f 48 d3                ; cmovs r10d, r11d           ; cc
+00c3: 44 89 c0                   ; mov eax, r8d
+00c6: 44 89 d1                   ; mov ecx, r10d
+00c9: 48 83 fa 02                ; cmp rdx, 2
+00cd: 75 06                      ; jne .pack_store
+00cf: 83 e0 f8                   ; and eax, -8
+00d2: 83 e1 f8                   ; and ecx, -8
+; .pack_store:
+00d5: 0f b7 c0                   ; movzx eax, ax
+00d8: c1 e1 10                   ; shl ecx, 16
+00db: 09 c8                      ; or eax, ecx
+00dd: 89 06                      ; mov [rsi], eax
+00df: 31 c0                      ; xor eax, eax
+00e1: c3                         ; ret
+; .fail:
+00e2: 48 c7 c0 ff ff ff ff       ; mov rax, -1
+00e9: c3                         ; ret
