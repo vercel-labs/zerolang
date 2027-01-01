@@ -1,0 +1,1689 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-aarch64",
+  "reg_bindings": {
+    "buf": "x0",
+    "len": "x1",
+    "seed": "w2"
+  },
+  "ret_bindings": {
+    "crc": "w0"
+  },
+  "invariants": [
+    {
+      "label": "outer",
+      "offset": "0x10",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 10
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x7",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3988292384
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4294967295
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "crc_fold",
+              "index": {
+                "op": "reg",
+                "name": "x4",
+                "sort": "u64"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "enter_inner",
+      "offset": "0x20",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 9
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x7",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3988292384
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4294967295
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "bitxor",
+              "a": {
+                "op": "fold_at",
+                "name": "crc_fold",
+                "index": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                }
+              },
+              "b": {
+                "op": "zext",
+                "target": "u64",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "reg",
+                    "name": "x4",
+                    "sort": "u64"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "inner",
+      "offset": "0x24",
+      "ranking": {
+        "op": "add",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "sub",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        },
+        "b": {
+          "op": "sub",
+          "a": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 8
+          },
+          "b": {
+            "op": "reg",
+            "name": "x6",
+            "sort": "u64"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x0",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "buf"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x1",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x7",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 3988292384
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x3",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 4294967295
+            }
+          },
+          {
+            "op": "ult",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "x6",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 8
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "bitxor",
+                "a": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "lshr",
+                      "a": {
+                        "op": "trunc",
+                        "target": "u32",
+                        "x": {
+                          "op": "reg",
+                          "name": "x3",
+                          "sort": "u64"
+                        }
+                      },
+                      "b": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 8
+                        },
+                        "b": {
+                          "op": "trunc",
+                          "target": "u32",
+                          "x": {
+                            "op": "reg",
+                            "name": "x6",
+                            "sort": "u64"
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 0
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x3",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x6",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 1996959894
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 3993919788
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 2
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 124634137
+                            },
+                            "else": {
+                              "op": "ite",
+                              "cond": {
+                                "op": "eq",
+                                "a": {
+                                  "op": "trunc",
+                                  "target": "u32",
+                                  "x": {
+                                    "op": "reg",
+                                    "name": "x6",
+                                    "sort": "u64"
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 3
+                                }
+                              },
+                              "then": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 249268274
+                              },
+                              "else": {
+                                "op": "ite",
+                                "cond": {
+                                  "op": "eq",
+                                  "a": {
+                                    "op": "trunc",
+                                    "target": "u32",
+                                    "x": {
+                                      "op": "reg",
+                                      "name": "x6",
+                                      "sort": "u64"
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 4
+                                  }
+                                },
+                                "then": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 498536548
+                                },
+                                "else": {
+                                  "op": "ite",
+                                  "cond": {
+                                    "op": "eq",
+                                    "a": {
+                                      "op": "trunc",
+                                      "target": "u32",
+                                      "x": {
+                                        "op": "reg",
+                                        "name": "x6",
+                                        "sort": "u64"
+                                      }
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u32",
+                                      "v": 5
+                                    }
+                                  },
+                                  "then": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 997073096
+                                  },
+                                  "else": {
+                                    "op": "ite",
+                                    "cond": {
+                                      "op": "eq",
+                                      "a": {
+                                        "op": "trunc",
+                                        "target": "u32",
+                                        "x": {
+                                          "op": "reg",
+                                          "name": "x6",
+                                          "sort": "u64"
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "lit",
+                                        "sort": "u32",
+                                        "v": 6
+                                      }
+                                    },
+                                    "then": {
+                                      "op": "lit",
+                                      "sort": "u32",
+                                      "v": 1994146192
+                                    },
+                                    "else": {
+                                      "op": "ite",
+                                      "cond": {
+                                        "op": "eq",
+                                        "a": {
+                                          "op": "trunc",
+                                          "target": "u32",
+                                          "x": {
+                                            "op": "reg",
+                                            "name": "x6",
+                                            "sort": "u64"
+                                          }
+                                        },
+                                        "b": {
+                                          "op": "lit",
+                                          "sort": "u32",
+                                          "v": 7
+                                        }
+                                      },
+                                      "then": {
+                                        "op": "lit",
+                                        "sort": "u32",
+                                        "v": 3988292384
+                                      },
+                                      "else": {
+                                        "op": "lit",
+                                        "sort": "u32",
+                                        "v": 0
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 0
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x3",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x6",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 3993919788
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 124634137
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 2
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 249268274
+                            },
+                            "else": {
+                              "op": "ite",
+                              "cond": {
+                                "op": "eq",
+                                "a": {
+                                  "op": "trunc",
+                                  "target": "u32",
+                                  "x": {
+                                    "op": "reg",
+                                    "name": "x6",
+                                    "sort": "u64"
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 3
+                                }
+                              },
+                              "then": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 498536548
+                              },
+                              "else": {
+                                "op": "ite",
+                                "cond": {
+                                  "op": "eq",
+                                  "a": {
+                                    "op": "trunc",
+                                    "target": "u32",
+                                    "x": {
+                                      "op": "reg",
+                                      "name": "x6",
+                                      "sort": "u64"
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 4
+                                  }
+                                },
+                                "then": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 997073096
+                                },
+                                "else": {
+                                  "op": "ite",
+                                  "cond": {
+                                    "op": "eq",
+                                    "a": {
+                                      "op": "trunc",
+                                      "target": "u32",
+                                      "x": {
+                                        "op": "reg",
+                                        "name": "x6",
+                                        "sort": "u64"
+                                      }
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u32",
+                                      "v": 5
+                                    }
+                                  },
+                                  "then": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 1994146192
+                                  },
+                                  "else": {
+                                    "op": "ite",
+                                    "cond": {
+                                      "op": "eq",
+                                      "a": {
+                                        "op": "trunc",
+                                        "target": "u32",
+                                        "x": {
+                                          "op": "reg",
+                                          "name": "x6",
+                                          "sort": "u64"
+                                        }
+                                      },
+                                      "b": {
+                                        "op": "lit",
+                                        "sort": "u32",
+                                        "v": 6
+                                      }
+                                    },
+                                    "then": {
+                                      "op": "lit",
+                                      "sort": "u32",
+                                      "v": 3988292384
+                                    },
+                                    "else": {
+                                      "op": "lit",
+                                      "sort": "u32",
+                                      "v": 0
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 0
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x3",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 2
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x6",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 124634137
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 249268274
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 2
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 498536548
+                            },
+                            "else": {
+                              "op": "ite",
+                              "cond": {
+                                "op": "eq",
+                                "a": {
+                                  "op": "trunc",
+                                  "target": "u32",
+                                  "x": {
+                                    "op": "reg",
+                                    "name": "x6",
+                                    "sort": "u64"
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 3
+                                }
+                              },
+                              "then": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 997073096
+                              },
+                              "else": {
+                                "op": "ite",
+                                "cond": {
+                                  "op": "eq",
+                                  "a": {
+                                    "op": "trunc",
+                                    "target": "u32",
+                                    "x": {
+                                      "op": "reg",
+                                      "name": "x6",
+                                      "sort": "u64"
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 4
+                                  }
+                                },
+                                "then": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 1994146192
+                                },
+                                "else": {
+                                  "op": "ite",
+                                  "cond": {
+                                    "op": "eq",
+                                    "a": {
+                                      "op": "trunc",
+                                      "target": "u32",
+                                      "x": {
+                                        "op": "reg",
+                                        "name": "x6",
+                                        "sort": "u64"
+                                      }
+                                    },
+                                    "b": {
+                                      "op": "lit",
+                                      "sort": "u32",
+                                      "v": 5
+                                    }
+                                  },
+                                  "then": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 3988292384
+                                  },
+                                  "else": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 0
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "b": {
+                  "op": "bitxor",
+                  "a": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 0
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x3",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 3
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x6",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 249268274
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 498536548
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 2
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 997073096
+                            },
+                            "else": {
+                              "op": "ite",
+                              "cond": {
+                                "op": "eq",
+                                "a": {
+                                  "op": "trunc",
+                                  "target": "u32",
+                                  "x": {
+                                    "op": "reg",
+                                    "name": "x6",
+                                    "sort": "u64"
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 3
+                                }
+                              },
+                              "then": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 1994146192
+                              },
+                              "else": {
+                                "op": "ite",
+                                "cond": {
+                                  "op": "eq",
+                                  "a": {
+                                    "op": "trunc",
+                                    "target": "u32",
+                                    "x": {
+                                      "op": "reg",
+                                      "name": "x6",
+                                      "sort": "u64"
+                                    }
+                                  },
+                                  "b": {
+                                    "op": "lit",
+                                    "sort": "u32",
+                                    "v": 4
+                                  }
+                                },
+                                "then": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 3988292384
+                                },
+                                "else": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 0
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 0
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x3",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 4
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x6",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 498536548
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 997073096
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 2
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1994146192
+                            },
+                            "else": {
+                              "op": "ite",
+                              "cond": {
+                                "op": "eq",
+                                "a": {
+                                  "op": "trunc",
+                                  "target": "u32",
+                                  "x": {
+                                    "op": "reg",
+                                    "name": "x6",
+                                    "sort": "u64"
+                                  }
+                                },
+                                "b": {
+                                  "op": "lit",
+                                  "sort": "u32",
+                                  "v": 3
+                                }
+                              },
+                              "then": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 3988292384
+                              },
+                              "else": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 0
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "b": {
+                    "op": "bitxor",
+                    "a": {
+                      "op": "bitand",
+                      "a": {
+                        "op": "sub",
+                        "a": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 0
+                        },
+                        "b": {
+                          "op": "bitand",
+                          "a": {
+                            "op": "lshr",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x3",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 5
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "trunc",
+                            "target": "u32",
+                            "x": {
+                              "op": "reg",
+                              "name": "x6",
+                              "sort": "u64"
+                            }
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        },
+                        "then": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 997073096
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1994146192
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 2
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 3988292384
+                            },
+                            "else": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 0
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "b": {
+                      "op": "bitxor",
+                      "a": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "sub",
+                          "a": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          },
+                          "b": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x3",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 6
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 0
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 1994146192
+                          },
+                          "else": {
+                            "op": "ite",
+                            "cond": {
+                              "op": "eq",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x6",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 1
+                              }
+                            },
+                            "then": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 3988292384
+                            },
+                            "else": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 0
+                            }
+                          }
+                        }
+                      },
+                      "b": {
+                        "op": "bitand",
+                        "a": {
+                          "op": "sub",
+                          "a": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          },
+                          "b": {
+                            "op": "bitand",
+                            "a": {
+                              "op": "lshr",
+                              "a": {
+                                "op": "trunc",
+                                "target": "u32",
+                                "x": {
+                                  "op": "reg",
+                                  "name": "x3",
+                                  "sort": "u64"
+                                }
+                              },
+                              "b": {
+                                "op": "lit",
+                                "sort": "u32",
+                                "v": 7
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 1
+                            }
+                          }
+                        },
+                        "b": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "trunc",
+                              "target": "u32",
+                              "x": {
+                                "op": "reg",
+                                "name": "x6",
+                                "sort": "u64"
+                              }
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 0
+                            }
+                          },
+                          "then": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 3988292384
+                          },
+                          "else": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 0
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "b": {
+              "op": "fold_at",
+              "name": "crc_fold",
+              "index": {
+                "op": "add",
+                "a": {
+                  "op": "reg",
+                  "name": "x4",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
