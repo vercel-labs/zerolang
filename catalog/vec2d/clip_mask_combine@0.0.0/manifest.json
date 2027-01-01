@@ -287,11 +287,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:bca742cd21d6c6d494082531804e81b2c3f8cb700e0df718cd8982105b34c35e",
+        "arm64/proof.json": "sha256:3d1bec1b7ef86c9ffe6a06fce0938860bb4416676ff1332e1f7ff44434143a93",
+        "arm64/spec.json": "sha256:432e9b6c18b567a0a9d139a9ec91a473cb3a29e0136053057a70b32679100276",
         "intent.md": "sha256:ca5fe4278ce4a0fa789cda43fdf20096578c7e7357a97f52fe68aa778ff84ec1",
         "tests/public.json": "sha256:30bd0c84f4841ab185b0650d8a32ccc0e3dfe0d610119db18d2d9fbf45dc3c97"
       },
-      "bundle_digest": "sha256:cf7f5556578562b299ec6098d80aa444b1b374105d3b7c51bfc258f5800d1e43",
-      "tests_digest": "sha256:d972d32b998d3782389ccdfcab30504deb41934084f551556f082445890263ac"
+      "bundle_digest": "sha256:abe4f53376b18d067fb49074663c2662c80c6087d5536efdffbac783084b0ad4",
+      "tests_digest": "sha256:d972d32b998d3782389ccdfcab30504deb41934084f551556f082445890263ac",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): rc == 0, frame_outside(dst, 0, n), n == 0 -> mem_unchanged_all, exact byte-0 blend for op==3 (all d0, s0), op in {0,1,2} at s0 in {0, 255} (all d0 in 0..255), and interior witness (128, 128) -> (64, 192, 64), plus loop termination; arbitrary interior values and multi-byte arrays are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "vec2d-wasm/clip_mask_combine",
@@ -350,10 +353,13 @@
       "files": {
         "intent.md": "sha256:ca5fe4278ce4a0fa789cda43fdf20096578c7e7357a97f52fe68aa778ff84ec1",
         "wasm32/code.hex": "sha256:00479e94a724ff6949f878dffdd2233f764d5418d5b0a8c1b6f66ddb8654c254",
+        "wasm32/proof.json": "sha256:273578ba708dd227138065867e73871ed7dfff942dbf29fc9524671fde3cffd0",
+        "wasm32/spec.json": "sha256:7728b5dc724f4bfd28590e3d8e244442bb5bd374d048c49e25ade5500988c796",
         "wasm32/tests/public.json": "sha256:095fae246fb24ce060245992b70dfb4f2e4af14c196f39d79dde060be46d5e47"
       },
-      "bundle_digest": "sha256:a664d48e3a479b24b145ec362f8eb04b9ae68a8dbf38284c0545600f667c6b02",
-      "tests_digest": "sha256:a52c9fbe9218f2f080224e749e7b7a184b344692b4e0b7f77af7dcf7eb799f8e"
+      "bundle_digest": "sha256:8b468a3e40bb611545cfc28df500024ecebea74f5a109f473fc5938b4eeb1d05",
+      "tests_digest": "sha256:a52c9fbe9218f2f080224e749e7b7a184b344692b4e0b7f77af7dcf7eb799f8e",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires in-bounds disjoint dst/src): n > 4096 or op > 3 -> -1 + mem_unchanged_all, rc == 0 + frame_outside(dst, 0, n), n == 0 -> mem_unchanged_all, exact byte-0 blend for op==3 (all d0, s0), op in {0,1,2} at s0 in {0, 255} (all d0 in 0..255), and interior witness (128, 128) -> (64, 192, 64), plus loop termination; arbitrary interior values and multi-byte arrays are additionally verified by the concrete test suite."
     }
   }
 }
