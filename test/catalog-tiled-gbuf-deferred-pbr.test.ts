@@ -25,8 +25,21 @@ const PIPELINE_BUNDLES: readonly RoutineExpectation[] = [
 
 type WasmFn = (...args: number[]) => number;
 
+interface WasmMemoryLike {
+  readonly buffer: ArrayBuffer;
+}
+
+interface WasmInstanceLike {
+  readonly exports: Record<string, unknown>;
+}
+
+interface WasmApi {
+  readonly Module: new (bytes: Uint8Array) => unknown;
+  readonly Instance: new (mod: unknown) => WasmInstanceLike;
+}
+
 interface LoadedWasmRoutine {
-  readonly memory: WebAssembly.Memory;
+  readonly memory: WasmMemoryLike;
   readonly fn: WasmFn;
 }
 
@@ -35,11 +48,12 @@ function loadWasmRoutine(relDir: string, exportName: string): LoadedWasmRoutine 
   const parsed = parseHexInput(readFileSync(hexPath, "utf8"));
   assert.equal(parsed.ok, true, `parse ${hexPath}`);
   if (!parsed.ok) throw new Error("unreachable");
-  const mod = new WebAssembly.Module(new Uint8Array(parsed.bytes));
-  const inst = new WebAssembly.Instance(mod);
-  const mem = inst.exports["memory"];
+  const wasm = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly;
+  const mod = new wasm.Module(new Uint8Array(parsed.bytes));
+  const inst = new wasm.Instance(mod);
+  const mem = inst.exports["memory"] as WasmMemoryLike | undefined;
   const fn = inst.exports[exportName];
-  assert.ok(mem instanceof WebAssembly.Memory, `${exportName} exports memory`);
+  assert.ok(mem !== undefined && mem.buffer instanceof ArrayBuffer, `${exportName} exports memory`);
   assert.equal(typeof fn, "function", `${exportName} exports function`);
   return { memory: mem, fn: fn as WasmFn };
 }

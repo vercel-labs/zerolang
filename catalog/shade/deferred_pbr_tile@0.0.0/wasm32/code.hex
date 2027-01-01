@@ -33,7 +33,7 @@
 0137: 20 00 20 0c 41 04 74 6a 22 0e 41 f0 ff 03 4b 0d 00                                                    ; optr = out + (pidx<<4); if optr >u 65520 br next_px
 0148: 20 0d 2a 02 00 22 16 43 00 00 80 3f 5d 45 04 40                                                       ; depth = gptr[0]; if !(depth < 1.0) -> sky
 0158: 20 0e 20 03 2a 02 50 38 02 00 20 0e 20 03 2a 02 54 38 02 04 20 0e 20 03 2a 02 58 38 02 08 20 0e 20 03 2a 02 5c 38 02 0c ; write sky_rgba
-0180: 0c 01 0b                                                                                              ; br next_px; end if
+0180: 0c 01 0b                                                                                              ; br 1; end if
 ; Reconstruct P and V
 0183: 20 06 20 0b 6a b3 43 00 00 00 3f 92 21 14                                                             ; gx = f32(tile_x + lx) + 0.5
 0191: 20 03 2a 02 0c 20 16 20 03 2a 02 1c 20 03 2a 02 0c 93 94 92 21 17                                     ; t = z_near + depth*(z_far - z_near)
