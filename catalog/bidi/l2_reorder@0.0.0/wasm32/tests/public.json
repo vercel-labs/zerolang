@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "mixed_levels_0_1_2_with_x9",
+      "mem_writes": [
+        { "offset": 16, "hex": "0101ff020201" },
+        { "offset": 64, "hex": "000000000000000000000000000000000000000000000000" }
+      ],
+      "steps": [
+        { "args": ["i32:16", "i32:6", "i32:64"], "expected": "i32:5" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "0500000003000000040000000100000000000000" }
+      ]
+    }
+  ]
+}

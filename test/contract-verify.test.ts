@@ -1229,6 +1229,15 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img-arm64/webp_vp8l_encode", code: "non-monotone-back-edge" },
   { id: "img/webp_vp8l_decode", code: "capacity-overflow" },
   { id: "img-arm64/webp_vp8l_decode", code: "non-monotone-back-edge" },
+  // Unicode Bidirectional Algorithm (UAX #9): class_lookup, bracket_lookup, paragraph_level (both archs)
+  // and arm64 explicit_levels prove directly under v1; remaining multi-pass func-v2 routines verify via `zero catalog verify --dir`.
+  { id: "bidi/explicit_levels", code: "capacity-overflow" },
+  { id: "bidi/resolve_weak_neutral", code: "capacity-overflow" },
+  { id: "bidi-arm64/resolve_weak_neutral", code: "unreachable-instruction" },
+  { id: "bidi/implicit_levels", code: "capacity-overflow" },
+  { id: "bidi-arm64/implicit_levels", code: "return-range-violation" },
+  { id: "bidi/l2_reorder", code: "capacity-overflow" },
+  { id: "bidi-arm64/l2_reorder", code: "non-monotone-back-edge" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

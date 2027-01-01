@@ -1,0 +1,19 @@
+; bidi/bracket_lookup (linux-x86_64, zerolang-func-v2)
+; rdi=table (2176 B), rsi=cp -> rax=brk (0..129)
+0000: 31 c0                    ; xor eax, eax
+0002: 48 81 fe ff ff 00 00     ; cmp rsi, 0xffff
+0009: 77 2e                    ; ja ret_zero (0x39)
+000b: 48 89 f1                 ; mov rcx, rsi
+000e: 48 c1 e9 06              ; shr rcx, 6
+0012: 0f b6 14 0f              ; movzx edx, byte [rdi+rcx]
+0016: 83 fa 12                 ; cmp edx, 18
+0019: 73 1e                    ; jae ret_zero (0x39)
+001b: 48 c1 e2 06              ; shl rdx, 6
+001f: 48 89 f1                 ; mov rcx, rsi
+0022: 83 e1 3f                 ; and ecx, 63
+0025: 48 01 ca                 ; add rdx, rcx
+0028: 0f b6 84 17 00 04 00 00  ; movzx eax, byte [rdi+rdx+0x400]
+0030: 3d 81 00 00 00           ; cmp eax, 129
+0035: 76 02                    ; jbe ret_zero (0x39)
+0037: 31 c0                    ; xor eax, eax
+0039: c3                       ; ret_zero: ret

@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mixed_levels_0_1_2_with_x9",
+      "buffers": {
+        "lvls": "0101ff020201",
+        "out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "levels": { "buffer": "lvls", "offset": 0, "len": 6 },
+        "len": 6,
+        "out_order": { "buffer": "out", "offset": 0, "len": 24 }
+      },
+      "returns": { "vis_len": 5 },
+      "post": {
+        "out": "050000000300000004000000010000000000000000000000"
+      }
+    },
+    {
+      "name": "all_ltr_identity",
+      "buffers": {
+        "lvls": "000000",
+        "out": "000000000000000000000000"
+      },
+      "params": {
+        "levels": { "buffer": "lvls", "offset": 0, "len": 3 },
+        "len": 3,
+        "out_order": { "buffer": "out", "offset": 0, "len": 12 }
+      },
+      "returns": { "vis_len": 3 },
+      "post": {
+        "out": "000000000100000002000000"
+      }
+    }
+  ]
+}
