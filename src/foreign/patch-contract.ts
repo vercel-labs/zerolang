@@ -130,8 +130,8 @@ const ARM64_AAPCS64_ARG_REGS: ReadonlySet<string> = new Set([
 const VALID_X64_CLOBBER_REGS: ReadonlySet<string> = buildValidX64Regs();
 const VALID_ARM64_CLOBBER_REGS: ReadonlySet<string> = buildValidArm64Regs();
 
-const ALL_X64_FLAGS: readonly string[] = ["af", "cf", "of", "pf", "sf", "zf"];
-const ALL_ARM64_FLAGS: readonly string[] = ["c", "n", "v", "z"];
+export const ALL_X64_FLAGS: readonly string[] = ["af", "cf", "of", "pf", "sf", "zf"];
+export const ALL_ARM64_FLAGS: readonly string[] = ["c", "n", "v", "z"];
 
 function buildValidX64Regs(): ReadonlySet<string> {
   const s = new Set<string>([
@@ -1107,7 +1107,7 @@ function isX64Operand64Bit(insn: DecodedInsn): boolean {
  *   - For `new` (`isOriginal = false`), includes every flag modified or left undefined by `insn`
  *     (failing closed to all status flags for any unrecognized flag-modifying mnemonic).
  */
-function extractInsnModifiedFlags(arch: ArchDescriptor, insn: DecodedInsn, isOriginal: boolean): readonly string[] {
+export function extractInsnModifiedFlags(arch: ArchDescriptor, insn: DecodedInsn, isOriginal: boolean): readonly string[] {
   const op = insn.opName.toLowerCase();
 
   if (arch.id === "linux-x86_64") {

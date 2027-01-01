@@ -1,0 +1,118 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "result",
+        "name": "root"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 65535
+      }
+    },
+    {
+      "op": "ule",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "result",
+            "name": "root"
+          }
+        },
+        "b": {
+          "op": "trunc",
+          "target": "u32",
+          "x": {
+            "op": "result",
+            "name": "root"
+          }
+        }
+      },
+      "b": {
+        "op": "param",
+        "name": "n"
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "result",
+                "name": "root"
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 65536
+          }
+        },
+        {
+          "op": "ugt",
+          "a": {
+            "op": "mul",
+            "a": {
+              "op": "add",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "result",
+                  "name": "root"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "trunc",
+                "target": "u32",
+                "x": {
+                  "op": "result",
+                  "name": "root"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            }
+          },
+          "b": {
+            "op": "param",
+            "name": "n"
+          }
+        }
+      ]
+    }
+  ]
+}

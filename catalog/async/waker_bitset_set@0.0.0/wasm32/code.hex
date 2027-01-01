@@ -1,0 +1,25 @@
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 08                                                                      ; type section (8 bytes)
+000a: 01 60 03 7f 7f 7f 01 7f                                                    ; type 0: (i32, i32, i32) -> i32
+0012: 03 02                                                                      ; function section (2 bytes)
+0014: 01 00                                                                      ; func 0 -> type 0
+0016: 05 04                                                                      ; memory section (4 bytes)
+0018: 01 01 01 01                                                                ; 1 memory, min 1 page, max 1 page
+001c: 07 1d                                                                      ; export section (29 bytes)
+001e: 02                                                                         ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                                 ; "memory" -> memory 0
+0028: 10 77 61 6b 65 72 5f 62 69 74 73 65 74 5f 73 65 74 00 00                   ; "waker_bitset_set" -> func 0
+003b: 0a 72                                                                      ; code section
+003d: 01                                                                         ; 1 function body
+003e: 70                                                                         ; body size
+003f: 02 01 7f 02 7e                                                             ; locals: word(3:i32), mask(4:i64), old(5:i64)
+0044: 20 01 41 c0 00 4b 04 40 41 00 0f 0b                                        ; if n_words > 64 return 0
+0050: 20 00 41 80 fc 03 4b 04 40 41 00 0f 0b                                     ; if bits > 65024 return 0
+005d: 20 02 41 06 76 22 03 20 01 4f 04 40 41 00 0f 0b                            ; word = task_id >>u 6; if word >=u n_words return 0
+006d: 20 03 41 3f 4b 04 40 41 00 0f 0b                                           ; if word >u 63 return 0
+0078: 42 01 20 02 41 3f 71 ad 86 21 04                                           ; mask = 1i64 << (task_id & 63)
+0083: 20 00 20 03 41 03 74 6a 29 03 00 22 05 20 04 83 42 00 52 04 40 41 00 0f 0b ; old = bits[word]; if (old & mask) != 0 return 0
+009c: 20 00 20 03 41 03 74 6a 20 05 20 04 84 37 03 00                            ; bits[word] = old | mask
+00ac: 41 01                                                                      ; i32.const 1
+00ae: 0b                                                                         ; end func

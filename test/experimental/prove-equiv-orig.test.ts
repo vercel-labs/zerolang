@@ -679,3 +679,98 @@ test("Phase 2.3: Z3 proves AArch64 bit-vector equivalence and refutes 1-bit bugs
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("security sweep (#12): --equiv-orig honors --crosscheck-solver and refuses to seal when bitwuzla is missing or disagrees", (t) => {
+  if (!HAS_SOLVER && !REQUIRE_Z3) {
+    t.skip("z3 not available on PATH");
+    return;
+  }
+  const z3Path = spawnSync("which", ["z3"], { encoding: "utf8" }).stdout.trim();
+  if (z3Path.length === 0) {
+    t.skip("z3 path not found");
+    return;
+  }
+  const dir = fresh();
+  try {
+    const origCode = [0x48, 0x8d, 0x04, 0x7f, 0xc3]; // lea rax, [rdi + rdi*2]; ret
+    const newCode = [0x48, 0x89, 0xf8, 0x48, 0x01, 0xf8, 0x48, 0x01, 0xf8, 0xc3]; // mov rax, rdi; add rax, rdi; add rax, rdi; ret (longer? make 5B equiv: 48 8d 04 7f c3)
+    void newCode;
+    const elf = buildPieElf(62, "mul3", [0x48, 0x8d, 0x04, 0x7f, 0xc3, 0x90, 0x90, 0x90]);
+    const elfPath = join(dir, "mul3.elf");
+    writeFileSync(elfPath, elf);
+    const rChk = runCli([
+      "native-patch-check", "--elf", elfPath, "--symbol", "mul3",
+      "--hex", "488d047fc3",
+    ]);
+    assert.equal(rChk.status, 0, rChk.stdout + rChk.stderr);
+    const man = (JSON.parse(rChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest;
+    const manPath = join(dir, "man.json");
+    writeFileSync(manPath, JSON.stringify(man, null, 2));
+
+    // 1. PATH containing ONLY z3 (no bitwuzla): --equiv-orig --crosscheck-solver MUST fail closed and NOT seal!
+    const z3OnlyBin = join(dir, "bin-z3-only");
+    writeFileSync(join(dir, ".keep"), "");
+    spawnSync("mkdir", ["-p", z3OnlyBin]);
+    symlinkSync(z3Path, join(z3OnlyBin, "z3"));
+    const evMissing = join(dir, "ev-missing.json");
+    const rMissing = runCli(
+      [
+        "--experimental=prove", "prove", "--equiv-orig", "--crosscheck-solver",
+        "--elf", elfPath, "--manifest", manPath, "--out", evMissing,
+      ],
+      { PATH: z3OnlyBin },
+    );
+    assert.equal(rMissing.status, 1, "missing bitwuzla under --crosscheck-solver must fail closed");
+    assert.equal((JSON.parse(rMissing.stdout) as { code: string }).code, "prove-solver-unavailable");
+    assert.equal(existsSync(evMissing), false, "must not write sealed evidence when crosscheck solver is missing");
+
+    // 2. PATH with real z3 + disagreeing mock bitwuzla (returns sat on pair query while z3 returns unsat):
+    //    MUST fail closed with prove-equiv-solver-disagreement and NOT seal!
+    const disagreeBin = join(dir, "bin-disagree");
+    spawnSync("mkdir", ["-p", disagreeBin]);
+    symlinkSync(z3Path, join(disagreeBin, "z3"));
+    const mockBwDisagree = join(disagreeBin, "bitwuzla");
+    writeFileSync(
+      mockBwDisagree,
+      "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo '0.4.0'; exit 0; fi\necho 'sat'\n",
+      { mode: 0o755 },
+    );
+    const evDisagree = join(dir, "ev-disagree.json");
+    const rDisagree = runCli(
+      [
+        "--experimental=prove", "prove", "--equiv-orig", "--crosscheck-solver",
+        "--elf", elfPath, "--manifest", manPath, "--out", evDisagree,
+      ],
+      { PATH: `${disagreeBin}:/bin:/usr/bin` },
+    );
+    assert.equal(rDisagree.status, 1, "disagreeing bitwuzla under --crosscheck-solver must fail closed");
+    assert.equal((JSON.parse(rDisagree.stdout) as { code: string }).code, "prove-equiv-solver-disagreement");
+    assert.equal(existsSync(evDisagree), false, "must not seal on solver disagreement");
+
+    // 3. Positive check: agreeing second solver (delegating to z3) succeeds and records both solvers!
+    const agreeBin = join(dir, "bin-agree");
+    spawnSync("mkdir", ["-p", agreeBin]);
+    symlinkSync(z3Path, join(agreeBin, "z3"));
+    const mockBwAgree = join(agreeBin, "bitwuzla");
+    writeFileSync(
+      mockBwAgree,
+      `#!/bin/sh\nif [ "$1" = "--version" ]; then echo '0.4.0'; exit 0; fi\nexec "${z3Path}" -smt2 -in\n`,
+      { mode: 0o755 },
+    );
+    const evAgree = join(dir, "ev-agree.json");
+    const rAgree = runCli(
+      [
+        "--experimental=prove", "prove", "--equiv-orig", "--crosscheck-solver",
+        "--elf", elfPath, "--manifest", manPath, "--out", evAgree,
+      ],
+      { PATH: `${agreeBin}:/bin:/usr/bin` },
+    );
+    assert.equal(rAgree.status, 0, rAgree.stdout + rAgree.stderr);
+    const agreeObj = JSON.parse(rAgree.stdout) as { ok: boolean; solver: string };
+    assert.equal(agreeObj.ok, true);
+    assert.ok(agreeObj.solver.includes("+bitwuzla-"), `expected combined solver label, got ${agreeObj.solver}`);
+    assert.equal(existsSync(evAgree), true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

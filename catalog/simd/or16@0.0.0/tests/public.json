@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "union_nibbles",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0102030405060708090a0b0c0d0e0f00",
+        "b": "f0e0d0c0b0a0908070605040302010ff"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "f1e2d3c4b5a69788796a5b4c3d2e1fff"
+      }
+    },
+    {
+      "name": "idempotent",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "aa55aa55aa55aa55aa55aa55aa55aa55",
+        "b": "aa55aa55aa55aa55aa55aa55aa55aa55"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "aa55aa55aa55aa55aa55aa55aa55aa55"
+      }
+    }
+  ]
+}

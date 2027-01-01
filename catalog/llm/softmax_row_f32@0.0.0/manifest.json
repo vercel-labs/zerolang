@@ -1,0 +1,418 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "llm",
+  "name": "softmax_row_f32",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "llm/softmax_row_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm/softmax_row_f32",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:31520983c94f299806ba4a146e717bc3579f1b3014fa49525cd1cd747db550a0",
+        "code_bytes": 858,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "x",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rdx"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "rdx"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "n",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r10",
+            "xmm0",
+            "xmm1",
+            "xmm2",
+            "xmm3",
+            "xmm4",
+            "xmm5",
+            "xmm6",
+            "xmm7",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "rsp",
+            "rdi",
+            "rsi",
+            "rdx",
+            "r11",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "xmm8",
+            "xmm9",
+            "xmm10",
+            "xmm11",
+            "xmm12",
+            "xmm13",
+            "xmm14",
+            "xmm15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rdx"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (MXCSR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact 3-pass softmax outputs across n=1 ([5.0]->[1.0]) and n=2 ([0,0]->[0.5,0.5], [1,-1], and overflow-free [100,100]->[0.5,0.5]).",
+      "files": {
+        "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
+        "tests/public.json": "sha256:3324aa73e7a4abaae2082ba8b284658a32c8c424b4cc570260eae45dc0f2c627",
+        "x86_64/code.hex": "sha256:44cfb3429f559e211c565c77711b44bcb196e9bad5b014f91492ba36fb06afaa",
+        "x86_64/proof.json": "sha256:e7802c61a22756f7be6156996e5f5b3fc1e24f421ab5798a538ce0a11d7cb580",
+        "x86_64/spec.json": "sha256:d5d97b449bb66359d7165c76cce62ffa37829fe76b94184e87db0885e2cf1f04"
+      },
+      "bundle_digest": "sha256:e87576b595c1e7dfe01e20882855de43731f6d362a9ca567f12f0eca42ce147e",
+      "tests_digest": "sha256:1593303552762b8911fc40979f3e5a961096acd777de31a2d86978225abf399e"
+    },
+    "arm64": {
+      "id": "llm-arm64/softmax_row_f32",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "llm-arm64/softmax_row_f32",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4ebbafd5ce72735a59eb2a80cd626e41f6b3dbd670ddbbad8d16d35ba960bb57",
+        "code_bytes": 1008,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "x",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x2"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "const",
+                  "value": 4
+                },
+                "b": {
+                  "op": "param",
+                  "reg": "x2"
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "n",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 4096
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 0
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x2"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (FPCR RNE, stack_bytes=0): frame_outside(out, 0, 4*n), n=0 preservation, and exact 3-pass softmax outputs across n=1 and n=2 including overflow-free max subtraction.",
+      "files": {
+        "arm64/code.hex": "sha256:c63ad770fa1dcd8d9a95f646de2e1254fad885305bb60989c14f64afdad22adb",
+        "arm64/proof.json": "sha256:788ffa147d6655c59b517c15ce03c7f074b378d6bbfe690b3575d62c9d703360",
+        "arm64/spec.json": "sha256:93b19264af83fca7e3a458dc9deca22bc040ada2a85f1cac54f282d5e834d4a1",
+        "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
+        "tests/public.json": "sha256:3324aa73e7a4abaae2082ba8b284658a32c8c424b4cc570260eae45dc0f2c627"
+      },
+      "bundle_digest": "sha256:d160cc616b74c59d107f1f3209b2548ecb5a25e3907d950e69b3a3fd1cbbdb10",
+      "tests_digest": "sha256:1593303552762b8911fc40979f3e5a961096acd777de31a2d86978225abf399e"
+    },
+    "wasm32": {
+      "id": "llm-wasm/softmax_row_f32",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "llm-wasm/softmax_row_f32",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:3ee95a167f5c07ec92f426880a7cafd6fedcbce0d8f0391def0fb192a155f079",
+        "code_bytes": 885,
+        "export": "softmax_row_f32",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "x",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "out",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "n",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 1,
+          "max_pages": 1,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (wasm-canonical RNE): frame_outside(out, 0, 4*n), n=0 preservation, and exact 3-pass softmax outputs across n=1 and n=2 including overflow-free max subtraction.",
+      "files": {
+        "intent.md": "sha256:b38e91ba665ddb3cf57a8a8a1cc548928908da045a8d5cd169411957fe100e56",
+        "wasm32/code.hex": "sha256:f5909c860d5b982be09e656a41d420eb0d5476242423a38f61cccb1518d06af5",
+        "wasm32/proof.json": "sha256:6e3fb7a41f34d54ebb7b62ba0b06fe97ce9142a005fdc5403be95dfc50bdffe3",
+        "wasm32/spec.json": "sha256:937a49c07e4836e639d9e93106a4b235d878976a14bf307b6a7b630f54983923",
+        "wasm32/tests/public.json": "sha256:90e9efacca8fef642c5fbe996f195ce7c2769a28e6679e113f48b38e2b575f28"
+      },
+      "bundle_digest": "sha256:72a39667cea30d9485199b5c128c9c7ee1bf4e3c6949c98a37e69587ddc95281",
+      "tests_digest": "sha256:dd742243ec733d1af698f88c2623abf70c46d0a56979d6ab622d0c714a1757f7"
+    }
+  }
+}

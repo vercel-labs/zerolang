@@ -1,0 +1,980 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "invariants": [
+    {
+      "label": "find_len",
+      "offset": "0x1e",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "let",
+          "name": "vlen"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r8",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "src"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rcx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "strip_marker"
+            }
+          },
+          {
+            "op": "ugt",
+            "a": {
+              "op": "param",
+              "name": "len"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "param",
+              "name": "strip_marker"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          },
+          {
+            "op": "ne",
+            "a": {
+              "op": "let",
+              "name": "b0"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "b0"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "vlen"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lshr",
+              "a": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 128
+              },
+              "b": {
+                "op": "sub",
+                "a": {
+                  "op": "reg",
+                  "name": "r8",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rsp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r13",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r13",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r14",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r14",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r15",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r15",
+              "sort": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "acc_loop",
+      "offset": "0x47",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "let",
+          "name": "vlen"
+        },
+        "b": {
+          "op": "reg",
+          "name": "r9",
+          "sort": "u64"
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "src"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "vlen"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "r9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "r9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "vlen"
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p1"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 2
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p2"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 3
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p3"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 4
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p4"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 5
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p5"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 6
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p6"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 7
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p7"
+                }
+              }
+            ]
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "r9",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 8
+                  }
+                }
+              },
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "rax",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "p8"
+                }
+              }
+            ]
+          },
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rsp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r13",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r13",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r14",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r14",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r15",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r15",
+              "sort": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "done",
+      "offset": "0x62",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rdi",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "out"
+            }
+          },
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "val"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r8",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "vlen"
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rsp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r13",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r13",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r14",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r14",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r15",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r15",
+              "sort": "u64"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "fail",
+      "offset": "0x6c",
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "ok"
+            }
+          },
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbx",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbx",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rbp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rbp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "rsp",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "rsp",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r12",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r12",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r13",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r13",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r14",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r14",
+              "sort": "u64"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "r15",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "entry_reg",
+              "name": "r15",
+              "sort": "u64"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0
+0002: 45 31 c0                   ; xor r8d, r8d          ; steps = 0
+0005: 49 39 d0                   ; loop: cmp r8, rdx     ; steps < n?
+0008: 73 14                      ; jae not_cancelled
+000a: 48 39 d1                   ; cmp rcx, rdx          ; cur < n?
+000d: 73 0f                      ; jae not_cancelled
+000f: f6 04 0e 01                ; test byte ptr [rsi + rcx], 1 ; cancelled?
+0013: 75 0a                      ; jnz yes_cancelled
+0015: 8b 0c 8f                   ; mov ecx, dword ptr [rdi + rcx*4] ; cur = parent[cur]
+0018: 49 83 c0 01                ; add r8, 1             ; steps++
+001c: eb e7                      ; jmp loop
+001e: c3                         ; not_cancelled: ret    ; returns 0
+001f: b8 01 00 00 00             ; yes_cancelled: mov eax, 1
+0024: c3                         ; ret

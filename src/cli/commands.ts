@@ -257,10 +257,10 @@ import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.t
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.21.1";
+export const VERSION = "0.21.2";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.21.1";
+export const VERIFIER_VERSION = "0.21.2";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node

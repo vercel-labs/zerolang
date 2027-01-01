@@ -1,0 +1,16 @@
+0000: 43 fc 46 d3                ; lsr x3, x2, #6        ; word = task_id >> 6
+0004: 63 18 40 92                ; and x3, x3, #127      ; prove word in [0..127]
+0008: 7f 00 01 eb                ; cmp x3, x1            ; word < n_words?
+000c: 62 01 00 54                ; b.hs ret_zero
+0010: 44 14 40 92                ; and x4, x2, #63       ; bit = task_id & 63
+0014: 25 00 80 d2                ; mov x5, #1
+0018: a5 20 c4 9a                ; lsl x5, x5, x4        ; mask = 1 << bit
+001c: 06 78 63 f8                ; ldr x6, [x0, x3, lsl #3] ; old = bits[word]
+0020: df 00 05 ea                ; tst x6, x5            ; already set?
+0024: a1 00 00 54                ; b.ne ret_zero
+0028: c6 00 05 aa                ; orr x6, x6, x5
+002c: 06 78 23 f8                ; str x6, [x0, x3, lsl #3] ; bits[word] = old | mask
+0030: 20 00 80 d2                ; mov x0, #1
+0034: c0 03 5f d6                ; ret
+0038: 00 00 80 d2                ; ret_zero: mov x0, #0
+003c: c0 03 5f d6                ; ret

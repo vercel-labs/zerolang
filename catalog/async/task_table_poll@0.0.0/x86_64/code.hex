@@ -1,0 +1,23 @@
+0000: 48 85 f6                   ; test rsi, rsi         ; n == 0?
+0003: 74 2d                      ; je none
+0005: 48 39 f2                   ; cmp rdx, rsi          ; start < n?
+0008: 72 02                      ; jb ok_start
+000a: 31 d2                      ; xor edx, edx          ; cur = 0
+000c: 31 c9                      ; ok_start: xor ecx, ecx ; step = 0
+000e: 48 39 f1                   ; loop: cmp rcx, rsi    ; step < n?
+0011: 73 1f                      ; jae none
+0013: 80 3c 17 01                ; cmp byte ptr [rdi + rdx], 1 ; READY (1)?
+0017: 74 11                      ; je found
+0019: 48 83 c2 01                ; add rdx, 1            ; cur++
+001d: 48 39 f2                   ; cmp rdx, rsi
+0020: 72 02                      ; jb no_wrap
+0022: 31 d2                      ; xor edx, edx          ; cur = 0
+0024: 48 83 c1 01                ; no_wrap: add rcx, 1   ; step++
+0028: eb e4                      ; jmp loop
+002a: c6 04 17 02                ; found: mov byte ptr [rdi + rdx], 2 ; RUNNING (2)
+002e: 48 89 d0                   ; mov rax, rdx
+0031: c3                         ; ret
+0032: b8 ff ff ff 7f             ; none: mov eax, 0x7fffffff
+0037: 01 c0                      ; add eax, eax
+0039: 83 c0 01                   ; add eax, 1            ; 0xffffffff
+003c: c3                         ; ret

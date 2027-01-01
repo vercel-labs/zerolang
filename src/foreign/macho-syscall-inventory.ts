@@ -24,6 +24,10 @@ import {
   decodeDarwinX64SyscallReg,
   impliedDarwinSyscallsForSymbol,
   isAllowedDarwinSystemDylib,
+  isCallbackTakingDarwinImport,
+  isControlTransferDarwinSyscall,
+  isMemoryWritingDarwinImport,
+  isMemoryWritingDarwinSyscall,
   isPermanentlyForbiddenDarwinSyscall,
   lookupDarwinSyscallByName,
   type DarwinSyscallClass,
@@ -454,6 +458,11 @@ function buildInventoryFromParsed(
     codeAndEntryTargets.add(macho.symbols[i]!.vaddr);
     wholeImageBranchTargetVas.add(macho.symbols[i]!.vaddr);
   }
+  for (let i = 0; i < macho.init_term_entries.length; i++) {
+    const itVa = macho.init_term_entries[i]!;
+    codeAndEntryTargets.add(itVa);
+    wholeImageBranchTargetVas.add(itVa);
+  }
   if (macho.entryoff !== null) {
     let textSegVmaddr: number | null = null;
     for (let i = 0; i < macho.segments.length; i++) {
@@ -471,8 +480,8 @@ function buildInventoryFromParsed(
   let wholeImageHasIndirectJump = false;
   let wholeImageHasRet = false;
   let wholeImageMutatesReturnControl = false;
-  let wholeImageHasUndecodableRange = macho.has_legacy_thread_entry;
-  let wholeImageHasUndecodableCodeRange = macho.has_legacy_thread_entry;
+  let wholeImageHasUndecodableRange = macho.has_legacy_thread_entry || macho.has_unparseable_init_term;
+  let wholeImageHasUndecodableCodeRange = macho.has_legacy_thread_entry || macho.has_unparseable_init_term;
 
   const decodeAndRecordRange = (
     symName: string | null,
@@ -639,6 +648,16 @@ function buildInventoryFromParsed(
         const tVa = startVa + ins.branchTarget;
         codeAndEntryTargets.add(tVa);
         wholeImageBranchTargetVas.add(tVa);
+      }
+      if (
+        ins.opName === "iret" ||
+        ins.opName === "iretq" ||
+        ins.opName === "eret" ||
+        ins.opName === "sysret" ||
+        ins.opName === "retf" ||
+        ins.opName === "lret"
+      ) {
+        wholeImageHasIndirectJump = true;
       }
       if (ins.opClass === "ret" || ins.opName === "ret" || ins.opName === "retq" || ins.opName.startsWith("ret")) {
         wholeImageHasRet = true;
@@ -987,9 +1006,72 @@ function buildInventoryFromParsed(
       if (wholeImageHasUndecodableRange) break;
     }
 
+    // Account for callback-taking imports (e.g. `qsort`, `bsearch`, `pthread_create`), memory-writing
+    // imports (which can overwrite `[rsp]` before `ret`), and kernel control-transfer / memory-writing
+    // syscalls (e.g. `sigaction`/`sigreturn` signal trampolines or `read(fd, rsp, 8); ret` kernel-written
+    // return addresses) before deciding whole-image CFG certainty!
+    const allImportedNames = new Set<string>();
+    for (let i = 0; i < macho.undefined_symbols.length; i++) allImportedNames.add(macho.undefined_symbols[i]!);
+    for (let i = 0; i < macho.stubs.length; i++) allImportedNames.add(macho.stubs[i]!.target_symbol);
+    for (let i = 0; i < macho.import_bindings.length; i++) allImportedNames.add(macho.import_bindings[i]!.symbol);
+    for (const impName of allImportedNames) {
+      if (isCallbackTakingDarwinImport(impName)) {
+        wholeImageHasIndirectJump = true;
+      }
+      if (isMemoryWritingDarwinImport(impName)) {
+        wholeImageMutatesReturnControl = true;
+      }
+    }
+    const baseCfgUncertain =
+      wholeImageHasIndirectJump ||
+      (wholeImageHasRet && wholeImageMutatesReturnControl) ||
+      wholeImageHasUndecodableRange ||
+      wholeImageHasUndecodableCodeRange ||
+      wholeImageHasMidInsnTarget;
+    for (let r = 0; r < decodedRanges.length && !wholeImageHasIndirectJump; r++) {
+      const dr = decodedRanges[r]!;
+      for (let i = 0; i < dr.insns.length; i++) {
+        const ins = dr.insns[i]!;
+        const enc = classifyEncoding(macho.target, ins);
+        if (enc === null) continue;
+        if (enc !== "syscall" && enc !== "svc") {
+          wholeImageHasIndirectJump = true;
+          break;
+        }
+        if (enc === "svc" && ins.immediate !== 0x80) {
+          wholeImageHasIndirectJump = true;
+          break;
+        }
+        const rawNr =
+          macho.target === "darwin-x86_64"
+            ? recoverX64ConstantRax(dr.insns, i, dr.startVa, sortedTargets, baseCfgUncertain)
+            : recoverArm64ConstantX16(dr.insns, i, dr.startVa, sortedTargets, baseCfgUncertain);
+        if (rawNr === null) {
+          wholeImageHasIndirectJump = true;
+          break;
+        }
+        const decSc =
+          macho.target === "darwin-x86_64"
+            ? decodeDarwinX64SyscallReg(rawNr)
+            : decodeDarwinArm64SyscallReg(rawNr);
+        if (
+          decSc.name === null ||
+          decSc.syscallClass === "mdep" ||
+          isControlTransferDarwinSyscall(decSc.name)
+        ) {
+          wholeImageHasIndirectJump = true;
+          break;
+        }
+        if (isMemoryWritingDarwinSyscall(decSc.name)) {
+          wholeImageMutatesReturnControl = true;
+        }
+      }
+    }
+
     // Whole-image fail-closed uncertainty flag: ANY indirect control flow, unverified return
-    // (stack/LR mutation + ret ANYWHERE across the image), undecodable executable range, or
-    // mid-instruction target disables BOTH constant syscall recovery AND ALL embedded-opcode exemptions!
+    // (stack/LR mutation or kernel/import memory write + ret ANYWHERE across the image), undecodable
+    // executable range, or mid-instruction target disables BOTH constant syscall recovery AND ALL
+    // embedded-opcode exemptions!
     const wholeImageHasUnverifiedRet = wholeImageHasRet && wholeImageMutatesReturnControl;
     const wholeImageCfgUncertain =
       wholeImageHasIndirectJump ||
@@ -1716,6 +1798,8 @@ export function verifyForeignMachOContainer(
     const im = inv.imported_symbols[i]!;
     if (im.permanently_forbidden) {
       violations.push(`permanently forbidden macOS import: ${im.symbol}`);
+    } else if (isCallbackTakingDarwinImport(im.symbol)) {
+      violations.push(`callback-taking macOS import "${im.symbol}" invokes an arbitrary function-pointer callback; refusing fail-closed`);
     } else if (!im.modeled) {
       violations.push(`unmodeled macOS external import "${im.symbol}" cannot be proved syscall-free`);
     }

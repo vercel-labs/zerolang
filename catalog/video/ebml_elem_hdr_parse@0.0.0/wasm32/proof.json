@@ -1,0 +1,519 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "wasm32",
+  "reg_bindings": {
+    "out": "local0",
+    "src": "local1",
+    "len": "local2"
+  },
+  "ret_bindings": {
+    "rc": "ret0"
+  },
+  "invariants": [
+    {
+      "label": "id_acc_loop",
+      "offset": "0x00aa",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 20
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "reg",
+            "name": "local7",
+            "sort": "u32"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "out"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "src"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "let",
+            "name": "id_ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "id_len"
+              }
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local7",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local7",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "local7",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1
+                }
+              },
+              "then": {
+                "op": "let",
+                "name": "id1"
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local7",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2
+                  }
+                },
+                "then": {
+                  "op": "let",
+                  "name": "id2"
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "local7",
+                      "sort": "u32"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 3
+                    }
+                  },
+                  "then": {
+                    "op": "let",
+                    "name": "id3"
+                  },
+                  "else": {
+                    "op": "let",
+                    "name": "id4"
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "label": "sz_acc_loop",
+      "offset": "0x011b",
+      "ranking": {
+        "op": "sub",
+        "a": {
+          "op": "let",
+          "name": "sz_len"
+        },
+        "b": {
+          "op": "zext",
+          "target": "u64",
+          "x": {
+            "op": "reg",
+            "name": "local7",
+            "sort": "u32"
+          }
+        }
+      },
+      "expr": {
+        "op": "and",
+        "args": [
+          {
+            "op": "mem_unchanged_all"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local0",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "out"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local1",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "param",
+                "name": "src"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          {
+            "op": "let",
+            "name": "ok"
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local4",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "id_len"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "sz_len"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local6",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "trunc",
+              "target": "u32",
+              "x": {
+                "op": "let",
+                "name": "hdr_len"
+              }
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "elem_id"
+            }
+          },
+          {
+            "op": "uge",
+            "a": {
+              "op": "reg",
+              "name": "local7",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 1
+            }
+          },
+          {
+            "op": "ule",
+            "a": {
+              "op": "reg",
+              "name": "local7",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "reg",
+              "name": "local5",
+              "sort": "u32"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local10",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "ite",
+              "cond": {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "local7",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 1
+                }
+              },
+              "then": {
+                "op": "let",
+                "name": "sz1"
+              },
+              "else": {
+                "op": "ite",
+                "cond": {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local7",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2
+                  }
+                },
+                "then": {
+                  "op": "let",
+                  "name": "sz2"
+                },
+                "else": {
+                  "op": "ite",
+                  "cond": {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "local7",
+                      "sort": "u32"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 3
+                    }
+                  },
+                  "then": {
+                    "op": "let",
+                    "name": "sz3"
+                  },
+                  "else": {
+                    "op": "ite",
+                    "cond": {
+                      "op": "eq",
+                      "a": {
+                        "op": "reg",
+                        "name": "local7",
+                        "sort": "u32"
+                      },
+                      "b": {
+                        "op": "lit",
+                        "sort": "u32",
+                        "v": 4
+                      }
+                    },
+                    "then": {
+                      "op": "let",
+                      "name": "sz4"
+                    },
+                    "else": {
+                      "op": "ite",
+                      "cond": {
+                        "op": "eq",
+                        "a": {
+                          "op": "reg",
+                          "name": "local7",
+                          "sort": "u32"
+                        },
+                        "b": {
+                          "op": "lit",
+                          "sort": "u32",
+                          "v": 5
+                        }
+                      },
+                      "then": {
+                        "op": "let",
+                        "name": "sz5"
+                      },
+                      "else": {
+                        "op": "ite",
+                        "cond": {
+                          "op": "eq",
+                          "a": {
+                            "op": "reg",
+                            "name": "local7",
+                            "sort": "u32"
+                          },
+                          "b": {
+                            "op": "lit",
+                            "sort": "u32",
+                            "v": 6
+                          }
+                        },
+                        "then": {
+                          "op": "let",
+                          "name": "sz6"
+                        },
+                        "else": {
+                          "op": "ite",
+                          "cond": {
+                            "op": "eq",
+                            "a": {
+                              "op": "reg",
+                              "name": "local7",
+                              "sort": "u32"
+                            },
+                            "b": {
+                              "op": "lit",
+                              "sort": "u32",
+                              "v": 7
+                            }
+                          },
+                          "then": {
+                            "op": "let",
+                            "name": "sz7"
+                          },
+                          "else": {
+                            "op": "let",
+                            "name": "sz8"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

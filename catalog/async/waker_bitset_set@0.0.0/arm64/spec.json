@@ -1,0 +1,204 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "word": {
+      "op": "lshr",
+      "a": {
+        "op": "param",
+        "name": "task_id"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 6
+      }
+    },
+    "off": {
+      "op": "shl",
+      "a": {
+        "op": "let",
+        "name": "word"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 3
+      }
+    },
+    "mask": {
+      "op": "shl",
+      "a": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 1
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "param",
+          "name": "task_id"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 63
+        }
+      }
+    },
+    "old_w": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "bits",
+      "off": {
+        "op": "let",
+        "name": "off"
+      }
+    },
+    "can_set": {
+      "op": "and",
+      "args": [
+        {
+          "op": "ult",
+          "a": {
+            "op": "let",
+            "name": "word"
+          },
+          "b": {
+            "op": "param",
+            "name": "n_words"
+          }
+        },
+        {
+          "op": "eq",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "let",
+              "name": "old_w"
+            },
+            "b": {
+              "op": "let",
+              "name": "mask"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        }
+      ]
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "frame_outside",
+      "ptr": "bits",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "shl",
+        "a": {
+          "op": "param",
+          "name": "n_words"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 3
+        }
+      }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "let",
+            "name": "can_set"
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "result",
+                "name": "newly_set"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u64",
+                "mem": "post",
+                "ptr": "bits",
+                "off": {
+                  "op": "let",
+                  "name": "off"
+                }
+              },
+              "b": {
+                "op": "bitor",
+                "a": {
+                  "op": "let",
+                  "name": "old_w"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "mask"
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "can_set"
+            }
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "result",
+                "name": "newly_set"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            {
+              "op": "mem_unchanged_all"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

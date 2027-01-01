@@ -405,10 +405,13 @@
       "files": {
         "intent.md": "sha256:8cce7845d19fd8160e9c37c6b38a181db9a8beeda029b77436c145efd5c1c2c9",
         "wasm32/code.hex": "sha256:eb99a4e5a3f64b32bebf24627997569555e360c4c4cc87aaf19a6d8401bebe22",
+        "wasm32/proof.json": "sha256:67882a91e19c99495e1b034c5ae2bb54c434ba4a9ebc400edeacb478edd2c0a3",
+        "wasm32/spec.json": "sha256:b3ceca51b107223d6aa3e955b457d5147dd1d39668ca8d7389bd0f3be57ce8f0",
         "wasm32/tests/public.json": "sha256:81f11177181d0470f5989a2af8fc7c25e37e02090baed040bc5cfd1b0aa1aca0"
       },
-      "bundle_digest": "sha256:2ff198c999ef72606680a98b6833402530565be23b84bde1d01005e5ebe167df",
-      "tests_digest": "sha256:fda048c0e186d16eb7fa1956c5d802bb4150373a780cf249294b2e10607dd280"
+      "bundle_digest": "sha256:d4be6d0595eb4f4156255a3dc33820f8b3769e56d3a05fab027be4c5ccd834d0",
+      "tests_digest": "sha256:fda048c0e186d16eb7fa1956c5d802bb4150373a780cf249294b2e10607dd280",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires out+n, a+n, b+n <= 65536): invalid n/op -> -1 + mem_unchanged_all, valid -> 0 + frame_outside(out, 0, n), empty -> mem_unchanged_all, and for disjoint buffers bit-exact byte-0 combination across all 4 ops (union/intersect/diff/xor); subsequent bytes are additionally verified by the concrete test suite."
     }
   }
 }

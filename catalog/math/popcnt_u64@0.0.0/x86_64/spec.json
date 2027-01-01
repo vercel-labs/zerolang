@@ -1,0 +1,131 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "b0": {
+      "op": "sub",
+      "a": {
+        "op": "param",
+        "name": "x"
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "param",
+            "name": "x"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 1
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0x5555555555555555"
+        }
+      }
+    },
+    "b1": {
+      "op": "add",
+      "a": {
+        "op": "bitand",
+        "a": {
+          "op": "let",
+          "name": "b0"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0x3333333333333333"
+        }
+      },
+      "b": {
+        "op": "bitand",
+        "a": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "b0"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 2
+          }
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0x3333333333333333"
+        }
+      }
+    },
+    "b2": {
+      "op": "bitand",
+      "a": {
+        "op": "add",
+        "a": {
+          "op": "let",
+          "name": "b1"
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "let",
+            "name": "b1"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 4
+          }
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": "0x0f0f0f0f0f0f0f0f"
+      }
+    },
+    "pop_x": {
+      "op": "lshr",
+      "a": {
+        "op": "mul",
+        "a": {
+          "op": "let",
+          "name": "b2"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": "0x0101010101010101"
+        }
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 56
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "count"
+      },
+      "b": {
+        "op": "let",
+        "name": "pop_x"
+      }
+    }
+  ]
+}

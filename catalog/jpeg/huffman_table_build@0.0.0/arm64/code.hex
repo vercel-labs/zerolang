@@ -1,0 +1,53 @@
+0000: 5f 00 04 f1 ; cmp  x2, #256 ; vals_len <= 256?
+0004: 48 06 00 54 ; b.hi ret_err                 ; -> 0x0cc
+0008: 05 00 80 d2 ; movz x5, #0 ; zero tbl_out[0..399] (50 qwords)
+000c: bf c8 00 f1 ; z_lp: cmp x5, #50
+0010: 82 00 00 54 ; b.hs z_dn                    ; -> 0x020
+0014: 7f 78 25 f8 ; str  xzr, [x3, x5, lsl #3]
+0018: a5 04 00 91 ; add  x5, x5, #1
+001c: fc ff ff 17 ; b    z_lp                    ; -> 0x00c
+0020: 05 00 80 d2 ; z_dn: movz x5, #0 ; x5 = code = 0
+0024: 06 00 80 d2 ; movz x6, #0 ; x6 = off (total_syms) = 0
+0028: 07 00 80 d2 ; movz x7, #0 ; x7 = kraft = 0
+002c: 28 00 80 d2 ; movz x8, #1 ; x8 = l = 1..16
+0030: 1f 45 00 f1 ; k_lp: cmp x8, #17
+0034: a2 02 00 54 ; b.hs k_dn                    ; -> 0x088
+0038: 09 05 00 d1 ; sub  x9, x8, #1 ; l - 1 (0..15)
+003c: 0a 68 69 38 ; ldrb w10, [x0, x9] ; c = bits_in[l - 1]
+0040: 6a 78 28 78 ; strh w10, [x3, x8, lsl #1] ; count[l] = c
+0044: 0b 02 80 d2 ; movz x11, #16
+0048: 6b 01 08 cb ; sub  x11, x11, x8 ; 16 - l
+004c: 4c 21 cb 9a ; lsl  x12, x10, x11 ; c << (16 - l)
+0050: e7 00 0c 8b ; add  x7, x7, x12 ; kraft += c << (16 - l)
+0054: ff 40 40 f1 ; cmp  x7, #65536 ; kraft <= 65536?
+0058: a8 03 00 54 ; b.hi ret_err                 ; -> 0x0cc
+005c: 6b 88 00 91 ; add  x11, x3, #34 ; &first_code[0]
+0060: 65 79 28 78 ; strh w5, [x11, x8, lsl #1] ; first_code[l] = code
+0064: 6b 10 01 91 ; add  x11, x3, #68 ; &first_idx[0]
+0068: 66 79 28 78 ; strh w6, [x11, x8, lsl #1] ; first_idx[l] = off
+006c: a5 00 0a 8b ; add  x5, x5, x10 ; code = (code + c) << 1
+0070: a5 f8 7f d3 ; lsl  x5, x5, #1
+0074: c6 00 0a 8b ; add  x6, x6, x10 ; off += c
+0078: df 00 04 f1 ; cmp  x6, #256 ; total_syms <= 256?
+007c: 88 02 00 54 ; b.hi ret_err                 ; -> 0x0cc
+0080: 08 05 00 91 ; add  x8, x8, #1
+0084: eb ff ff 17 ; b    k_lp                    ; -> 0x030
+0088: df 00 02 eb ; k_dn: cmp x6, x2 ; total_syms <= vals_len?
+008c: 08 02 00 54 ; b.hi ret_err                 ; -> 0x0cc
+0090: 66 cc 00 79 ; strh w6, [x3, #102] ; tbl_out.total_syms = off
+0094: 08 00 80 d2 ; movz x8, #0 ; copy huffval[0..total_syms-1] -> tbl_out[144..]
+0098: 1f 01 06 eb ; c_lp: cmp x8, x6 ; completion FIRST!
+009c: 42 01 00 54 ; b.hs ret_ok                  ; -> 0x0c4
+00a0: 1f 01 04 f1 ; cmp  x8, #256 ; cap SECOND!
+00a4: 42 01 00 54 ; b.hs ret_err                 ; -> 0x0cc
+00a8: 1f 01 02 eb ; cmp x8, x2
+00ac: 02 01 00 54 ; b.hs ret_err                 ; -> 0x0cc
+00b0: 29 68 68 38 ; ldrb w9, [x1, x8]
+00b4: 6a 40 02 91 ; add  x10, x3, #144
+00b8: 49 69 28 38 ; strb w9, [x10, x8]
+00bc: 08 05 00 91 ; add  x8, x8, #1
+00c0: f6 ff ff 17 ; b    c_lp                    ; -> 0x098
+00c4: e0 03 06 aa ; ret_ok: mov x0, x6 ; return total_syms
+00c8: c0 03 5f d6 ; ret
+00cc: 00 00 80 92 ; ret_err: movn x0, #0
+00d0: c0 03 5f d6 ; ret

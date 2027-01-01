@@ -1,0 +1,25 @@
+0000: 04 00 80 d2                ; mov x4, #0            ; marked = 0
+0004: 7f 00 02 eb                ; cmp x3, x2            ; root < n?
+0008: a2 02 00 54                ; b.hs done
+000c: 25 68 63 38                ; ldrb w5, [x1, x3]
+0010: 85 00 00 37                ; tbnz w5, #0, after_root
+0014: a5 00 00 32                ; orr w5, w5, #1
+0018: 25 68 23 38                ; strb w5, [x1, x3]
+001c: 84 04 00 91                ; add x4, x4, #1
+0020: 06 00 80 d2                ; after_root: mov x6, #0 ; i = 0
+0024: df 00 02 eb                ; loop: cmp x6, x2      ; i < n?
+0028: a2 01 00 54                ; b.hs done
+002c: 07 78 66 b8                ; ldr w7, [x0, x6, lsl #2] ; p = parent[i]
+0030: ff 00 02 eb                ; cmp x7, x2            ; p < n?
+0034: 02 01 00 54                ; b.hs next
+0038: 25 68 67 38                ; ldrb w5, [x1, x7]
+003c: c5 00 00 36                ; tbz w5, #0, next
+0040: 25 68 66 38                ; ldrb w5, [x1, x6]
+0044: 85 00 00 37                ; tbnz w5, #0, next
+0048: a5 00 00 32                ; orr w5, w5, #1
+004c: 25 68 26 38                ; strb w5, [x1, x6]
+0050: 84 04 00 91                ; add x4, x4, #1
+0054: c6 04 00 91                ; next: add x6, x6, #1
+0058: f3 ff ff 17                ; b loop
+005c: e0 03 04 aa                ; done: mov x0, x4
+0060: c0 03 5f d6                ; ret

@@ -93,6 +93,26 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u32"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "target"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 255
+              }
+            }
           }
         ]
       }

@@ -1,0 +1,63 @@
+0000: a2 07 00 b4 ; cbz  x2, ret_zero            ; -> 0x0f4
+0004: 5f 04 40 f1 ; cmp  x2, #4096
+0008: 68 07 00 54 ; b.hi ret_zero                ; -> 0x0f4
+000c: e6 03 02 aa ; mov  x6, x2 ; save n_samples
+0010: 03 00 40 b9 ; ldr  w3, [x0] ; rng_state
+0014: 00 04 40 bd ; ldr  s0, [x0, #4] ; pop_env
+0018: 01 08 40 bd ; ldr  s1, [x0, #8] ; hp_prev
+001c: 02 0c 40 bd ; ldr  s2, [x0, #12] ; hp_out
+0020: 03 10 40 bd ; ldr  s3, [x0, #16] ; density_prob
+0024: 04 14 40 bd ; ldr  s4, [x0, #20] ; bed_env
+0028: 05 18 40 bd ; ldr  s5, [x0, #24] ; bed_decay
+002c: 06 1c 40 bd ; ldr  s6, [x0, #28] ; gain
+0030: 11 10 2e 1e ; fmov s17, #1.0
+0034: 04 00 80 52 ; movz w4, #0 ; 1/65536 = 0x37800000
+0038: 04 f0 a6 72 ; movk w4, #0x3780, lsl #16
+003c: 92 00 27 1e ; fmov s18, w4 ; 1/65536 (for u in [0, 1))
+0040: 04 00 80 52 ; movz w4, #0 ; 1/32768 = 0x38000000
+0044: 04 00 a7 72 ; movk w4, #0x3800, lsl #16
+0048: 93 00 27 1e ; fmov s19, w4 ; 1/32768 (for wn in [-1, 1))
+004c: 44 33 93 52 ; movz w4, #0x999a ; 0.85f = 0x3f59999a
+0050: 24 eb a7 72 ; movk w4, #0x3f59, lsl #16
+0054: 94 00 27 1e ; fmov s20, w4 ; 0.85f (hp coeff)
+0058: a4 70 9d 52 ; movz w4, #0xeb85 ; 0.82f = 0x3f51eb85
+005c: 24 ea a7 72 ; movk w4, #0x3f51, lsl #16
+0060: 95 00 27 1e ; fmov s21, w4 ; 0.82f (pop decay)
+0064: a2 03 00 b4 ; sloop: cbz x2, done_synth    ; -> 0x0d8
+0068: 63 34 03 4a ; eor  w3, w3, w3, lsl #13 ; xorshift32
+006c: 63 44 43 4a ; eor  w3, w3, w3, lsr #17
+0070: 63 14 03 4a ; eor  w3, w3, w3, lsl #5
+0074: 64 7c 10 53 ; lsr  w4, w3, #16 ; upper 16 bits for trigger u in [0, 1)
+0078: 87 00 23 1e ; ucvtf s7, w4
+007c: e7 08 32 1e ; fmul s7, s7, s18 ; u in [0, 1)
+0080: e0 20 23 1e ; fcmp s7, s3 ; u < density_prob?
+0084: 4a 00 00 54 ; b.ge no_trig                 ; -> 0x08c
+0088: 20 42 20 1e ; fmov s0, s17 ; trigger pop_env = 1.0!
+008c: 64 3c 00 12 ; no_trig: and w4, w3, #0xffff ; lower 16 bits for crisp wn
+0090: 87 00 23 1e ; ucvtf s7, w4
+0094: e7 08 33 1e ; fmul s7, s7, s19
+0098: e7 38 31 1e ; fsub s7, s7, s17 ; wn in [-1, 1)
+009c: e7 08 20 1e ; fmul s7, s7, s0 ; raw = wn * pop_env
+00a0: f0 38 21 1e ; fsub s16, s7, s1 ; raw - hp_prev
+00a4: 50 28 30 1e ; fadd s16, s2, s16 ; hp_out + raw - hp_prev
+00a8: 02 0a 34 1e ; fmul s2, s16, s20 ; hp_out = 0.85 * (...)
+00ac: e1 40 20 1e ; fmov s1, s7 ; hp_prev = raw
+00b0: 50 08 24 1e ; fmul s16, s2, s4 ; hp_out * bed_env
+00b4: 10 0a 26 1e ; fmul s16, s16, s6 ; * gain
+00b8: 27 00 40 bd ; ldr  s7, [x1]
+00bc: e7 28 30 1e ; fadd s7, s7, s16 ; additive mix
+00c0: 27 00 00 bd ; str  s7, [x1]
+00c4: 21 10 00 91 ; add  x1, x1, #4
+00c8: 00 08 35 1e ; fmul s0, s0, s21 ; pop_env *= 0.82
+00cc: 84 08 25 1e ; fmul s4, s4, s5 ; bed_env *= bed_decay
+00d0: 42 04 00 d1 ; sub  x2, x2, #1
+00d4: e4 ff ff 17 ; b    sloop                   ; -> 0x064
+00d8: 03 00 00 b9 ; done_synth: str w3, [x0]
+00dc: 00 04 00 bd ; str  s0, [x0, #4]
+00e0: 01 08 00 bd ; str  s1, [x0, #8]
+00e4: 02 0c 00 bd ; str  s2, [x0, #12]
+00e8: 04 14 00 bd ; str  s4, [x0, #20]
+00ec: e0 03 06 aa ; mov  x0, x6
+00f0: c0 03 5f d6 ; ret
+00f4: 00 00 80 d2 ; ret_zero: movz x0, #0
+00f8: c0 03 5f d6 ; ret

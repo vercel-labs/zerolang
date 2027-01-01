@@ -1,0 +1,109 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "states": ""
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0
+      },
+      "returns": {
+        "slot": {
+          "u64": "0xffffffff"
+        }
+      },
+      "post": {
+        "states": ""
+      }
+    },
+    {
+      "name": "first_free",
+      "buffers": {
+        "states": "00000000"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "n": 4
+      },
+      "returns": {
+        "slot": 0
+      },
+      "post": {
+        "states": "01000000"
+      }
+    },
+    {
+      "name": "middle_free",
+      "buffers": {
+        "states": "02030001"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "n": 4
+      },
+      "returns": {
+        "slot": 2
+      },
+      "post": {
+        "states": "02030101"
+      }
+    },
+    {
+      "name": "last_free",
+      "buffers": {
+        "states": "01020300"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "n": 4
+      },
+      "returns": {
+        "slot": 3
+      },
+      "post": {
+        "states": "01020301"
+      }
+    },
+    {
+      "name": "full_table",
+      "buffers": {
+        "states": "01020304"
+      },
+      "params": {
+        "states": {
+          "buffer": "states",
+          "offset": 0,
+          "len": 4
+        },
+        "n": 4
+      },
+      "returns": {
+        "slot": {
+          "u64": "0xffffffff"
+        }
+      },
+      "post": {
+        "states": "01020304"
+      }
+    }
+  ]
+}

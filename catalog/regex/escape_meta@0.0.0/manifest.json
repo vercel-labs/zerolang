@@ -348,12 +348,13 @@
       "files": {
         "intent.md": "sha256:e57ca947cefe3c120b2091fd380020d34621188b0d97328bf49c4275f40d77c5",
         "wasm32/code.hex": "sha256:1d037568a991f3ab8a238352be48ea77e470e9a1c4cdaf645c891348537f4ad8",
-        "wasm32/proof.json": "sha256:07d1b6445649385b86eb29e0759be92081772719a271f4789dcd2885fefd06d2",
-        "wasm32/spec.json": "sha256:bd3712606c2e9f299bf34e7b5b492553c4280421e6fc0d0df0e826ffe849ab9b",
+        "wasm32/proof.json": "sha256:3f08b49241af59fa3af12bc1bce5bbb193687c197088fe81e4564f9d1338a9b7",
+        "wasm32/spec.json": "sha256:1daec6cec3e594139bfae12d66c50a9c10db95371e412454f67ef441c35b3ffe",
         "wasm32/tests/public.json": "sha256:167501bf6f79c8807554799a8d33b0fbc3da7bdb12eeefb9213ef982bbd5becc"
       },
-      "bundle_digest": "sha256:9d329a8845ab6ac9b2356dac5c29ef72886ec6e2a01089f2051f7a6c3cf08fac",
-      "tests_digest": "sha256:1e7f37c915c55fe6dc0df1d92171b45c6dfc03995365276f0c92c363870e57ae"
+      "bundle_digest": "sha256:5258150878bdd70d039d382313077ad1c273ec21e6108adb9e716179a13374ce",
+      "tests_digest": "sha256:1e7f37c915c55fe6dc0df1d92171b45c6dfc03995365276f0c92c363870e57ae",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires buf+len, out+out_len <= 65536): frame_outside(out, 0, out_len), OOB/empty/capacity-shortfall rejection, exact 1-byte plain & metacharacter escaping witnesses for disjoint buffers, len <= written <= min(out_len, 2*len) on success, and loop termination; multi-byte strings are additionally verified by the concrete test suite."
     }
   }
 }

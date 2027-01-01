@@ -267,11 +267,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:50c695d6bf59a586143a2f8df50e67d249daa3104b74e33807357b6cab4ba75b",
+        "arm64/proof.json": "sha256:b2850c458769f4f99082b8f33b6b04af4528aacfb1e67e4eb62f696cd5950e1a",
+        "arm64/spec.json": "sha256:fd79d6f3d55d065f259c64ea91781d039286ad905c84e66d4b2a0fa9cfa7cf1b",
         "intent.md": "sha256:df8239d9d2e75ab6d74616b03593beec7383fb85037e72835adc55134a0674d8",
         "tests/public.json": "sha256:fdcddfdca2af6b6c011ef6ec22c538f2531b94ba28051d249a35920f8e3da482"
       },
-      "bundle_digest": "sha256:bb568c5ee51559d9670ffd6ae28462610573ba0deb76b2ce3ac58cc9471964ec",
-      "tests_digest": "sha256:d8852ec30a4cee35588b71eba4bdc17f62aea1a8d3fb92749b57bf1f6e7ad758"
+      "bundle_digest": "sha256:925be0b9fe2ebc78b5418a1a64c61bd81655bafdca90c59bbb120dd63f1bb828",
+      "tests_digest": "sha256:d8852ec30a4cee35588b71eba4bdc17f62aea1a8d3fb92749b57bf1f6e7ad758",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): bit-exact SRT/WebVTT cue timing parser matching x86_64/spec.json (29-byte header, delimiter/terminator validation, start<=end<=359999999ms, frame_outside(out,0,16), mem_unchanged_all on -1)."
     },
     "wasm32": {
       "id": "caption-wasm/cue_timing_parse",

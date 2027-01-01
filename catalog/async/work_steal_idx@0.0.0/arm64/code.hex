@@ -1,0 +1,19 @@
+0000: 24 00 40 f9                ; ldr x4, [x1]          ; top = hdr[0]
+0004: 25 04 40 f9                ; ldr x5, [x1, #8]      ; bot = hdr[1]
+0008: 9f 00 05 eb                ; cmp x4, x5            ; top < bot?
+000c: c2 01 00 54                ; b.hs empty
+0010: e3 00 00 b4                ; cbz x3, pop_bottom
+0014: 86 00 02 8a                ; and x6, x4, x2        ; slot = top & cap_mask
+0018: c6 24 40 92                ; and x6, x6, #0x3ff    ; prove slot <= 1023
+001c: 00 78 66 b8                ; ldr w0, [x0, x6, lsl #2] ; tid = ring[slot]
+0020: 84 04 00 91                ; add x4, x4, #1
+0024: 24 00 00 f9                ; str x4, [x1]          ; hdr[0] = top + 1
+0028: c0 03 5f d6                ; ret
+002c: a5 04 00 d1                ; pop_bottom: sub x5, x5, #1
+0030: a6 00 02 8a                ; and x6, x5, x2        ; slot = new_bot & cap_mask
+0034: c6 24 40 92                ; and x6, x6, #0x3ff    ; prove slot <= 1023
+0038: 00 78 66 b8                ; ldr w0, [x0, x6, lsl #2] ; tid = ring[slot]
+003c: 25 04 00 f9                ; str x5, [x1, #8]      ; hdr[1] = new_bot
+0040: c0 03 5f d6                ; ret
+0044: 00 00 80 12                ; empty: mov w0, #0xffffffff
+0048: c0 03 5f d6                ; ret

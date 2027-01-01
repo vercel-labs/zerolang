@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "mask_nibbles",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0123456789abcdef0123456789abcdef",
+        "b": "0f0f0f0f0f0f0f0ff0f0f0f0f0f0f0f0"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "01030507090b0d0f0020406080a0c0e0"
+      }
+    },
+    {
+      "name": "zero_mask",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "ffffffffffffffffffffffffffffffff",
+        "b": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "00000000000000000000000000000000"
+      }
+    }
+  ]
+}

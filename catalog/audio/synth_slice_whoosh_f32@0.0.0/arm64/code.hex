@@ -1,0 +1,81 @@
+0000: e2 09 00 b4 ; cbz  x2, ret_zero            ; -> 0x13c
+0004: 5f 04 40 f1 ; cmp  x2, #4096 ; n_samples > 4096?
+0008: a8 09 00 54 ; b.hi ret_zero                ; -> 0x13c
+000c: e6 03 02 aa ; mov  x6, x2 ; save n_samples for return
+0010: 03 00 40 b9 ; ldr  w3, [x0] ; rng_state
+0014: 00 04 40 bd ; ldr  s0, [x0, #4] ; lp_z
+0018: 01 08 40 bd ; ldr  s1, [x0, #8] ; bp_z
+001c: 02 0c 40 bd ; ldr  s2, [x0, #12] ; env
+0020: 03 10 40 bd ; ldr  s3, [x0, #16] ; env_decay
+0024: 04 14 40 bd ; ldr  s4, [x0, #20] ; cutoff_norm
+0028: 05 18 40 bd ; ldr  s5, [x0, #24] ; ring_phase
+002c: 06 1c 40 bd ; ldr  s6, [x0, #28] ; gain
+0030: 11 10 2e 1e ; fmov s17, #1.0 ; 1.0f
+0034: 12 10 2c 1e ; fmov s18, #0.5 ; 0.5f
+0038: 13 10 22 1e ; fmov s19, #4.0 ; 4.0f
+003c: 14 10 2a 1e ; fmov s20, #0.25 ; 0.25f
+0040: 04 00 80 52 ; movz w4, #0 ; 1/32768 = 0x38000000
+0044: 04 00 a7 72 ; movk w4, #0x3800, lsl #16
+0048: 95 00 27 1e ; fmov s21, w4 ; 1/32768
+004c: 24 85 8b 52 ; movz w4, #0x5c29 ; 0.14f = 0x3e0f5c29
+0050: e4 c1 a7 72 ; movk w4, #0x3e0f, lsl #16
+0054: 96 00 27 1e ; fmov s22, w4 ; ring_inc = 0.14f
+0058: e4 ce 97 52 ; movz w4, #0xbe77 ; 0.999f = 0x3f7fbe77
+005c: e4 ef a7 72 ; movk w4, #0x3f7f, lsl #16
+0060: 97 00 27 1e ; fmov s23, w4 ; cutoff_decay = 0.999f
+0064: 64 66 86 52 ; movz w4, #0x3333 ; 0.95f = 0x3f733333
+0068: 64 ee a7 72 ; movk w4, #0x3f73, lsl #16
+006c: 98 00 27 1e ; fmov s24, w4 ; 0.95f
+0070: 19 04 00 4f ; movi v25.4s, #0 ; 0.0f
+0074: 42 05 00 b4 ; sloop: cbz x2, done_synth    ; -> 0x11c
+0078: 63 34 03 4a ; eor  w3, w3, w3, lsl #13 ; xorshift32
+007c: 63 44 43 4a ; eor  w3, w3, w3, lsr #17
+0080: 63 14 03 4a ; eor  w3, w3, w3, lsl #5
+0084: 64 3c 00 12 ; and  w4, w3, #0xffff ; u16
+0088: 87 00 23 1e ; ucvtf s7, w4
+008c: e7 08 35 1e ; fmul s7, s7, s21 ; [0, 2)
+0090: e7 38 31 1e ; fsub s7, s7, s17 ; wn in [-1, 1)
+0094: 84 48 39 1e ; fmax s4, s4, s25 ; clamp cutoff in [0, 0.95]
+0098: 84 58 38 1e ; fmin s4, s4, s24
+009c: 90 08 21 1e ; fmul s16, s4, s1 ; f * bp_z
+00a0: 00 28 30 1e ; fadd s0, s0, s16 ; lp_z += f * bp_z
+00a4: e7 38 20 1e ; fsub s7, s7, s0 ; wn - lp_z
+00a8: 30 08 32 1e ; fmul s16, s1, s18 ; 0.5 * bp_z
+00ac: e7 38 30 1e ; fsub s7, s7, s16 ; hp = wn - lp_z - 0.5*bp_z
+00b0: 90 08 27 1e ; fmul s16, s4, s7 ; f * hp
+00b4: 21 28 30 1e ; fadd s1, s1, s16 ; bp_z += f * hp
+00b8: a5 28 36 1e ; fadd s5, s5, s22 ; ring_phase += 0.14
+00bc: a7 28 32 1e ; fadd s7, s5, s18 ; wrap ring_phase in [-0.5, 0.5]
+00c0: e4 00 38 9e ; fcvtzs x4, s7
+00c4: 90 00 22 9e ; scvtf s16, x4
+00c8: e0 20 30 1e ; fcmp s7, s16
+00cc: 4a 00 00 54 ; b.ge rp_ok                   ; -> 0x0d4
+00d0: 10 3a 31 1e ; fsub s16, s16, s17
+00d4: a5 38 30 1e ; rp_ok: fsub s5, s5, s16 ; ring_phase wrapped in [-0.5, 0.5]
+00d8: a7 28 25 1e ; fadd s7, s5, s5 ; t in [-1, 1]
+00dc: f0 c0 20 1e ; fabs s16, s7
+00e0: 30 3a 30 1e ; fsub s16, s17, s16 ; 1 - |t|
+00e4: e7 08 30 1e ; fmul s7, s7, s16
+00e8: e7 08 33 1e ; fmul s7, s7, s19 ; psin(ring_phase)
+00ec: e7 08 34 1e ; fmul s7, s7, s20 ; shing = 0.25 * psin
+00f0: e7 28 21 1e ; fadd s7, s7, s1 ; bp_z + shing
+00f4: e7 08 22 1e ; fmul s7, s7, s2 ; * env
+00f8: e7 08 26 1e ; fmul s7, s7, s6 ; * gain
+00fc: 30 00 40 bd ; ldr  s16, [x1] ; out_pcm[i]
+0100: 10 2a 27 1e ; fadd s16, s16, s7 ; additive mix
+0104: 30 00 00 bd ; str  s16, [x1]
+0108: 21 10 00 91 ; add  x1, x1, #4
+010c: 42 08 23 1e ; fmul s2, s2, s3 ; env *= env_decay
+0110: 84 08 37 1e ; fmul s4, s4, s23 ; cutoff_norm *= 0.999
+0114: 42 04 00 d1 ; sub  x2, x2, #1
+0118: d7 ff ff 17 ; b    sloop                   ; -> 0x074
+011c: 03 00 00 b9 ; done_synth: str w3, [x0] ; persist updated voice state
+0120: 00 04 00 bd ; str  s0, [x0, #4]
+0124: 01 08 00 bd ; str  s1, [x0, #8]
+0128: 02 0c 00 bd ; str  s2, [x0, #12]
+012c: 04 14 00 bd ; str  s4, [x0, #20]
+0130: 05 18 00 bd ; str  s5, [x0, #24]
+0134: e0 03 06 aa ; mov  x0, x6 ; return n_samples
+0138: c0 03 5f d6 ; ret
+013c: 00 00 80 d2 ; ret_zero: movz x0, #0
+0140: c0 03 5f d6 ; ret
