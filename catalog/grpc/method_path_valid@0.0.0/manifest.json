@@ -223,11 +223,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:a59b4dfc7c8d1bc766a4dd711741ecfd72ec01435e462e8ac44605fc65e44d2f",
+        "arm64/proof.json": "sha256:8dda97bbb54e23185abb947990353003a4a226c07bb8807f23a8fa566f06ec06",
+        "arm64/spec.json": "sha256:c7e87b22d6e5e57d65574d1bb05c4a7943f0c8fea2e1907cd0809c9e60c7b55f",
         "intent.md": "sha256:dfea76c9ba295caf68e654f406dcb913df59d988e1e5bef2add8768c3f248176",
         "tests/public.json": "sha256:aa1cffcd1a19395aefe0ab4d760cb51ad4798e029c6b6c6157a68ef55a56c2fc"
       },
-      "bundle_digest": "sha256:4063624bdade73490824fa69de4ddb152d4447ff6d491861ab8b0c0bd09faefb",
-      "tests_digest": "sha256:0a8c4b97a6eb95a32bb10a4aa1f3a47400e798d0c91f2dee2dd54e71ca3cc01c"
+      "bundle_digest": "sha256:603d2eab1610e4093d7f33a563723eef07966d1b01846b7c54b147c667cef9cf",
+      "tests_digest": "sha256:0a8c4b97a6eb95a32bb10a4aa1f3a47400e798d0c91f2dee2dd54e71ca3cc01c",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, DFA fold parity with x86_64): 100% bit-exact gRPC '/<service>/<method>' validator with visible ASCII segments, exact slash count, and mem_unchanged_all."
     },
     "wasm32": {
       "id": "grpc-wasm/method_path_valid",
@@ -276,10 +279,13 @@
       "files": {
         "intent.md": "sha256:dfea76c9ba295caf68e654f406dcb913df59d988e1e5bef2add8768c3f248176",
         "wasm32/code.hex": "sha256:c07c8847792c3434036d19d0239701172bcf578c7ac4bca2e60dfb40072acfcd",
+        "wasm32/proof.json": "sha256:e4cc622aed1599bd5f4064e079e2802e0aa525d86b31a20b7067a54ebed09481",
+        "wasm32/spec.json": "sha256:97335f1991f5c19409ab1dd0783ffe99807ca64aae7c349bf5381f2633394324",
         "wasm32/tests/public.json": "sha256:80ddbcb88347e32321a9b8cac0302d9a47174f89d915daa7ca06359a29e5d760"
       },
-      "bundle_digest": "sha256:c9159a120d4e830e2ab3c32774a7d454c08935241e67f53dbaa21412e92737c1",
-      "tests_digest": "sha256:c20a35dd04d8ffa974cb472ac761edc2906d56d4a4513b7b228bfd6bdf945e3d"
+      "bundle_digest": "sha256:baf4f2ffdd3987dbbf5f04ad2a3dd628e2e95487270648660d3635dd6f94802e",
+      "tests_digest": "sha256:c20a35dd04d8ffa974cb472ac761edc2906d56d4a4513b7b228bfd6bdf945e3d",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact gRPC '/<service>/<method>' validator (bounds/leading-slash/visible-ASCII rejection, 4-byte '/a/b' witness, soundness on valid==1) and mem_unchanged_all."
     }
   }
 }
