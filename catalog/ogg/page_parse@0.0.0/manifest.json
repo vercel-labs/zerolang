@@ -131,7 +131,7 @@
       },
       "bundle_digest": "sha256:b6a24c780d9cf0cd011ad8b512d9b29c7e46904f60adc7f470a521f2a75b4047",
       "tests_digest": "sha256:ae7f0049f4e673b432ecf1aaad709111b7157f04ec8f6a46a02193964f152cc2",
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): bit-exact RFC 3533 Ogg page parser ('OggS' magic, version==0, htype<=7, hlen=27+nseg, tot=hlen+blen<=len, CRC-32 loop termination, exact out fields htype/serial/seqno/nseg/hlen/blen/granule, frame_outside(out,0,32))."
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64, 26 VCs): frame_outside(out, 0, 32), rejection when len < 27 or magic != 'OggS' or version != 0 or htype > 7 or 27 + nseg > len, loop termination across lacing/CRC-32/granule loops, and on page_bytes != -1: 27 + nseg <= page_bytes <= len and out[31] == buf[13]. CRC-32 value match and remaining output fields are checked by the concrete test suite."
     },
     "arm64": {
       "id": "ogg-arm64/page_parse",
@@ -334,7 +334,7 @@
       },
       "bundle_digest": "sha256:658ae2c5727d3feb2fdc909dd38bc60073734994711a58e2cca60d34c5df5779",
       "tests_digest": "sha256:073e37e28510312955d1186f8c19a0d1b0806e0338558687df16118caf8e9ca2",
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): bit-exact RFC 3533 Ogg page parser (OOB/magic/version/htype/hlen/tot validation, CRC-32 loop termination, exact out[0..32] fields including 64-bit granule_pos, frame_outside(out,0,32), mem_unchanged_all on -1)."
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, 21 VCs): mem_unchanged_all on -1, rejection on OOB or len not in 27..4096 or magic != 'OggS' or version != 0 or htype > 7 or 27 + nseg > len, loop termination across lacing/CRC-32 loops, and on page_bytes != -1: frame_outside(out, 0, 32), hlen <= page_bytes <= len, exact out u32 fields htype/nseg/hlen/blen, and for disjoint buffers out[4] == buf[14], out[8] == buf[18], and out[24..32] == buf[6..14]. CRC-32 value match and upper serial/seqno bytes are checked by the concrete test suite."
     }
   }
 }

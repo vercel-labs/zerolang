@@ -128,7 +128,7 @@
       },
       "bundle_digest": "sha256:dcdb99df7934abe2abbcb6ac5d44879c3a8fa602a1772b8c1682eb8b7741eec1",
       "tests_digest": "sha256:260e8abdc0315c52753cbd474d81bef53b146b7de5d1b0d5032a0bf27a45be65",
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): bit-exact Vorbis comment packet parser (8..4096 len & vlen & cnt<=256 validation, exact cnt==0 witness, exact out[0..16] fields vendor_off=4/vlen/cnt/comments_off/end_off, coff<=consumed<=len, frame_outside(out,0,20))."
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64, 11 VCs): frame_outside(out, 0, 20), rejection when len < 8 or len > 4096, and on total_bytes != -1: 8 <= total_bytes <= len <= 4096, out[0] == 4, out[1] == 0, out[4] == buf[0], out[5] == buf[1], out[9] <= 1, out[10] == out[11] == 0, out[16] == trunc_u8(total_bytes), and when buf[0..3] == 0, out[8] == buf[4]. Full comment-list parsing and upper bytes are checked by the concrete test suite."
     },
     "arm64": {
       "id": "ogg-arm64/vorbis_comment_parse",
@@ -328,7 +328,7 @@
       },
       "bundle_digest": "sha256:5454e23175f05ad9baf19be1932c986d94523f4061107bf930baf112c5f5d51e",
       "tests_digest": "sha256:25c65a0ff1bc767022020ef26eb7b93f22b32691801c2b49528f09e75651b971",
-      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): bit-exact Vorbis comment packet parser (OOB/len/vlen/cnt<=256 validation, exact cnt==0 witness, exact out[0..16] fields, coff<=consumed<=len, frame_outside(out,0,20), mem_unchanged_all on -1)."
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, 17 VCs): mem_unchanged_all on -1, OOB/len-bounds/vlen>len-8 rejection, exact total_bytes == 8 witness when vlen == 0 and cnt == 0, and on total_bytes != -1: frame_outside(out, 0, 20), 8 <= total_bytes <= len, out[0] == 4, out[1] == 0, out[4] == buf[0], out[5] == buf[1], out[9] <= 1, out[10] == out[11] == 0, out[16] == trunc_u8(total_bytes), and for disjoint buffers with vlen == 0, out[8] == buf[4]. Full comment-list parsing and upper bytes are checked by the concrete test suite."
     }
   }
 }
