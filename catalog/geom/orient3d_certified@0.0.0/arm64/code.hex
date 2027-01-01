@@ -1,0 +1,190 @@
+; geom/orient3d_certified@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=pts(96B = 12×i64), x1=work(128B) -> x0 (0=zero, 1=pos, 2=neg, -1=range err)
+; Registers (ZERO STACK!):
+; x2=k(0..5), x3=sgn(0|1), x4=z0, x5=z1, x6=p0, x7=p1, x8=p2, x9=p3
+; x10=x0/carry, x11=x1, x12=y0, x13=y1, x14..x17=scratch
+; Validate all 12 i64 coordinates in [-2^61, +2^61]
+0000: 0e 00 e4 d2 ; movz x14, #0x2000, lsl #48 ; lim = 2^61
+0004: 0f 00 e8 d2 ; movz x15, #0x4000, lsl #48 ; 2*lim = 2^62
+0008: 02 00 80 d2 ; movz x2, #0 ; i = 0..11
+000c: 5f 30 00 f1 ; v_lp: cmp x2, #12
+0010: 02 01 00 54 ; b.hs m_init ; -> 0x030
+0014: 10 0c 02 8b ; add x16, x0, x2, lsl #3
+0018: 10 02 40 f9 ; ldr x16, [x16]
+001c: 10 02 0e 8b ; add x16, x16, x14
+0020: 1f 02 0f eb ; cmp x16, x15
+0024: 28 14 00 54 ; b.hi ret_err ; -> 0x2a8
+0028: 42 04 00 91 ; add x2, x2, #1
+002c: f8 ff ff 17 ; b v_lp ; -> 0x00c
+; Compute shifted 3x3 matrix M[0..8] = pts[0..8] - pts[9+(i%3)] -> work[0..71]
+0030: 02 00 80 d2 ; m_init: movz x2, #0 ; i = 0..8
+0034: 03 00 80 d2 ; movz x3, #0 ; col = i % 3
+0038: 5f 24 00 f1 ; m_lp: cmp x2, #9
+003c: c2 01 00 54 ; b.hs z_init ; -> 0x074
+0040: 10 0c 02 8b ; add x16, x0, x2, lsl #3
+0044: 10 02 40 f9 ; ldr x16, [x16]
+0048: 11 0c 03 8b ; add x17, x0, x3, lsl #3
+004c: 31 26 40 f9 ; ldr x17, [x17, #72] ; d[col]
+0050: 10 02 11 cb ; sub x16, x16, x17
+0054: 31 0c 02 8b ; add x17, x1, x2, lsl #3
+0058: 30 02 00 f9 ; str x16, [x17]
+005c: 63 04 00 91 ; add x3, x3, #1
+0060: 7f 0c 00 f1 ; cmp x3, #3
+0064: 43 00 00 54 ; b.lo m_nx ; -> 0x06c
+0068: 03 00 80 d2 ; movz x3, #0
+006c: 42 04 00 91 ; m_nx: add x2, x2, #1
+0070: f2 ff ff 17 ; b m_lp ; -> 0x038
+; Zero 256-bit accumulator work[72..103]
+0074: 3f 24 00 f9 ; z_init: str xzr, [x1, #72]
+0078: 3f 28 00 f9 ; str xzr, [x1, #80]
+007c: 3f 2c 00 f9 ; str xzr, [x1, #88]
+0080: 3f 30 00 f9 ; str xzr, [x1, #96]
+; === LOOP 6 TRIPLE-PRODUCT TERMS (x2 = k = 0..5) ===
+0084: 02 00 80 d2 ; movz x2, #0
+0088: 5f 18 00 f1 ; k_lp: cmp x2, #6
+008c: e2 0e 00 54 ; b.hs classify ; -> 0x268
+; Packed perm table 0x0000182106120924 >> (k*8)
+0090: 8e 24 81 d2 ; movz x14, #0x0924
+0094: 4e c2 a0 f2 ; movk x14, #0x0612, lsl #16
+0098: 2e 04 c3 f2 ; movk x14, #0x1821, lsl #32
+009c: 4f f0 7d d3 ; lsl x15, x2, #3 ; k * 8
+00a0: ce 25 cf 9a ; lsr x14, x14, x15
+00a4: 03 00 80 d2 ; movz x3, #0 ; sgn = (k >= 3)
+00a8: 5f 0c 00 f1 ; cmp x2, #3
+00ac: 43 00 00 54 ; b.lo sg_ok ; -> 0x0b4
+00b0: 23 00 80 d2 ; movz x3, #1
+; Load x(x15)=M[c0], y(x16)=M[3+c1], z(x17)=M[6+c2]
+00b4: cf 05 40 92 ; sg_ok: and x15, x14, #3
+00b8: 2f 0c 0f 8b ; add x15, x1, x15, lsl #3
+00bc: ef 01 40 f9 ; ldr x15, [x15] ; x
+00c0: d0 fd 42 d3 ; lsr x16, x14, #2
+00c4: 10 06 40 92 ; and x16, x16, #3
+00c8: 30 0c 10 8b ; add x16, x1, x16, lsl #3
+00cc: 10 0e 40 f9 ; ldr x16, [x16, #24] ; y
+00d0: d1 fd 44 d3 ; lsr x17, x14, #4
+00d4: 31 06 40 92 ; and x17, x17, #3
+00d8: 31 0c 11 8b ; add x17, x1, x17, lsl #3
+00dc: 31 1a 40 f9 ; ldr x17, [x17, #48] ; z
+; Extract signs & |x|(x15), |y|(x16), |z|(x17)
+00e0: ff 01 00 f1 ; cmp x15, #0
+00e4: 6a 00 00 54 ; b.ge abs_y ; -> 0x0f0
+00e8: ef 03 0f cb ; neg x15, x15
+00ec: 63 00 40 d2 ; eor x3, x3, #1
+00f0: 1f 02 00 f1 ; abs_y: cmp x16, #0
+00f4: 6a 00 00 54 ; b.ge abs_z ; -> 0x100
+00f8: f0 03 10 cb ; neg x16, x16
+00fc: 63 00 40 d2 ; eor x3, x3, #1
+0100: 3f 02 00 f1 ; abs_z: cmp x17, #0
+0104: 6a 00 00 54 ; b.ge spl_l ; -> 0x110
+0108: f1 03 11 cb ; neg x17, x17
+010c: 63 00 40 d2 ; eor x3, x3, #1
+; Split into 32-bit limbs: x0(x10), x1(x11), y0(x12), y1(x13), z0(x4), z1(x5)
+0110: ea 7d 40 92 ; spl_l: and x10, x15, #0xffffffff
+0114: eb fd 60 d3 ; lsr x11, x15, #32
+0118: 0c 7e 40 92 ; and x12, x16, #0xffffffff
+011c: 0d fe 60 d3 ; lsr x13, x16, #32
+0120: 24 7e 40 92 ; and x4, x17, #0xffffffff
+0124: 25 fe 60 d3 ; lsr x5, x17, #32
+; Exact 128-bit unsigned product P(x6=p0, x7=p1, x8=p2, x9=p3) = |x| * |y|
+0128: 4e 7d 0c 9b ; mul x14, x10, x12 ; x0 * y0
+012c: c6 7d 40 92 ; and x6, x14, #0xffffffff ; p0
+0130: ce fd 60 d3 ; lsr x14, x14, #32 ; carry
+0134: 4f 7d 0d 9b ; mul x15, x10, x13 ; x0 * y1
+0138: ce 01 0f 8b ; add x14, x14, x15
+013c: 6f 7d 0c 9b ; mul x15, x11, x12 ; x1 * y0
+0140: f0 7d 40 92 ; and x16, x15, #0xffffffff
+0144: ce 01 10 8b ; add x14, x14, x16
+0148: c7 7d 40 92 ; and x7, x14, #0xffffffff ; p1
+014c: ce fd 60 d3 ; lsr x14, x14, #32
+0150: ef fd 60 d3 ; lsr x15, x15, #32
+0154: ce 01 0f 8b ; add x14, x14, x15
+0158: 6f 7d 0d 9b ; mul x15, x11, x13 ; x1 * y1
+015c: ce 01 0f 8b ; add x14, x14, x15
+0160: c8 7d 40 92 ; and x8, x14, #0xffffffff ; p2
+0164: c9 fd 60 d3 ; lsr x9, x14, #32 ; p3
+; Exact 192-bit Q = P * z0 -> work[104..127] (6 × u32)
+0168: ce 7c 04 9b ; mul x14, x6, x4
+016c: 2e 68 00 b9 ; str w14, [x1, #104] ; q0
+0170: ce fd 60 d3 ; lsr x14, x14, #32
+0174: ef 7c 04 9b ; mul x15, x7, x4
+0178: ce 01 0f 8b ; add x14, x14, x15
+017c: 2e 6c 00 b9 ; str w14, [x1, #108] ; q1
+0180: ce fd 60 d3 ; lsr x14, x14, #32
+0184: 0f 7d 04 9b ; mul x15, x8, x4
+0188: ce 01 0f 8b ; add x14, x14, x15
+018c: 2e 70 00 b9 ; str w14, [x1, #112] ; q2
+0190: ce fd 60 d3 ; lsr x14, x14, #32
+0194: 2f 7d 04 9b ; mul x15, x9, x4
+0198: ce 01 0f 8b ; add x14, x14, x15
+019c: 2e 74 00 b9 ; str w14, [x1, #116] ; q3
+01a0: ce fd 60 d3 ; lsr x14, x14, #32
+01a4: 2e 78 00 b9 ; str w14, [x1, #120] ; q4
+01a8: 3f 7c 00 b9 ; str wzr, [x1, #124] ; q5 = 0
+; Add (P * z1) << 32 into q1..q5 (work[108..127])
+01ac: ce 7c 05 9b ; mul x14, x6, x5
+01b0: 2f 6c 40 b9 ; ldr w15, [x1, #108]
+01b4: ce 01 0f 8b ; add x14, x14, x15
+01b8: 2e 6c 00 b9 ; str w14, [x1, #108] ; q1
+01bc: ce fd 60 d3 ; lsr x14, x14, #32
+01c0: ef 7c 05 9b ; mul x15, x7, x5
+01c4: ce 01 0f 8b ; add x14, x14, x15
+01c8: 2f 70 40 b9 ; ldr w15, [x1, #112]
+01cc: ce 01 0f 8b ; add x14, x14, x15
+01d0: 2e 70 00 b9 ; str w14, [x1, #112] ; q2
+01d4: ce fd 60 d3 ; lsr x14, x14, #32
+01d8: 0f 7d 05 9b ; mul x15, x8, x5
+01dc: ce 01 0f 8b ; add x14, x14, x15
+01e0: 2f 74 40 b9 ; ldr w15, [x1, #116]
+01e4: ce 01 0f 8b ; add x14, x14, x15
+01e8: 2e 74 00 b9 ; str w14, [x1, #116] ; q3
+01ec: ce fd 60 d3 ; lsr x14, x14, #32
+01f0: 2f 7d 05 9b ; mul x15, x9, x5
+01f4: ce 01 0f 8b ; add x14, x14, x15
+01f8: 2f 78 40 b9 ; ldr w15, [x1, #120]
+01fc: ce 01 0f 8b ; add x14, x14, x15
+0200: 2e 78 00 b9 ; str w14, [x1, #120] ; q4
+0204: ce fd 60 d3 ; lsr x14, x14, #32
+0208: 2f 7c 40 b9 ; ldr w15, [x1, #124]
+020c: ce 01 0f 8b ; add x14, x14, x15
+0210: 2e 7c 00 b9 ; str w14, [x1, #124] ; q5
+; Accumulate +/- Q into 256-bit acc[0..7] @ work[72..103]
+0214: ea 03 03 aa ; mov x10, x3 ; carry = sgn
+0218: 0b 00 80 d2 ; movz x11, #0 ; j = 0..7
+021c: 7f 21 00 f1 ; a_lp: cmp x11, #8
+0220: 02 02 00 54 ; b.hs k_nx ; -> 0x260
+0224: 0e 00 80 d2 ; movz x14, #0 ; q_j = 0
+0228: 7f 19 00 f1 ; cmp x11, #6
+022c: 62 00 00 54 ; b.hs a_inv ; -> 0x238
+0230: 2f 08 0b 8b ; add x15, x1, x11, lsl #2
+0234: ee 69 40 b9 ; ldr w14, [x15, #104]
+0238: 43 00 00 b4 ; a_inv: cbz x3, a_add ; -> 0x240
+023c: ee 03 2e 2a ; mvn w14, w14 ; (~q_j) & 0xffffffff! (zero-ext to x14!)
+0240: 2f 08 0b 8b ; a_add: add x15, x1, x11, lsl #2
+0244: f0 49 40 b9 ; ldr w16, [x15, #72] ; acc[j]
+0248: ce 01 10 8b ; add x14, x14, x16
+024c: ce 01 0a 8b ; add x14, x14, x10 ; + carry
+0250: ee 49 00 b9 ; str w14, [x15, #72]
+0254: ca fd 60 d3 ; lsr x10, x14, #32 ; carry
+0258: 6b 05 00 91 ; add x11, x11, #1
+025c: f0 ff ff 17 ; b a_lp ; -> 0x21c
+0260: 42 04 00 91 ; k_nx: add x2, x2, #1
+0264: 89 ff ff 17 ; b k_lp ; -> 0x088
+; === CLASSIFY 256-BIT SIGNED ACCUMULATOR work[72..103] ===
+0268: 2e 64 80 b9 ; classify: ldrsw x14, [x1, #100] ; acc[7] sign-extended
+026c: df 01 00 f1 ; cmp x14, #0
+0270: 6a 00 00 54 ; b.ge chk_zero ; -> 0x27c
+0274: 40 00 80 d2 ; movz x0, #2 ; negative
+0278: c0 03 5f d6 ; ret
+027c: 2e 24 40 f9 ; chk_zero: ldr x14, [x1, #72]
+0280: 2f 28 40 f9 ; ldr x15, [x1, #80]
+0284: ce 01 0f aa ; orr x14, x14, x15
+0288: 2f 2c 40 f9 ; ldr x15, [x1, #88]
+028c: ce 01 0f aa ; orr x14, x14, x15
+0290: 2f 30 40 f9 ; ldr x15, [x1, #96]
+0294: ce 01 0f aa ; orr x14, x14, x15
+0298: 00 00 80 d2 ; movz x0, #0
+029c: 4e 00 00 b4 ; cbz x14, ret_ok ; -> 0x2a4
+02a0: 20 00 80 d2 ; movz x0, #1
+02a4: c0 03 5f d6 ; ret_ok: ret
+02a8: 00 00 80 92 ; ret_err: movn x0, #0
+02ac: c0 03 5f d6 ; ret

@@ -1,0 +1,295 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "geom",
+  "name": "orient3d_certified",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "geom/orient3d_certified",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "geom/orient3d_certified",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d3805d79cbb9ffbf905829243b2f91d3094e6915c94282968db8a0f9488dd0b4",
+        "code_bytes": 674,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "pts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 96
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "work",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 128
+              },
+              "align": 8,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsp"
+          ],
+          "stack_bytes": 80,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 128
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:598c87896d40b43d4bff980071d5986e28b83b4ca2df40673599dddacd35cce1",
+        "tests/public.json": "sha256:b37a077bef62bb362f9b8b101a5092f1f1018625687ec3328faf6bdfd2ea5a33",
+        "x86_64/code.hex": "sha256:73eab89594f65bd1fab589fe311f897b61d061d77abce910ab08ad7bbf7698f6"
+      },
+      "bundle_digest": "sha256:9b1d41bf5e53a0067a2743dc9569c40f8ed3201000ebf5f40f5fbd0537763518",
+      "tests_digest": "sha256:49f0312da10acafc8f4d1e815583454f7d83a009bd8ef289622cf05f0c93925d"
+    },
+    "arm64": {
+      "id": "geom-arm64/orient3d_certified",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "geom-arm64/orient3d_certified",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:4068ab725e02d0699143d18ee57fa461d15dca40ecce72a450044f7d6eb28bb9",
+        "code_bytes": 688,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "pts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 96
+              },
+              "align": 8,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "work",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 128
+              },
+              "align": 8,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 2
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 128
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:598c87896d40b43d4bff980071d5986e28b83b4ca2df40673599dddacd35cce1",
+        "tests/public.json": "sha256:b37a077bef62bb362f9b8b101a5092f1f1018625687ec3328faf6bdfd2ea5a33",
+        "arm64/code.hex": "sha256:38f4b91b1be98e99e936a1f38d745042863ad243b1c6eb8833c5c487ede64398"
+      },
+      "bundle_digest": "sha256:e9727f1a884f48ad2cfac7fd1ca50ae915869badebd1af2d2741157a79e88f12",
+      "tests_digest": "sha256:49f0312da10acafc8f4d1e815583454f7d83a009bd8ef289622cf05f0c93925d"
+    },
+    "wasm32": {
+      "id": "geom-wasm/orient3d_certified",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/orient3d_certified",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e66eaaee7cdc667a58102dc397a439b9705d16326e51a48e84fb3eb2f1250400",
+        "code_bytes": 1114,
+        "export": "orient3d_certified",
+        "abi": {
+          "params": [
+            {
+              "name": "pts",
+              "type": "i32",
+              "index": 0
+            },
+            {
+              "name": "work",
+              "type": "i32",
+              "index": 1
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 256,
+          "max_pages": 256,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 128
+        }
+      },
+      "files": {
+        "intent.md": "sha256:598c87896d40b43d4bff980071d5986e28b83b4ca2df40673599dddacd35cce1",
+        "wasm32/code.hex": "sha256:f3b24e2d453f378e7cbba34bdebda56bbab62d6118d24ee9c82110ed22c91675",
+        "wasm32/tests/public.json": "sha256:fed7da746f72a519d1bec58384001cea534c3fc2459c9bf55478908ccd38cba1"
+      },
+      "bundle_digest": "sha256:935c7c7b8f23d544c6e71d008fe97454af7c33566ed5b0e5dbe7bbfddd68ab97",
+      "tests_digest": "sha256:01fe1fabae21f76d230ab0f49769384c52fa55c167586761b4675e6db2d08b6e"
+    }
+  }
+}

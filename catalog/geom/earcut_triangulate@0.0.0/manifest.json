@@ -1,0 +1,369 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "geom",
+  "name": "earcut_triangulate",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "geom/earcut_triangulate",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "geom/earcut_triangulate",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:acb7a665458d72b869c24ff68e3a1e9130e8905c89da5753e0b99ad81f0e29a2",
+        "code_bytes": 765,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "verts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "rdx",
+              "name": "work",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "out_tris",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 768
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 62
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsp"
+          ],
+          "stack_bytes": 112,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rdi",
+              "rcx"
+            ],
+            [
+              "rdx",
+              "rcx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 262144
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:908dc17b912daac116416f15f7bf0b840aa56caefe67eb219edda2b29482b02d",
+        "tests/public.json": "sha256:679e4b9001f90994dc7675ebf9acb8e5ea585f73a8abd9b070b012863491e714",
+        "x86_64/code.hex": "sha256:97e34dc80ee08f84ac5bc67ae1992751dd9d6c59e186cfcbbcab6533255ff644"
+      },
+      "bundle_digest": "sha256:c432a1c6ad48633d0363f29a00d840e7176465dc5bd286e6696a291f95ffeed0",
+      "tests_digest": "sha256:bd98e1c141d2319c61bd93e1699c859a8ac46c29abcc2d79f216e55078a33253"
+    },
+    "arm64": {
+      "id": "geom-arm64/earcut_triangulate",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "geom-arm64/earcut_triangulate",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:5ceedd4ff976c56322ee99fbe3ebf39cbb9b1975edd8e89cdb3e6471e86d1635",
+        "code_bytes": 804,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "verts",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_verts",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 64
+            },
+            {
+              "reg": "x2",
+              "name": "work",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 256
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "out_tris",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 768
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 62
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x0",
+              "x3"
+            ],
+            [
+              "x2",
+              "x3"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 262144
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:908dc17b912daac116416f15f7bf0b840aa56caefe67eb219edda2b29482b02d",
+        "tests/public.json": "sha256:679e4b9001f90994dc7675ebf9acb8e5ea585f73a8abd9b070b012863491e714",
+        "arm64/code.hex": "sha256:8a14df772ecad42318034243ca79f08bb864606b7f07adea7fedbccea3c9a948"
+      },
+      "bundle_digest": "sha256:339ef356453e5a17c11bd0def88e5841457db8d2d160c61328bfb616aa2a362e",
+      "tests_digest": "sha256:bd98e1c141d2319c61bd93e1699c859a8ac46c29abcc2d79f216e55078a33253"
+    },
+    "wasm32": {
+      "id": "geom-wasm/earcut_triangulate",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "geom-wasm/earcut_triangulate",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:d4e5ba32cca45e900b50ca8c44b72331b759adfdb994eabc0e457a5dbcd20e79",
+        "code_bytes": 1013,
+        "export": "earcut_triangulate",
+        "abi": {
+          "params": [
+            {
+              "name": "verts",
+              "type": "i32",
+              "index": 0
+            },
+            {
+              "name": "n_verts",
+              "type": "i32",
+              "index": 1
+            },
+            {
+              "name": "work",
+              "type": "i32",
+              "index": 2
+            },
+            {
+              "name": "out_tris",
+              "type": "i32",
+              "index": 3
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 256,
+          "max_pages": 256,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 262144
+        }
+      },
+      "files": {
+        "intent.md": "sha256:908dc17b912daac116416f15f7bf0b840aa56caefe67eb219edda2b29482b02d",
+        "wasm32/code.hex": "sha256:61edace72c11dce9ffcb54be47979d7fee4a14974208872f8996ff74a3752b84",
+        "wasm32/tests/public.json": "sha256:ccf081cbb3f82a57a7bfd7ff14847983d6872c836df538c80becd9245e29139b"
+      },
+      "bundle_digest": "sha256:4a8cbd12fcdf9eef714d16d5a9714b7cc388b16fc3247c32382858d82accbb8c",
+      "tests_digest": "sha256:899fad1ff389bc418f5f16b15d9bd14230bf98b10025150caa14cb0e39908c49"
+    }
+  }
+}
