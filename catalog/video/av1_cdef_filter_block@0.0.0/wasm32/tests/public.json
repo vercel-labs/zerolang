@@ -1,0 +1,169 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "cdef_dir6_vertical_edge",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "212e2c2a2826c4c2cfcdcbc9282624222f2dcbc9c7c5c3c12f2d2b292725c3c1cecccac8272523212e2ccac8c6c4c2cf2e2c2a282624c2cfcdcbc9c72624222f2d2bc9c7c5c3c1ce2d2b29272523c1cecccac8c62523212e2c2ac8c6c4c2cfcd2c2a28262422cfcdcbc9c7c524222f2d2b29c7c5c3c1cecc2b2927252321cecccac8c6c423212e2c2a28c6c4c2cfcdcb"
+        },
+        {
+          "offset": 73728,
+          "hex": "0600000010000000040000000500000005000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:73728",
+            "i32:131072"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "27252b29c6c7c9c827272929c6c8cac826282a28c6c9c9c727292928c5cbc9c7252b2927c7c9c8c627292827c8cac8c7282a2826cac9c7c529292726cac9c7c7"
+        }
+      ]
+    },
+    {
+      "name": "cdef_dir0_diag_odd_str",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "212e2c2a2826c4c2cfcdcbc9282624222f2dcbc9c7c5c3c12f2d2b292725c3c1cecccac8272523212e2ccac8c6c4c2cf2e2c2a282624c2cfcdcbc9c72624222f2d2bc9c7c5c3c1ce2d2b29272523c1cecccac8c62523212e2c2ac8c6c4c2cfcd2c2a28262422cfcdcbc9c7c524222f2d2b29c7c5c3c1cecc2b2927252321cecccac8c6c423212e2c2a28c6c4c2cfcdcb"
+        },
+        {
+          "offset": 73728,
+          "hex": "000000000f000000030000000400000004000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:73728",
+            "i32:131072"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "28282828c6c6c8c92927292bc7c7c9c727282a27c6cbc7c82829282ac9c7c8c928282926c5cac9c727282929c8c9c7c828292825ccc9c8c829272828c8c8c9c7"
+        }
+      ]
+    },
+    {
+      "name": "cdef_dir2_horiz_zero_sec",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "212e2c2a2826c4c2cfcdcbc9282624222f2dcbc9c7c5c3c12f2d2b292725c3c1cecccac8272523212e2ccac8c6c4c2cf2e2c2a282624c2cfcdcbc9c72624222f2d2bc9c7c5c3c1ce2d2b29272523c1cecccac8c62523212e2c2ac8c6c4c2cfcd2c2a28262422cfcdcbc9c7c524222f2d2b29c7c5c3c1cecc2b2927252321cecccac8c6c423212e2c2a28c6c4c2cfcdcb"
+        },
+        {
+          "offset": 73728,
+          "hex": "020000000c000000000000000500000005000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:73728",
+            "i32:131072"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "2b292826c4c5c9ca25262a2bc9c7c6c62a282725c6cccbcb272a2c2cc8c6c5c529272624c5cbcaca26292b2bc7c5c6c728262523cecccbc92a2b2c2ac6c4c5c6"
+        }
+      ]
+    },
+    {
+      "name": "cdef_passthrough_zero_str",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "212e2c2a2826c4c2cfcdcbc9282624222f2dcbc9c7c5c3c12f2d2b292725c3c1cecccac8272523212e2ccac8c6c4c2cf2e2c2a282624c2cfcdcbc9c72624222f2d2bc9c7c5c3c1ce2d2b29272523c1cecccac8c62523212e2c2ac8c6c4c2cfcd2c2a28262422cfcdcbc9c7c524222f2d2b29c7c5c3c1cecc2b2927252321cecccac8c6c423212e2c2a28c6c4c2cfcdcb"
+        },
+        {
+          "offset": 73728,
+          "hex": "0400000000000000000000000500000005000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:73728",
+            "i32:131072"
+          ],
+          "expected": "i32:64"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131072,
+          "hex": "2b292725c3c1cecc23212e2ccac8c6c42a282624c2cfcdcb222f2d2bc9c7c5c329272523c1ceccca212e2c2ac8c6c4c228262422cfcdcbc92f2d2b29c7c5c3c1"
+        }
+      ]
+    },
+    {
+      "name": "err_bad_dir_8",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "212e2c2a2826c4c2cfcdcbc9282624222f2dcbc9c7c5c3c12f2d2b292725c3c1cecccac8272523212e2ccac8c6c4c2cf2e2c2a282624c2cfcdcbc9c72624222f2d2bc9c7c5c3c1ce2d2b29272523c1cecccac8c62523212e2c2ac8c6c4c2cfcd2c2a28262422cfcdcbc9c7c524222f2d2b29c7c5c3c1cecc2b2927252321cecccac8c6c423212e2c2a28c6c4c2cfcdcb"
+        },
+        {
+          "offset": 73728,
+          "hex": "0800000010000000040000000500000005000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:73728",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    },
+    {
+      "name": "err_bad_damp_2",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "212e2c2a2826c4c2cfcdcbc9282624222f2dcbc9c7c5c3c12f2d2b292725c3c1cecccac8272523212e2ccac8c6c4c2cf2e2c2a282624c2cfcdcbc9c72624222f2d2bc9c7c5c3c1ce2d2b29272523c1cecccac8c62523212e2c2ac8c6c4c2cfcd2c2a28262422cfcdcbc9c7c524222f2d2b29c7c5c3c1cecc2b2927252321cecccac8c6c423212e2c2a28c6c4c2cfcdcb"
+        },
+        {
+          "offset": 73728,
+          "hex": "0000000010000000040000000200000005000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65536",
+            "i32:73728",
+            "i32:131072"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": []
+    }
+  ]
+}
