@@ -45,7 +45,7 @@ export const X64_SSE_FP_MNEMONICS: readonly string[] = [
   "addps", "subps", "mulps", "divps", "sqrtps", "minps", "maxps",
   "addpd", "subpd", "mulpd", "divpd", "sqrtpd", "minpd", "maxpd",
   "xorps", "xorpd", "andps", "andpd", "orps", "orpd",
-  "movaps", "movups", "movapd", "movupd",
+  "movaps", "movups", "movapd", "movupd", "shufps",
   // Scalar conversions
   "cvtss2sd", "cvtsd2ss", "cvtsi2ss", "cvtsi2sd", "cvttss2si", "cvttsd2si",
 ];
@@ -289,6 +289,35 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     if (s128 === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op} source` };
     const bvOp = op.startsWith("xor") ? "bvxor" : op.startsWith("and") ? "bvand" : "bvor";
     const res128 = ctx.bindBv(128, `(${bvOp} ${d128} ${s128})`);
+    return ctx.writeXmm(dstReg, replaceLowBits(dv, ctx.vecBits, res128, 128))
+      ? { handled: true, ok: true }
+      : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${dstReg}` };
+  }
+
+  // --- 3b. Packed f32 shuffle: shufps xmm, xmm/m128, imm8 ---
+  if (op === "shufps") {
+    if (!isXmmName(dstReg) || ins.immediate === null) {
+      return { handled: true, ok: false, code: "prove-unmodeled-insn", message: "shufps requires xmm dst and imm8" };
+    }
+    const dv = ctx.readXmm(dstReg);
+    if (dv === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${dstReg}` };
+    const d128 = ctx.vecBits === 128 ? dv : `((_ extract 127 0) ${dv})`;
+    let s128: string | null = null;
+    if (hasMem) {
+      s128 = ctx.loadMemOperand(ins, 16);
+    } else if (isXmmName(srcReg)) {
+      const sv = ctx.readXmm(srcReg);
+      if (sv !== null) s128 = ctx.vecBits === 128 ? sv : `((_ extract 127 0) ${sv})`;
+    }
+    if (s128 === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: "cannot read shufps source" };
+    const imm = ins.immediate & 0xff;
+    const pick = (vec: string, lane: number): string =>
+      `((_ extract ${String(lane * 32 + 31)} ${String(lane * 32)}) ${vec})`;
+    const l0 = pick(d128, imm & 3);
+    const l1 = pick(d128, (imm >>> 2) & 3);
+    const l2 = pick(s128, (imm >>> 4) & 3);
+    const l3 = pick(s128, (imm >>> 6) & 3);
+    const res128 = ctx.bindBv(128, `(concat (concat ${l3} ${l2}) (concat ${l1} ${l0}))`);
     return ctx.writeXmm(dstReg, replaceLowBits(dv, ctx.vecBits, res128, 128))
       ? { handled: true, ok: true }
       : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${dstReg}` };

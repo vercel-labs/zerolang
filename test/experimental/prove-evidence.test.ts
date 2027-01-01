@@ -430,6 +430,43 @@ test("Gate 0 cumulative time limit: parts and fallback share one deadline withou
     assert.equal(sink[1]?.status, "unsat");
   }
 
+  // Case B2: exactConjunctSplit=true accepts sat when premises are byte-identical,
+  // and still fails closed to fallback_original if any premise was dropped.
+  {
+    const exactVc: VcSolveInput = { ...vc, exactConjunctSplit: true };
+    const sink: SolvedQueryRecord[] = [];
+    const res = solveVcWithEvidence({
+      solver: "z3",
+      vc: exactVc,
+      timeoutMs: 1000,
+      evidenceSink: sink,
+      runQuery: (_solver, smt2) => (smt2 === p0 ? { status: "sat", ms: 10, detail: "sat" } : { status: "unsat", ms: 10, detail: "unsat" }),
+    });
+    assert.equal(res.status, "sat");
+    assert.equal(sink.length, 1);
+    assert.equal(sink[0]?.role, "reduced_part");
+  }
+  {
+    const droppedPremisePart = [
+      "(declare-const x (_ BitVec 64))",
+      "(assert (not (bvult x #x0000000000000020)))",
+      "(check-sat)",
+    ].join("\n");
+    const weakenedExactVc: VcSolveInput = { ...vc, qfParts: [droppedPremisePart, p1], exactConjunctSplit: true };
+    const sink: SolvedQueryRecord[] = [];
+    const res = solveVcWithEvidence({
+      solver: "z3",
+      vc: weakenedExactVc,
+      timeoutMs: 1000,
+      evidenceSink: sink,
+      runQuery: (_solver, smt2) =>
+        smt2 === droppedPremisePart ? { status: "sat", ms: 10, detail: "sat" } : { status: "unsat", ms: 10, detail: "unsat" },
+    });
+    assert.equal(res.status, "unsat");
+    assert.equal(res.reductionStatus, "fallback");
+    assert.equal(sink[sink.length - 1]?.role, "fallback_original");
+  }
+
   // Case C: forged/invalid reduction is REJECTED before dispatching to solver, falling back to original.
   {
     const forgedVc: VcSolveInput = {

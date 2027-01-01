@@ -1041,6 +1041,83 @@ test("S3 classifies a return-code-only Wasm writer with integer address params a
     assert.equal(bypassCliParsed.ok, false);
     assert.equal(bypassCliParsed.code, "spec-write-blind");
     assert.equal(bypassCliParsed.classification, "safety-only");
+
+    // Omitted ABI result control: a Wasm spec declaring fewer returns than contract abi.results
+    // must be rejected on both CLI (spec-check & spec-strength) and direct evaluateSpecStrength,
+    // never classified as deterministic-functional.
+    const pureWasmContract = {
+      ...wasmWriteContract,
+      memory: { shared: false, min_pages: 1, max_pages: 1, side_effect_class: "pure" },
+      abi: {
+        params: [{ index: 0, name: "x", type: "i32" }],
+        results: [
+          { index: 0, name: "r0", type: "i32" },
+          { index: 1, name: "r1", type: "i32" },
+        ],
+      },
+    };
+    const omittedResultSpec = {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r0", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r0" }, b: { op: "param", name: "x" } }],
+    };
+    const pureContractFile = join(cliDir, "pure-two-result-contract.json");
+    const omittedSpecFile = join(cliDir, "omitted-result-spec.json");
+    writeFileSync(pureContractFile, JSON.stringify(pureWasmContract, null, 2), "utf8");
+    writeFileSync(omittedSpecFile, JSON.stringify(omittedResultSpec, null, 2), "utf8");
+
+    for (const cmd of ["spec-strength", "spec-check"] as const) {
+      const args =
+        cmd === "spec-strength"
+          ? [join(ROOT, "src/cli.ts"), cmd, "--spec", omittedSpecFile, "--contract", pureContractFile, "--solver", "none", "--json"]
+          : [join(ROOT, "src/cli.ts"), cmd, "--spec", omittedSpecFile, "--contract", pureContractFile, "--json"];
+      const res = spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8" });
+      assert.notEqual(res.status, 0, `${cmd} must refuse Wasm spec omitting a contract abi.results entry`);
+      const parsedOut = JSON.parse(res.stdout) as { ok: boolean; code: string };
+      assert.equal(parsedOut.ok, false);
+      assert.equal(parsedOut.code, "spec-contract-return-mismatch");
+    }
+
+    const parsedOmitted = mustParseSpec(omittedResultSpec);
+    const directOmitted = evaluateSpecStrength({
+      spec: parsedOmitted,
+      solver: "none",
+      contractSideEffectClass: "pure",
+      contractResultCount: 2,
+    });
+    assert.equal(directOmitted.ok, false);
+    assert.equal(directOmitted.code, "spec-contract-return-mismatch");
+    assert.equal(directOmitted.classification, "nondeterministic");
+
+    // Positive control: covering both ABI results passes spec-check cleanly.
+    const fullResultSpecFile = join(cliDir, "full-result-spec.json");
+    writeFileSync(
+      fullResultSpecFile,
+      JSON.stringify(
+        {
+          ...omittedResultSpec,
+          returns: [
+            { name: "r0", sort: "u32" },
+            { name: "r1", sort: "u32" },
+          ],
+          ensures: [
+            { op: "eq", a: { op: "result", name: "r0" }, b: { op: "param", name: "x" } },
+            { op: "eq", a: { op: "result", name: "r1" }, b: { op: "param", name: "x" } },
+          ],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+    const fullCheck = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-check", "--spec", fullResultSpecFile, "--contract", pureContractFile, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(fullCheck.status, 0, `spec-check should accept matching Wasm return arity: ${fullCheck.stdout}`);
   } finally {
     rmSync(cliDir, { recursive: true, force: true });
   }

@@ -17,7 +17,7 @@ export const MAX_QUANTIFIER_CAP = 1_000_000;
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import type { FpEnvAssumption } from "./fp-smt.ts";
 
-export type SpecSort = "u8" | "u32" | "u64" | "u65" | "bool" | "f32" | "f64";
+export type SpecSort = "u8" | "u32" | "u64" | "u65" | "bool" | "f32" | "f64" | "vec4f";
 
 /** Exact 65-bit unsigned integer as `(lo, hi, bit64)` where `lo` and `hi` are u32 and `bit64` is 0 or 1. */
 export type U65 = {
@@ -46,7 +46,9 @@ export type SpecParam =
   | {
       name: string;
       kind: "float";
-      sort: "f32" | "f64";
+      sort: "f32" | "f64" | "vec4f";
+      /** True when the contract declares `finite_only: true` on this float/vec4f parameter. */
+      finiteOnly?: boolean;
       /** Architectural register declared by `--contract` (e.g. `"xmm0"` / `"v0"`), if imported. */
       abiReg?: string;
     }
@@ -127,7 +129,8 @@ export type SpecExpr =
   | { op: "fp_un"; fpOp: SpecFpUnOp; sort: "f32" | "f64"; rm: FpRoundingMode; x: SpecExpr }
   | { op: "fp_cmp"; cmpOp: SpecFpCmpOp; sort: "f32" | "f64"; a: SpecExpr; b: SpecExpr }
   | { op: "fp_pred"; pred: SpecFpPredOp; sort: "f32" | "f64"; x: SpecExpr }
-  | { op: "fp_cast"; kind: "from_bv" | "to_bv" | "to_fp"; fromSort: SpecSort; toSort: SpecSort; rm: FpRoundingMode; x: SpecExpr };
+  | { op: "fp_cast"; kind: "from_bv" | "to_bv" | "to_fp"; fromSort: SpecSort; toSort: SpecSort; rm: FpRoundingMode; x: SpecExpr }
+  | { op: "vec4f_lane"; x: SpecExpr; lane: 0 | 1 | 2 | 3 };
 
 export type SpecLet = {
   name: string;

@@ -139,7 +139,7 @@ export function parseU65String(text: string): U65 | null {
 }
 
 export function fitsSort(v: U65, sort: SpecSort): boolean {
-  if (sort === "bool") return false;
+  if (sort === "bool" || sort === "vec4f") return false;
   if (sort === "u8") return v.bit64 === 0 && v.hi === 0 && v.lo <= 0xff;
   if (sort === "u32" || sort === "f32") return v.bit64 === 0 && v.hi === 0;
   if (sort === "u64" || sort === "f64") return v.bit64 === 0;
@@ -147,7 +147,7 @@ export function fitsSort(v: U65, sort: SpecSort): boolean {
 }
 
 function parseSort(raw: string): SpecSort | null {
-  if (raw === "u8" || raw === "u32" || raw === "u64" || raw === "u65" || raw === "bool" || raw === "f32" || raw === "f64") {
+  if (raw === "u8" || raw === "u32" || raw === "u64" || raw === "u65" || raw === "bool" || raw === "f32" || raw === "f64" || raw === "vec4f") {
     return raw;
   }
   return null;
@@ -318,8 +318,16 @@ function importContractSignature(
         nullable: cp.nullable,
         abiReg: cp.reg,
       });
+    } else if (cp.kind === "f32" || cp.kind === "f64" || cp.kind === "vec4f") {
+      params.push({
+        name: cp.name,
+        kind: "float",
+        sort: cp.kind,
+        finiteOnly: cp.finite_only === true,
+        abiReg: cp.reg,
+      });
     } else {
-      return { ok: false, code: "spec-type-error", message: `float parameter '${cp.name}' is not supported in minimal zerolang-spec-v1` };
+      return { ok: false, code: "spec-type-error", message: `unsupported parameter kind for '${cp.name}'` };
     }
   }
 
@@ -345,8 +353,10 @@ function importContractSignature(
       returns.push({ name: cr.name, sort, abiReg: cr.reg });
     } else if (cr.kind === "ptr" || cr.kind === "ptr_alias") {
       returns.push({ name: cr.name, sort: "u64", abiReg: cr.reg });
+    } else if (cr.kind === "f32" || cr.kind === "f64" || cr.kind === "vec4f") {
+      returns.push({ name: cr.name, sort: cr.kind, abiReg: cr.reg });
     } else {
-      return { ok: false, code: "spec-type-error", message: `float return '${cr.name}' is not supported in minimal zerolang-spec-v1` };
+      return { ok: false, code: "spec-type-error", message: `unsupported return kind for '${cr.name}'` };
     }
   }
 
@@ -403,8 +413,8 @@ function parseStandaloneParams(arrVal: JsonValue): { ok: true; params: SpecParam
       out.push({ name, kind: "int", sort: sRaw, min: null, max: null });
     } else if (kind === "float") {
       const sRaw = asString(objGet(obj, "sort"));
-      if (sRaw !== "f32" && sRaw !== "f64") {
-        return { ok: false, code: "spec-type-error", message: `float param '${name}' sort must be f32 or f64` };
+      if (sRaw !== "f32" && sRaw !== "f64" && sRaw !== "vec4f") {
+        return { ok: false, code: "spec-type-error", message: `float param '${name}' sort must be f32, f64, or vec4f` };
       }
       out.push({ name, kind: "float", sort: sRaw });
     } else if (kind === "ptr") {
@@ -1157,6 +1167,23 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     if (!isFpSort(x.sort)) return { ok: false, code: "spec-type-error", message: `fp_to_fp requires f32 or f64 input, got ${x.sort}` };
     if (toRaw !== "f32" && toRaw !== "f64") return { ok: false, code: "spec-type-error", message: "fp_to_fp requires 'to': 'f32' or 'f64'" };
     return { ok: true, expr: { op: "fp_cast", kind: "to_fp", fromSort: x.sort, toSort: toRaw, rm, x: x.expr }, sort: toRaw };
+  }
+
+  if (op === "vec4f_lane") {
+    const bad = checkAllowedKeys(obj, ["op", "x", "lane"], "vec4f_lane");
+    if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
+    const xVal = objGet(obj, "x");
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: "vec4f_lane requires 'x'" };
+    const lane = asSafeInt(objGet(obj, "lane"));
+    if (lane === null || lane < 0 || lane > 3) {
+      return { ok: false, code: "spec-invalid", message: "vec4f_lane.lane must be an integer in [0, 3]" };
+    }
+    const x = parseAndCheckExpr(xVal, env, depth + 1);
+    if (!x.ok) return x;
+    if (x.sort !== "vec4f") {
+      return { ok: false, code: "spec-type-error", message: `vec4f_lane requires vec4f input, got ${x.sort}` };
+    }
+    return { ok: true, expr: { op: "vec4f_lane", x: x.expr, lane: lane as 0 | 1 | 2 | 3 }, sort: "f32" };
   }
 
   return { ok: false, code: "spec-invalid", message: `unknown expression op '${op}'` };
