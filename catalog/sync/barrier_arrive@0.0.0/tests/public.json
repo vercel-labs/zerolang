@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero_parties",
+      "buffers": {
+        "hdr": "00000000000000000500000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 16
+        },
+        "parties": 0
+      },
+      "returns": {
+        "role": 0
+      },
+      "post": {
+        "hdr": "00000000000000000500000000000000"
+      }
+    },
+    {
+      "name": "follower_arrives",
+      "buffers": {
+        "hdr": "01000000000000000500000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 16
+        },
+        "parties": 3
+      },
+      "returns": {
+        "role": 1
+      },
+      "post": {
+        "hdr": "02000000000000000500000000000000"
+      }
+    },
+    {
+      "name": "leader_completes_epoch",
+      "buffers": {
+        "hdr": "02000000000000000500000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 16
+        },
+        "parties": 3
+      },
+      "returns": {
+        "role": 2
+      },
+      "post": {
+        "hdr": "00000000000000000600000000000000"
+      }
+    },
+    {
+      "name": "single_party_barrier",
+      "buffers": {
+        "hdr": "00000000000000000000000000000000"
+      },
+      "params": {
+        "hdr": {
+          "buffer": "hdr",
+          "offset": 0,
+          "len": 16
+        },
+        "parties": 1
+      },
+      "returns": {
+        "role": 2
+      },
+      "post": {
+        "hdr": "00000000000000000100000000000000"
+      }
+    }
+  ]
+}

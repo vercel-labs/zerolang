@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "first_reader",
+      "buffers": {
+        "state": "0000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "max_readers": 64
+      },
+      "returns": {
+        "acquired": 1
+      },
+      "post": {
+        "state": "0100000000000000"
+      }
+    },
+    {
+      "name": "second_reader",
+      "buffers": {
+        "state": "0100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "max_readers": 64
+      },
+      "returns": {
+        "acquired": 1
+      },
+      "post": {
+        "state": "0200000000000000"
+      }
+    },
+    {
+      "name": "at_cap_refused",
+      "buffers": {
+        "state": "4000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "max_readers": 64
+      },
+      "returns": {
+        "acquired": 0
+      },
+      "post": {
+        "state": "4000000000000000"
+      }
+    },
+    {
+      "name": "write_locked_refused",
+      "buffers": {
+        "state": "0000004000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        },
+        "max_readers": 64
+      },
+      "returns": {
+        "acquired": 0
+      },
+      "post": {
+        "state": "0000004000000000"
+      }
+    }
+  ]
+}

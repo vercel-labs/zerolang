@@ -1,0 +1,12 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0
+0002: 48 8b 0f                   ; mov rcx, [rdi]        ; p = permits[0]
+0005: 48 39 d1                   ; cmp rcx, rdx          ; p <= max_permits?
+0008: 77 16                      ; ja fail
+000a: 49 89 d0                   ; mov r8, rdx           ; avail = max_permits
+000d: 49 29 c8                   ; sub r8, rcx           ; avail = max_permits - p
+0010: 4c 39 c6                   ; cmp rsi, r8           ; count <= avail?
+0013: 77 0b                      ; ja fail
+0015: 48 01 f1                   ; add rcx, rsi
+0018: 48 89 0f                   ; mov [rdi], rcx        ; permits[0] = p + count
+001b: b8 01 00 00 00             ; mov eax, 1
+0020: c3                         ; fail: ret

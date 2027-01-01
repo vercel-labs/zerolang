@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "acquire_two",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:2"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0300000000000000"
+        }
+      ]
+    },
+    {
+      "name": "acquire_exact",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0300000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:3"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "insufficient",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0200000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:3"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0200000000000000"
+        }
+      ]
+    },
+    {
+      "name": "zero_count_refused",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i64:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ]
+    }
+  ]
+}

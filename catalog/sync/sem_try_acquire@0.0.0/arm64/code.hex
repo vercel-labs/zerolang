@@ -1,0 +1,10 @@
+0000: 01 01 00 b4                ; cbz x1, fail          ; count == 0?
+0004: 02 00 40 f9                ; ldr x2, [x0]          ; p = permits[0]
+0008: 5f 00 01 eb                ; cmp x2, x1            ; p >= count?
+000c: a3 00 00 54                ; b.lo fail
+0010: 42 00 01 cb                ; sub x2, x2, x1
+0014: 02 00 00 f9                ; str x2, [x0]          ; permits[0] = p - count
+0018: 20 00 80 d2                ; mov x0, #1
+001c: c0 03 5f d6                ; ret
+0020: 00 00 80 d2                ; fail: mov x0, #0
+0024: c0 03 5f d6                ; ret

@@ -1,0 +1,8 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0
+0002: 48 8b 0f                   ; mov rcx, [rdi]        ; s = state[0]
+0005: 48 39 f1                   ; cmp rcx, rsi          ; s < max_readers (and not write-locked)?
+0008: 73 0c                      ; jae busy
+000a: 48 83 c1 01                ; add rcx, 1
+000e: 48 89 0f                   ; mov [rdi], rcx        ; state[0] = s + 1
+0011: b8 01 00 00 00             ; mov eax, 1
+0016: c3                         ; busy: ret

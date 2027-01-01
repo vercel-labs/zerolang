@@ -1,0 +1,12 @@
+0000: 48 83 07 01                ; add qword ptr [rdi], 1 ; hdr[0] = seq + 1
+0004: 48 8b 47 08                ; mov rax, [rdi + 8]    ; w = hdr[1]
+0008: 48 85 c0                   ; test rax, rax         ; w == 0?
+000b: 74 1b                      ; je done
+000d: 48 85 f6                   ; test rsi, rsi         ; broadcast != 0?
+0010: 74 09                      ; je wake_one
+0012: 48 c7 47 08 00 00 00 00    ; mov qword ptr [rdi + 8], 0 ; hdr[1] = 0
+001a: c3                         ; ret                   ; returns w
+001b: 48 83 e8 01                ; wake_one: sub rax, 1  ; w - 1
+001f: 48 89 47 08                ; mov [rdi + 8], rax    ; hdr[1] = w - 1
+0023: b8 01 00 00 00             ; mov eax, 1            ; woke 1
+0028: c3                         ; done: ret

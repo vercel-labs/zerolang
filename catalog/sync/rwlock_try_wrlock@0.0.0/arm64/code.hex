@@ -1,0 +1,8 @@
+0000: 01 00 40 f9                ; ldr x1, [x0]          ; s = state[0]
+0004: a1 00 00 b5                ; cbnz x1, busy
+0008: 02 00 a8 d2                ; movz x2, #0x4000, lsl #16 ; WRITE_LOCKED (0x40000000)
+000c: 02 00 00 f9                ; str x2, [x0]
+0010: 20 00 80 d2                ; mov x0, #1
+0014: c0 03 5f d6                ; ret
+0018: 00 00 80 d2                ; busy: mov x0, #0
+001c: c0 03 5f d6                ; ret

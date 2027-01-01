@@ -1,0 +1,23 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 07                                              ; type section (7 bytes)
+000a: 01 60 02 7f 7f 01 7e                               ; type 0: (i32, i32) -> i64
+0011: 03 02                                              ; function section (2 bytes)
+0013: 01 00                                              ; func 0 -> type 0
+0015: 05 04                                              ; memory section (4 bytes)
+0017: 01 01 01 01                                        ; 1 memory, min 1 page, max 1 page
+001b: 07 1b                                              ; export section (27 bytes)
+001d: 02                                                 ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                         ; "memory" -> memory 0
+0027: 0e 63 6f 6e 64 76 61 72 5f 73 69 67 6e 61 6c 00 00 ; "condvar_signal" -> func 0
+0038: 0a 4b                                              ; code section
+003a: 01                                                 ; 1 function body
+003b: 49                                                 ; body size
+003c: 01 01 7e                                           ; 1 local: w (local 2: i64)
+003f: 20 00 41 f0 ff 03 4b 04 40 42 00 0f 0b             ; if hdr > 65520 return 0
+004c: 20 00 20 00 29 03 00 42 01 7c 37 03 00             ; hdr[0] = hdr[0] + 1
+0059: 20 00 29 03 08 22 02 42 00 51 04 40 42 00 0f 0b    ; w=hdr[1]; if w==0 return 0
+0069: 20 01 04 40 20 00 42 00 37 03 08 20 02 0f 0b       ; if broadcast!=0 { hdr[1]=0; return w }
+0078: 20 00 20 02 42 01 7d 37 03 08                      ; hdr[1] = w - 1
+0082: 42 01                                              ; i64.const 1
+0084: 0b                                                 ; end func

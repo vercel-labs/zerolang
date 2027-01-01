@@ -1,0 +1,62 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "acquire_unlocked",
+      "buffers": {
+        "state": "0000000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "acquired": 1
+      },
+      "post": {
+        "state": "0100000000000000"
+      }
+    },
+    {
+      "name": "busy_locked",
+      "buffers": {
+        "state": "0100000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "acquired": 0
+      },
+      "post": {
+        "state": "0100000000000000"
+      }
+    },
+    {
+      "name": "busy_contended",
+      "buffers": {
+        "state": "0200000000000000"
+      },
+      "params": {
+        "state": {
+          "buffer": "state",
+          "offset": 0,
+          "len": 8
+        }
+      },
+      "returns": {
+        "acquired": 0
+      },
+      "post": {
+        "state": "0200000000000000"
+      }
+    }
+  ]
+}

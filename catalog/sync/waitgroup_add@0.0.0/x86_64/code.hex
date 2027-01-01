@@ -1,0 +1,21 @@
+0000: 48 8b 0f                   ; mov rcx, [rdi]        ; c = cnt[0]
+0003: 41 b8 fe ff ff 7f          ; mov r8d, 0x7ffffffe   ; MAX_CNT
+0009: 4c 39 c1                   ; cmp rcx, r8           ; c <= MAX_CNT?
+000c: 77 26                      ; ja err
+000e: 48 85 d2                   ; test rdx, rdx         ; is_done != 0?
+0011: 75 12                      ; jnz do_done
+0013: 49 29 c8                   ; sub r8, rcx           ; avail = MAX_CNT - c
+0016: 4c 39 c6                   ; cmp rsi, r8           ; delta <= avail?
+0019: 77 19                      ; ja err
+001b: 48 01 f1                   ; add rcx, rsi
+001e: 48 89 0f                   ; mov [rdi], rcx        ; cnt[0] = c + delta
+0021: 48 89 c8                   ; mov rax, rcx
+0024: c3                         ; ret
+0025: 48 39 f1                   ; do_done: cmp rcx, rsi ; c >= delta?
+0028: 72 0a                      ; jb err
+002a: 48 29 f1                   ; sub rcx, rsi
+002d: 48 89 0f                   ; mov [rdi], rcx        ; cnt[0] = c - delta
+0030: 48 89 c8                   ; mov rax, rcx
+0033: c3                         ; ret
+0034: b8 ff ff ff 7f             ; err: mov eax, 0x7fffffff
+0039: c3                         ; ret

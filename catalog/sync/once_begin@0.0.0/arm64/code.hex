@@ -1,0 +1,12 @@
+0000: 01 00 40 f9                ; ldr x1, [x0]          ; s = state[0]
+0004: a1 00 00 b5                ; cbnz x1, not_uninit
+0008: 22 00 80 d2                ; mov x2, #1            ; RUNNING (1)
+000c: 02 00 00 f9                ; str x2, [x0]
+0010: 20 00 80 d2                ; mov x0, #1            ; RUN_INIT
+0014: c0 03 5f d6                ; ret
+0018: 3f 08 00 f1                ; not_uninit: cmp x1, #2 ; DONE (2)?
+001c: 60 00 00 54                ; b.eq done
+0020: 40 00 80 d2                ; mov x0, #2            ; WAIT_RUNNING
+0024: c0 03 5f d6                ; ret
+0028: 00 00 80 d2                ; done: mov x0, #0      ; ALREADY_DONE
+002c: c0 03 5f d6                ; ret

@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "begin_from_even",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0400000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ]
+    },
+    {
+      "name": "begin_when_odd_fails",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ]
+    },
+    {
+      "name": "end_from_odd",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0600000000000000"
+        }
+      ]
+    },
+    {
+      "name": "end_when_even_fails",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0600000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0600000000000000"
+        }
+      ]
+    }
+  ]
+}

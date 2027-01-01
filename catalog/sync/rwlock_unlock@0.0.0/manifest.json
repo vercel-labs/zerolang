@@ -1,0 +1,255 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "sync",
+  "name": "rwlock_unlock",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "sync/rwlock_unlock",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sync/rwlock_unlock",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0d8eb8f9cd32e15d0bb4124934e7e3753d82f047e430ba59d7003667de05ae9e",
+        "code_bytes": 62,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "state",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 3
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "flags"
+          ],
+          "preserves": [
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, stack_bytes=0): bit-exact memory-coupled state transition and frame_outside safety matching x86_64/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:d15fbd61b89864a05caab6eb777d51dce4b64eca87b4eadd6af4b1321ded4d0d",
+        "tests/public.json": "sha256:65b67b5db049842aebfb642722ed0a612149aeccd8963be41461fb72d3a7cecc",
+        "x86_64/code.hex": "sha256:306f0c6dcbc2922ea627feaac27152f9b428ce061d5e8cae32322e52e2b20030",
+        "x86_64/spec.json": "sha256:23c554dee18081d104f6cb7a7f4fc61a8abc0cb3be47ee2dd4c23c337d890364"
+      },
+      "bundle_digest": "sha256:6880912b58d8fbd6dd8cca0f116776545271f471659e97f672b270dc2562ec29",
+      "tests_digest": "sha256:bb06c58c9a02235920c6486260286b3a2662a64adb471e58ec0481251b631b67"
+    },
+    "arm64": {
+      "id": "sync-arm64/rwlock_unlock",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "sync-arm64/rwlock_unlock",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:139a8edc74d8372201014004b6b64d106c1f834657bee52bf25af9ce584be412",
+        "code_bytes": 76,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "state",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 8
+              },
+              "align": 1,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 3
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "flags"
+          ],
+          "preserves": [
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, stack_bytes=0): bit-exact memory-coupled state transition and frame_outside safety matching arm64/spec.json across all contract inputs.",
+      "files": {
+        "arm64/code.hex": "sha256:d1df706a18f528c623d7723cd0b4f6057566a5d920fea4820e5005558ea7b2aa",
+        "arm64/spec.json": "sha256:23c554dee18081d104f6cb7a7f4fc61a8abc0cb3be47ee2dd4c23c337d890364",
+        "intent.md": "sha256:d15fbd61b89864a05caab6eb777d51dce4b64eca87b4eadd6af4b1321ded4d0d",
+        "tests/public.json": "sha256:65b67b5db049842aebfb642722ed0a612149aeccd8963be41461fb72d3a7cecc"
+      },
+      "bundle_digest": "sha256:8a9e9a53be7060414adb97cb22604f4668bf6befbd06ff843ae61832990d9049",
+      "tests_digest": "sha256:bb06c58c9a02235920c6486260286b3a2662a64adb471e58ec0481251b631b67"
+    },
+    "wasm32": {
+      "id": "sync-wasm/rwlock_unlock",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "sync-wasm/rwlock_unlock",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:6452bfc0e32ee7cad49345133e92e361bc9a68c1a9dc2aa6d314e065782e409c",
+        "code_bytes": 153,
+        "export": "rwlock_unlock",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "state",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "straight_line"
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:d15fbd61b89864a05caab6eb777d51dce4b64eca87b4eadd6af4b1321ded4d0d",
+        "wasm32/code.hex": "sha256:9230220ffc6b9bcce3dec2a5fa83bd31b8f0062e241ce417e9678eb1c54d8716",
+        "wasm32/spec.json": "sha256:db04e4b6bfdf9bb22d624eddbd61c9a9f41443c4a4060d0cbc91c689b0ab550d",
+        "wasm32/tests/public.json": "sha256:bfcc434fb498b6537b0bb8f9c6c3bda6663391c2d98a6e6f0f7b13e6206dd611"
+      },
+      "bundle_digest": "sha256:a0ccea4bbc23bb04647cdecdba593279204681371cce83415a71254a745b90d4",
+      "tests_digest": "sha256:97e07aa16ab6d7779c071db05eb252b3f11078373f58f8aa03c9899e531e1078"
+    }
+  }
+}

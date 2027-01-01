@@ -1,0 +1,10 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0
+0002: 48 85 f6                   ; test rsi, rsi         ; count == 0?
+0005: 74 13                      ; je fail
+0007: 48 8b 0f                   ; mov rcx, [rdi]        ; p = permits[0]
+000a: 48 39 f1                   ; cmp rcx, rsi          ; p >= count?
+000d: 72 0b                      ; jb fail
+000f: 48 29 f1                   ; sub rcx, rsi
+0012: 48 89 0f                   ; mov [rdi], rcx        ; permits[0] = p - count
+0015: b8 01 00 00 00             ; mov eax, 1
+001a: c3                         ; fail: ret

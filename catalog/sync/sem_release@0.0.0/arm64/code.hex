@@ -1,0 +1,12 @@
+0000: 03 00 40 f9                ; ldr x3, [x0]          ; p = permits[0]
+0004: 7f 00 02 eb                ; cmp x3, x2            ; p <= max_permits?
+0008: 08 01 00 54                ; b.hi fail
+000c: 44 00 03 cb                ; sub x4, x2, x3        ; avail = max_permits - p
+0010: 3f 00 04 eb                ; cmp x1, x4            ; count <= avail?
+0014: a8 00 00 54                ; b.hi fail
+0018: 63 00 01 8b                ; add x3, x3, x1
+001c: 03 00 00 f9                ; str x3, [x0]          ; permits[0] = p + count
+0020: 20 00 80 d2                ; mov x0, #1
+0024: c0 03 5f d6                ; ret
+0028: 00 00 80 d2                ; fail: mov x0, #0
+002c: c0 03 5f d6                ; ret

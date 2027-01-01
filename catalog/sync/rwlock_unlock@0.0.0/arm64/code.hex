@@ -1,0 +1,19 @@
+0000: 01 00 40 f9                ; ldr x1, [x0]          ; s = state[0]
+0004: 02 00 a8 d2                ; movz x2, #0x4000, lsl #16 ; WRITE_LOCKED
+0008: 3f 00 02 eb                ; cmp x1, x2            ; s == WRITE_LOCKED?
+000c: 81 00 00 54                ; b.ne check_rd
+0010: 1f 00 00 f9                ; str xzr, [x0]
+0014: 40 00 80 d2                ; mov x0, #2            ; wake all
+0018: c0 03 5f d6                ; ret
+001c: 41 01 00 b4                ; check_rd: cbz x1, invalid
+0020: 3f 00 02 eb                ; cmp x1, x2
+0024: 02 01 00 54                ; b.hs invalid
+0028: 21 04 00 d1                ; sub x1, x1, #1
+002c: 01 00 00 f9                ; str x1, [x0]          ; state[0] = s - 1
+0030: 61 00 00 b4                ; cbz x1, wake_wr
+0034: 00 00 80 d2                ; mov x0, #0
+0038: c0 03 5f d6                ; ret
+003c: 20 00 80 d2                ; wake_wr: mov x0, #1
+0040: c0 03 5f d6                ; ret
+0044: 60 00 80 d2                ; invalid: mov x0, #3
+0048: c0 03 5f d6                ; ret

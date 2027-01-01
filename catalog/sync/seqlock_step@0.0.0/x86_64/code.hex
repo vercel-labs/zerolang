@@ -1,0 +1,10 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0 (invalid transition)
+0002: 48 8b 0f                   ; mov rcx, [rdi]        ; s = seq[0]
+0005: 48 89 ca                   ; mov rdx, rcx
+0008: 48 31 f2                   ; xor rdx, rsi          ; s ^ is_write_begin
+000b: f6 c2 01                   ; test dl, 1            ; must be 1 for valid step
+000e: 74 0c                      ; jz fail
+0010: 48 83 c1 01                ; add rcx, 1
+0014: 48 89 0f                   ; mov [rdi], rcx        ; seq[0] = s + 1
+0017: b8 01 00 00 00             ; mov eax, 1
+001c: c3                         ; fail: ret

@@ -1,0 +1,74 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "acquire_unlocked",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000004000000000"
+        }
+      ]
+    },
+    {
+      "name": "readers_present",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0300000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0300000000000000"
+        }
+      ]
+    },
+    {
+      "name": "already_write_locked",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0000004000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0000004000000000"
+        }
+      ]
+    }
+  ]
+}

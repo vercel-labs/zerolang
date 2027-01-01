@@ -1,0 +1,101 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_parties",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000500000000000000"
+        }
+      ]
+    },
+    {
+      "name": "follower_arrives",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "01000000000000000500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "02000000000000000500000000000000"
+        }
+      ]
+    },
+    {
+      "name": "leader_completes_epoch",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "02000000000000000500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:3"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000600000000000000"
+        }
+      ]
+    },
+    {
+      "name": "single_party_barrier",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:1"
+          ],
+          "expected": "i32:2"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "00000000000000000100000000000000"
+        }
+      ]
+    }
+  ]
+}

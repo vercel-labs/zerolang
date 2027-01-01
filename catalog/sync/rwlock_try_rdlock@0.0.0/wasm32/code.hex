@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section (7 bytes)
+000a: 01 60 02 7f 7f 01 7f                                        ; type 0: (i32, i32) -> i32
+0011: 03 02                                                       ; function section (2 bytes)
+0013: 01 00                                                       ; func 0 -> type 0
+0015: 05 04                                                       ; memory section (4 bytes)
+0017: 01 01 01 01                                                 ; 1 memory, min 1 page, max 1 page
+001b: 07 1e                                                       ; export section (30 bytes)
+001d: 02                                                          ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                  ; "memory" -> memory 0
+0027: 11 72 77 6c 6f 63 6b 5f 74 72 79 5f 72 64 6c 6f 63 6b 00 00 ; "rwlock_try_rdlock" -> func 0
+003b: 0a 3f                                                       ; code section
+003d: 01                                                          ; 1 function body
+003e: 3d                                                          ; body size
+003f: 01 01 7e                                                    ; 1 local: s (local 2: i64)
+0042: 20 00 41 f8 ff 03 4b 04 40 41 00 0f 0b                      ; if state > 65528 return 0
+004f: 20 01 41 ff ff ff ff 03 4b 04 40 41 00 0f 0b                ; if max_readers > 0x3fffffff return 0
+005e: 20 00 29 03 00 22 02 20 01 ad 5a 04 40 41 00 0f 0b          ; s = state[0]; if s >=u max_readers return 0
+006f: 20 00 20 02 42 01 7c 37 03 00                               ; state[0] = s + 1
+0079: 41 01                                                       ; i32.const 1
+007b: 0b                                                          ; end func

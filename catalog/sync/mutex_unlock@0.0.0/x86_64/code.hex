@@ -1,0 +1,11 @@
+0000: 48 8b 0f                   ; mov rcx, [rdi]        ; s = state[0]
+0003: 48 85 c9                   ; test rcx, rcx         ; s == 0?
+0006: 74 15                      ; je not_locked
+0008: 48 c7 07 00 00 00 00       ; mov qword ptr [rdi], 0 ; UNLOCKED (0)
+000f: 31 c0                      ; xor eax, eax          ; fast unlock (0)
+0011: 48 83 f9 02                ; cmp rcx, 2            ; contended (2)?
+0015: 75 05                      ; jne done
+0017: b8 01 00 00 00             ; mov eax, 1            ; wake needed (1)
+001c: c3                         ; done: ret
+001d: b8 02 00 00 00             ; not_locked: mov eax, 2 ; ERR_NOT_LOCKED
+0022: c3                         ; ret

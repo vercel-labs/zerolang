@@ -1,0 +1,6 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0 (busy)
+0002: 48 83 3f 00                ; cmp qword ptr [rdi], 0 ; UNLOCKED (0)?
+0006: 75 0c                      ; jne busy
+0008: 48 c7 07 01 00 00 00       ; mov qword ptr [rdi], 1 ; LOCKED_NO_WAITERS (1)
+000f: b8 01 00 00 00             ; mov eax, 1
+0014: c3                         ; busy: ret

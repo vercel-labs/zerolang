@@ -1,0 +1,85 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "begin_from_even",
+      "buffers": {
+        "seq": "0400000000000000"
+      },
+      "params": {
+        "seq": {
+          "buffer": "seq",
+          "offset": 0,
+          "len": 8
+        },
+        "is_write_begin": 1
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "seq": "0500000000000000"
+      }
+    },
+    {
+      "name": "begin_when_odd_fails",
+      "buffers": {
+        "seq": "0500000000000000"
+      },
+      "params": {
+        "seq": {
+          "buffer": "seq",
+          "offset": 0,
+          "len": 8
+        },
+        "is_write_begin": 1
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "seq": "0500000000000000"
+      }
+    },
+    {
+      "name": "end_from_odd",
+      "buffers": {
+        "seq": "0500000000000000"
+      },
+      "params": {
+        "seq": {
+          "buffer": "seq",
+          "offset": 0,
+          "len": 8
+        },
+        "is_write_begin": 0
+      },
+      "returns": {
+        "ok": 1
+      },
+      "post": {
+        "seq": "0600000000000000"
+      }
+    },
+    {
+      "name": "end_when_even_fails",
+      "buffers": {
+        "seq": "0600000000000000"
+      },
+      "params": {
+        "seq": {
+          "buffer": "seq",
+          "offset": 0,
+          "len": 8
+        },
+        "is_write_begin": 0
+      },
+      "returns": {
+        "ok": 0
+      },
+      "post": {
+        "seq": "0600000000000000"
+      }
+    }
+  ]
+}

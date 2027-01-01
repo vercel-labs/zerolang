@@ -1,0 +1,17 @@
+0000: e1 01 00 b4                ; cbz x1, bad_parties   ; parties == 0?
+0004: 02 00 40 f9                ; ldr x2, [x0]          ; a = hdr[0]
+0008: 23 04 00 d1                ; sub x3, x1, #1        ; p1 = parties - 1
+000c: 5f 00 03 eb                ; cmp x2, x3            ; a >= parties - 1?
+0010: a2 00 00 54                ; b.hs leader
+0014: 42 04 00 91                ; add x2, x2, #1
+0018: 02 00 00 f9                ; str x2, [x0]          ; hdr[0] = a + 1
+001c: 20 00 80 d2                ; mov x0, #1            ; FOLLOWER
+0020: c0 03 5f d6                ; ret
+0024: 1f 00 00 f9                ; leader: str xzr, [x0] ; hdr[0] = 0
+0028: 04 04 40 f9                ; ldr x4, [x0, #8]      ; epoch = hdr[1]
+002c: 84 04 00 91                ; add x4, x4, #1
+0030: 04 04 00 f9                ; str x4, [x0, #8]      ; hdr[1] = epoch + 1
+0034: 40 00 80 d2                ; mov x0, #2            ; LEADER
+0038: c0 03 5f d6                ; ret
+003c: 00 00 80 d2                ; bad_parties: mov x0, #0
+0040: c0 03 5f d6                ; ret

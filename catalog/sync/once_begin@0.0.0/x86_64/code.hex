@@ -1,0 +1,11 @@
+0000: 48 8b 0f                   ; mov rcx, [rdi]        ; s = state[0]
+0003: 48 85 c9                   ; test rcx, rcx         ; UNINIT (0)?
+0006: 75 0d                      ; jne not_uninit
+0008: 48 c7 07 01 00 00 00       ; mov qword ptr [rdi], 1 ; RUNNING (1)
+000f: b8 01 00 00 00             ; mov eax, 1            ; RUN_INIT
+0014: c3                         ; ret
+0015: 31 c0                      ; not_uninit: xor eax, eax ; ALREADY_DONE (0)
+0017: 48 83 f9 02                ; cmp rcx, 2            ; DONE (2)?
+001b: 74 05                      ; je done
+001d: b8 02 00 00 00             ; mov eax, 2            ; WAIT_RUNNING
+0022: c3                         ; done: ret
