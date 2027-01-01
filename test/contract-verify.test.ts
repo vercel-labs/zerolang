@@ -1110,6 +1110,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img-arm64/tonemap_hdr_camera_f32", code: "illegal-memory-access" },
   { id: "gfx2d/splat_streak_hdr_f32", code: "capacity-overflow" },
   { id: "gfx2d-arm64/splat_streak_hdr_f32", code: "illegal-memory-access" },
+  // Wave 4 PR-18a (Fireworks water SSR, 2D light grid, & pyro shell emitter:
+  // `zerolang-simd-v1` > 128B x86-64 and 2D `(w*h)*16` product-span arm64; pyro_shell_emit_f32/arm64 proves under v1)
+  { id: "shade/water_ssr_reflect_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/water_ssr_reflect_2d_f32", code: "illegal-memory-access" },
+  { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
+  { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
+  { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
