@@ -58,6 +58,23 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "fold_at",
+              "name": "cp",
+              "index": {
+                "op": "reg",
+                "name": "rax",
+                "sort": "u64"
+              }
+            },
+            "b": {
+              "op": "reg",
+              "name": "rax",
+              "sort": "u64"
+            }
           }
         ]
       }

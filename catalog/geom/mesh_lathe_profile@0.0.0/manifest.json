@@ -438,7 +438,7 @@
           {
             "id": "geom-arm64/mesh_loft_rings",
             "version": "0.0.0",
-            "bundle_digest": "sha256:fa88b31971cc6f623a8c79d4608920afa9fed293c7540b70591cf967b5f263c2"
+            "bundle_digest": "sha256:a35b7f534f0a1b6277cbb534f13427518ef896c3a03323f958e007967d8084b8"
           }
         ]
       },
@@ -448,7 +448,7 @@
         "intent.md": "sha256:f498bb9b40ca66d2daa794a4ef6659967bdd5ec81a60f5cf58e18c908adf77e5",
         "tests/public.json": "sha256:6013aed932ab6562ceaf055d3b80936a9c0bd501a43c58097390f6746cfd26a6"
       },
-      "bundle_digest": "sha256:82689a7fb2015e83908b5456ae08e74bc896feabc1df14fb9ca2f5e729c32fc7",
+      "bundle_digest": "sha256:54ef37f93a0c7e4fc78d8cbf7c22d0717494ed7065b9b80b665e688d6b629397",
       "tests_digest": "sha256:582e86e18a5a522404d2127ae5d811b2fef68e697cafcc2c81fc4f0679668899"
     },
     "wasm32": {

@@ -17,6 +17,18 @@
       }
     },
     {
+      "op": "uge",
+      "a": {
+        "op": "result",
+        "name": "written"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 7
+      }
+    },
+    {
       "op": "ule",
       "a": {
         "op": "result",
@@ -27,6 +39,94 @@
         "sort": "u64",
         "v": 15
       }
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "not",
+          "x": {
+            "op": "ult",
+            "a": {
+              "op": "lshr",
+              "a": {
+                "op": "param",
+                "name": "ipv4_be32"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 24
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 10
+            }
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "dst",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "b": {
+                "op": "add",
+                "a": {
+                  "op": "trunc",
+                  "target": "u8",
+                  "x": {
+                    "op": "lshr",
+                    "a": {
+                      "op": "param",
+                      "name": "ipv4_be32"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u32",
+                      "v": 24
+                    }
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u8",
+                  "v": 48
+                }
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "dst",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 46
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

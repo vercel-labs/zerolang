@@ -112,7 +112,7 @@ test("the show runs to the end, and the threaded step matches the single-threade
       assert.equal(sha(new Uint8Array(shared.buffer, at, size).slice()), sha(new Uint8Array(show.memory.buffer, at, size)), `upload ${String(i)}`);
     }
   }
-  assert.equal(most, 3469);
+  assert.equal(most, 3607);
 });
 
 const FRAME_0 = "bc9c91931beb8c2a1157f2be984778d7f8b1625b79040dcd686765ab3311a512";
@@ -174,6 +174,27 @@ test("fireworks.hex for AArch64 packs to one static program that verifies", (t) 
   }
 });
 
+test("after the show the sky empties, and the quiet city needs only view()", () => {
+  const show = openShow() as Show & { view: () => void };
+  const buffer = show.memory.buffer;
+  const frame = new Int32Array(buffer, 0, 1);
+  const counts = new Uint32Array(buffer, 0x524, 3);
+  const camera = new Float32Array(buffer, 0x530, 2);
+  show.clear();
+  // The page starts its quiet city here, with every launch in the past.
+  frame[0] = 1080;
+  show.step();
+  assert.deepEqual([counts[0], counts[1]], [0, 0]);
+  const rest = sha(new Uint8Array(buffer, 0x540).slice());
+  for (let i = 0; i < 600; i++) {
+    frame[0]! += 1;
+    show.view();
+    assert.deepEqual([...camera], [40, 40], "the camera stands still");
+    assert.equal(counts[2], frame[0]);
+  }
+  assert.equal(sha(new Uint8Array(buffer, 0x540).slice()), rest, "view() changes nothing else");
+});
+
 test("the threads setting in the address cannot start more than four workers", () => {
   const page = readFileSync(join(DIR, "index.html"), "utf8");
   const expr = /const count = (.+);\n/.exec(page)![1]!;
@@ -181,6 +202,36 @@ test("the threads setting in the address cannot start more than four workers", (
   for (const [text, cores, want] of [["100000", 8, 4], ["1e9", 64, 4], ["3", 2, 2], ["1", 8, 1], ["4", 8, 4], ["2.5", 8, 4], ["-3", 8, 4], ["Infinity", 8, 4], ["x", 4, 2], [null, 8, 4], [null, 1, 0]] as const) {
     assert.equal(count(Number(text), cores), want, `threads=${String(text)} on ${String(cores)} cores`);
   }
+});
+
+test("the picture fills any window, framed as in ocean-wasm, and is the plain square at 1080x1080", () => {
+  const page = readFileSync(join(DIR, "index.html"), "utf8");
+  const source = ["canvasSize", "frameView"].map((name) => {
+    const start = page.indexOf(`function ${name}(`);
+    assert.ok(start > 0, name);
+    return page.slice(start, page.indexOf("\n}\n", start) + 3);
+  });
+  type Frame = { k: number; ox: number; oy: number; s: number };
+  const { canvasSize, frameView } = new Function(`const DPR_CAP = 2; ${source.join("\n")} return { canvasSize, frameView };`)() as {
+    canvasSize: (w: number, h: number, dpr: number, most: number) => [number, number];
+    frameView: (w: number, h: number) => Frame;
+  };
+  assert.deepEqual(canvasSize(1920, 1080, 1, 8192), [1920, 1080]);
+  assert.deepEqual(canvasSize(1920, 1080, 2, 8192), [3840, 2160]);
+  assert.deepEqual(canvasSize(390, 844, 3, 8192), [780, 1688]);
+  const [w, h] = canvasSize(5000, 2000, 2, 8192);
+  assert.ok(w <= 8192 && Math.abs(w / h - 2.5) < 0.01);
+
+  assert.deepEqual(frameView(1080, 1080), { k: 2, ox: 0, oy: 0, s: 1 });
+  for (const [cw, ch] of [[1920, 1080], [3840, 2160], [780, 1688], [1024, 768], [700, 1000], [8192, 900], [400, 3000]] as const) {
+    const v = frameView(cw, ch);
+    // The scene is drawn at least as far as the canvas shows, and its textures stay within 8,192 pixels.
+    assert.ok(1080 + v.ox >= (cw * v.k) / 2 - 0.01 && 1080 + v.oy >= (ch * v.k) / 2 - 0.01, `${String(cw)}x${String(ch)} is covered`);
+    assert.ok(2240 + 2 * v.ox <= 8192 && 1800 + v.oy <= 8192);
+    assert.equal(v.ox % 8 + v.oy % 8, 0);
+  }
+  assert.equal(frameView(3840, 2160).s, 2);
+  assert.ok(!/min\(100vw/.test(page), "the canvas is not a letterboxed square");
 });
 
 test("the page loads the committed files and vercel.json allows shared memory", () => {

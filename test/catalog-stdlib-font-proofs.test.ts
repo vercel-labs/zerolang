@@ -23,9 +23,9 @@ const NEW_PROOFS: ReadonlyArray<{ name: string; arch: "arm64" | "wasm32" }> = [
   { name: "cff_t2_num_decode", arch: "wasm32" },
 ];
 
-test("Stdlib Area (font-proofs): all 28 bundles validate and verify across x86_64, arm64, wasm32", () => {
+test("Stdlib Area (font-proofs): all catalog/font bundles validate and verify across x86_64, arm64, wasm32", () => {
   const entries = readdirSync(FONT_DIR).filter((e) => e.endsWith("@0.0.0")).sort();
-  assert.equal(entries.length, 28, "expected 28 catalog/font bundles");
+  assert.ok(entries.length >= 28, `expected at least 28 catalog/font bundles, got ${entries.length}`);
 
   for (const entry of entries) {
     const dir = join(FONT_DIR, entry);

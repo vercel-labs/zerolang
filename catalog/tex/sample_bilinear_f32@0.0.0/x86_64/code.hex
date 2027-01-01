@@ -1,0 +1,79 @@
+0000: 48 85 f6                    ; test rsi, rsi               ; w == 0?
+0003: 0f 84 27 01 00 00           ; jz invalid                  ; -> 0x0130
+0009: 48 85 d2                    ; test rdx, rdx               ; h == 0?
+000c: 0f 84 1e 01 00 00           ; jz invalid                  ; -> 0x0130
+0012: 48 81 fe 00 10 00 00        ; cmp rsi, 4096               ; w > 4096?
+0019: 0f 87 11 01 00 00           ; ja invalid                  ; -> 0x0130
+001f: 48 81 fa 00 10 00 00        ; cmp rdx, 4096               ; h > 4096?
+0026: 0f 87 04 01 00 00           ; ja invalid                  ; -> 0x0130
+002c: 4c 8d 56 ff                 ; lea r10, [rsi-1]            ; wm1 = w - 1
+0030: 4c 8d 5a ff                 ; lea r11, [rdx-1]            ; hm1 = h - 1
+0034: f3 0f 10 01                 ; movss xmm0, [rcx]           ; u
+0038: f3 0f 10 49 04              ; movss xmm1, [rcx+4]         ; v
+003d: 0f 57 d2                    ; xorps xmm2, xmm2            ; 0.0f
+0040: f3 49 0f 2a da              ; cvtsi2ss xmm3, r10          ; f32(wm1)
+0045: f3 49 0f 2a e3              ; cvtsi2ss xmm4, r11          ; f32(hm1)
+004a: f3 0f 5d c3                 ; minss xmm0, xmm3            ; min(u, wm1)
+004e: f3 0f 5f c2                 ; maxss xmm0, xmm2            ; max(u, 0.0)
+0052: f3 0f 5d cc                 ; minss xmm1, xmm4            ; min(v, hm1)
+0056: f3 0f 5f ca                 ; maxss xmm1, xmm2            ; max(v, 0.0)
+005a: f3 4c 0f 2c c8              ; cvttss2si r9, xmm0          ; x0 = trunc(u)
+005f: 49 81 e1 ff 0f 00 00        ; and r9, 0xfff               ; int in 0..4095
+0066: 49 39 f1                    ; cmp r9, rsi                 ; x0 < w?
+0069: 72 03                       ; jb x0_ok                    ; -> 0x006e
+006b: 4d 89 d1                    ; mov r9, r10                 ; clamp x0 = wm1
+006e: f3 48 0f 2c c1              ; x0_ok: cvttss2si rax, xmm1  ; y0 = trunc(v)
+0073: 48 25 ff 0f 00 00           ; and rax, 0xfff              ; int in 0..4095
+0079: 48 39 d0                    ; cmp rax, rdx                ; y0 < h?
+007c: 72 03                       ; jb y0_ok                    ; -> 0x0081
+007e: 4c 89 d8                    ; mov rax, r11                ; clamp y0 = hm1
+0081: f3 49 0f 2a d1              ; y0_ok: cvtsi2ss xmm2, r9    ; f32(x0)
+0086: f3 0f 5c c2                 ; subss xmm0, xmm2            ; frac_u = u - x0
+008a: f3 48 0f 2a d8              ; cvtsi2ss xmm3, rax          ; f32(y0)
+008f: f3 0f 5c cb                 ; subss xmm1, xmm3            ; frac_v = v - y0
+0093: b9 00 00 80 3f              ; mov ecx, 0x3f800000         ; 1.0f bits
+0098: 66 0f 6e e9                 ; movd xmm5, ecx              ; 1.0f
+009c: 0f 28 d5                    ; movaps xmm2, xmm5           ; 1.0f
+009f: f3 0f 5c d0                 ; subss xmm2, xmm0            ; inv_fu = 1.0 - frac_u
+00a3: 0f 28 dd                    ; movaps xmm3, xmm5           ; 1.0f
+00a6: f3 0f 5c d9                 ; subss xmm3, xmm1            ; inv_fv = 1.0 - frac_v
+00aa: 0f c6 c0 00                 ; shufps xmm0, xmm0, 0        ; broadcast frac_u
+00ae: 0f c6 c9 00                 ; shufps xmm1, xmm1, 0        ; broadcast frac_v
+00b2: 0f c6 d2 00                 ; shufps xmm2, xmm2, 0        ; broadcast inv_fu
+00b6: 0f c6 db 00                 ; shufps xmm3, xmm3, 0        ; broadcast inv_fv
+00ba: 49 8d 49 01                 ; lea rcx, [r9+1]             ; x1 = x0 + 1
+00be: 48 39 f1                    ; cmp rcx, rsi                ; x1 < w?
+00c1: 72 03                       ; jb x1_ok                    ; -> 0x00c6
+00c3: 4c 89 d1                    ; mov rcx, r10                ; clamp x1 = wm1
+00c6: 4c 8d 50 01                 ; x1_ok: lea r10, [rax+1]     ; y1 = y0 + 1
+00ca: 49 39 d2                    ; cmp r10, rdx                ; y1 < h?
+00cd: 72 03                       ; jb y1_ok                    ; -> 0x00d2
+00cf: 4d 89 da                    ; mov r10, r11                ; clamp y1 = hm1
+00d2: 48 0f af c6                 ; y1_ok: imul rax, rsi        ; y0 * w
+00d6: 4e 8d 1c 08                 ; lea r11, [rax+r9]           ; y0*w + x0
+00da: 49 c1 e3 04                 ; shl r11, 4
+00de: 42 0f 10 24 1f              ; movups xmm4, [rdi+r11]      ; c00
+00e3: 4c 8d 1c 08                 ; lea r11, [rax+rcx]          ; y0*w + x1
+00e7: 49 c1 e3 04                 ; shl r11, 4
+00eb: 42 0f 10 2c 1f              ; movups xmm5, [rdi+r11]      ; c10
+00f0: 4c 0f af d6                 ; imul r10, rsi               ; y1 * w
+00f4: 4f 8d 1c 0a                 ; lea r11, [r10+r9]           ; y1*w + x0
+00f8: 49 c1 e3 04                 ; shl r11, 4
+00fc: 42 0f 10 34 1f              ; movups xmm6, [rdi+r11]      ; c01
+0101: 4d 8d 1c 0a                 ; lea r11, [r10+rcx]          ; y1*w + x1
+0105: 49 c1 e3 04                 ; shl r11, 4
+0109: 42 0f 10 3c 1f              ; movups xmm7, [rdi+r11]      ; c11
+010e: 0f 59 e2                    ; mulps xmm4, xmm2            ; c00 * inv_fu
+0111: 0f 59 e8                    ; mulps xmm5, xmm0            ; c10 * frac_u
+0114: 0f 58 e5                    ; addps xmm4, xmm5            ; top
+0117: 0f 59 f2                    ; mulps xmm6, xmm2            ; c01 * inv_fu
+011a: 0f 59 f8                    ; mulps xmm7, xmm0            ; c11 * frac_u
+011d: 0f 58 f7                    ; addps xmm6, xmm7            ; bot
+0120: 0f 59 e3                    ; mulps xmm4, xmm3            ; top * inv_fv
+0123: 0f 59 f1                    ; mulps xmm6, xmm1            ; bot * frac_v
+0126: 0f 58 e6                    ; addps xmm4, xmm6            ; out
+0129: 41 0f 11 20                 ; movups [r8], xmm4           ; *dst_rgba32f = out
+012d: 31 c0                       ; xor eax, eax                ; status = 0 (ok)
+012f: c3                          ; ret
+0130: b8 01 00 00 00              ; invalid: mov eax, 1         ; status = 1 (invalid)
+0135: c3                          ; ret

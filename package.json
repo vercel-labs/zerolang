@@ -1,6 +1,6 @@
 {
   "name": "zerolang",
-  "version": "0.21.0",
+  "version": "0.21.1",
   "private": true,
   "description": "Machine code tools and conventions",
   "license": "Apache-2.0",
@@ -33,6 +33,7 @@
     "build:app-templates": "node scripts/build-app-templates.ts",
     "postinstall": "node scripts/fix-scriptc-modes.mjs",
     "test": "pnpm run test:node && pnpm run test:strict && pnpm run test:parity",
+    "test:fast": "node --test test/ci-assurance-gates.test.ts test/ci-tier.test.ts test/ci-node-shard.test.ts test/ci-pins.test.ts test/ci-workflow-hardening.test.ts test/catalog-verify-shard.test.ts test/fmt-lint.test.ts test/lint-fmt-elf-header.test.ts test/lint-width-imm-align.test.ts test/tcb-manifest.test.ts test/policy-sinks.test.ts test/env-ledger.test.ts test/trusted-blob-census.test.ts test/decode-range.test.ts test/decode-x64-metadata.test.ts test/class-of-mnemonic-memo.test.ts test/isa-reference.test.ts test/span-decode-memo.test.ts test/source-map.test.ts test/ir-x64.test.ts test/arm64-decoder.test.ts test/wasm-decoder.test.ts test/windows-paths.test.ts test/win-fs-constants.test.ts",
     "test:node": "node --test test/*.test.ts test/experimental/*.test.ts",
     "test:strict:run": "ZERO_BIN=dist/zero node --test test/*.test.ts test/experimental/*.test.ts",
     "test:strict": "pnpm run build && pnpm run test:strict:run",

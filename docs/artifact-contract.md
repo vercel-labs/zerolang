@@ -1665,28 +1665,106 @@ refused as `cov-empty-target`.
     `bti*`/`paciasp`/`pacibsp` on AArch64), strict frameless-leaf invariants
     (`patch-not-frameless-leaf`, `patch-call-forbidden`, `patch-syscall-forbidden`,
     `patch-cpuid-forbidden`, `patch-indirect-jump-forbidden`, `capacity-overflow`,
-    `arm64-alignment-invalid`), and defaults `arg_contract` to `{ "kind": "opaque-ints" }` (zero
+    `arm64-alignment-invalid`), empirical non-platform-ABI contract compatibility against the target's
+    original bytes (`patch-orig-too-large` when original exceeds the 16 KiB / 4,096-instruction
+    empirical decode budget, `patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
+    `patch-return-abi-mismatch`, `patch-stack-exceeds-orig`, `patch-extra-memory-write` — never
+    assuming platform ABI caller-saved clobbers on local/LTO/`-fipa-ra` targets; extra caller-saved
+    clobbers require an explicit justified `clobber_assumption` via `--clobber-basis`,
+    `--extra-clobbers`, and `--clobber-justification`, refusing callee-saved registers
+    `clobber-assumption-callee-saved` and refusing C-ABI claims on non-`STB_GLOBAL` symbols
+    `clobber-assumption-not-global`), fixed-size parameter struct pointer spans via `--struct-bounds
+    <file.json>` (`struct-bounds-invalid`, `struct-bounds-justification-required`,
+    `struct-bounds-arg-conflict`), and defaults `arg_contract` to `{ "kind": "opaque-ints" }` (zero
     pointer facts; any argument dereference is rejected fail-closed unless an explicit buffer
     contract `"buf-len-to-u64" | "bytes-slice-to-u64" | "string-to-u64"` with a non-empty
     `justification` of 8..512 characters is declared via `--signature` + `--contract-justification`,
     else `arg-contract-justification-required`), and prints a ready-to-commit `proposed_manifest`
-    containing exact `code` (plus trap padding `0xCC` / `brk #0`) and optional in-place `.eh_frame`
-    `DW_CFA_nop` splices pinned to `input_binary_sha256` and `expected_output_sha256`. It writes
-    zero files.
+    (including optional `clobber_assumption` and `struct_bounds`), `empirical_contract` summary, and
+    explicit `assumptions` ledger containing exact `code` (plus trap padding `0xCC` / `brk #0`) and
+    optional in-place `.eh_frame` `DW_CFA_nop` splices pinned to `input_binary_sha256` and
+    `expected_output_sha256`. It writes zero files.
   - `native-patch-apply --elf <path> --manifest <path> --out <path> [--receipt <path>]` synthesizes
     zero instructions: it verifies `input_binary_sha256` and `input_binary_bytes`, runs pre-splice
     hardening, re-runs target isolation (`target-icf-aliased`, `target-tail-shared`), entry
-    landing-pad preservation (`missing-entry-landing-pad`), and argument-contract validation,
-    requires an `"eh_frame_cfa"` splice whenever the target's FDE contains non-NOP `DW_CFA_*`
-    instructions (`eh-frame-cfa-splice-required` otherwise), checks every splice's `expected_hex`,
-    re-verifies the `"code"` splice as a frameless leaf and any `"eh_frame_cfa"` splice as exact
-    `DW_CFA_nop` over the target FDE, places only the author-committed `new_hex` bytes, re-derives
+    landing-pad preservation (`missing-entry-landing-pad`), empirical contract verification
+    (`patch-extra-clobber`, `patch-extra-flag-clobber`, `patch-missing-vzeroupper`,
+    `patch-return-abi-mismatch`, `patch-stack-exceeds-orig`, `patch-extra-memory-write`),
+    `clobber_assumption`/`struct_bounds` validation, and argument-contract validation, requires an
+    `"eh_frame_cfa"` splice whenever the target's FDE contains non-NOP `DW_CFA_*` instructions
+    (`eh-frame-cfa-splice-required` otherwise), checks every splice's `expected_hex`, re-verifies the
+    `"code"` splice as a frameless leaf and any `"eh_frame_cfa"` splice as exact `DW_CFA_nop` over
+    the target FDE, places only the author-committed `new_hex` bytes, re-derives
     `expected_output_sha256` byte-for-byte (`rederivation-mismatch` otherwise), runs post-splice
     hardening, writes atomically via temp file and `rename(2)`, and emits a reversible receipt with
-    `whole_image_verified: false`, `arg_contract`, and `assurance_tier: "safety-only"`.
+    `whole_image_verified: false`, `arg_contract`, `empirical_contract`, `assumptions`, and
+    `assurance_tier: "safety-only"`.
   - `native-patch-revert --elf <path> --manifest <path> --out <path>` verifies
     `expected_output_sha256` and every splice's `new_hex`, restores every `expected_hex`, verifies
     `sha256(reverted) === input_binary_sha256`, and writes atomically.
+  - Preregistered differential fuzz gate (`zero native-patch-fuzz`, schema
+    `zerolang-native-patch-fuzz-v1`) and strict 3-tier receipt assurance enforcement:
+    - `zero native-patch-fuzz --elf <path> --manifest <path> --seed <u32> [--cases <n>]
+      [--allow-reduced-cases] [--max-input <bytes>] [--require-namespaces] [--out <evidence.json>]`
+      executes both `orig` (`unverified: true`) and verified `new` bytes in isolated `guest-exec` /
+      AArch64 emulator runs on identical deterministic inputs placed strictly according to the
+      manifest's ABI (`sysv`, `aapcs64`, `go-internal` on AArch64, `zerolang-leaf-v1`) and argument
+      contract (`opaque-ints` across all ABI arg regs, `buf-len-to-u64`/`string-to-u64`, and
+      `bytes-slice-to-u64` full `ptr/len/cap` triple; refusing unsupported conventions such as
+      `go-abi0` or x86-64 `go-internal` fail-closed with `fuzz-unsupported-convention`), enforcing
+      preregistered floor `PREREGISTERED_DIFF_FUZZ_MIN_CASES = 1,000,000` (refusing `< 1,000,000`
+      with `fuzz-below-preregistered-floor` unless `--allow-reduced-cases` is passed, which leaves
+      `preregistered_gate_met: false` and `seal_hmac_sha256: null`), strict `0` mismatches
+      (shrinking any discrepancy to a minimized counterexample and exiting 1 with `fuzz-mismatch`),
+      and `100%` replacement CFG basic-block coverage (staying armed until every CFG block is hit;
+      `fuzz-incomplete-block-coverage` otherwise). Passing preregistered runs bind `abi` and
+      `arg_contract_kind` into `evidence_sha256` and seal with `openEvaluatorKey()`.
+    - `native-patch-apply` strictly enforces all three receipt tiers (`safety-only`,
+      `differential-tested`, `proved-equivalent`): `"differential-tested"` requires a bound,
+      evaluator-sealed `--fuzz-evidence <path>` meeting `cases_executed >= 1,000,000`,
+      `mismatches === 0`, and `100%` block coverage (`assurance-evidence-required`,
+      `fuzz-evidence-below-preregistered-floor`, `fuzz-evidence-binding-mismatch`,
+      `fuzz-evidence-unsealed-or-forged`, `fuzz-evidence-incomplete-coverage`);
+      `"proved-equivalent"` requires a bound, evaluator-sealed `--proof-evidence <path>`
+      (`zerolang-native-patch-proof-v1`, `verdict: "proved"`). Unsealed or forged evidence is
+      always rejected via constant-time `timingSafeEqual`.
+  - SMT bit-vector equivalence proving (`zero prove --equiv-orig --elf <path> --manifest <path>
+    [--out <proof.json>] [--solver auto|z3|bitwuzla] [--timeout-ms <ms>] [--rlimit <n>]`, schema
+    `zerolang-native-patch-proof-v1`):
+    - Symbolically lifts both the target symbol's original bytes (`orig`) and the manifest's
+      replacement bytes (`new`) from a single shared universally-quantified `QF_ABV` symbolic
+      pre-state (`emitX64EquivOrigSmt2` / `emitArm64EquivOrigSmt2`), checks non-vacuity (`sat`),
+      and proves `forall inputs . Out(new) == Out(orig)` across every acyclic return path pair
+      (return register `rax`/`x0`, stack pointer `rsp`/`sp`, preserved callee-saved GPRs,
+      symbolic safety obligations, and post-state non-stack memory).
+    - On `unsat` across every pair, emits `verdict: "proved"` and writes an evaluator-keyed
+      HMAC-SHA256-sealed `zerolang-native-patch-proof-v1` evidence document (binding `abi` and
+      `arg_contract_kind`) to `--out <proof.json>` (atomically via `O_NOFOLLOW`) directly
+      consumable by `native-patch-apply --proof-evidence`.
+    - On `sat`, extracts concrete register assignments from `(get-value ...)` as
+      `verdict: "counterexample"` (`prove-equiv-counterexample`, exit 1) and writes no proof file.
+    - Loops, unmodeled opcodes, timeouts, and vacuous preconditions fail closed (`verdict: "unknown"`,
+      exit 1).
+  - Phase 3 new-segment call-site retargeting (`--placement new-segment [--allow-direct-callers-only]`):
+    - Keeps the original function at `orig_va` 100% untouched (`orig-slot-must-stay-untouched` if any
+      splice overlaps it), relocates the ELF64 Program Header Table into a new page-aligned `PF_R`
+      `PT_LOAD` (`append_pages` `kind: "pht_ro"`, `flags: 4`) and places the replacement at `fast_va`
+      in a new page-aligned `PF_R|PF_X` `W^X` `PT_LOAD` (`append_pages` `kind: "code_rx"`, `flags: 5`)
+      strictly past `max(PT_LOAD.p_vaddr + max(p_filesz, p_memsz))` (lifting `elf-phdr-no-slot` and
+      enforcing `.bss` non-overlap via `elf-bss-overlap` and `0x1000` x86-64 / `0x10000` AArch64
+      alignment via `elf-page-size-unsupported`).
+    - Audits `.dynsym`, `.rela.*`/`.relr.dyn`, `.init_array`/`.fini_array`/`.preinit_array`, and
+      PC-relative `lea [rip+disp]`/`adr`/`adrp+add` instructions, failing closed with
+      `target-address-taken` unless `--allow-direct-callers-only` (`direct_callers_only: true`) is
+      explicitly declared.
+    - Enumerates every direct incoming `call rel32`/`jmp rel32` (x86-64) or `bl imm26`/`b imm26`
+      (AArch64) targeting `orig_va` (`kind: "call_site"` splices + 2 `kind: "elf_header"` splices
+      for `e_phoff`/`e_phnum`) and verifies strict read-only guard discipline on every CFG path
+      reaching any fallback tail-jump (`jmp orig_va`/`b orig_va`, refusing impure guards with
+      `patch-fallback-guard-impure`).
+    - `native-patch-revert` verifies all `append_pages` and inter-page zero padding, restores all
+      `elf_header` and `call_site` splices, truncates back to `input_binary_bytes`, and verifies
+      exact `sha256(reverted) === input_binary_sha256`.
 
 
 

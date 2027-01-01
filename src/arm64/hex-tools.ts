@@ -881,8 +881,8 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frecpe", "frecps", "frinta", "frinti",
   "frintm", "frintn", "frintp", "frintx", "frintz", "frsqrte", "frsqrts", "fsqrt", "fsub",
   "ins", "mla", "mls", "not", "pmul", "rev64",
-  "sadalp", "saddl", "saddl2", "saddlp", "saddw", "saddw2", "scvtf", "shl", "shll", "shll2", "sli", "smax", "smin", "smov", "sri", "sshll", "sshll2", "sshr", "sxtl", "sxtl2", "tbl", "trn1", "trn2",
-  "uadalp", "uaddl", "uaddl2", "uaddlp", "uaddw", "uaddw2", "ucvtf", "umax", "umin", "umov", "ushll", "ushll2", "ushr", "uxtl", "uxtl2", "uzp1", "uzp2", "zip1", "zip2",
+  "sadalp", "saddl", "saddl2", "saddlp", "saddw", "saddw2", "scvtf", "sdot", "shl", "shll", "shll2", "sli", "smax", "smin", "smlal", "smlal2", "smlsl", "smlsl2", "smov", "smull2", "sri", "sshll", "sshll2", "sshr", "sxtl", "sxtl2", "tbl", "trn1", "trn2",
+  "uadalp", "uaddl", "uaddl2", "uaddlp", "uaddw", "uaddw2", "ucvtf", "udot", "umax", "umin", "umlal", "umlal2", "umlsl", "umlsl2", "umov", "umull2", "ushll", "ushll2", "ushr", "uxtl", "uxtl2", "uzp1", "uzp2", "zip1", "zip2",
 ];
 
 const ARM64_MNEMONIC_SET: Set<string> = new Set<string>(ARM64_LINT_MNEMONICS);

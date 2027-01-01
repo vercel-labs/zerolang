@@ -303,8 +303,6 @@ export function patchPinnedPeAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "x86_64", verifyOpts);
-  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
@@ -323,6 +321,18 @@ export function patchPinnedPeAppImage(
   ) {
     return { ok: false, code: "app-image-pe-bad-magic", message: "template missing valid PE signature" };
   }
+
+  const machine = dv.getUint16(peOff + 4, true);
+  const peIsa = machine === 0x8664 ? "x86_64" : machine === 0xaa64 ? "aarch64" : null;
+  if (peIsa === null) {
+    return {
+      ok: false,
+      code: "app-image-pe-unsupported-arch",
+      message: `unsupported PE32+ template Machine 0x${machine.toString(16)} (expected AMD64 0x8664 or ARM64 0xaa64)`,
+    };
+  }
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, peIsa, verifyOpts);
+  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const numSections = dv.getUint16(peOff + 6, true);
   const optSize = dv.getUint16(peOff + 20, true);
@@ -426,8 +436,6 @@ export function patchPinnedMachOAppImage(
 ): PatchPinnedAppImageResult {
   const oversizedTemplate = templateTooLarge(templateBytes.length);
   if (oversizedTemplate !== null) return oversizedTemplate;
-  const pv = verifyAppPayloadV1ForIsa(payloadBytes, "aarch64", verifyOpts);
-  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
 
   const fileLen = templateBytes.length;
   const fileLenBig = BigInt(fileLen);
@@ -439,6 +447,18 @@ export function patchPinnedMachOAppImage(
   if (magic !== 0xfeedfacf) {
     return { ok: false, code: "app-image-macho-bad-magic", message: `expected Mach-O 64-bit LE magic 0xfeedfacf, got 0x${magic.toString(16)}` };
   }
+  const cputype = dv.getUint32(4, true);
+  const machoIsa =
+    cputype === 0x0100000c ? "aarch64" : cputype === 0x01000007 ? "x86_64" : null;
+  if (machoIsa === null) {
+    return {
+      ok: false,
+      code: "app-image-macho-unsupported-arch",
+      message: `unsupported Mach-O template cputype 0x${cputype.toString(16)} (expected arm64 0x100000c or x86_64 0x1000007)`,
+    };
+  }
+  const pv = verifyAppPayloadV1ForIsa(payloadBytes, machoIsa, verifyOpts);
+  if (!pv.ok) return { ok: false, code: pv.code, message: pv.message };
   const ncmds = dv.getUint32(16, true);
   const sizeofcmds = dv.getUint32(20, true);
   if (BigInt(32) + BigInt(sizeofcmds) > fileLenBig) {
