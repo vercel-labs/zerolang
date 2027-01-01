@@ -121,6 +121,60 @@
               "name": "x4",
               "sort": "u64"
             }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "count"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              },
+              {
+                "op": "and",
+                "args": [
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "x4",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 1
+                    }
+                  },
+                  {
+                    "op": "eq",
+                    "a": {
+                      "op": "reg",
+                      "name": "x3",
+                      "sort": "u64"
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u64",
+                      "v": 1
+                    }
+                  },
+                  {
+                    "op": "mem_unchanged_all"
+                  }
+                ]
+              }
+            ]
           }
         ]
       }

@@ -93,6 +93,18 @@
               "op": "param",
               "name": "count"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "local2",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "param",
+              "name": "target"
+            }
           }
         ]
       }

@@ -207,7 +207,7 @@ import { arm64ProfileById } from "./verify/isa-arm64.ts";
 import { sha256TextHex, type ForeignTargetId } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.21.1";
+const VERSION: string = "0.21.2";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -2177,6 +2177,9 @@ function verifyCommand(args: readonly string[]): number {
     if (parsedM.ok === false) {
       process.stdout.write(JSON.stringify(parsedM, null, 2) + "\n");
       return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedM.macho.target && targetArg !== parsedM.macho.arch_id) {
+      return usageError(`--target "${targetArg}" conflicts with Mach-O target "${parsedM.macho.target}"`);
     }
     const symM = resolveMachOSymbol(read.bytes, parsedM.macho, symbolArg, symbolVa);
     if (symM.ok === false) {

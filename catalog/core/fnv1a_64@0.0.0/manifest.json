@@ -301,10 +301,13 @@
       "files": {
         "intent.md": "sha256:845b8d2e9fc27e90f25ef7e2c1ce8bd5226d878cb5a7d430b8749ea0812a6044",
         "wasm32/code.hex": "sha256:119a7353649e1525bebdc809a6d067f30bbdfd7fc48ed279484f28a7856d373b",
+        "wasm32/proof.json": "sha256:13614a0efc8d4baf37fe08c66b7f6003f4683f57bf512d0eee5d22966e60eb05",
+        "wasm32/spec.json": "sha256:48206c1ac0eaa7394fb36e0903de8367d58bcabe02c1da99e94b4ba9067c91b1",
         "wasm32/tests/public.json": "sha256:aac9f030ccd4bf97ac25700b47a6945e4d892033a1c5fa7b503c018b0775043e"
       },
-      "bundle_digest": "sha256:bf5a2d9132c9561e48cec05b8f769b7e33541dcc7d826d5f1c7facee522767e5",
-      "tests_digest": "sha256:ebe281a4111d30be6d13175d839507e0a451d062193026161c6970be24169115"
+      "bundle_digest": "sha256:e08180b0d77728a34f1043ab6bc97f753ff8763b7e8371a5636bfb81e41a6dfa",
+      "tests_digest": "sha256:ebe281a4111d30be6d13175d839507e0a451d062193026161c6970be24169115",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, loop termination, and exact FNV-1a 64-bit hash witnesses for lengths 0, 1, 2, and 3 (prime 0x100000001b3); arbitrary-length streams are additionally verified by the concrete test suite."
     }
   }
 }

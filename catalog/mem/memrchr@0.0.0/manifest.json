@@ -307,10 +307,13 @@
       "files": {
         "intent.md": "sha256:20b8d58df64b77b889e0a31ecf5923be56d67a90c0061f1b3fd5a6433f4513aa",
         "wasm32/code.hex": "sha256:3b53c6be481d02ee8341089ebf3dd2d3711d90ab61d43849b94eab753dea48e6",
+        "wasm32/proof.json": "sha256:dd2ede953f6566fca6c3b871b9dfe077009fd97f28ffc7a0c03a54deba943782",
+        "wasm32/spec.json": "sha256:ab8eef17084d5ac14d76fbbee547493a7d3826b762b90be5beb9c755d66d661f",
         "wasm32/tests/public.json": "sha256:c3bac32a13da08b69959b13081e9ca7b6624dd1c662ae20537aba5a9fcb669de"
       },
-      "bundle_digest": "sha256:63837a9ef07d2d4eff7df72d438830f0f3b27ea9d304de13bbcf493065a70d74",
-      "tests_digest": "sha256:653be77db78f5b9ccd902d57ce13a1041bce22c458db0b89fe24dc2204b5f08d"
+      "bundle_digest": "sha256:ac14fa5f39cb0c7b558291705ae6c968467ea1be59fc06d5ab5f06fa86f595d2",
+      "tests_digest": "sha256:653be77db78f5b9ccd902d57ce13a1041bce22c458db0b89fe24dc2204b5f08d",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): bit-exact reverse byte search soundness (idx < len && buf[idx] == needle&0xff, exact last-byte & penultimate-byte witnesses, absent-byte boundary proof on -1, empty-buffer -1) and mem_unchanged_all."
     }
   }
 }

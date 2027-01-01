@@ -1,0 +1,185 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "and",
+      "args": [
+        {
+          "op": "or",
+          "args": [
+            {
+              "op": "not",
+              "x": {
+                "op": "eq",
+                "a": {
+                  "op": "result",
+                  "name": "slot"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 4294967295
+                }
+              }
+            },
+            {
+              "op": "and",
+              "args": [
+                {
+                  "op": "mem_unchanged_all"
+                },
+                {
+                  "op": "forall_u64",
+                  "var": "k",
+                  "lo": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 0
+                  },
+                  "hi": {
+                    "op": "param",
+                    "name": "n"
+                  },
+                  "body": {
+                    "op": "ne",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "states",
+                      "off": {
+                        "op": "var",
+                        "name": "k"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 0
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "op": "or",
+          "args": [
+            {
+              "op": "not",
+              "x": {
+                "op": "not",
+                "x": {
+                  "op": "eq",
+                  "a": {
+                    "op": "result",
+                    "name": "slot"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 4294967295
+                  }
+                }
+              }
+            },
+            {
+              "op": "and",
+              "args": [
+                {
+                  "op": "ult",
+                  "a": {
+                    "op": "result",
+                    "name": "slot"
+                  },
+                  "b": {
+                    "op": "param",
+                    "name": "n"
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "pre",
+                    "ptr": "states",
+                    "off": {
+                      "op": "result",
+                      "name": "slot"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "load_u8",
+                    "mem": "post",
+                    "ptr": "states",
+                    "off": {
+                      "op": "result",
+                      "name": "slot"
+                    }
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 1
+                  }
+                },
+                {
+                  "op": "forall_u64",
+                  "var": "k",
+                  "lo": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 0
+                  },
+                  "hi": {
+                    "op": "result",
+                    "name": "slot"
+                  },
+                  "body": {
+                    "op": "ne",
+                    "a": {
+                      "op": "load_u8",
+                      "mem": "pre",
+                      "ptr": "states",
+                      "off": {
+                        "op": "var",
+                        "name": "k"
+                      }
+                    },
+                    "b": {
+                      "op": "lit",
+                      "sort": "u8",
+                      "v": 0
+                    }
+                  }
+                },
+                {
+                  "op": "frame_outside",
+                  "ptr": "states",
+                  "off": {
+                    "op": "result",
+                    "name": "slot"
+                  },
+                  "len": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

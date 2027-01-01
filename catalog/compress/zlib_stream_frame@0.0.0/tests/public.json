@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "valid_zlib_verify_adler",
+      "buffers": {
+        "zin": "789cf348cdc9c957a84a2dcacf49cc4b570872735630b4343550d086310d1501ca9409b8",
+        "pay": "48656c6c6f207a65726f6c616e67205246432031393530202b20524643203139353121",
+        "info": "00000000000000000000000000000000"
+      },
+      "params": {
+        "zlib_in": {
+          "buffer": "zin",
+          "offset": 0,
+          "len": 36
+        },
+        "in_len": 36,
+        "payload": {
+          "buffer": "pay",
+          "offset": 0,
+          "len": 35
+        },
+        "pay_len": 35,
+        "verify_adler": 1,
+        "info_out": {
+          "buffer": "info",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "deflate_len": 30
+      },
+      "post": {
+        "info": "020000001e00000000070000b80994ca"
+      }
+    },
+    {
+      "name": "valid_zlib_header_only",
+      "buffers": {
+        "zin": "789cf348cdc9c957a84a2dcacf49cc4b570872735630b4343550d086310d1501ca9409b8",
+        "pay": "",
+        "info": "00000000000000000000000000000000"
+      },
+      "params": {
+        "zlib_in": {
+          "buffer": "zin",
+          "offset": 0,
+          "len": 36
+        },
+        "in_len": 36,
+        "payload": {
+          "buffer": "pay",
+          "offset": 0,
+          "len": 0
+        },
+        "pay_len": 0,
+        "verify_adler": 0,
+        "info_out": {
+          "buffer": "info",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "deflate_len": 30
+      },
+      "post": {
+        "info": "020000001e00000000070000b80994ca"
+      }
+    },
+    {
+      "name": "bad_adler32_fail_closed",
+      "buffers": {
+        "zin": "789cf348cdc9c957a84a2dcacf49cc4b570872735630b4343550d086310d1501ca9409b9",
+        "pay": "48656c6c6f207a65726f6c616e67205246432031393530202b20524643203139353121",
+        "info": "00000000000000000000000000000000"
+      },
+      "params": {
+        "zlib_in": {
+          "buffer": "zin",
+          "offset": 0,
+          "len": 36
+        },
+        "in_len": 36,
+        "payload": {
+          "buffer": "pay",
+          "offset": 0,
+          "len": 35
+        },
+        "pay_len": 35,
+        "verify_adler": 1,
+        "info_out": {
+          "buffer": "info",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "deflate_len": -1
+      }
+    },
+    {
+      "name": "bad_fcheck_fail_closed",
+      "buffers": {
+        "zin": "7800f348cdc9c957a84a2dcacf49cc4b570872735630b4343550d086310d1501ca9409b8",
+        "pay": "48656c6c6f207a65726f6c616e67205246432031393530202b20524643203139353121",
+        "info": "00000000000000000000000000000000"
+      },
+      "params": {
+        "zlib_in": {
+          "buffer": "zin",
+          "offset": 0,
+          "len": 36
+        },
+        "in_len": 36,
+        "payload": {
+          "buffer": "pay",
+          "offset": 0,
+          "len": 35
+        },
+        "pay_len": 35,
+        "verify_adler": 0,
+        "info_out": {
+          "buffer": "info",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "deflate_len": -1
+      }
+    }
+  ]
+}

@@ -241,10 +241,12 @@
       },
       "files": {
         "arm64/code.hex": "sha256:65aabef1787639d480c53c0c7d9c8fd4eff5e52b779422fd6f539cb0a2f820fd",
+        "arm64/proof.json": "sha256:488c812877a74ce3f9da29c169f9c6d3d46894c134e3f98330130fbe4ab6e086",
+        "arm64/spec.json": "sha256:97e4f9fab5c18f1caa4f7490009300b7112f986e81722c0b0b418f871fdc473c",
         "intent.md": "sha256:8f4fcb6d2f17a88620c51163d01d057f3563a81ab77c053f87322df7deb7a53c",
         "tests/public.json": "sha256:934386c5d8d5bbe8331c395dddcfcf9d2d11f444b67c54951eef7e462fcbc10d"
       },
-      "bundle_digest": "sha256:fe5dd5b26d9637ade747d7a8ff4923fefcf6e25cd81c04964960192d2ddec2ea",
+      "bundle_digest": "sha256:8ca51dc64ba18b6d08e37473850629c015570c2713e4e08d54a38192ff6cbb8b",
       "tests_digest": "sha256:998ae74cad414bbe75ba1e90a89fe3d772b519a7d3178221069009cff15acf79"
     },
     "wasm32": {
@@ -305,10 +307,13 @@
       "files": {
         "intent.md": "sha256:8f4fcb6d2f17a88620c51163d01d057f3563a81ab77c053f87322df7deb7a53c",
         "wasm32/code.hex": "sha256:f215c1a6ab4727f21235ea2a21827e5c8d823a0bf50b10fa7596ab812a130aae",
+        "wasm32/proof.json": "sha256:ce484790ef42524f73ef80321e9b815ec191ea87d8c861bfc6a8e873d8417879",
+        "wasm32/spec.json": "sha256:8e10c733fb67141d856e4626d95d432d59377e497d210458e767c606c314252c",
         "wasm32/tests/public.json": "sha256:222929dcb0398d313c5ea38bad3b7896d8a408a26e9706fe4eabf896ec6ec185"
       },
-      "bundle_digest": "sha256:fd6164ef8388e8bdc72a74ac5964051e77d2ff52ef58353c99d25492072fb56f",
-      "tests_digest": "sha256:f38f14f5b1d804b4eb941af723dd40a10f2b138f3ab84d66ee662c09520d0864"
+      "bundle_digest": "sha256:f2cb500d72be80c7293e6270f7c962654ab305dbb80a5776415d83b1a31e05f0",
+      "tests_digest": "sha256:f38f14f5b1d804b4eb941af723dd40a10f2b138f3ab84d66ee662c09520d0864",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): mem_unchanged_all, OOB -1, exact binary STL classification & triangle count (buf_len>=84, file_len==tc*50+84, tc<=20000000), ASCII 'solid'+ws header enforcement, exact 6-byte ASCII STL witness (-2), and loop termination across the 80-byte NUL scan; interior NUL rejection is additionally verified by the concrete test suite."
     }
   }
 }

@@ -106,6 +106,71 @@
           }
         }
       ]
+    },
+    {
+      "op": "or",
+      "args": [
+        {
+          "op": "eq",
+          "a": {
+            "op": "result",
+            "name": "index"
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 4294967295
+          }
+        },
+        {
+          "op": "and",
+          "args": [
+            {
+              "op": "ult",
+              "a": {
+                "op": "result",
+                "name": "index"
+              },
+              "b": {
+                "op": "param",
+                "name": "len"
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "zext",
+                "target": "u32",
+                "x": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "buf",
+                  "off": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "result",
+                      "name": "index"
+                    }
+                  }
+                }
+              },
+              "b": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "target"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u32",
+                  "v": 255
+                }
+              }
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -134,6 +134,86 @@
               "op": "param",
               "name": "len"
             }
+          },
+          {
+            "op": "let",
+            "name": "hdr"
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local2",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 2
+                  }
+                },
+                {
+                  "op": "ne",
+                  "a": {
+                    "op": "let",
+                    "name": "b1"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 47
+                  }
+                }
+              ]
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "reg",
+                "name": "local4",
+                "sort": "u32"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "let",
+              "name": "min_open"
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 2
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
           }
         ]
       }
@@ -269,6 +349,17 @@
             "b": {
               "op": "param",
               "name": "len"
+            }
+          },
+          {
+            "op": "let",
+            "name": "hdr"
+          },
+          {
+            "op": "not",
+            "x": {
+              "op": "let",
+              "name": "min_open"
             }
           }
         ]

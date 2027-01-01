@@ -1,0 +1,81 @@
+0000: 53                              ; push rbx                      ; save rbx at entry
+0001: 48 83 fe 06                     ; cmp rsi, 6                    ; in_len < 6?
+0005: 0f 82 27 01 00 00               ; jb ret_err_pop                ; -> 0x0132
+000b: 48 81 fe 00 00 01 00            ; cmp rsi, 65536                ; in_len > 65536?
+0012: 0f 87 1a 01 00 00               ; ja ret_err_pop                ; -> 0x0132
+0018: 48 81 f9 00 00 01 00            ; cmp rcx, 65536                ; pay_len > 65536?
+001f: 0f 87 0d 01 00 00               ; ja ret_err_pop                ; -> 0x0132
+0025: 44 0f b6 17                     ; movzx r10d, byte [rdi]        ; CMF
+0029: 44 0f b6 5f 01                  ; movzx r11d, byte [rdi+1]      ; FLG
+002e: 44 89 d0                        ; mov eax, r10d
+0031: 83 e0 0f                        ; and eax, 0x0f                 ; CM
+0034: 83 f8 08                        ; cmp eax, 8
+0037: 0f 85 f5 00 00 00               ; jne ret_err_pop               ; -> 0x0132
+003d: 44 89 d0                        ; mov eax, r10d
+0040: c1 e8 04                        ; shr eax, 4                    ; CINFO (in eax)
+0043: 83 f8 07                        ; cmp eax, 7
+0046: 0f 87 e6 00 00 00               ; ja ret_err_pop                ; -> 0x0132
+004c: 41 c1 e2 08                     ; shl r10d, 8                   ; hdr = (CMF << 8) | FLG in r10
+0050: 45 09 da                        ; or r10d, r11d
+0053: 4c 89 d3                        ; mov rbx, r10                  ; exact Barrett mod-31 for u16: q = (hdr * 0x08421085) >> 32
+0056: 48 69 db 85 10 42 08            ; imul rbx, rbx, 0x08421085
+005d: 48 c1 eb 20                     ; shr rbx, 32
+0061: 6b db 1f                        ; imul ebx, ebx, 31
+0064: 41 29 da                        ; sub r10d, ebx                 ; rem = hdr - q*31
+0067: 45 85 d2                        ; test r10d, r10d
+006a: 0f 85 c2 00 00 00               ; jne ret_err_pop               ; -> 0x0132
+0070: 41 c1 eb 05                     ; shr r11d, 5                   ; FDICT = (FLG >> 5) & 1
+0074: 41 83 e3 01                     ; and r11d, 1
+0078: c1 e0 08                        ; shl eax, 8                    ; (CINFO << 8) | FDICT
+007b: 44 09 d8                        ; or eax, r11d
+007e: 41 89 41 08                     ; mov [r9+8], eax               ; info_out[8]
+0082: 41 ba 02 00 00 00               ; mov r10d, 2                   ; deflate_off = 2
+0088: 45 85 db                        ; test r11d, r11d
+008b: 74 10                           ; jz no_fdict
+008d: 48 83 fe 0a                     ; cmp rsi, 10
+0091: 0f 82 9b 00 00 00               ; jb ret_err_pop                ; -> 0x0132
+0097: 41 ba 06 00 00 00               ; mov r10d, 6                   ; deflate_off = 6
+009d: 4c 8d 5e fc                     ; no_fdict: lea r11, [rsi-4]    ; trailer_off = in_len - 4
+00a1: 45 89 11                        ; mov [r9], r10d                ; info_out.deflate_off
+00a4: 4c 89 db                        ; mov rbx, r11                  ; rbx = in_len - 4
+00a7: 4c 29 d3                        ; sub rbx, r10                  ; rbx = deflate_len
+00aa: 41 89 59 04                     ; mov [r9+4], ebx               ; info_out.deflate_len
+00ae: 42 0f b6 04 1f                  ; movzx eax, byte [rdi+r11]     ; BE32 expected_adler32 -> eax
+00b3: c1 e0 08                        ; shl eax, 8
+00b6: 46 0f b6 54 1f 01               ; movzx r10d, byte [rdi+r11+1]
+00bc: 44 09 d0                        ; or eax, r10d
+00bf: c1 e0 08                        ; shl eax, 8
+00c2: 46 0f b6 54 1f 02               ; movzx r10d, byte [rdi+r11+2]
+00c8: 44 09 d0                        ; or eax, r10d
+00cb: c1 e0 08                        ; shl eax, 8
+00ce: 46 0f b6 54 1f 03               ; movzx r10d, byte [rdi+r11+3]
+00d4: 44 09 d0                        ; or eax, r10d
+00d7: 41 89 41 0c                     ; mov [r9+12], eax              ; info_out.expected_adler32
+00db: 4d 85 c0                        ; test r8, r8                   ; verify_adler == 0?
+00de: 74 4d                           ; jz ret_ok_pop
+00e0: 41 ba 01 00 00 00               ; mov r10d, 1                   ; s1 = 1
+00e6: 45 31 db                        ; xor r11d, r11d                ; s2 = 0
+00e9: 45 31 c0                        ; xor r8d, r8d                  ; i = 0..pay_len-1
+00ec: 49 39 c8                        ; aloop: cmp r8, rcx
+00ef: 73 30                           ; jae adone
+00f1: 42 0f b6 34 02                  ; movzx esi, byte [rdx+r8]      ; b = payload[i] (rsi no longer needed!)
+00f6: 41 01 f2                        ; add r10d, esi                 ; s1 = (s1 + b) % 65521
+00f9: 41 81 fa f1 ff 00 00            ; cmp r10d, 65521
+0100: 72 07                           ; jb s1_ok
+0102: 41 81 ea f1 ff 00 00            ; sub r10d, 65521
+0109: 45 01 d3                        ; s1_ok: add r11d, r10d         ; s2 = (s2 + s1) % 65521
+010c: 41 81 fb f1 ff 00 00            ; cmp r11d, 65521
+0113: 72 07                           ; jb s2_ok
+0115: 41 81 eb f1 ff 00 00            ; sub r11d, 65521
+011c: 49 ff c0                        ; s2_ok: inc r8
+011f: eb cb                           ; jmp aloop
+0121: 41 c1 e3 10                     ; adone: shl r11d, 16           ; computed = (s2 << 16) | s1
+0125: 45 09 d3                        ; or r11d, r10d
+0128: 44 39 d8                        ; cmp eax, r11d                 ; matches expected_adler32?
+012b: 75 05                           ; jne ret_err_pop
+012d: 48 89 d8                        ; ret_ok_pop: mov rax, rbx      ; return deflate_len
+0130: 5b                              ; pop rbx
+0131: c3                              ; ret
+0132: 5b                              ; ret_err_pop: pop rbx
+0133: 48 c7 c0 ff ff ff ff            ; ret_err: mov rax, -1
+013a: c3                              ; ret

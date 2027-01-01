@@ -249,6 +249,222 @@
       },
       "bundle_digest": "sha256:9640b2f207a32cfc8aa8574ae5b76d8c6493a4424c813e3c9c2e1da0f9404d50",
       "tests_digest": "sha256:ffb3caca09b30637f1ecaf1de0a93b6e8543dbb3beec6bfdc53d6d835a25b539"
+    },
+    "arm64": {
+      "id": "geom-arm64/bvh_build_sah",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "geom-arm64/bvh_build_sah",
+        "version": "0.0.1",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-neon-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:39bab3db1b39cf0a0576f0bc98d72a48fad9e0429bce5e9929601c13b7939042",
+        "code_bytes": 1388,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "tris",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 48
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "n_tris",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 65535
+            },
+            {
+              "reg": "x2",
+              "name": "nodes_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x1"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 64
+                }
+              },
+              "align": 16,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "scratch",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch",
+                "stack",
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 2048
+              },
+              "align": 16,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "n_nodes",
+              "kind": "int",
+              "width": 32,
+              "signed": false,
+              "min": 0,
+              "max": 131070
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "v0",
+            "v1",
+            "v2",
+            "v3",
+            "v4",
+            "v5",
+            "v6",
+            "v7",
+            "v16",
+            "v17",
+            "v18",
+            "v19",
+            "v20",
+            "v21",
+            "v22",
+            "v23",
+            "flags"
+          ],
+          "preserves": [
+            "x2",
+            "x3",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp",
+            "v8",
+            "v9",
+            "v10",
+            "v11",
+            "v12",
+            "v13",
+            "v14",
+            "v15",
+            "v24",
+            "v25",
+            "v26",
+            "v27",
+            "v28",
+            "v29",
+            "v30",
+            "v31"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x0",
+              "x3"
+            ],
+            [
+              "x2",
+              "x3"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "nested_bounded_loop",
+          "max_iterations": {
+            "op": "mul",
+            "a": {
+              "op": "param",
+              "reg": "x1"
+            },
+            "b": {
+              "op": "const",
+              "value": 128
+            }
+          }
+        }
+      },
+      "files": {
+        "arm64/code.hex": "sha256:9136635c2e0557d38bb0a502dfbbb3634fade935d192a070ee7de944da785fff",
+        "intent.md": "sha256:3cbd75ef245c16df6b53243345ff24c571a947f3f5c2d30e5456312c608704ae",
+        "tests/public.json": "sha256:46449474939cba9e7b0827991e407dd0e0a1edbcbe2d029115856bd5296918eb"
+      },
+      "bundle_digest": "sha256:2bb22c446b3d97a30359340c4e2f8a9399689437ab32c097dce8442727a5a5c2",
+      "tests_digest": "sha256:522681be8179986fdd5bbe73aaeebb68dfbdbdc9657271396bffc25ca58612f3"
     }
   }
 }

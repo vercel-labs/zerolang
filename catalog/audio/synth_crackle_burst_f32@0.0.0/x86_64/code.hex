@@ -1,0 +1,70 @@
+0000: 48 85 d2                        ; test rdx, rdx
+0003: 0f 84 10 01 00 00               ; jz ret_zero                   ; -> 0x0119
+0009: 48 81 fa 00 10 00 00            ; cmp rdx, 4096
+0010: 0f 87 03 01 00 00               ; ja ret_zero                   ; -> 0x0119
+0016: 49 89 d1                        ; mov r9, rdx                   ; save n_samples
+0019: 44 8b 07                        ; mov r8d, [rdi]                ; rng_state
+001c: f3 0f 10 47 04                  ; movss xmm0, [rdi+4]           ; pop_env
+0021: f3 0f 10 4f 08                  ; movss xmm1, [rdi+8]           ; hp_prev
+0026: f3 0f 10 57 0c                  ; movss xmm2, [rdi+12]          ; hp_out
+002b: f3 0f 10 5f 10                  ; movss xmm3, [rdi+16]          ; density_prob
+0030: f3 0f 10 67 14                  ; movss xmm4, [rdi+20]          ; bed_env
+0035: f3 0f 10 6f 18                  ; movss xmm5, [rdi+24]          ; bed_decay
+003a: b8 00 00 80 3f                  ; mov eax, 0x3f800000           ; 1.0f
+003f: 66 44 0f 6e c0                  ; movd xmm8, eax
+0044: b8 00 00 80 37                  ; mov eax, 0x37800000           ; 1/65536
+0049: 66 44 0f 6e c8                  ; movd xmm9, eax
+004e: b8 00 00 00 38                  ; mov eax, 0x38000000           ; 1/32768
+0053: 66 44 0f 6e d0                  ; movd xmm10, eax
+0058: b8 9a 99 59 3f                  ; mov eax, 0x3f59999a           ; 0.85f
+005d: 66 44 0f 6e d8                  ; movd xmm11, eax
+0062: b8 85 eb 51 3f                  ; mov eax, 0x3f51eb85           ; 0.82f
+0067: 66 44 0f 6e e0                  ; movd xmm12, eax
+006c: 48 85 d2                        ; sloop: test rdx, rdx
+006f: 0f 84 89 00 00 00               ; jz done_synth                 ; -> 0x00fe
+0075: 44 89 c0                        ; mov eax, r8d                  ; xorshift32
+0078: c1 e0 0d                        ; shl eax, 13
+007b: 41 31 c0                        ; xor r8d, eax
+007e: 44 89 c0                        ; mov eax, r8d
+0081: c1 e8 11                        ; shr eax, 17
+0084: 41 31 c0                        ; xor r8d, eax
+0087: 44 89 c0                        ; mov eax, r8d
+008a: c1 e0 05                        ; shl eax, 5
+008d: 41 31 c0                        ; xor r8d, eax
+0090: 44 89 c0                        ; mov eax, r8d
+0093: c1 e8 10                        ; shr eax, 16                   ; u bits
+0096: f3 0f 2a f8                     ; cvtsi2ss xmm7, eax
+009a: f3 41 0f 59 f9                  ; mulss xmm7, xmm9              ; u in [0, 1)
+009f: 0f 2e fb                        ; ucomiss xmm7, xmm3            ; u < density_prob?
+00a2: 73 04                           ; jae no_trig
+00a4: 41 0f 28 c0                     ; movaps xmm0, xmm8             ; trigger pop_env = 1.0
+00a8: 44 89 c0                        ; no_trig: mov eax, r8d
+00ab: 25 ff ff 00 00                  ; and eax, 0xffff
+00b0: f3 0f 2a f8                     ; cvtsi2ss xmm7, eax
+00b4: f3 41 0f 59 fa                  ; mulss xmm7, xmm10
+00b9: f3 41 0f 5c f8                  ; subss xmm7, xmm8              ; wn
+00be: f3 0f 59 f8                     ; mulss xmm7, xmm0              ; raw = wn * pop_env
+00c2: 0f 28 f7                        ; movaps xmm6, xmm7
+00c5: f3 0f 5c f1                     ; subss xmm6, xmm1              ; raw - hp_prev
+00c9: f3 0f 58 f2                     ; addss xmm6, xmm2              ; hp_out + raw - hp_prev
+00cd: f3 41 0f 59 f3                  ; mulss xmm6, xmm11             ; * 0.85
+00d2: 0f 28 d6                        ; movaps xmm2, xmm6             ; hp_out
+00d5: 0f 28 cf                        ; movaps xmm1, xmm7             ; hp_prev = raw
+00d8: f3 0f 59 f4                     ; mulss xmm6, xmm4              ; * bed_env
+00dc: f3 0f 59 77 1c                  ; mulss xmm6, [rdi+28]          ; * gain
+00e1: f3 0f 58 36                     ; addss xmm6, [rsi]             ; additive mix
+00e5: f3 0f 11 36                     ; movss [rsi], xmm6
+00e9: 48 83 c6 04                     ; add rsi, 4
+00ed: f3 41 0f 59 c4                  ; mulss xmm0, xmm12             ; pop_env *= 0.82
+00f2: f3 0f 59 e5                     ; mulss xmm4, xmm5              ; bed_env *= bed_decay
+00f6: 48 ff ca                        ; dec rdx
+00f9: e9 6e ff ff ff                  ; jmp sloop                     ; -> 0x006c
+00fe: 44 89 07                        ; done_synth: mov [rdi], r8d
+0101: f3 0f 11 47 04                  ; movss [rdi+4], xmm0
+0106: f3 0f 11 4f 08                  ; movss [rdi+8], xmm1
+010b: f3 0f 11 57 0c                  ; movss [rdi+12], xmm2
+0110: f3 0f 11 67 14                  ; movss [rdi+20], xmm4
+0115: 4c 89 c8                        ; mov rax, r9
+0118: c3                              ; ret
+0119: 31 c0                           ; ret_zero: xor eax, eax
+011b: c3                              ; ret

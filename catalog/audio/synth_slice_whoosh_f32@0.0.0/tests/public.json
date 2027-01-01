@@ -1,0 +1,86 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "blade_whoosh_8smp",
+      "buffers": {
+        "st": "7856341200000000000000000000803f48e17a3f6666e63e00000000cdcc4c3f",
+        "pcm": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "state_inout": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 32
+        },
+        "out_pcm": {
+          "buffer": "pcm",
+          "offset": 0,
+          "len": 32
+        },
+        "n_samples": 8
+      },
+      "returns": {
+        "samples_written": 8
+      },
+      "post": {
+        "st": "296e18c59cb4983d41d1d4bd9fcb593f48e17a3f3290e43e8ec2f53dcdcc4c3f",
+        "pcm": "9744663dbf6ff0bdb00c873eca93553efeab8ebe2eabcb3c938b0ebdd5435f3d"
+      }
+    },
+    {
+      "name": "additive_over_bus",
+      "buffers": {
+        "st": "efbeaddecdcccc3dcdccccbd9a99193f3333733f9a99993e0000803e0000003f",
+        "pcm": "cdcccc3dcdcc4cbe9a99993ecdccccbd"
+      },
+      "params": {
+        "state_inout": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 32
+        },
+        "out_pcm": {
+          "buffer": "pcm",
+          "offset": 0,
+          "len": 16
+        },
+        "n_samples": 4
+      },
+      "returns": {
+        "samples_written": 4
+      },
+      "post": {
+        "st": "3b50e0fe140a59be9ecdbebe6037fa3e3333733f8efc983e5f8f42be0000003f",
+        "pcm": "bcc9573d225590be41380b3ec54d83be"
+      }
+    },
+    {
+      "name": "zero_samples_noop",
+      "buffers": {
+        "st": "7856341200000000000000000000803f48e17a3f6666e63e00000000cdcc4c3f",
+        "pcm": "0000803e"
+      },
+      "params": {
+        "state_inout": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 32
+        },
+        "out_pcm": {
+          "buffer": "pcm",
+          "offset": 0,
+          "len": 0
+        },
+        "n_samples": 0
+      },
+      "returns": {
+        "samples_written": 0
+      },
+      "post": {
+        "st": "7856341200000000000000000000803f48e17a3f6666e63e00000000cdcc4c3f",
+        "pcm": "0000803e"
+      }
+    }
+  ]
+}

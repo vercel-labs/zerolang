@@ -133,9 +133,49 @@ function buildPeInventoryFromParsed(
   const seenScanRanges = new Set<string>();
   const reportedOffsets = new Set<number>();
   const embeddedFalsePositiveOffsets = new Set<number>();
+  // Only trust non-delay-load IAT slots residing exclusively inside a strictly read-only,
+  // non-executable section (with zero writable RVA or file-offset aliases). Writable or
+  // delay-load IAT slots can be rewritten at runtime to jump into mid-instruction traps!
+  const isReadOnlyIatSlot = (slotRva: number): boolean => {
+    if (slotRva <= 0) return false;
+    const slotEnd = slotRva + 8;
+    let foundRo = false;
+    const slotFileRanges: { readonly start: number; readonly end: number }[] = [];
+    for (let s = 0; s < pe.sections.length; s++) {
+      const sec = pe.sections[s]!;
+      const span = Math.max(sec.virtual_size, sec.raw_size);
+      if (span <= 0) continue;
+      if (sec.virtual_address < slotEnd && sec.virtual_address + span > slotRva) {
+        if (sec.is_writable || sec.is_executable) return false;
+        if (slotRva >= sec.virtual_address && slotEnd <= sec.virtual_address + span) {
+          foundRo = true;
+          if (sec.raw_size > 0) {
+            const rel = slotRva - sec.virtual_address;
+            if (rel + 8 <= sec.raw_size) {
+              slotFileRanges.push({ start: sec.raw_ptr + rel, end: sec.raw_ptr + rel + 8 });
+            }
+          }
+        }
+      }
+    }
+    if (!foundRo) return false;
+    for (let s = 0; s < pe.sections.length; s++) {
+      const sec = pe.sections[s]!;
+      if (!sec.is_writable || sec.raw_size <= 0) continue;
+      const secFileEnd = sec.raw_ptr + sec.raw_size;
+      for (let f = 0; f < slotFileRanges.length; f++) {
+        const fr = slotFileRanges[f]!;
+        if (sec.raw_ptr < fr.end && secFileEnd > fr.start) return false;
+      }
+    }
+    return true;
+  };
   const iatSlotRvas = new Set<number>();
   for (let i = 0; i < pe.imports.length; i++) {
-    iatSlotRvas.add(pe.imports[i]!.iat_rva);
+    const imp = pe.imports[i]!;
+    if (!imp.delay_load && isReadOnlyIatSlot(imp.iat_rva)) {
+      iatSlotRvas.add(imp.iat_rva);
+    }
   }
   const wholeImageTargetRvas = new Set<number>();
   for (let i = 0; i < pe.callable_entry_rvas.length; i++) {

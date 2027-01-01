@@ -32,10 +32,16 @@ import {
   parseHexVa,
   type NativePatchAppendPage,
   type NativePatchArgContract,
+  type NativePatchClobberAssumption,
   type NativePatchSplice,
   type NativePatchStructBounds,
 } from "./native-patch-manifest.ts";
-import { applyStructBoundsToVerifyContext } from "./patch-contract.ts";
+import {
+  ALL_ARM64_FLAGS,
+  ALL_X64_FLAGS,
+  applyStructBoundsToVerifyContext,
+  extractInsnModifiedFlags,
+} from "./patch-contract.ts";
 import type { ForeignTargetId } from "./subject.ts";
 
 const PT_LOAD = 1;
@@ -859,27 +865,98 @@ export function enumerateDirectCallSites(
   };
 
   if (arch.id === "linux-aarch64") {
-    let scannedBytes = 0;
-    for (let si = 0; si < parsed.loadSegments.length; si++) {
-      const seg = parsed.loadSegments[si] as LoadSegment;
-      if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
-      if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
-        return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
+    // Only scan verified executable code ranges (SHF_ALLOC | SHF_EXECINSTR sections inside
+    // executable PT_LOAD segments when section headers exist), NEVER read-only data sections
+    // (`.rodata`, `.eh_frame`, ELF headers) merged into an RX PT_LOAD segment!
+    const execCodeRanges: { readonly vaddr: number; readonly fileOffset: number; readonly size: number }[] = [];
+    const secMeta = readSectionTableMeta(elfBytes);
+    if (secMeta !== null) {
+      for (let i = 0; i < secMeta.shnum; i++) {
+        const p = secMeta.shoff + i * 64;
+        const shType = readU32LE(elfBytes, p + 4);
+        const shFlags = readU64SafeLE(elfBytes, p + 8);
+        const shAddr = readU64SafeLE(elfBytes, p + 16);
+        const shOff = readU64SafeLE(elfBytes, p + 24);
+        const shSize = readU64SafeLE(elfBytes, p + 32);
+        if (shType !== 1 || shFlags === null || shAddr === null || shOff === null || shSize === null) continue;
+        if ((shFlags & 0x6) !== 0x6 || shSize <= 0) continue; // SHF_ALLOC | SHF_EXECINSTR
+        if (shOff < 0 || shOff + shSize > elfBytes.length) {
+          return { ok: false, code: "call-site-scan-truncated", message: `executable section #${String(i)} exceeds file size` };
+        }
+        // Confirm section lies inside an executable PT_LOAD segment at matching fileOffset.
+        for (let si = 0; si < parsed.loadSegments.length; si++) {
+          const seg = parsed.loadSegments[si] as LoadSegment;
+          if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+          if (shAddr >= seg.vaddr && shAddr + shSize <= seg.vaddr + seg.fileSize) {
+            const mappedOff = seg.fileOffset + (shAddr - seg.vaddr);
+            if (mappedOff === shOff) {
+              execCodeRanges.push({ vaddr: shAddr, fileOffset: shOff, size: shSize });
+            }
+            break;
+          }
+        }
       }
-      scannedBytes += seg.fileSize;
+    } else {
+      for (let si = 0; si < parsed.loadSegments.length; si++) {
+        const seg = parsed.loadSegments[si] as LoadSegment;
+        if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+        if (seg.fileOffset < 0 || seg.fileOffset + seg.fileSize > elfBytes.length) {
+          return { ok: false, code: "call-site-scan-truncated", message: `executable PT_LOAD #${String(si)} exceeds file size` };
+        }
+        execCodeRanges.push({ vaddr: seg.vaddr, fileOffset: seg.fileOffset, size: seg.fileSize });
+      }
+    }
+
+    const inExecCodeRange = (va: number, size: number): { readonly fileOffset: number } | null => {
+      for (let r = 0; r < execCodeRanges.length; r++) {
+        const er = execCodeRanges[r]!;
+        if (va >= er.vaddr && va + size <= er.vaddr + er.size) {
+          return { fileOffset: er.fileOffset + (va - er.vaddr) };
+        }
+      }
+      return null;
+    };
+
+    const armExecSyms: { readonly sym: ElfSymbolEntry; readonly fileOffset: number }[] = [];
+    for (let i = 0; i < parsed.symbols.length; i++) {
+      const s = parsed.symbols[i] as ElfSymbolEntry;
+      if (s.vaddr === targetVa || s.size <= 0) continue;
+      const mapped = inExecCodeRange(s.vaddr, s.size);
+      if (mapped !== null) {
+        armExecSyms.push({ sym: s, fileOffset: mapped.fileOffset });
+      }
+    }
+    armExecSyms.sort((a, b) => a.sym.vaddr - b.sym.vaddr);
+
+    const armCovered: { start: number; end: number }[] = [{ start: targetVa, end: targetEnd }];
+    const seenArmSpan = new Set<string>();
+    let scannedBytes = 0;
+
+    for (let i = 0; i < armExecSyms.length; i++) {
+      const e = armExecSyms[i]!;
+      const s = e.sym;
+      const key = String(s.vaddr) + ":" + String(e.fileOffset) + ":" + String(s.size);
+      if (seenArmSpan.has(key)) continue;
+      seenArmSpan.add(key);
+      armCovered.push({ start: s.vaddr, end: s.vaddr + s.size });
+
+      scannedBytes += s.size;
       if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
         return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
       }
-      for (let off = 0; off + 4 <= seg.fileSize; off += 4) {
-        const pc = seg.vaddr + off;
+
+      const startMis = s.vaddr & 3;
+      const firstOff = startMis === 0 ? 0 : 4 - startMis;
+      for (let off = firstOff; off + 4 <= s.size; off += 4) {
+        const pc = s.vaddr + off;
         if (pc >= targetVa && pc < targetEnd) continue;
-        const w = readU32LE(elfBytes, seg.fileOffset + off);
+        const foff = e.fileOffset + off;
+        const w = readU32LE(elfBytes, foff);
         const isBl = ((w & 0xfc000000) >>> 0) === 0x94000000;
         const isB = ((w & 0xfc000000) >>> 0) === 0x14000000;
         if (isBl || isB) {
           const dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
           if (dest === targetVa) {
-            const foff = seg.fileOffset + off;
             const exp = [
               elfBytes[foff] as number,
               elfBytes[foff + 1] as number,
@@ -906,6 +983,60 @@ export function enumerateDirectCallSites(
             message: `AArch64 conditional branch at ${formatHexVa(pc)} targets ${formatHexVa(targetVa)} and cannot be retargeted to new segment`,
           };
         }
+      }
+    }
+
+    // Fail closed if any unsymbolized gap inside executable code sections contains a branch/call
+    // targeting `targetVa` (never blindly patch an unsymbolized word or inline literal pool!).
+    armCovered.sort((a, b) => a.start - b.start);
+    for (let r = 0; r < execCodeRanges.length; r++) {
+      const er = execCodeRanges[r]!;
+      const erEnd = er.vaddr + er.size;
+      let cursor = er.vaddr;
+      const scanArmGap = (gStart: number, gEnd: number): { ok: true } | { ok: false; code: string; message: string } => {
+        const gSize = gEnd - gStart;
+        if (gSize < 4) return { ok: true };
+        scannedBytes += gSize;
+        if (scannedBytes > MAX_SIBLING_SCAN_BYTES) {
+          return { ok: false, code: "call-site-scan-limit", message: `call-site scan exceeded ${String(MAX_SIBLING_SCAN_BYTES)} bytes` };
+        }
+        const mis = gStart & 3;
+        const firstOff = mis === 0 ? 0 : 4 - mis;
+        const baseFoff = er.fileOffset + (gStart - er.vaddr);
+        for (let k = firstOff; k + 4 <= gSize; k += 4) {
+          const pc = gStart + k;
+          const w = readU32LE(elfBytes, baseFoff + k);
+          let dest: number | null = null;
+          if (((w & 0x7c000000) >>> 0) === 0x14000000) {
+            dest = pc + signExtendBits(w & 0x03ffffff, 26) * 4;
+          } else if (((w & 0xff000010) >>> 0) === 0x54000000 || ((w & 0x7e000000) >>> 0) === 0x34000000) {
+            dest = pc + signExtendBits((w >>> 5) & 0x7ffff, 19) * 4;
+          } else if (((w & 0x7e000000) >>> 0) === 0x36000000) {
+            dest = pc + signExtendBits((w >>> 5) & 0x3fff, 14) * 4;
+          }
+          if (dest === targetVa) {
+            return {
+              ok: false,
+              code: "call-site-unsymbolized-caller",
+              message: `unsymbolized executable gap at ${formatHexVa(pc)} contains an AArch64 branch/call to ${formatHexVa(targetVa)}; refusing ambiguous retarget`,
+            };
+          }
+        }
+        return { ok: true };
+      };
+      for (let c = 0; c < armCovered.length; c++) {
+        const iv = armCovered[c]!;
+        if (iv.end <= cursor) continue;
+        if (iv.start >= erEnd) break;
+        if (iv.start > cursor) {
+          const gRes = scanArmGap(cursor, Math.min(iv.start, erEnd));
+          if (gRes.ok === false) return gRes;
+        }
+        if (iv.end > cursor) cursor = Math.min(iv.end, erEnd);
+      }
+      if (cursor < erEnd) {
+        const gRes = scanArmGap(cursor, erEnd);
+        if (gRes.ok === false) return gRes;
       }
     }
   } else {
@@ -1287,14 +1418,190 @@ export function validateAppendedPagesAndHeaders(
   return { ok: true, codeRxBytes };
 }
 
+function insnReadsStatusFlags(arch: ArchDescriptor, insn: DecodedInsn): boolean {
+  const op = insn.opName.toLowerCase();
+  if (
+    insn.opClass === "call" ||
+    insn.opClass === "call_indirect" ||
+    insn.opClass === "jmp_indirect" ||
+    insn.opClass === "syscall" ||
+    insn.opClass === "unknown"
+  ) {
+    return true;
+  }
+  if (arch.id === "linux-aarch64") {
+    if (insn.branchKind === "jcc") {
+      // `cbz`/`cbnz`/`tbz`/`tbnz` test a GPR bit, NOT NZCV flags!
+      if (op === "cbz" || op === "cbnz" || op === "tbz" || op === "tbnz") return false;
+      return true;
+    }
+    return (
+      op === "adc" || op === "adcs" || op === "sbc" || op === "sbcs" ||
+      op === "ngc" || op === "ngcs" ||
+      op === "csel" || op === "csinc" || op === "csinv" || op === "csneg" ||
+      op === "cset" || op === "csetm" || op === "cinc" || op === "cinv" || op === "cneg" ||
+      op === "ccmp" || op === "ccmn" || op === "fccmp" || op === "fccmpe" ||
+      op === "mrs" || op === "rmif"
+    );
+  }
+  // linux-x86_64
+  if (insn.branchKind === "jcc") {
+    // `jrcxz`/`jecxz`/`jcxz`/`loop` test RCX, NOT RFLAGS (`loope`/`loopne` read ZF!).
+    if (op === "jrcxz" || op === "jecxz" || op === "jcxz" || op === "loop") return false;
+    return true;
+  }
+  return (
+    op.startsWith("cmov") ||
+    op.startsWith("set") ||
+    op === "adc" || op === "sbb" || op === "adcx" || op === "adox" ||
+    op === "rcl" || op === "rcr" ||
+    op === "pushf" || op === "pushfq" || op === "lahf" || op === "cmc" ||
+    op === "daa" || op === "das" || op === "aaa" || op === "aas" || op === "into"
+  );
+}
+
+/**
+ * Computes the set of architectural status flags that may be LIVE on entry to `origBytes`
+ * (fail-closed: any flag read on a reachable path before being unconditionally overwritten,
+ * or preserved to `ret` without being authorized in `clobberAssumption`, or ALL flags if
+ * `origBytes` is absent or fails decode).
+ */
+function computeOrigLiveInFlags(
+  arch: ArchDescriptor,
+  origBytes: readonly number[] | null,
+  clobberAssumption: NativePatchClobberAssumption | null,
+): ReadonlySet<string> {
+  const allFlags = arch.id === "linux-aarch64" ? ALL_ARM64_FLAGS : ALL_X64_FLAGS;
+  const allSet = new Set<string>(allFlags);
+  if (origBytes === null || origBytes.length === 0) return allSet;
+  const dec = decodeForArch(arch, origBytes);
+  if (dec.ok === false || dec.insns.length === 0) return allSet;
+
+  const insns = dec.insns;
+  const allMask = (1 << allFlags.length) - 1;
+  const flagBit = (f: string): number => {
+    const idx = allFlags.indexOf(f);
+    return idx >= 0 ? 1 << idx : 0;
+  };
+  let authorizedMask = 0;
+  if (clobberAssumption !== null) {
+    const aggToken = arch.id === "linux-aarch64" ? "nzcv" : "rflags";
+    for (let i = 0; i < clobberAssumption.extra_clobbers.length; i++) {
+      const tok = clobberAssumption.extra_clobbers[i]!;
+      if (tok === aggToken) {
+        authorizedMask = allMask;
+        break;
+      }
+      authorizedMask |= flagBit(tok);
+    }
+  }
+
+  const offToIdx = new Map<number, number>();
+  const insnKillMask: number[] = new Array<number>(insns.length);
+  for (let i = 0; i < insns.length; i++) {
+    const ins = insns[i]!;
+    offToIdx.set(ins.offset, i);
+    const killed = extractInsnModifiedFlags(arch, ins, true);
+    let m = 0;
+    for (let k = 0; k < killed.length; k++) m |= flagBit(killed[k]!);
+    insnKillMask[i] = m;
+  }
+
+  // Forward must-kill dataflow over `origBytes`: `inKill[i]` = flags unconditionally overwritten
+  // along EVERY path from offset 0 before executing `insns[i]`.
+  const inKill = new Int32Array(insns.length);
+  const visited = new Uint8Array(insns.length);
+  for (let i = 0; i < insns.length; i++) inKill[i] = allMask;
+  inKill[0] = 0;
+  visited[0] = 1;
+  const queue: number[] = [0];
+  let qHead = 0;
+  let liveInMask = 0;
+  let sawRet = false;
+
+  while (qHead < queue.length) {
+    const idx = queue[qHead] as number;
+    qHead += 1;
+    const ins = insns[idx]!;
+    const curKilled = inKill[idx] as number;
+    const notYetKilled = allMask & ~curKilled;
+
+    if (insnReadsStatusFlags(arch, ins)) {
+      liveInMask |= notYetKilled;
+    }
+
+    const outKill = curKilled | (insnKillMask[idx] as number);
+    if (ins.branchKind === "ret" || ins.opClass === "ret") {
+      sawRet = true;
+      // Any flag neither unconditionally overwritten by `orig` nor explicitly authorized as
+      // caller-dead in `clobber_assumption` remains live across the fallback path!
+      liveInMask |= (allMask & ~outKill) & ~authorizedMask;
+      continue;
+    }
+
+    const pushEdge = (nextIdx: number): void => {
+      if (nextIdx < 0 || nextIdx >= insns.length) {
+        liveInMask |= allMask;
+        return;
+      }
+      if (visited[nextIdx] === 0) {
+        visited[nextIdx] = 1;
+        inKill[nextIdx] = outKill;
+        queue.push(nextIdx);
+      } else {
+        const merged = (inKill[nextIdx] as number) & outKill;
+        if (merged !== inKill[nextIdx]) {
+          inKill[nextIdx] = merged;
+          queue.push(nextIdx);
+        }
+      }
+    };
+
+    if (ins.branchKind === "jmp") {
+      if (ins.branchTarget !== null) {
+        const t = offToIdx.get(ins.branchTarget);
+        if (t !== undefined) pushEdge(t);
+        else liveInMask |= allMask;
+      } else {
+        liveInMask |= allMask;
+      }
+      continue;
+    }
+    if (ins.branchKind === "jcc") {
+      if (ins.branchTarget !== null) {
+        const t = offToIdx.get(ins.branchTarget);
+        if (t !== undefined) pushEdge(t);
+        else liveInMask |= allMask;
+      } else {
+        liveInMask |= allMask;
+      }
+      pushEdge(idx + 1);
+      continue;
+    }
+    if (ins.terminates) {
+      liveInMask |= allMask;
+      continue;
+    }
+    pushEdge(idx + 1);
+  }
+
+  if (!sawRet) return allSet;
+  const out = new Set<string>();
+  for (let i = 0; i < allFlags.length; i++) {
+    if ((liveInMask & (1 << i)) !== 0) out.add(allFlags[i]!);
+  }
+  return out;
+}
+
 /**
  * Validates `new-segment` replacement bytes placed at `fastVa`:
  *   - Supports both pure frameless leaf replacements (even larger than `orig_size`!) AND
  *     guarded fast-path replacements containing unconditional fallback tail-jumps directly
  *     to untouched `origVa` (`jmp rel32` on x86-64 / `b imm26` on AArch64).
  *   - Enforces strict read-only guard discipline on every CFG path reaching any fallback
- *     tail-jump: ZERO memory stores, ZERO atomics, ZERO calls, ZERO SP changes, and ZERO
- *     GPR/vector register writes before `jmp orig_va` / `b orig_va`.
+ *     tail-jump: ZERO memory stores, ZERO atomics, ZERO calls, ZERO SP changes, ZERO
+ *     GPR/vector register writes, and ZERO clobbers of live incoming status flags before
+ *     `jmp orig_va` / `b orig_va`.
  *   - Runs full `verifyLeaf` on the fast-path body (using an in-memory-only analysis copy
  *     with fallback jumps mapped to `ret` + NOPs; zero artifact bytes are ever synthesized).
  */
@@ -1307,6 +1614,8 @@ export function validateNewSegmentReplacementAndFallback(
   abiArg: string,
   argContract: NativePatchArgContract,
   structBounds: NativePatchStructBounds | null = null,
+  origBytes: readonly number[] | null = null,
+  clobberAssumption: NativePatchClobberAssumption | null = null,
 ):
   | { ok: true; fallbackCount: number; decodedInsns: DecodedInsn[] }
   | { ok: false; code: string; message: string } {
@@ -1510,6 +1819,7 @@ export function validateNewSegmentReplacementAndFallback(
       }
     }
 
+    const liveInFlags = computeOrigLiveInFlags(arch, origBytes, clobberAssumption);
     for (let i = 0; i < insns.length; i++) {
       if (canReachFallback[i] === 0) continue;
       const ins = insns[i]!;
@@ -1543,6 +1853,21 @@ export function validateNewSegmentReplacementAndFallback(
           code: "patch-fallback-guard-impure",
           message: `register write "${ins.opName}" (${ins.writesRegs.join(",")}) at +${String(ins.offset)} executes before fallback tail-jump; guards must be strictly read-only`,
         };
+      }
+      if (liveInFlags.size > 0) {
+        const modFlags = extractInsnModifiedFlags(arch, ins, false);
+        const clobberedLive: string[] = [];
+        for (let f = 0; f < modFlags.length; f++) {
+          const fl = modFlags[f]!;
+          if (liveInFlags.has(fl)) clobberedLive.push(fl);
+        }
+        if (clobberedLive.length > 0) {
+          return {
+            ok: false,
+            code: "patch-fallback-guard-impure",
+            message: `guard instruction "${ins.opName}" at +${String(ins.offset)} clobbers live incoming status flag(s) [${clobberedLive.join(",")}] before fallback tail-jump; flags must be dead or preserved across the guard`,
+          };
+        }
       }
     }
   }

@@ -278,10 +278,13 @@
       "files": {
         "intent.md": "sha256:12091b4e381e217f2b38c676682b977ca13204463229743001da24701c5f0dd0",
         "wasm32/code.hex": "sha256:9692bae1af00d8058a21eb148f0ea98ede95c03c6849de6db9d6792b8850cf7c",
+        "wasm32/proof.json": "sha256:5003d5179dbd2ea1901f1fce6ba944b531a69bec79ca82fbc6661f457cafa35f",
+        "wasm32/spec.json": "sha256:98da4a5855db565da2621772993af27440d52f91bd452df3c8eb965ac1f4f3fa",
         "wasm32/tests/public.json": "sha256:3c73c1e0d3637ff77c3c983690326456ea194f82c726235b373b5538c04e919c"
       },
-      "bundle_digest": "sha256:a483bf5f79ec353933130a4f6aec6951c8ff26c3a58ff1b60e1895617b6bc3c7",
-      "tests_digest": "sha256:d208c9eaad16233da7630ddbad6cb8d2f1bbc8cb95a3dee07137b34228b7cafc"
+      "bundle_digest": "sha256:d9ee2feaf00b36b48d585d90681a65fff8aca8cb6c95bc7b76e44a29a0cc64e5",
+      "tests_digest": "sha256:d208c9eaad16233da7630ddbad6cb8d2f1bbc8cb95a3dee07137b34228b7cafc",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): 100% universal bit-exact RFC 6455 §5.2 WebSocket payload length decoding (7-bit, 16-bit BE, 64-bit BE with MSB==0 check, and short/OOB 0 guard) and mem_unchanged_all."
     }
   }
 }

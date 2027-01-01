@@ -295,10 +295,13 @@
       "files": {
         "intent.md": "sha256:b0e9bd99123d147f472c664b0984336dfe7e674f8fdc076028a8f278966d5ecf",
         "wasm32/code.hex": "sha256:00e8bc18209c1f350f11b334237b0cfa215677d158dc24c3a4409ab500fab739",
+        "wasm32/proof.json": "sha256:6471ac1e86d6207a695d7701c4cd11b530cf46f4d6a339ab6d73e523682fa96b",
+        "wasm32/spec.json": "sha256:8c30a456855f4ea25205de36dbf58b48aca4926df7ed8f4536f904abec31274d",
         "wasm32/tests/public.json": "sha256:015320ec3f65ed2954ad7b8ce2826c7029b2fcfe4e52e7d8c1de2989d9a52cb1"
       },
-      "bundle_digest": "sha256:3ac2a3e03ff4bff5eca68a224b5717746ca8e0084d50aace0c99e911c7538ff1",
-      "tests_digest": "sha256:0cbab5f9c9d8e404f550aac3a049e51918bd4f6e9efb7ef6885202074cdaa2a9"
+      "bundle_digest": "sha256:a75f2f42b6f49876f4ebb4500f3223a3ccafd1441af572b6aa1ba94e10e9fdec",
+      "tests_digest": "sha256:0cbab5f9c9d8e404f550aac3a049e51918bd4f6e9efb7ef6885202074cdaa2a9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires dst + cap <= 65536): zero/oversized-cap -1 + mem_unchanged_all, frame_outside(dst, 0, cap), exact '0', '1'..'9', and '-9'..'-1' output witnesses, negative sign dst[0] == '-', and 1 <= written <= min(cap, 20) on success; multi-digit formatting and INT64_MIN/MAX are additionally verified by the concrete test suite."
     }
   }
 }

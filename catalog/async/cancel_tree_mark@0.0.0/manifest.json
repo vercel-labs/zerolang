@@ -1,0 +1,382 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "async",
+  "name": "cancel_tree_mark",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "async/cancel_tree_mark",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "async/cancel_tree_mark",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-leaf-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:58c0e515cd7f7b32fcfeb34b1d522fbceb1a7a9899646d18296a52a621873fa4",
+        "code_bytes": 84,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "parent",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "rdx"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "flags",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rdx"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "n",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "rcx",
+              "name": "root",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "marked",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "r8",
+            "r9",
+            "r10",
+            "flags"
+          ],
+          "preserves": [
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r11",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "rdx"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching x86_64/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:cd700a92d0d1a597161b631c790061573826321dde9eed25a821d42d78822a24",
+        "tests/public.json": "sha256:f61caa0034fe92920f834210149af22a723191d02bede83f04bed37a1817593a",
+        "x86_64/code.hex": "sha256:29b509030b7a1342a3d2b5933cb8b3d016a5f7f65ecb32c3bddffb2871bad77a",
+        "x86_64/proof.json": "sha256:9a9e1b39d8fa1df1b261be9c1af5492ead3e95b9b30a7f2792f573ccffc93961",
+        "x86_64/spec.json": "sha256:bf79d5f342b22c6eafd0aa42f6848be2cff5d61abc6e5064083e7967a0288800"
+      },
+      "bundle_digest": "sha256:8bafc10e031d1b7ad55857f95d1b024d1b41523201a0f4cca6bcb9a07ed4fdc2",
+      "tests_digest": "sha256:d7262c487b621f98c3ec2529d2c91bb92494ad678b4879539c8f03a7fd080df0"
+    },
+    "arm64": {
+      "id": "async-arm64/cancel_tree_mark",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "async-arm64/cancel_tree_mark",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-leaf-arm64-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:8f4511637acc034d29ca04e2952d0ca8f4bf406679fa9c9959900202a3aed7e2",
+        "code_bytes": 100,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "parent",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf",
+                "rodata",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "mul",
+                "a": {
+                  "op": "param",
+                  "reg": "x2"
+                },
+                "b": {
+                  "op": "const",
+                  "value": 4
+                }
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "flags",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "buf",
+                "scratch",
+                "arena",
+                "framebuf",
+                "stack"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x2"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "n",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            },
+            {
+              "reg": "x3",
+              "name": "root",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 256
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "marked",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": "profile.max_u64"
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "param",
+            "reg": "x2"
+          }
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, stack_bytes=0): memory-coupled functional postconditions matching arm64/spec.json across all contract inputs.",
+      "files": {
+        "arm64/code.hex": "sha256:8b7e5ea26e6b7c435fc87bcf3edd0ab0acbdec0d1d99dc154cefb3443348cffe",
+        "arm64/proof.json": "sha256:43cf22fad69727efa2ed7581e1acfef5225f9446fc2d89610f768486fb78e449",
+        "arm64/spec.json": "sha256:bf79d5f342b22c6eafd0aa42f6848be2cff5d61abc6e5064083e7967a0288800",
+        "intent.md": "sha256:cd700a92d0d1a597161b631c790061573826321dde9eed25a821d42d78822a24",
+        "tests/public.json": "sha256:f61caa0034fe92920f834210149af22a723191d02bede83f04bed37a1817593a"
+      },
+      "bundle_digest": "sha256:3e8041e7bdb478e07fca5fd5631b82d31b29d212df858624a23979893b6cf726",
+      "tests_digest": "sha256:d7262c487b621f98c3ec2529d2c91bb92494ad678b4879539c8f03a7fd080df0"
+    },
+    "wasm32": {
+      "id": "async-wasm/cancel_tree_mark",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "async-wasm/cancel_tree_mark",
+        "version": "0.0.0",
+        "target": "wasm32-core",
+        "isa_profile": "zerolang-wasm32-simd-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:de3adf7ca0f6759cbe7dd4017c11c36850de8b3847bd98d2c422799684d84da7",
+        "code_bytes": 252,
+        "export": "cancel_tree_mark",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "parent",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "flags",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "n",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "root",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "marked",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 1,
+          "max_pages": 1,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 256
+        }
+      },
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, wasm32 linear memory): memory-coupled functional postconditions and bounds guard matching wasm32/spec.json across all contract inputs.",
+      "files": {
+        "intent.md": "sha256:cd700a92d0d1a597161b631c790061573826321dde9eed25a821d42d78822a24",
+        "wasm32/code.hex": "sha256:91da9bf27c623c1e766a60763a3281a046cc054a91319bfe301f7062caf8318e",
+        "wasm32/proof.json": "sha256:05ec5d07ea37159e18ee242441cb8cf91e0ddee78a9b760cb967ee9b3522fc21",
+        "wasm32/spec.json": "sha256:1e65113eeabea5a11e10cf290543cada225b37b44b9c871d4c3e856ccdc6615a",
+        "wasm32/tests/public.json": "sha256:0c8bafc22872a302376a050b62d137c2d47dbd4736bbc1b81b9fae6144ab9e40"
+      },
+      "bundle_digest": "sha256:8d46d3fa86f67067810b4ae22e0439915a665815851c29db884a14d35d97132a",
+      "tests_digest": "sha256:46a8260df776bda30b9bba6fd5f5876b59452a5d62b2d310af5f6c40d50363dd"
+    }
+  }
+}

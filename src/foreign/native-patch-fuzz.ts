@@ -36,7 +36,14 @@ import { profileById } from "../verify/index.ts";
 import { arm64ProfileById } from "../verify/isa-arm64.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { foreignAbiSpecFor, isForeignAbiId, type ForeignAbiSpec } from "./abi.ts";
-import { buildSymbolSubjectAndProvenance, parseForeignElf, resolveElfSymbol, type ElfSymbolEntry } from "./elf-symbols.ts";
+import {
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  resolveElfSymbol,
+  type ElfSymbolEntry,
+  type LoadSegment,
+  type ParsedForeignElf,
+} from "./elf-symbols.ts";
 import { verifyFramelessLeafReplacement } from "./native-patch-check.ts";
 import {
   validateClobberAssumption,
@@ -68,6 +75,305 @@ import {
 } from "./native-patch-manifest.ts";
 
 const BATCH_CALLS_MAX = 64;
+const FUZZ_PAGE_SIZE = 4096;
+const MAX_FUZZ_CODE_BUF_BYTES = 65536;
+const MAX_FUZZ_RO_REGIONS = 8;
+const MAX_FUZZ_RO_TOTAL_BYTES = 16 * 1024 * 1024;
+
+type FuzzElfMappedData = {
+  readonly codeVa: number;
+  readonly origCodeBuf: Uint8Array;
+  readonly newCodeBuf: Uint8Array;
+  readonly roRegions: readonly { readonly va: number; readonly bytes: Uint8Array }[];
+};
+
+function rangesOverlap(aLo: number, aHi: number, bLo: number, bHi: number): boolean {
+  return aLo < bHi && bLo < aHi;
+}
+
+function buildFuzzMappedElfData(
+  elfBytes: Uint8Array,
+  parsed: ParsedForeignElf,
+  arch: ArchDescriptor,
+  symbolVaddr: number,
+  symbolSize: number,
+  origBytes: readonly number[],
+  newPaddedBytes: readonly number[],
+  newCodeArr: readonly number[],
+):
+  | { readonly ok: true; readonly data: FuzzElfMappedData }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  const symEnd = symbolVaddr + symbolSize;
+  let execSeg: LoadSegment | null = null;
+  for (let i = 0; i < parsed.loadSegments.length; i++) {
+    const seg = parsed.loadSegments[i] as LoadSegment;
+    if ((seg.flags & 1) === 0 || seg.fileSize <= 0) continue;
+    if (symbolVaddr >= seg.vaddr && symEnd <= seg.vaddr + seg.fileSize) {
+      execSeg = seg;
+      break;
+    }
+  }
+  if (execSeg === null) {
+    return {
+      ok: false,
+      code: "fuzz-unmapped-elf-data",
+      message: `symbol at ${formatHexVa(symbolVaddr)} is not backed by an executable PT_LOAD segment`,
+    };
+  }
+
+  const codePageLo = Math.floor(symbolVaddr / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+  const codePageHi = Math.ceil(symEnd / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+
+  // Include ALL adjacent read-only ELF bytes immediately following the symbol on the same code page
+  // (e.g. literal pools, jump tables, adjacent `.rodata` merged into RX) so PC-relative loads read
+  // the real ELF image bytes rather than zero/trap padding!
+  const execSegEndVa = execSeg.vaddr + execSeg.fileSize;
+  const tailEndVa = Math.min(codePageHi, execSegEndVa);
+  const tailLen = Math.max(0, tailEndVa - symEnd);
+  const totalCodeBufLen = symbolSize + tailLen;
+  if (totalCodeBufLen > MAX_FUZZ_CODE_BUF_BYTES) {
+    return {
+      ok: false,
+      code: "fuzz-unmapped-elf-data",
+      message: `symbol plus adjacent code-page ELF data (${String(totalCodeBufLen)} bytes) exceeds ${String(MAX_FUZZ_CODE_BUF_BYTES)}-byte guest code limit`,
+    };
+  }
+  const tailFileOff = execSeg.fileOffset + (symEnd - execSeg.vaddr);
+  if (tailLen > 0 && (tailFileOff < 0 || tailFileOff + tailLen > elfBytes.length)) {
+    return {
+      ok: false,
+      code: "fuzz-unmapped-elf-data",
+      message: "adjacent code-page ELF bytes extend past EOF",
+    };
+  }
+  for (let i = 0; i < parsed.relocIntervals.length; i++) {
+    const r = parsed.relocIntervals[i]!;
+    if (rangesOverlap(symbolVaddr, tailEndVa, r.lo, r.hi)) {
+      return {
+        ok: false,
+        code: "fuzz-unmapped-elf-data",
+        message: `dynamic relocation at ${formatHexVa(r.lo)} overlaps symbol or adjacent code-page data`,
+      };
+    }
+  }
+
+  const origCodeBuf = new Uint8Array(totalCodeBufLen);
+  for (let i = 0; i < origBytes.length && i < symbolSize; i++) origCodeBuf[i] = origBytes[i]! & 0xff;
+  if (tailLen > 0) origCodeBuf.set(elfBytes.subarray(tailFileOff, tailFileOff + tailLen), symbolSize);
+
+  const newCodeBuf = new Uint8Array(totalCodeBufLen);
+  for (let i = 0; i < newPaddedBytes.length && i < symbolSize; i++) newCodeBuf[i] = newPaddedBytes[i]! & 0xff;
+  if (tailLen > 0) newCodeBuf.set(elfBytes.subarray(tailFileOff, tailFileOff + tailLen), symbolSize);
+
+  // Collect ALL non-writable PT_LOAD pages outside `[codePageLo, codePageHi)` so PC-relative reads
+  // into `.rodata` or other read-only/executable ELF pages see the true ELF bytes!
+  type RawChunk = { readonly va: number; readonly fileOff: number; readonly size: number };
+  const rawChunks: RawChunk[] = [];
+  const pushClippedChunk = (vaStart: number, vaEnd: number, seg: LoadSegment): void => {
+    if (vaEnd <= vaStart) return;
+    // Align chunk boundaries away from `[codePageLo, codePageHi)` so no page overlaps the code page.
+    if (vaEnd <= codePageLo || vaStart >= codePageHi) {
+      const foff = seg.fileOffset + (vaStart - seg.vaddr);
+      if (foff >= 0 && foff + (vaEnd - vaStart) <= elfBytes.length) {
+        rawChunks.push({ va: vaStart, fileOff: foff, size: vaEnd - vaStart });
+      }
+      return;
+    }
+    if (vaStart < codePageLo) {
+      pushClippedChunk(vaStart, codePageLo, seg);
+    }
+    if (vaEnd > codePageHi) {
+      pushClippedChunk(codePageHi, vaEnd, seg);
+    }
+  };
+
+  for (let i = 0; i < parsed.loadSegments.length; i++) {
+    const seg = parsed.loadSegments[i] as LoadSegment;
+    // Only map readable, non-writable (`PF_W === 0`) PT_LOAD segments.
+    if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || seg.fileSize <= 0) continue;
+    pushClippedChunk(seg.vaddr, seg.vaddr + seg.fileSize, seg);
+  }
+  rawChunks.sort((a, b) => a.va - b.va);
+
+  const roRegions: { readonly va: number; readonly bytes: Uint8Array }[] = [];
+  const mappedRoSpans: { readonly lo: number; readonly hi: number }[] = [
+    { lo: symbolVaddr, hi: tailEndVa },
+  ];
+  let totalRoBytes = 0;
+  let roRegionsOverflowed = false;
+  let skippedRelocatedRo = false;
+
+  // Group page-adjacent/overlapping read-only chunks into disjoint page-aligned regions (guest-exec
+  // requires disjoint page ranges across `--rodata` flags).
+  let ci = 0;
+  while (ci < rawChunks.length) {
+    const first = rawChunks[ci]!;
+    let grpLo = first.va;
+    let grpHi = first.va + first.size;
+    let grpPageHi = Math.ceil(grpHi / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+    const grp: RawChunk[] = [first];
+    ci++;
+    while (ci < rawChunks.length) {
+      const nxt = rawChunks[ci]!;
+      const nxtPageLo = Math.floor(nxt.va / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+      if (nxtPageLo < grpPageHi && nxt.va + nxt.size - grpLo <= MAX_FUZZ_RO_TOTAL_BYTES) {
+        grp.push(nxt);
+        if (nxt.va + nxt.size > grpHi) {
+          grpHi = nxt.va + nxt.size;
+          grpPageHi = Math.ceil(grpHi / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+        }
+        ci++;
+      } else {
+        break;
+      }
+    }
+    let hasReloc = false;
+    for (let ri = 0; ri < parsed.relocIntervals.length; ri++) {
+      const rel = parsed.relocIntervals[ri]!;
+      if (rangesOverlap(grpLo, grpHi, rel.lo, rel.hi)) {
+        hasReloc = true;
+        break;
+      }
+    }
+    if (hasReloc) {
+      skippedRelocatedRo = true;
+      continue;
+    }
+    const spanLen = grpHi - grpLo;
+    if (roRegions.length >= MAX_FUZZ_RO_REGIONS || totalRoBytes + spanLen > MAX_FUZZ_RO_TOTAL_BYTES) {
+      roRegionsOverflowed = true;
+      continue;
+    }
+    // Also verify the whole VA window [minPage, maxPage) stays within guest-exec's 96 MiB span window.
+    const minSpan = Math.min(codePageLo, Math.floor(grpLo / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE);
+    const maxSpan = Math.max(codePageHi, Math.ceil(grpHi / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE);
+    if (maxSpan - minSpan > 0x05000000) {
+      roRegionsOverflowed = true;
+      continue;
+    }
+    let buf: Uint8Array;
+    if (grp.length === 1) {
+      buf = elfBytes.subarray(first.fileOff, first.fileOff + first.size);
+    } else {
+      buf = new Uint8Array(spanLen);
+      for (let g = 0; g < grp.length; g++) {
+        const c = grp[g]!;
+        buf.set(elfBytes.subarray(c.fileOff, c.fileOff + c.size), c.va - grpLo);
+      }
+    }
+    roRegions.push({ va: grpLo, bytes: buf });
+    mappedRoSpans.push({ lo: grpLo, hi: grpHi });
+    totalRoBytes += spanLen;
+  }
+
+  const isVaFullyMappedReadOnly = (lo: number, hi: number): boolean => {
+    for (let i = 0; i < mappedRoSpans.length; i++) {
+      const sp = mappedRoSpans[i]!;
+      if (lo >= sp.lo && hi <= sp.hi) return true;
+    }
+    return false;
+  };
+  const isPageFullyMappedReadOnly = (pageLo: number): boolean => {
+    const pageHi = pageLo + FUZZ_PAGE_SIZE;
+    // Refuse if this page overlaps the unmapped pre-symbol prefix `[codePageLo, symbolVaddr)` or any writable/relocated segment.
+    if (symbolVaddr > codePageLo && rangesOverlap(pageLo, pageHi, codePageLo, symbolVaddr)) return false;
+    for (let i = 0; i < parsed.loadSegments.length; i++) {
+      const seg = parsed.loadSegments[i] as LoadSegment;
+      if ((seg.flags & 2) !== 0 && rangesOverlap(pageLo, pageHi, seg.vaddr, seg.vaddr + Math.max(seg.memSize, seg.fileSize))) {
+        return false;
+      }
+    }
+    for (let i = 0; i < parsed.relocIntervals.length; i++) {
+      const rel = parsed.relocIntervals[i]!;
+      if (rangesOverlap(pageLo, pageHi, rel.lo, rel.hi)) return false;
+    }
+    for (let i = 0; i < mappedRoSpans.length; i++) {
+      const sp = mappedRoSpans[i]!;
+      if (rangesOverlap(pageLo, pageHi, sp.lo, sp.hi)) return true;
+    }
+    return false;
+  };
+
+  // Audit every decoded instruction in BOTH `orig` and `new` so NO PC-relative read can silently
+  // land in unmapped pre-symbol code-page bytes (`[codePageLo, symbolVaddr)`), writable `.data`/`.bss`,
+  // relocated slots, or omitted ELF regions!
+  const checkCodePcRel = (
+    label: string,
+    codeArr: readonly number[],
+  ): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } => {
+    const dec = decodeForArch(arch, codeArr, symbolSize);
+    if (dec.ok === false) {
+      // If `orig` has an undecodable instruction AND there is unmapped ELF data that could be read
+      // (pre-symbol bytes on code page, skipped relocated/overflowed RO, or writable segments), fail closed!
+      if (symbolVaddr > codePageLo || roRegionsOverflowed || skippedRelocatedRo) {
+        return {
+          ok: false,
+          code: "fuzz-unmapped-elf-data",
+          message: `${label} failed decode (${dec.code}) while adjacent or read-only ELF data could not be completely mapped; refusing fail-closed`,
+        };
+      }
+      return { ok: true };
+    }
+    for (let i = 0; i < dec.insns.length; i++) {
+      const ins = dec.insns[i]!;
+      if (arch.id === "linux-x86_64") {
+        for (let m = 0; m < ins.memAccess.length; m++) {
+          const ma = ins.memAccess[m]!;
+          if (ma.ripRelative !== true) continue;
+          const targetLo = symbolVaddr + ins.offset + ins.length + ma.disp;
+          const width = Math.max(1, ma.width || 1);
+          const targetHi = targetLo + width;
+          if (!isVaFullyMappedReadOnly(targetLo, targetHi)) {
+            return {
+              ok: false,
+              code: "fuzz-unmapped-elf-data",
+              message: `${label} instruction "${ins.opName}" at +${String(ins.offset)} references RIP-relative address ${formatHexVa(targetLo)} outside mapped relocation-free read-only ELF data`,
+            };
+          }
+        }
+      } else {
+        const op = ins.opName.toLowerCase();
+        if (op === "adrp" && ins.immediate !== null) {
+          const pcPage = Math.floor((symbolVaddr + ins.offset) / FUZZ_PAGE_SIZE) * FUZZ_PAGE_SIZE;
+          const targetPage = pcPage + ins.immediate;
+          if (!isPageFullyMappedReadOnly(targetPage)) {
+            return {
+              ok: false,
+              code: "fuzz-unmapped-elf-data",
+              message: `${label} instruction "adrp" at +${String(ins.offset)} targets page ${formatHexVa(targetPage)} which is not fully mapped as relocation-free read-only ELF data`,
+            };
+          }
+        } else if ((op === "adr" || ((op === "ldr" || op === "ldrsw" || op === "prfm") && ins.memAccess.length === 1 && ins.memAccess[0]!.ripRelative === true)) && ins.immediate !== null) {
+          const targetLo = symbolVaddr + ins.offset + ins.immediate;
+          const width = ins.memAccess.length === 1 ? Math.max(1, ins.memAccess[0]!.width || 4) : 1;
+          if (!isVaFullyMappedReadOnly(targetLo, targetLo + width)) {
+            return {
+              ok: false,
+              code: "fuzz-unmapped-elf-data",
+              message: `${label} PC-relative instruction "${ins.opName}" at +${String(ins.offset)} targets ${formatHexVa(targetLo)} outside mapped relocation-free read-only ELF data`,
+            };
+          }
+        }
+      }
+    }
+    return { ok: true };
+  };
+
+  const origPcRel = checkCodePcRel("original symbol", origBytes);
+  if (origPcRel.ok === false) return origPcRel;
+  const newPcRel = checkCodePcRel("replacement", newCodeArr);
+  if (newPcRel.ok === false) return newPcRel;
+
+  return {
+    ok: true,
+    data: {
+      codeVa: symbolVaddr,
+      origCodeBuf,
+      newCodeBuf,
+      roRegions,
+    },
+  };
+}
 const MAX_SHRINK_STEPS = 48;
 
 /** Entry registers supported by Linux x86-64 `guest-exec --regs` (`native/guest-arch-x64.h`). */
@@ -741,8 +1047,23 @@ export function runNativePatchFuzz(
   }
   blockEntryOffsets.sort((a, b) => a - b);
 
-  const origCodeBuf = new Uint8Array(resolved.codeBytes);
-  const newCodeBuf = new Uint8Array(newCodeArr);
+  const mappedElfRes = buildFuzzMappedElfData(
+    elfBytes,
+    parsed,
+    arch,
+    resolved.vaddr,
+    resolved.size,
+    resolved.codeBytes,
+    newPaddedBytes,
+    newCodeArr,
+  );
+  if (mappedElfRes.ok === false) {
+    return failEarly(mappedElfRes.code, mappedElfRes.message, codeSpliceSha, subjDigest);
+  }
+  const fuzzCodeVa = mappedElfRes.data.codeVa;
+  const fuzzRoRegions = mappedElfRes.data.roRegions;
+  const origCodeBuf = mappedElfRes.data.origCodeBuf;
+  const newCodeBuf = mappedElfRes.data.newCodeBuf;
   const isBufferMode = argContract.kind !== "opaque-ints";
   const isSliceMode = argContract.kind === "bytes-slice-to-u64";
   const isArm64 = arch.id === "linux-aarch64";
@@ -770,6 +1091,8 @@ export function runNativePatchFuzz(
       requireNamespaces,
       targetArch: arch.id,
       profileId: profile.id,
+      codeVa: fuzzCodeVa,
+      roRegions: fuzzRoRegions,
       regs,
       collectCoverage: collectCov && !usesEmu,
       coverage: emuSink !== null ? emuSink.sink : null,
@@ -870,6 +1193,8 @@ export function runNativePatchFuzz(
           requireNamespaces,
           targetArch: arch.id,
           profileId: profile.id,
+          codeVa: fuzzCodeVa,
+          roRegions: fuzzRoRegions,
           calls: batchRegs,
         });
         const rNew = runGuest({
@@ -882,6 +1207,8 @@ export function runNativePatchFuzz(
           requireNamespaces,
           targetArch: arch.id,
           profileId: profile.id,
+          codeVa: fuzzCodeVa,
+          roRegions: fuzzRoRegions,
           calls: batchRegs,
           collectCoverage: wantCov,
         });

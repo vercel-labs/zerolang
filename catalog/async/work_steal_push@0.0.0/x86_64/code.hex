@@ -1,0 +1,16 @@
+0000: 31 c0                      ; xor eax, eax          ; default 0 (full)
+0002: 4c 8b 06                   ; mov r8, [rsi]         ; top = hdr[0]
+0005: 4c 8b 4e 08                ; mov r9, [rsi + 8]     ; bot = hdr[1]
+0009: 4d 89 ca                   ; mov r10, r9
+000c: 4d 29 c2                   ; sub r10, r8           ; used = bot - top
+000f: 49 39 d2                   ; cmp r10, rdx          ; used <= cap_mask?
+0012: 77 22                      ; ja full
+0014: 4d 89 ca                   ; mov r10, r9
+0017: 49 21 d2                   ; and r10, rdx          ; slot = bot & cap_mask
+001a: 41 81 e2 ff 03 00 00       ; and r10d, 0x3ff       ; prove slot <= 1023
+0021: 49 c1 e2 02                ; shl r10, 2            ; slot_off = slot << 2
+0025: 49 83 c1 01                ; add r9, 1             ; bot + 1
+0029: 4c 89 4e 08                ; mov [rsi + 8], r9     ; hdr[1] = bot + 1
+002d: 42 89 0c 17                ; mov [rdi + r10], ecx  ; ring[slot] = task_id
+0031: b8 01 00 00 00             ; mov eax, 1
+0036: c3                         ; full: ret

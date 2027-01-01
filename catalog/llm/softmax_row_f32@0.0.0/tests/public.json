@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_n0",
+      "buffers": {
+        "x": "deadbeef",
+        "out": "deadbeef"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 0
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 0
+        },
+        "n": 0
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "deadbeef"
+      }
+    },
+    {
+      "name": "single_5",
+      "buffers": {
+        "x": "0000a040",
+        "out": "00000000"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 4
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        },
+        "n": 1
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000803f"
+      }
+    },
+    {
+      "name": "two_asym",
+      "buffers": {
+        "x": "0000803f000080bf",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 8
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "n": 2
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "ea7b613fa820f43d"
+      }
+    },
+    {
+      "name": "two_large_100",
+      "buffers": {
+        "x": "0000c8420000c842",
+        "out": "0000000000000000"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 8
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 8
+        },
+        "n": 2
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0000003f0000003f"
+      }
+    },
+    {
+      "name": "five_ramp",
+      "buffers": {
+        "x": "0000803f0000004000004040000080400000a040",
+        "out": "0000000000000000000000000000000000000000"
+      },
+      "params": {
+        "x": {
+          "buffer": "x",
+          "offset": 0,
+          "len": 20
+        },
+        "out": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 20
+        },
+        "n": 5
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "c7f93e3c0cc8013d2964b03d96bd6f3eadeb223f"
+      }
+    }
+  ]
+}

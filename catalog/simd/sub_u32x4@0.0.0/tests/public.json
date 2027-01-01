@@ -1,0 +1,67 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "basic_and_borrow",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "0a000000000000000000008005000000",
+        "b": "03000000010000000100000005000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "07000000ffffffffffffff7f00000000"
+      }
+    },
+    {
+      "name": "zero_sub",
+      "buffers": {
+        "dst": "00000000000000000000000000000000",
+        "a": "efbeadde010000000200000003000000",
+        "b": "00000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 16
+        },
+        "a": {
+          "buffer": "a",
+          "offset": 0,
+          "len": 16
+        },
+        "b": {
+          "buffer": "b",
+          "offset": 0,
+          "len": 16
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "dst": "efbeadde010000000200000003000000"
+      }
+    }
+  ]
+}
