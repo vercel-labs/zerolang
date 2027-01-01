@@ -637,7 +637,11 @@ describe("catalog/font Arabic shaping & OpenType GSUB (5 routines x 3 arches)", 
     }
     // Malformed componentCount=1 in GSUB LigatureSubst must fail closed (-1) across all arches
     const badComp1 = be16([1, 8, 1, 16, 1, 1, 10, 1, 4, 99, 1]);
-    for (const arch of ["arm64", "wasm32"] as const) {
+    // Summed ligSetOff + ligOff = 0x0010 + 0xfff0 = 0x10000 must not wrap mod 65536 into offset 0
+    const badWrapOff = be16([1, 8, 1, 16, 1, 1, 10, 0, 1, 0xfff0, 99, 2, 11]);
+    const x64 = probeNativeX64Guest();
+    const negArches: readonly AllArch[] = x64.available ? ["x86_64", "arm64", "wasm32"] : ["arm64", "wasm32"];
+    for (const arch of negArches) {
       const r = callAny(
         arch,
         "gsub_ligature_apply",
@@ -646,6 +650,15 @@ describe("catalog/font Arabic shaping & OpenType GSUB (5 routines x 3 arches)", 
         true,
       );
       assert.equal(Number(r.result), -1, `${arch} must reject componentCount=1`);
+
+      const rWrap = callAny(
+        arch,
+        "gsub_ligature_apply",
+        [u32ArrayBytes([10, 11]), Uint8Array.from([2, 4]), badWrapOff],
+        [{ buf: 0 }, { buf: 1 }, 2, 0, { buf: 2 }, badWrapOff.length],
+        true,
+      );
+      assert.equal(Number(rWrap.result), -1, `${arch} must reject 16-bit wrapped ligature offset`);
     }
   });
 

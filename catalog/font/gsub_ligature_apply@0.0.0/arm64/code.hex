@@ -62,7 +62,7 @@
 00ec: f1 ff 9f d2  ; movz x17, #0xffff
 00f0: 5f 01 11 eb  ; cmp x10, x17
 00f4: 68 18 00 54  ; b.hi no_match
-00f8: 43 00 00 36  ; tbz x3, #0, chk_tf
+00f8: 43 00 00 36  ; tbz w3, #0, chk_tf
 00fc: 30 18 00 34  ; cbz w16, no_match
 0100: 71 3c 48 d3  ; chk_tf: ubfx x17, x3, #8, #8
 0104: 71 00 00 b4  ; cbz x17, do_cov
@@ -199,7 +199,7 @@
 0310: df 01 0d eb  ; comp_scan: cmp x14, x13
 0314: 82 03 00 54  ; b.hs lig_matched
 0318: ef 05 00 91  ; add x15, x15, #1
-031c: e3 00 00 36  ; tbz x3, #0, chk_pos
+031c: e3 00 00 36  ; tbz w3, #0, chk_pos
 0320: ff 01 02 eb  ; skip_m: cmp x15, x2
 0324: c2 02 00 54  ; b.hs lig_next
 0328: 30 68 6f 38  ; ldrb w16, [x1, x15]
@@ -238,7 +238,7 @@
 03ac: 10 78 26 b8  ; str w16, [x0, x6, lsl #2]
 03b0: 31 68 26 38  ; strb w17, [x1, x6]
 03b4: c6 04 00 91  ; add x6, x6, #1
-03b8: 03 02 00 36  ; tbz x3, #0, set_next_i
+03b8: 03 02 00 36  ; tbz w3, #0, set_next_i
 03bc: ee 04 00 91  ; add x14, x7, #1
 03c0: df 01 0f eb  ; copy_m: cmp x14, x15
 03c4: a2 01 00 54  ; b.hs set_next_i

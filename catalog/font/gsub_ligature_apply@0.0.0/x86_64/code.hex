@@ -192,7 +192,7 @@
 030b: 47 0f b6 54 18 01          ; movzx r10d, byte [r8 + r11 + 1]
 0311: 44 01 d0                   ; add eax, r10d
 0314: 48 03 44 24 08             ; add rax, qword [rsp + 8]
-0319: 25 ff ff 00 00             ; and eax, 0xffff
+0319: 25 ff ff 01 00             ; and eax, 0x1ffff
 031e: 49 89 c3                   ; mov r11, rax
 0321: 49 8d 41 fc                ; lea rax, [r9 - 4]
 0325: 49 39 c3                   ; cmp r11, rax

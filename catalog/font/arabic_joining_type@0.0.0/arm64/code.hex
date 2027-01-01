@@ -15,47 +15,47 @@
 0030: 21 10 40 92  ; and x1, x1, #0x1f
 0034: 21 00 01 8b  ; add x1, x1, x1
 0038: 5f 00 00 71  ; cmp w2, #0
-003c: 81 00 00 54  ; b.ne w1
+003c: 81 00 00 54  ; b.ne word1
 0040: e3 ff df d2  ; movz x3, #0xffff, lsl #32
 0044: e3 67 e0 f2  ; movk x3, #0x033f, lsl #48
 0048: 60 00 00 14  ; b extract2
-004c: 5f 04 00 71  ; w1: cmp w2, #1
-0050: c1 00 00 54  ; b.ne w2
+004c: 5f 04 00 71  ; word1: cmp w2, #1
+0050: c1 00 00 54  ; b.ne word2
 0054: 43 aa 8c d2  ; movz x3, #0x6552
 0058: c3 54 ad f2  ; movk x3, #0x6aa6, lsl #16
 005c: a3 52 d5 f2  ; movk x3, #0xaa95, lsl #32
 0060: 43 55 f5 f2  ; movk x3, #0xaaaa, lsl #48
 0064: 59 00 00 14  ; b extract2
-0068: 5f 08 00 71  ; w2: cmp w2, #2
-006c: 81 00 00 54  ; b.ne w3
+0068: 5f 08 00 71  ; word2: cmp w2, #2
+006c: 81 00 00 54  ; b.ne word3
 0070: e3 aa 8a 92  ; movn x3, #0x5557
 0074: 23 fd bf f2  ; movk x3, #0xffe9, lsl #16
 0078: 54 00 00 14  ; b extract2
-007c: 5f 0c 00 71  ; w3: cmp w2, #3
-0080: a1 00 00 54  ; b.ne w4
+007c: 5f 0c 00 71  ; word3: cmp w2, #3
+0080: a1 00 00 54  ; b.ne word4
 0084: 03 00 b4 d2  ; movz x3, #0xa000, lsl #16
 0088: e3 8a ca f2  ; movk x3, #0x5457, lsl #32
 008c: 43 55 f5 f2  ; movk x3, #0xaaaa, lsl #48
 0090: 4e 00 00 14  ; b extract2
-0094: 5f 10 00 71  ; w4: cmp w2, #4
-0098: c1 00 00 54  ; b.ne w5
+0094: 5f 10 00 71  ; word4: cmp w2, #4
+0098: c1 00 00 54  ; b.ne word5
 009c: 43 55 95 d2  ; movz x3, #0xaaaa
 00a0: a3 aa aa f2  ; movk x3, #0x5555, lsl #16
 00a4: a3 aa ca f2  ; movk x3, #0x5555, lsl #32
 00a8: a3 54 f5 f2  ; movk x3, #0xaaa5, lsl #48
 00ac: 47 00 00 14  ; b extract2
-00b0: 5f 14 00 71  ; w5: cmp w2, #5
-00b4: 61 00 00 54  ; b.ne w6
+00b0: 5f 14 00 71  ; word5: cmp w2, #5
+00b4: 61 00 00 54  ; b.ne word6
 00b8: 40 00 80 d2  ; movz x0, #2
 00bc: c0 03 5f d6  ; ret
-00c0: 5f 18 00 71  ; w6: cmp w2, #6
-00c4: c1 00 00 54  ; b.ne w7
+00c0: 5f 18 00 71  ; word6: cmp w2, #6
+00c4: c1 00 00 54  ; b.ne word7
 00c8: 23 ad 8a d2  ; movz x3, #0x5569
 00cc: a3 ca ac f2  ; movk x3, #0x6655, lsl #16
 00d0: 43 8b de f2  ; movk x3, #0xf45a, lsl #32
 00d4: e3 7f f8 f2  ; movk x3, #0xc3ff, lsl #48
 00d8: 3c 00 00 14  ; b extract2
-00dc: e3 7f 98 d2  ; w7: movz x3, #0xc3ff
+00dc: e3 7f 98 d2  ; word7: movz x3, #0xc3ff
 00e0: 63 fe ab f2  ; movk x3, #0x5ff3, lsl #16
 00e4: 03 54 f0 f2  ; movk x3, #0x82a0, lsl #48
 00e8: 38 00 00 14  ; b extract2
