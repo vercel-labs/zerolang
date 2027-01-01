@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.21.3
+
+<!-- release:start -->
+
+### Wasm verification
+
+- The wasm verifier now accepts strided and SIMD copy loops, and bounds proved by a dominating guard instead of a mask on every access (#2043)
+
+### Fixes and security hardening
+
+- Check file-offset aliasing and unsymbolized branches in native patch target isolation, and sweep executable segment gaps in linear time under a bounded work cap (#1757)
+
+### Catalog and examples
+
+- Add new catalog routines for AV1 main-profile decode, AV1 intra-frame decode, AVIF still images, VP8 inter-frame decode, a VP8 inter encoder core, lossy and lossless WebP with VP8 coefficients, WebM demux and mux, DEFLATE compression, ICC color engines, ETC2/EAC, BC7 and BC6H block decoders, WOFF 1.0 headers, directories, SFNT table assembly and checksums, variable-font `avar`, `HVAR` and `STAT` routines, Arabic shaping and OpenType GSUB single and ligature routines, Unicode bidi (UAX #9), YAML parsing, async task tables with cancellation, wakers and timers, 128-bit SIMD vector kernels, LLM `rope_f32`, `silu_f32`, `swiglu_f32`, `rmsnorm_f32` and `softmax_row_f32` kernels, tiled G-buffer rasterizing with deferred PBR lighting, adaptive cubic flattening, dash split, SVG arcs and gradient stop LUTs, procedural audio voices, and certified 3D predicates with mesh loaders (#1558, #1874, #1877, #1896, #1911, #1927, #1975, #1991, #1992, #1993, #1994, #1997, #1998, #2003, #2010, #2011, #2013, #2019, #2026, #2032, #2038, #2042)
+- Add arm64 ports for image, SDF, BVH, DDA and heightfield routines (#1828, #1899)
+- Add and strengthen full Z3 proofs across catalog areas (`ansi`, `arch`, `audio`, `bgp`, `bidi`, `bmp`, `coap`, `codec`, `color`, `compress`, `core`, `cose`, `elf`, `endian`, `eth`, `fmt`, `font`, `geom`, `gzip`, `h2`, `html`, `img`, `jpeg`, `json`, `jwt`, `macho`, `math`, `md`, `mesh3d`, `midi`, `music`, `ogg`, `path`, `pdf`, `pem`, `phys`, `rast`, `regex`, `shade`, `sort`, `time`, `tls`, `toml`, `utf16`, `utf8`, `uuid`, `vec2d`, `video`, `wasm`, `wasmhdr`, `xml`, and `yaml`) (#1764, #1765, #1812, #1905, #1910, #1914, #1916, #1918, #1920, #1921, #1926, #1929, #1954, #1959, #1961, #1972, #1974, #1976, #1977, #1978, #1979, #1980, #1982, #1983, #1984, #1985, #1986, #1987, #1988, #1989, #1995, #1996, #1999, #2000, #2001, #2002, #2004, #2005, #2006, #2007, #2009, #2012, #2014, #2015, #2016, #2017, #2018, #2020, #2021, #2022, #2023, #2024, #2025, #2027, #2028, #2029, #2030, #2031, #2033, #2034, #2035, #2036, #2037, #2039, #2040, #2041, #2044)
+
+### Contributors
+
+- @ctate
+
+<!-- release:end -->
+
 ## 0.21.2
 
 <!-- release:start -->

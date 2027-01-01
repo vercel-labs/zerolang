@@ -43,7 +43,7 @@ import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts"
 import { verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
-export const LINUX_ARM64_VERIFIER_VERSION = "0.21.2-xplat-arm64";
+export const LINUX_ARM64_VERIFIER_VERSION = "0.21.3-xplat-arm64";
 
 export type PackLinuxArm64PortableOptions = {
   readonly coreBytes: readonly number[];
