@@ -290,6 +290,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "PR-07 AArch64 PNG chunk/CRC-32 stream iterator tracks dynamic pos+8+clen offsets across chunk loop",
   },
   {
+    id: "jpeg/mcu_chroma_resample",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "PR-08a JPEG MCU chroma resampler computes strided gy*dst_stride+gx*4 via nonlinear product",
+  },
+  {
+    id: "jpeg/idct_8x8_islow_i16",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-08a x86-64 ISLOW 8x8 IDCT reuses rdi as monotone induction register across two sequential loops",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
