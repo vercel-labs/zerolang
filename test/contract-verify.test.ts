@@ -1072,6 +1072,9 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "geom/mesh_tangents_accum", code: "capacity-overflow" },
   { id: "geom/mesh_tangents_ortho", code: "capacity-overflow" },
   { id: "img/row_dirty_mask64", code: "opcode-not-allowed" },
+  // Phase 0 PR-02a (`zerolang-neon-arm64-v1` multi-dim span / countdown); verified under their own profiles by `zero catalog verify --dir`.
+  { id: "img-arm64/aa_resolve", code: "contract-unsupported" },
+  { id: "img-arm64/linear_to_srgb", code: "non-monotone-back-edge" },
   // Wave 1B PR-12b (Jelly soft-body jiggle + SDF blade/CSG: `zerolang-simd-v1` > 128B x86-64);
   // all 4 arm64 ports prove even under v1 `verifyLeaf`, and all 8 native bundles are clean in shadow-IR.
   { id: "phys/softbody_jiggle_step_f32", code: "capacity-overflow" },

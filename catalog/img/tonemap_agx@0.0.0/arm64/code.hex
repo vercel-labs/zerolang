@@ -1,0 +1,89 @@
+0000: 13 1c c0 3d ; ldr  q19, [x0, #112]         ; [eps, log_add, log_scale, 1.0]
+0004: 61 06 04 4e ; dup  v1.4s, v19.s[0]         ; eps
+0008: 00 f4 21 4e ; fmax v0.4s, v0.4s, v1.4s     ; clamp >= eps
+000c: 10 00 c0 3d ; ldr  q16, [x0]               ; M0
+0010: 11 04 c0 3d ; ldr  q17, [x0, #16]          ; M1
+0014: 12 08 c0 3d ; ldr  q18, [x0, #32]          ; M2
+0018: 02 04 04 4e ; dup  v2.4s, v0.s[0]          ; r
+001c: 41 dc 30 6e ; fmul v1.4s, v2.4s, v16.4s    ; r * M0
+0020: 02 04 0c 4e ; dup  v2.4s, v0.s[1]          ; g
+0024: 42 dc 31 6e ; fmul v2.4s, v2.4s, v17.4s    ; g * M1
+0028: 21 d4 22 4e ; fadd v1.4s, v1.4s, v2.4s
+002c: 02 04 14 4e ; dup  v2.4s, v0.s[2]          ; b
+0030: 42 dc 32 6e ; fmul v2.4s, v2.4s, v18.4s    ; b * M2
+0034: 21 d4 22 4e ; fadd v1.4s, v1.4s, v2.4s     ; inset rgb
+0038: 62 06 04 4e ; dup  v2.4s, v19.s[0]         ; eps
+003c: 21 f4 22 4e ; fmax v1.4s, v1.4s, v2.4s     ; clamp >= eps
+0040: 22 04 29 6f ; ushr v2.4s, v1.4s, #23       ; exponent bits
+0044: e1 0f 80 52 ; movz w1, #0x7f               ; 127
+0048: 23 0c 04 4e ; dup  v3.4s, w1               ; 127 broadcast
+004c: 42 84 a3 6e ; sub  v2.4s, v2.4s, v3.4s     ; unbiased exponent
+0050: 42 d8 21 4e ; scvtf v2.4s, v2.4s           ; exp_f32
+0054: e1 ff 9f 52 ; movz w1, #0xffff
+0058: e1 0f a0 72 ; movk w1, #0x007f, lsl #16    ; 0x007fffff
+005c: 23 0c 04 4e ; dup  v3.4s, w1
+0060: 23 1c 23 4e ; and  v3.16b, v1.16b, v3.16b  ; mantissa bits
+0064: 01 f0 a7 52 ; movz w1, #0x3f80, lsl #16    ; 0x3f800000 (1.0f)
+0068: 24 0c 04 4e ; dup  v4.4s, w1
+006c: 63 1c a4 4e ; orr  v3.16b, v3.16b, v4.16b  ; m in [1.0, 2.0)
+0070: 64 06 1c 4e ; dup  v4.4s, v19.s[3]         ; 1.0f
+0074: 65 d4 a4 4e ; fsub v5.4s, v3.4s, v4.4s     ; m - 1.0
+0078: 63 d4 24 4e ; fadd v3.4s, v3.4s, v4.4s     ; m + 1.0
+007c: a5 fc 23 6e ; fdiv v5.4s, v5.4s, v3.4s     ; t = (m-1)/(m+1)
+0080: a6 dc 25 6e ; fmul v6.4s, v5.4s, v5.4s     ; t2 = t*t
+0084: 14 18 c0 3d ; ldr  q20, [x0, #96]          ; [c0, c1, c2, c3]
+0088: 87 06 1c 4e ; dup  v7.4s, v20.s[3]         ; c3
+008c: e7 dc 26 6e ; fmul v7.4s, v7.4s, v6.4s     ; c3 * t2
+0090: 95 06 14 4e ; dup  v21.4s, v20.s[2]        ; c2
+0094: e7 d4 35 4e ; fadd v7.4s, v7.4s, v21.4s
+0098: e7 dc 26 6e ; fmul v7.4s, v7.4s, v6.4s
+009c: 95 06 0c 4e ; dup  v21.4s, v20.s[1]        ; c1
+00a0: e7 d4 35 4e ; fadd v7.4s, v7.4s, v21.4s
+00a4: e7 dc 26 6e ; fmul v7.4s, v7.4s, v6.4s
+00a8: e7 d4 24 4e ; fadd v7.4s, v7.4s, v4.4s     ; + 1.0
+00ac: e7 dc 25 6e ; fmul v7.4s, v7.4s, v5.4s     ; * t
+00b0: 95 06 04 4e ; dup  v21.4s, v20.s[0]        ; c0 (2/ln2)
+00b4: e7 dc 35 6e ; fmul v7.4s, v7.4s, v21.4s
+00b8: 42 d4 27 4e ; fadd v2.4s, v2.4s, v7.4s     ; log2(v1)
+00bc: 65 06 0c 4e ; dup  v5.4s, v19.s[1]         ; log_add
+00c0: 42 d4 25 4e ; fadd v2.4s, v2.4s, v5.4s
+00c4: 65 06 14 4e ; dup  v5.4s, v19.s[2]         ; log_scale
+00c8: 42 dc 25 6e ; fmul v2.4s, v2.4s, v5.4s
+00cc: 16 04 00 4f ; movi v22.4s, #0              ; 0.0f
+00d0: 42 f4 36 4e ; fmax v2.4s, v2.4s, v22.4s    ; clamp >= 0.0
+00d4: 42 f4 a4 4e ; fmin v2.4s, v2.4s, v4.4s     ; clamp <= 1.0
+00d8: 17 20 c0 3d ; ldr  q23, [x0, #128]         ; [p6, p5, p4, p3]
+00dc: 18 24 c0 3d ; ldr  q24, [x0, #144]         ; [p2, p1, p0, 0]
+00e0: e7 06 04 4e ; dup  v7.4s, v23.s[0]         ; p6
+00e4: e7 dc 22 6e ; fmul v7.4s, v7.4s, v2.4s
+00e8: e6 06 0c 4e ; dup  v6.4s, v23.s[1]         ; p5
+00ec: e7 d4 26 4e ; fadd v7.4s, v7.4s, v6.4s
+00f0: e7 dc 22 6e ; fmul v7.4s, v7.4s, v2.4s
+00f4: e6 06 14 4e ; dup  v6.4s, v23.s[2]         ; p4
+00f8: e7 d4 26 4e ; fadd v7.4s, v7.4s, v6.4s
+00fc: e7 dc 22 6e ; fmul v7.4s, v7.4s, v2.4s
+0100: e6 06 1c 4e ; dup  v6.4s, v23.s[3]         ; p3
+0104: e7 d4 26 4e ; fadd v7.4s, v7.4s, v6.4s
+0108: e7 dc 22 6e ; fmul v7.4s, v7.4s, v2.4s
+010c: 06 07 04 4e ; dup  v6.4s, v24.s[0]         ; p2
+0110: e7 d4 26 4e ; fadd v7.4s, v7.4s, v6.4s
+0114: e7 dc 22 6e ; fmul v7.4s, v7.4s, v2.4s
+0118: 06 07 0c 4e ; dup  v6.4s, v24.s[1]         ; p1
+011c: e7 d4 26 4e ; fadd v7.4s, v7.4s, v6.4s
+0120: e7 dc 22 6e ; fmul v7.4s, v7.4s, v2.4s
+0124: 06 07 14 4e ; dup  v6.4s, v24.s[2]         ; p0
+0128: e7 d4 26 4e ; fadd v7.4s, v7.4s, v6.4s     ; sigmoid(x)
+012c: 10 0c c0 3d ; ldr  q16, [x0, #48]          ; O0
+0130: 11 10 c0 3d ; ldr  q17, [x0, #64]          ; O1
+0134: 12 14 c0 3d ; ldr  q18, [x0, #80]          ; O2
+0138: e0 04 04 4e ; dup  v0.4s, v7.s[0]          ; r'
+013c: 00 dc 30 6e ; fmul v0.4s, v0.4s, v16.4s    ; r' * O0
+0140: e1 04 0c 4e ; dup  v1.4s, v7.s[1]          ; g'
+0144: 21 dc 31 6e ; fmul v1.4s, v1.4s, v17.4s    ; g' * O1
+0148: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
+014c: e1 04 14 4e ; dup  v1.4s, v7.s[2]          ; b'
+0150: 21 dc 32 6e ; fmul v1.4s, v1.4s, v18.4s    ; b' * O2
+0154: 00 d4 21 4e ; fadd v0.4s, v0.4s, v1.4s
+0158: 00 f4 36 4e ; fmax v0.4s, v0.4s, v22.4s    ; clamp >= 0.0
+015c: 00 f4 a4 4e ; fmin v0.4s, v0.4s, v4.4s     ; clamp <= 1.0
+0160: c0 03 5f d6 ; ret

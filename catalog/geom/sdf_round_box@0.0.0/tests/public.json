@@ -60,6 +60,46 @@
           "tolerance": 1e-06
         }
       }
+    },
+    {
+      "name": "z_outside",
+      "params": {
+        "p": {
+          "bytes": "00000000000000000000a04000000000"
+        },
+        "half_extents": {
+          "bytes": "0000803f0000803f0000803f00000000"
+        },
+        "radius": {
+          "bytes": "0000803e"
+        }
+      },
+      "returns": {
+        "signed_dist": {
+          "bytes": "00007040",
+          "tolerance": 1e-06
+        }
+      }
+    },
+    {
+      "name": "xyz_outside",
+      "params": {
+        "p": {
+          "bytes": "00004040000080400000a04000000000"
+        },
+        "half_extents": {
+          "bytes": "0000803f0000803f0000803f00000000"
+        },
+        "radius": {
+          "bytes": "0000803e"
+        }
+      },
+      "returns": {
+        "signed_dist": {
+          "bytes": "4553a440",
+          "tolerance": 1e-05
+        }
+      }
     }
   ]
 }

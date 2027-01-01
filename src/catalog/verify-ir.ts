@@ -668,6 +668,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "AArch64 2D RGBA32F sub-pixel bilinear streak splat indexes `(y * w + x) * 16` against `(w * h) * 16`",
   },
   {
+    id: "img-arm64/aa_resolve",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  {
     id: "img/denoise_atrous",
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",
