@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "symmetric_4x3_border2",
+      "buffers": {
+        "plane": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa10111213aaaaaaaa20212223aaaaaaaa30313233aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "cfg": "0800000012000000040000000300000002000000020000000200000002000000"
+      },
+      "params": {
+        "plane": {
+          "buffer": "plane",
+          "offset": 0,
+          "len": 56
+        },
+        "plane_len": 56,
+        "cfg": {
+          "buffer": "cfg",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "plane": "1010101112131313101010111213131310101011121313132020202122232323303030313233333330303031323333333030303132333333"
+      }
+    },
+    {
+      "name": "asymmetric_cropped_3x2",
+      "buffers": {
+        "plane": "eeeeeeeeeeeeeeeeee404142eeeeeeeeee48494aeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "cfg": "0800000009000000030000000200000001000000030000000100000002000000"
+      },
+      "params": {
+        "plane": {
+          "buffer": "plane",
+          "offset": 0,
+          "len": 40
+        },
+        "plane_len": 40,
+        "cfg": {
+          "buffer": "cfg",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "plane": "40404142424242ee40404142424242ee4848494a4a4a4aee4848494a4a4a4aee4848494a4a4a4aee"
+      }
+    },
+    {
+      "name": "zero_border_noop",
+      "buffers": {
+        "plane": "0102030405060708",
+        "cfg": "0400000000000000040000000200000000000000000000000000000000000000"
+      },
+      "params": {
+        "plane": {
+          "buffer": "plane",
+          "offset": 0,
+          "len": 8
+        },
+        "plane_len": 8,
+        "cfg": {
+          "buffer": "cfg",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "plane": "0102030405060708"
+      }
+    },
+    {
+      "name": "reject_linesize_gt_stride",
+      "buffers": {
+        "plane": "5555555555555555555555555555555555555555555555555555555555555555",
+        "cfg": "0400000000000000040000000200000001000000010000000000000000000000"
+      },
+      "params": {
+        "plane": {
+          "buffer": "plane",
+          "offset": 0,
+          "len": 32
+        },
+        "plane_len": 32,
+        "cfg": {
+          "buffer": "cfg",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "plane": "5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    },
+    {
+      "name": "reject_top_pad_gt_origin",
+      "buffers": {
+        "plane": "7777777777777777777777777777777777777777777777777777777777777777",
+        "cfg": "0800000004000000040000000200000002000000020000000200000000000000"
+      },
+      "params": {
+        "plane": {
+          "buffer": "plane",
+          "offset": 0,
+          "len": 32
+        },
+        "plane_len": 32,
+        "cfg": {
+          "buffer": "cfg",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "plane": "7777777777777777777777777777777777777777777777777777777777777777"
+      }
+    },
+    {
+      "name": "reject_bottom_oob",
+      "buffers": {
+        "plane": "9999999999999999999999999999999999999999999999999999999999999999",
+        "cfg": "080000000a000000040000000200000002000000020000000100000002000000"
+      },
+      "params": {
+        "plane": {
+          "buffer": "plane",
+          "offset": 0,
+          "len": 32
+        },
+        "plane_len": 32,
+        "cfg": {
+          "buffer": "cfg",
+          "offset": 0,
+          "len": 32
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "plane": "9999999999999999999999999999999999999999999999999999999999999999"
+      }
+    }
+  ]
+}
