@@ -241,6 +241,25 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "heightfield raymarcher indexes 2D grid cells via catalog-only nonlinear span tracking",
   },
+  // Phase 0 PR-02c: AArch64 ports (`sky_nishita`, `sky_atmosphere`, `denoise_atrous`, `write_png_stored` are shadow-IR clean)
+  {
+    id: "rast-arm64/tri_raster_z",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 Pineda triangle rasterizer indexes `(w * h) * 4` RGBA8 and Z buffers via nonlinear 2D product span",
+  },
+  {
+    id: "img-arm64/write_png_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 streaming PNG encoder indexes `out_buf + 6 + i` within `43 + 3 * width` affine span",
+  },
+  {
+    id: "img-arm64/write_png_stored",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 stored PNG encoder bounds IDAT CRC loop by nonlinear `6 + H * (6 + 3 * W)` product",
+  },
   {
     id: "png/adam7_deinterlace_row",
     irCode: "illegal-memory-access",

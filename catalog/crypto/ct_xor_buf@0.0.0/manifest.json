@@ -259,11 +259,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:cda811edd5bf3203b630ee4020f41066043b2bd3abf4bd8f40e98522d40514da",
+        "arm64/proof.json": "sha256:0321dc4b15f0ec7bc33196e8a43c42b10f194c228438411e324df86f17d455a9",
+        "arm64/spec.json": "sha256:c58181a43fc1091439a1f4569ef3c5a3ca598e65e2075cdfc75a17227e10afcd",
         "intent.md": "sha256:12623f50723793eda37180e21f7f6ba41c57a396a73ce110746167a3e4d1ee31",
         "tests/public.json": "sha256:c27776cd7b13bf6ba3f7d0fb9c7d351153d9665d8ce335acc276b55efd95918c"
       },
-      "bundle_digest": "sha256:04ba6b184c157d3fa978310808a534dd83bc28b9524a86ece408fd8805c28ad2",
-      "tests_digest": "sha256:c05a4996f981f5ea811f5a2ae62682a7fc47abc30d1014dc696a767a6934fb14"
+      "bundle_digest": "sha256:d9365ca8e5d4019f9534d0d6d20b3a62ca18d1dae1a4e12188387f0a814f5900",
+      "tests_digest": "sha256:c05a4996f981f5ea811f5a2ae62682a7fc47abc30d1014dc696a767a6934fb14",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): exact written == len, bit-exact XOR on dst[0] and dst[len-1] for disjoint non-wrapping buffers, and frame_outside(dst, 0, len)."
     },
     "wasm32": {
       "id": "crypto-wasm/ct_xor_buf",
@@ -317,10 +320,13 @@
       "files": {
         "intent.md": "sha256:12623f50723793eda37180e21f7f6ba41c57a396a73ce110746167a3e4d1ee31",
         "wasm32/code.hex": "sha256:fddfd1dee9c2f16bc95c5807e228372ab542c5b065f9b97c854c4475d96a680e",
+        "wasm32/proof.json": "sha256:e53e03641d3a164e211542911ad00ce33b30bef36ba423eaac52f9c7ea19d9dd",
+        "wasm32/spec.json": "sha256:187649d613d7f88112cd9282aa970d68513ced2975a2685c0c1c1f8ade9b6594",
         "wasm32/tests/public.json": "sha256:5071c81f0a062f6d229fc2506574e2bcdd141f0754e87d4a55502452ad94bcaa"
       },
-      "bundle_digest": "sha256:a6886ea064a95b3c5e669da4b470598af0796c64cc2764570294cfa052d3c063",
-      "tests_digest": "sha256:cfa84b82bdf03aa104ed6ef5755778ea91cda659505a4d2cb7f1a06f706ee65c"
+      "bundle_digest": "sha256:6afb0d82ab024a06a26f22ec5e3cef898137ccf3e29bf5e67fd13c8213ce7ba9",
+      "tests_digest": "sha256:cfa84b82bdf03aa104ed6ef5755778ea91cda659505a4d2cb7f1a06f706ee65c",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free): exact written == len (or 0 with mem_unchanged_all on OOB/empty), bit-exact XOR on dst[0], dst[1], dst[len-1] for disjoint buffers, and frame_outside(dst, 0, len)."
     }
   }
 }

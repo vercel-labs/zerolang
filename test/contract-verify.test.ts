@@ -1145,6 +1145,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "jpeg/huffman_mcu_decode", code: "capacity-overflow" },
   { id: "jpeg/marker_scan_parse", code: "capacity-overflow" },
   { id: "jpeg-arm64/marker_scan_parse", code: "non-monotone-back-edge" },
+  // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
+  { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
+  { id: "img-arm64/write_png_stored", code: "capacity-overflow" },
+  { id: "img-arm64/write_png_stream", code: "capacity-overflow" },
+  { id: "rast-arm64/tri_raster_z", code: "illegal-memory-access" },
   // Phase 1 PR-09 (GIF89a LZW + compositor & QOI codec)
   { id: "img/qoi_decode_rgba", code: "capacity-overflow" },
   { id: "img-arm64/qoi_decode_rgba", code: "non-monotone-back-edge" },
