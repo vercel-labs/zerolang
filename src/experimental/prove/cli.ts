@@ -5041,6 +5041,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
   const timeoutArg = flagValue(flags, "timeout-ms");
   const rlimitArg = flagValue(flags, "rlimit");
   const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
+  const crosscheckSolver = flags.some((f) => f.name === "crosscheck-solver");
 
   if (elfArg === null || elfArg.length === 0) {
     return usageError("--equiv-orig requires --elf <path>");
@@ -5059,7 +5060,20 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
 
   // Enforce `--require-trusted-solver` BEFORE spawning any solver subprocess (including --version).
   if (requireTrustedSolver) {
-    if (solverChoice === "z3" || solverChoice === "bitwuzla") {
+    if (crosscheckSolver) {
+      const z3Pre = attestSolverBinary("z3", null, null);
+      const bwPre = attestSolverBinary("bitwuzla", null, null);
+      const preErr = z3Pre.error ?? bwPre.error;
+      if (preErr !== null) {
+        return equivErr("prove-solver-attestation-failed", preErr);
+      }
+      if (!(z3Pre.trusted && bwPre.trusted)) {
+        return equivErr(
+          "prove-untrusted-solver",
+          "refusing to run or seal crosscheck equivalence proof without both z3 and bitwuzla pinned under --require-trusted-solver; pin solver binary paths and sha256 in ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+        );
+      }
+    } else if (solverChoice === "z3" || solverChoice === "bitwuzla") {
       const preAttest = attestSolverBinary(solverChoice, null, null);
       if (preAttest.error !== null) {
         return equivErr("prove-solver-attestation-failed", preAttest.error);
@@ -5353,6 +5367,7 @@ function runProveEquivOrig(args: readonly string[]): ExperimentalResult {
     watchInputRegs: equivWatchRegs,
     requireXmm15Zero: abiSpec.requireXmm15ZeroAtRet,
     solverChoice,
+    crosscheckSolver,
     timeoutMs,
     rlimit,
   });
