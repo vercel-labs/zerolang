@@ -329,10 +329,13 @@
       "files": {
         "intent.md": "sha256:bc54537e03a1af5f770c86d4531b2368e80a7603173748f30a95255b5d9e6414",
         "wasm32/code.hex": "sha256:b38665c7b44245d7f75a446dcf6147503334ab19e52d5e84a9934367f790c035",
+        "wasm32/proof.json": "sha256:7504a6e11c7e58e0c2f2005a1ca822b923cc5648f5056c45be7742aaff59fc56",
+        "wasm32/spec.json": "sha256:23ef8dfd5d06687fccaf933f7efd7abb03852e13b42588baa2d486d6abdedf5d",
         "wasm32/tests/public.json": "sha256:80d49c1578bbfe617c58fce586136d6cde12291b6af4b0cda41f7a4a3c526e7c"
       },
-      "bundle_digest": "sha256:167bf2a7b10718340c19f594cd5a1687b585a01ab32d8566972a17e8a0b2bc8b",
-      "tests_digest": "sha256:d9651999c6e970090114fac43b7124823c597153587178bd5eb4ea674e9a99d7"
+      "bundle_digest": "sha256:48ba54c7e9a79ecdb453252ac30e037e30912bf7fbcbad249aa647c1310a40ce",
+      "tests_digest": "sha256:d9651999c6e970090114fac43b7124823c597153587178bd5eb4ea674e9a99d7",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -1 + mem_unchanged_all, frame_outside(dst, 0, len), empty -> 0 + mem_unchanged_all, control/quote/trailing-backslash rejection, exact 1-byte plain & 2-byte '\\n'/'\\t' witnesses, and out_len <= len on success; remaining escapes and multi-token strings are additionally verified by the concrete test suite."
     }
   }
 }
