@@ -1,0 +1,63 @@
+; font-wasm/avar_segment_map_apply (wasm32-browser, zerolang-wasm32-browser-v1)
+; (buf: i32, len: i32, axis_idx: i32, coord: i32) -> i32 mapped F2DOT14 or -32769
+0000: 00 61 73 6d                                                                ; magic \0asm
+0004: 01 00 00 00                                                                ; version 1
+0008: 01 09                                                                      ; type section
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                 ; (i32, i32, i32, i32) -> i32
+0013: 03 02                                                                      ; func section
+0015: 01 00                                                                      ; 1 func: type 0
+0017: 05 04                                                                      ; memory section
+0019: 01 01 01 01                                                                ; 1 mem: min=1 max=1
+001d: 07 23                                                                      ; export section
+001f: 02                                                                         ; 2 exports
+0020: 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" mem 0
+0029: 16 61 76 61 72 5f 73 65 67 6d 65 6e 74 5f 6d 61 70 5f 61 70 70 6c 79 00 00 ; export "avar_segment_map_apply" func 0
+0042: 0a b6 04                                                                   ; code section (fixed by zero fmt --fix-sizes)
+0045: 01                                                                         ; 1 body
+0046: b3 04                                                                      ; body size
+0048: 01 09 7f                                                                   ; 9 i32 locals: 4=off, 5=rem, 6=cnt, 7=ptr, 8=f0, 9=t0, 10=f1, 11=t1, 12=den
+; validate coord in [-16384, 16384], len in [8, 65536], buf <= 65536-len, axis_idx <= 63
+004b: 20 03 41 80 80 7f 48 20 03 41 80 80 01 4a 72 20 01 41 80 80 04 4b 72 20 00 41 80 80 04 20 01 6b 4b 72 20 01 41 08 49 72 20 02 41 3f 4b 72 04 40 41 ff ff 7d 0f 0b
+; standalone guard: buf >u 65528 -> -32769
+0081: 20 00 41 f8 ff 03 4b 04 40 41 ff ff 7d 0f 0b
+; major == 1, minor == 0, axis_idx < axisCount
+0090: 20 00 2d 00 00 41 08 74 20 00 2d 00 01 72 41 01 47 20 00 2d 00 02 41 08 74 20 00 2d 00 03 72 72 20 02 20 00 2d 00 06 41 08 74 20 00 2d 00 07 72 4f 72 04 40 41 ff ff 7d 0f 0b
+; off = 8; rem = axis_idx
+00ca: 41 08 21 04 20 02 21 05
+; Loop 1: if rem != 0: loop skipping rem SegmentMaps (bounded <= 63)
+00d2: 20 05 04 40 03 40
+00d8: 20 04 41 02 6a 20 01 4b 04 40 41 ff ff 7d 0f 0b
+00e8: 20 00 20 04 6a 22 07 41 fe ff 03 4b 04 40 41 ff ff 7d 0f 0b
+00fc: 20 07 2d 00 00 41 08 74 20 07 2d 00 01 72 21 06
+010c: 20 04 41 02 6a 20 06 41 02 74 6a 22 04 20 01 4b 04 40 41 ff ff 7d 0f 0b
+0124: 20 05 41 01 6b 22 05 0d 00 0b 0b
+; read target SegmentMaps pairCount
+012f: 20 04 41 02 6a 20 01 4b 04 40 41 ff ff 7d 0f 0b
+013f: 20 00 20 04 6a 22 07 41 fe ff 03 4b 04 40 41 ff ff 7d 0f 0b
+0153: 20 07 2d 00 00 41 08 74 20 07 2d 00 01 72 22 06 41 80 02 4b 04 40 41 ff ff 7d 0f 0b
+016f: 20 04 41 02 6a 22 04 20 06 41 02 74 6a 20 01 4b 04 40 41 ff ff 7d 0f 0b
+; if cnt < 2: return coord
+0187: 20 06 41 02 49 04 40 20 03 0f 0b
+; read pair 0 (f0, t0); ptr = buf + off; guard ptr <= 65532
+0192: 20 00 20 04 6a 22 07 41 fc ff 03 4b 04 40 41 ff ff 7d 0f 0b
+01a6: 20 07 2d 00 00 41 08 74 20 07 2d 00 01 72 41 10 74 41 10 75 21 08
+01bc: 20 07 2d 00 02 41 08 74 20 07 2d 00 03 72 41 10 74 41 10 75 21 09
+01d2: 20 04 41 04 6a 21 04
+; if coord <=s f0: return t0
+01d9: 20 03 20 08 4c 04 40 20 09 0f 0b
+; Loop 2: rem = cnt - 1 (1..255)
+01e4: 20 06 41 01 6b 21 05
+01eb: 03 40
+01ed: 20 00 20 04 6a 22 07 41 fc ff 03 4b 04 40 41 ff ff 7d 0f 0b
+0201: 20 07 2d 00 00 41 08 74 20 07 2d 00 01 72 41 10 74 41 10 75 21 0a
+0217: 20 07 2d 00 02 41 08 74 20 07 2d 00 03 72 41 10 74 41 10 75 21 0b
+022d: 20 04 41 04 6a 21 04
+; if coord <=s f1:
+0234: 20 03 20 0a 4c 04 40
+023b: 20 03 20 0a 46 20 0a 20 08 4c 72 04 40 20 0b 0f 0b
+; den = f1 - f0 (> 0); return t0 + i32((i64(coord - f0) * i64(t1 - t0)) / i64(den))
+024c: 20 09 20 03 20 08 6b ac 20 0b 20 09 6b ac 7e 20 0a 20 08 6b ac 7f a7 6a 0f 0b
+; f0 = f1; t0 = t1; rem--; if rem != 0 continue
+0266: 20 0a 21 08 20 0b 21 09 20 05 41 01 6b 22 05 0d 00 0b
+; after loop: return t0
+0278: 20 09 0b
