@@ -1287,6 +1287,12 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "color/bradford_cat_matrix", code: "capacity-overflow" },
   { id: "color/icc_trc_curv_para_eval", code: "capacity-overflow" },
   { id: "color/xyz_lab_oklab_convert", code: "capacity-overflow" },
+  // Phase 4b PR-21 (AV1 Main Profile Decode Foundation: all 5 arm64 bundles prove directly under v1!)
+  { id: "video/av1_obu_parse", code: "capacity-overflow" },
+  { id: "video/av1_cdf_symbol_decode", code: "capacity-overflow" },
+  { id: "video/av1_tx_4x4_16x16_add", code: "capacity-overflow" },
+  { id: "video/av1_intra_pred_block", code: "capacity-overflow" },
+  { id: "video/av1_cdef_filter_block", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
