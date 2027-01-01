@@ -28,9 +28,13 @@
           {
             "op": "eq",
             "a": {
-              "op": "reg",
-              "name": "local0",
-              "sort": "u32"
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
             },
             "b": {
               "op": "param",
@@ -52,9 +56,13 @@
           {
             "op": "eq",
             "a": {
-              "op": "reg",
-              "name": "local2",
-              "sort": "u32"
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
             },
             "b": {
               "op": "param",
@@ -93,7 +101,7 @@
             },
             "b": {
               "op": "lit",
-              "sort": "u32",
+              "sort": "u64",
               "v": 63488
             }
           },
@@ -105,8 +113,71 @@
             },
             "b": {
               "op": "lit",
-              "sort": "u32",
+              "sort": "u64",
               "v": 65472
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "ule",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "peq_out"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 2048
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "pat"
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "pat"
+                  },
+                  "b": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "pat_len"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "peq_out"
+                }
+              }
+            ]
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "pat",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "p0"
             }
           },
           {
@@ -120,6 +191,45 @@
               "op": "lit",
               "sort": "u32",
               "v": 256
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "ugt",
+              "a": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 0
+              }
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "peq_out",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 0
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
             }
           }
         ]
@@ -154,9 +264,13 @@
           {
             "op": "eq",
             "a": {
-              "op": "reg",
-              "name": "local0",
-              "sort": "u32"
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local0",
+                "sort": "u32"
+              }
             },
             "b": {
               "op": "param",
@@ -178,9 +292,13 @@
           {
             "op": "eq",
             "a": {
-              "op": "reg",
-              "name": "local2",
-              "sort": "u32"
+              "op": "zext",
+              "target": "u64",
+              "x": {
+                "op": "reg",
+                "name": "local2",
+                "sort": "u32"
+              }
             },
             "b": {
               "op": "param",
@@ -219,7 +337,7 @@
             },
             "b": {
               "op": "lit",
-              "sort": "u32",
+              "sort": "u64",
               "v": 63488
             }
           },
@@ -231,8 +349,71 @@
             },
             "b": {
               "op": "lit",
-              "sort": "u32",
+              "sort": "u64",
               "v": 65472
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "ule",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "peq_out"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 2048
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "pat"
+                }
+              },
+              {
+                "op": "ule",
+                "a": {
+                  "op": "add",
+                  "a": {
+                    "op": "param",
+                    "name": "pat"
+                  },
+                  "b": {
+                    "op": "zext",
+                    "target": "u64",
+                    "x": {
+                      "op": "param",
+                      "name": "pat_len"
+                    }
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "peq_out"
+                }
+              }
+            ]
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "load_u8",
+              "mem": "post",
+              "ptr": "pat",
+              "off": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 0
+              }
+            },
+            "b": {
+              "op": "let",
+              "name": "p0"
             }
           },
           {
@@ -245,6 +426,113 @@
             "b": {
               "op": "param",
               "name": "pat_len"
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "eq",
+              "a": {
+                "op": "reg",
+                "name": "local3",
+                "sort": "u32"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 0
+              }
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "peq_out",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 0
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
+            }
+          },
+          {
+            "op": "ite",
+            "cond": {
+              "op": "and",
+              "args": [
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "param",
+                    "name": "pat_len"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 1
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "let",
+                    "name": "p0"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u8",
+                    "v": 0
+                  }
+                },
+                {
+                  "op": "eq",
+                  "a": {
+                    "op": "reg",
+                    "name": "local3",
+                    "sort": "u32"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u32",
+                    "v": 1
+                  }
+                }
+              ]
+            },
+            "then": {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "post",
+                "ptr": "peq_out",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 1
+              }
+            },
+            "else": {
+              "op": "lit",
+              "sort": "bool",
+              "v": true
             }
           }
         ]
