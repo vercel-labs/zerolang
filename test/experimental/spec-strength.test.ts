@@ -806,3 +806,242 @@ test(
     assert.equal(shiftTaut.classification, "vacuous");
   },
 );
+
+test("S3 classifies a return-code-only Wasm writer with integer address params as safety-only (write-blind)", () => {
+  const wasmWriteContract = {
+    schema: "zerolang-wasm-contract-v1",
+    id: "img-wasm/pixel_convert",
+    version: "0.0.0",
+    target: "wasm32-browser",
+    isa_profile: "zerolang-wasm32-browser-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 64,
+    export: "pixel_convert",
+    memory: { shared: false, min_pages: 1, max_pages: 1, side_effect_class: "mem_write" },
+    abi: {
+      params: [
+        { index: 0, name: "dst", type: "i32" },
+        { index: 1, name: "src", type: "i32" },
+        { index: 2, name: "count", type: "i32" },
+      ],
+      results: [{ index: 0, name: "rc", type: "i32" }],
+    },
+    termination: { kind: "bounded_loop", max_iterations: 4096 },
+  };
+  const returnCodeOnlyWasmSpec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "dst", kind: "int", sort: "u32" },
+      { name: "src", kind: "int", sort: "u32" },
+      { name: "count", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "rc", sort: "u32" }],
+    requires: [],
+    ensures: [{ op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u32", v: 0 } }],
+  };
+
+  // Raw JSON classifier used by scripts/check-spec-strength.ts and strong-spec-coverage.ts
+  const parsedContract = parseAndValidateSpec(JSON.stringify(returnCodeOnlyWasmSpec), null);
+  assert.equal(parsedContract.ok, true);
+  const rawContractObj = {
+    kind: "obj" as const,
+    keys: ["schema", "memory", "abi"],
+    values: [
+      { kind: "str" as const, value: "zerolang-wasm-contract-v1" },
+      {
+        kind: "obj" as const,
+        keys: ["side_effect_class"],
+        values: [{ kind: "str" as const, value: "mem_write" }],
+      },
+      { kind: "obj" as const, keys: [], values: [] },
+    ],
+  };
+  const raw = classifyRawSpecMemoryCoupling(JSON.stringify(returnCodeOnlyWasmSpec), rawContractObj);
+  assert.equal(raw.writeBlind, true, "return-code-only Wasm writer must be write-blind");
+  assert.equal(raw.safetyOnly, true, "return-code-only Wasm writer must be classified safety-only");
+
+  // Parsed RoutineSpec classifier + evaluateSpecStrength
+  const parsed = mustParseSpec(returnCodeOnlyWasmSpec);
+  const coupling = classifySpecMemoryCoupling(parsed, null, wasmWriteContract.memory.side_effect_class);
+  assert.equal(coupling.safetyOnly, true);
+  assert.ok(coupling.unreferencedWritePtrs.includes("dst"), "integer address param must be flagged");
+
+  const strength = evaluateSpecStrength({
+    spec: parsed,
+    solver: "none",
+    contractSideEffectClass: wasmWriteContract.memory.side_effect_class,
+  });
+  assert.equal(strength.ok, false);
+  assert.equal(strength.code, "spec-write-blind");
+  assert.equal(strength.classification, "safety-only");
+
+  // Positive control: Wasm writer whose spec constrains post-memory at dst is memory-coupled.
+  const coupledWasmSpec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "dst", kind: "ptr", elem: "u8", access: "write", span_param: "count" },
+      { name: "src", kind: "ptr", elem: "u8", access: "read", span_param: "count" },
+      { name: "count", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "rc", sort: "u32" }],
+    requires: [],
+    ensures: [
+      { op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u32", v: 0 } },
+      {
+        op: "forall_u64",
+        var: "j",
+        lo: { op: "lit", sort: "u64", v: 0 },
+        hi: { op: "zext", target: "u64", x: { op: "param", name: "count" } },
+        body: {
+          op: "eq",
+          a: { op: "load_u8", mem: "post", ptr: "dst", off: { op: "var", name: "j" } },
+          b: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "var", name: "j" } },
+        },
+      },
+    ],
+  };
+  const rawOk = classifyRawSpecMemoryCoupling(JSON.stringify(coupledWasmSpec), rawContractObj);
+  assert.equal(rawOk.writeBlind, false);
+  assert.equal(rawOk.safetyOnly, false);
+
+  const strengthOk = evaluateSpecStrength({
+    spec: mustParseSpec(coupledWasmSpec),
+    solver: "none",
+    contractSideEffectClass: wasmWriteContract.memory.side_effect_class,
+  });
+  assert.equal(strengthOk.ok, true);
+  assert.equal(strengthOk.classification, "memory-coupled");
+
+  // End-to-end CLI check: `zero spec-strength --spec ... --contract ... --solver none`
+  const cliDir = mkdtempSync(join(tmpdir(), "zerolang-wasm-writer-cli-"));
+  try {
+    const specFile = join(cliDir, "spec.json");
+    const contractFile = join(cliDir, "contract.json");
+    writeFileSync(specFile, JSON.stringify(returnCodeOnlyWasmSpec, null, 2), "utf8");
+    writeFileSync(contractFile, JSON.stringify(wasmWriteContract, null, 2), "utf8");
+    const cliRun = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-strength", "--spec", specFile, "--contract", contractFile, "--solver", "none", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.notEqual(cliRun.status, 0, "CLI spec-strength must refuse return-code-only Wasm writer");
+    const parsedCli = JSON.parse(cliRun.stdout) as SpecStrengthReport;
+    assert.equal(parsedCli.ok, false);
+    assert.equal(parsedCli.code, "spec-write-blind");
+    assert.equal(parsedCli.classification, "safety-only");
+
+    // Negative control: malformed Wasm contract containing only schema MUST fail closed on both spec-strength and spec-check.
+    const badContractFile = join(cliDir, "bad-wasm-contract.json");
+    writeFileSync(badContractFile, JSON.stringify({ schema: "zerolang-wasm-contract-v1" }), "utf8");
+    for (const cmd of ["spec-strength", "spec-check"] as const) {
+      const args =
+        cmd === "spec-strength"
+          ? [join(ROOT, "src/cli.ts"), cmd, "--spec", specFile, "--contract", badContractFile, "--solver", "none", "--json"]
+          : [join(ROOT, "src/cli.ts"), cmd, "--spec", specFile, "--contract", badContractFile, "--json"];
+      const badRun = spawnSync(process.execPath, args, { cwd: ROOT, encoding: "utf8" });
+      assert.notEqual(badRun.status, 0, `${cmd} must refuse malformed zerolang-wasm-contract-v1`);
+      const badParsed = JSON.parse(badRun.stdout) as { ok: boolean; code: string };
+      assert.equal(badParsed.ok, false);
+      assert.equal(badParsed.code, "contract-invalid");
+    }
+
+    // Threaded Wasm target check: --target wasm32-threads accepts matching wasm32-browser-threads contract and rejects non-threaded wasm32-browser.
+    const threadedContractFile = join(cliDir, "threaded-wasm-contract.json");
+    writeFileSync(
+      threadedContractFile,
+      JSON.stringify({
+        ...wasmWriteContract,
+        target: "wasm32-browser-threads",
+        isa_profile: "zerolang-wasm32-browser-threads-v1",
+        worker_only: true,
+        memory: { shared: true, min_pages: 1, max_pages: 1, side_effect_class: "mem_write" },
+      }),
+      "utf8",
+    );
+    const threadedOk = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-check", "--target", "wasm32-threads", "--spec", specFile, "--contract", threadedContractFile, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.equal(threadedOk.status, 0, `spec-check --target wasm32-threads should accept matching threaded contract: ${threadedOk.stdout}`);
+    const threadedMismatch = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-check", "--target", "wasm32-threads", "--spec", specFile, "--contract", contractFile, "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.notEqual(threadedMismatch.status, 0, "spec-check --target wasm32-threads must reject non-threaded wasm32-browser contract");
+    assert.equal((JSON.parse(threadedMismatch.stdout) as { code: string }).code, "spec-target-mismatch");
+
+    // Reject test: post-memory reference through a read-only pointer must NOT bypass the contract-write fallback
+    // when destination is still integer-typed (no declared writable pointer), and determinacy must cover linear memory.
+    const readonlyPostBypassSpec = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "dst", kind: "int", sort: "u32" },
+        { name: "src", kind: "ptr", elem: "u8", access: "read", span_param: "count" },
+        { name: "count", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "rc", sort: "u32" }],
+      requires: [{ op: "ugt", a: { op: "param", name: "count" }, b: { op: "lit", sort: "u32", v: 0 } }],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u32", v: 0 } },
+        {
+          op: "eq",
+          a: { op: "load_u8", mem: "post", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+          b: { op: "load_u8", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+        },
+      ],
+    };
+
+    const rawBypass = classifyRawSpecMemoryCoupling(JSON.stringify(readonlyPostBypassSpec), rawContractObj);
+    assert.equal(rawBypass.writeBlind, true, "post load on read-only ptr must not satisfy mem_write coupling");
+    assert.equal(rawBypass.safetyOnly, true, "writer without declared writable ptr must be safety-only");
+
+    const parsedBypass = mustParseSpec(readonlyPostBypassSpec);
+    const bypassCoupling = classifySpecMemoryCoupling(parsedBypass, null, "mem_write");
+    assert.equal(bypassCoupling.safetyOnly, true);
+    assert.ok(bypassCoupling.unreferencedWritePtrs.includes("dst"), "integer dst param must be flagged as unreferenced");
+
+    const bypassQueries = buildSpecStrengthQueries(parsedBypass, undefined, "mem_write");
+    assert.equal(bypassQueries.ok, true);
+    if (bypassQueries.ok) {
+      assert.ok(
+        bypassQueries.queries.some((q) => q.name === "spec_determinacy_mem_linear_memory"),
+        "determinacy must emit linear-memory output query when contract writes memory with no declared write pointer",
+      );
+      const detQ = bypassQueries.queries.find((q) => q.name === "spec_determinacy");
+      assert.ok(detQ !== undefined && detQ.smt2.includes("diff_addr_linear_memory"));
+    }
+
+    const bypassStrength = evaluateSpecStrength({
+      spec: parsedBypass,
+      solver: HAS_Z3 ? "z3" : "none",
+      contractSideEffectClass: "mem_write",
+    });
+    assert.equal(bypassStrength.ok, false);
+    assert.equal(bypassStrength.code, "spec-write-blind");
+    assert.equal(bypassStrength.classification, "safety-only");
+    if (HAS_Z3) {
+      const memDet = bypassStrength.queries.find((q) => q.name === "spec_determinacy_mem_linear_memory");
+      assert.ok(memDet !== undefined, "live Z3 run must execute spec_determinacy_mem_linear_memory");
+      assert.equal(memDet.status, "sat", "unconstrained linear memory output must be nondeterministic (sat)");
+      assert.equal(memDet.ok, false);
+    }
+
+    const bypassSpecFile = join(cliDir, "readonly-post-bypass-spec.json");
+    writeFileSync(bypassSpecFile, JSON.stringify(readonlyPostBypassSpec, null, 2), "utf8");
+    const bypassCli = spawnSync(
+      process.execPath,
+      [join(ROOT, "src/cli.ts"), "spec-strength", "--spec", bypassSpecFile, "--contract", contractFile, "--solver", "none", "--json"],
+      { cwd: ROOT, encoding: "utf8" },
+    );
+    assert.notEqual(bypassCli.status, 0, "CLI spec-strength must refuse read-only-ptr post-memory bypass");
+    const bypassCliParsed = JSON.parse(bypassCli.stdout) as SpecStrengthReport;
+    assert.equal(bypassCliParsed.ok, false);
+    assert.equal(bypassCliParsed.code, "spec-write-blind");
+    assert.equal(bypassCliParsed.classification, "safety-only");
+  } finally {
+    rmSync(cliDir, { recursive: true, force: true });
+  }
+});

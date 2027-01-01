@@ -1,0 +1,9 @@
+; yaml/is_ws (linux-x86_64, zerolang-leaf-v1)
+; rdi = b (u8) -> rax = 1 if SP (0x20) or HTAB (0x09), else 0
+0000: 31 c0          ; xor eax, eax
+0002: 40 80 ff 20    ; cmp dil, 0x20
+0006: 74 06          ; je yes
+0008: 40 80 ff 09    ; cmp dil, 0x09
+000c: 75 02          ; jne done
+000e: ff c0          ; yes: inc eax
+0010: c3             ; done: ret

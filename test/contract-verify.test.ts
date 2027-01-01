@@ -1075,6 +1075,9 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   // Phase 0 PR-02a (`zerolang-neon-arm64-v1` multi-dim span / countdown); verified under their own profiles by `zero catalog verify --dir`.
   { id: "img-arm64/aa_resolve", code: "contract-unsupported" },
   { id: "img-arm64/linear_to_srgb", code: "non-monotone-back-edge" },
+  // Stdlib Area 18 (`yaml`) `zerolang-func-v2` x86-64 routines (>128B leaf v1 cap).
+  { id: "yaml/block_scalar_hdr", code: "capacity-overflow" },
+  { id: "yaml/classify_line", code: "capacity-overflow" },
   // Wave 1B PR-12b (Jelly soft-body jiggle + SDF blade/CSG: `zerolang-simd-v1` > 128B x86-64);
   // all 4 arm64 ports prove even under v1 `verifyLeaf`, and all 8 native bundles are clean in shadow-IR.
   { id: "phys/softbody_jiggle_step_f32", code: "capacity-overflow" },
