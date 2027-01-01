@@ -1,0 +1,317 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "short_zero_and_small_default_probs",
+      "buffers": {
+        "inp": "0000000000000000",
+        "st": "00000000000000000000000000000000",
+        "pr": "a280e192ac93d6279c8081844b91b2ceeffefea480ccaa77eb8ce6e48082824a94b4cbecfefe",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 8
+        },
+        "in_len": 8,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "00000000",
+        "st": "02000000000000008600000004000000"
+      }
+    },
+    {
+      "name": "short_nonzero_signed_default_probs",
+      "buffers": {
+        "inp": "9a3cf1058842deadbeef",
+        "st": "00000000000000000000000000000000",
+        "pr": "a280e192ac93d6279c8081844b91b2ceeffefea480ccaa77eb8ce6e48082824a94b4cbecfefe",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 10
+        },
+        "in_len": 10,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "f6ff0800",
+        "st": "03000000c4330000e400000002000000"
+      }
+    },
+    {
+      "name": "long_implicit_bit3_8_to_15",
+      "buffers": {
+        "inp": "c001800240000000",
+        "st": "00000000000000000000000000000000",
+        "pr": "8080808080808080808080808080808080808080808080808080808080808080808080808080",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 8
+        },
+        "in_len": 8,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "4200fcff",
+        "st": "04000000040a0000fe00000001000000"
+      }
+    },
+    {
+      "name": "long_explicit_bit3_high_bits",
+      "buffers": {
+        "inp": "fffefdfcfbfa0000",
+        "st": "00000000000000000000000000000000",
+        "pr": "8080808080808080808080808080808080808080808080808080808080808080808080808080",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 8
+        },
+        "in_len": 8,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "ceff12f8",
+        "st": "05000000fbf60000fe00000000000000"
+      }
+    },
+    {
+      "name": "long_explicit_bit3_zero_bit3",
+      "buffers": {
+        "inp": "e3a59c41778899aa",
+        "st": "00000000000000000000000000000000",
+        "pr": "8080808080808080808080808080808080808080808080808080808080808080808080808080",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 8
+        },
+        "in_len": 8,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "36023afc",
+        "st": "0500000077330000fe00000000000000"
+      }
+    },
+    {
+      "name": "streaming_resume_state",
+      "buffers": {
+        "inp": "9a3cf1058842deadbeef",
+        "st": "03000000c4330000e400000002000000",
+        "pr": "a280e192ac93d6279c8081844b91b2ceeffefea480ccaa77eb8ce6e48082824a94b4cbecfefe",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 10
+        },
+        "in_len": 10,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": 0
+      },
+      "post": {
+        "out": "0200feff",
+        "st": "040000000a2e00008800000001000000"
+      }
+    },
+    {
+      "name": "reject_zero_mv_prob",
+      "buffers": {
+        "inp": "9a3cf105",
+        "st": "00000000000000000000000000000000",
+        "pr": "a280e192ac93d6279c8081844b91b2ceeffefea480ccaa77eb00e6e48082824a94b4cbecfefe",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 4
+        },
+        "in_len": 4,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out": "deadbeef",
+        "st": "00000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "reject_invalid_range_below_128",
+      "buffers": {
+        "inp": "9a3cf105",
+        "st": "02000000640000006400000000000000",
+        "pr": "a280e192ac93d6279c8081844b91b2ceeffefea480ccaa77eb8ce6e48082824a94b4cbecfefe",
+        "out": "deadbeef"
+      },
+      "params": {
+        "in_buf": {
+          "buffer": "inp",
+          "offset": 0,
+          "len": 4
+        },
+        "in_len": 4,
+        "state_io": {
+          "buffer": "st",
+          "offset": 0,
+          "len": 16
+        },
+        "mv_probs": {
+          "buffer": "pr",
+          "offset": 0,
+          "len": 38
+        },
+        "out_mv": {
+          "buffer": "out",
+          "offset": 0,
+          "len": 4
+        }
+      },
+      "returns": {
+        "status": -1
+      },
+      "post": {
+        "out": "deadbeef",
+        "st": "02000000640000006400000000000000"
+      }
+    }
+  ]
+}
