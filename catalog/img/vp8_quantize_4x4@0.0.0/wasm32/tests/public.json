@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "quantize_mixed_dc_ac_fc0",
+      "mem_writes": [
+        { "offset": 65536, "hex": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff" },
+        { "offset": 66048, "hex": "0e00000014000000070000000a00000000000000000000000000000000000000" },
+        { "offset": 131072, "hex": "0000000000000000000000000000000000000000000000000000000000000000" },
+        { "offset": 196608, "hex": "0000000000000000000000000000000000000000000000000000000000000000" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:10" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "0900feff0200ffff03000100ffff0000feff0100000000000100000000000000" },
+        { "offset": 196608, "hex": "7e00d8ff2800ecff3c001400ecff0000d8ff1400000000001400000000000000" }
+      ]
+    },
+    {
+      "name": "quantize_skip_dc_fc1",
+      "mem_writes": [
+        { "offset": 65536, "hex": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff" },
+        { "offset": 66048, "hex": "0e00000014000000070000000a00000001000000000000000000000000000000" },
+        { "offset": 131072, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" },
+        { "offset": 196608, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:9" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "0000feff0200ffff03000100ffff0000feff0100000000000100000000000000" },
+        { "offset": 196608, "hex": "0000d8ff2800ecff3c001400ecff0000d8ff1400000000001400000000000000" }
+      ]
+    },
+    {
+      "name": "quantize_extreme_clamp_2047_and_i16",
+      "mem_writes": [
+        { "offset": 65536, "hex": "ff7f0080ff7f0080000000000000000000000000000000000000000000000000" },
+        { "offset": 66048, "hex": "0100000064000000000000006300000000000000000000000000000000000000" },
+        { "offset": 131072, "hex": "0000000000000000000000000000000000000000000000000000000000000000" },
+        { "offset": 196608, "hex": "0000000000000000000000000000000000000000000000000000000000000000" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:4" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "ff07b8fe4801b8fe000000000000000000000000000000000000000000000000" },
+        { "offset": 196608, "hex": "ff070080ff7f0080000000000000000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "quantize_all_zero_deadzone",
+      "mem_writes": [
+        { "offset": 65536, "hex": "0300feff0400fcff00000100ffff020000000000000000000000000000000000" },
+        { "offset": 66048, "hex": "0a0000000a000000040000000400000000000000000000000000000000000000" },
+        { "offset": 131072, "hex": "1111111111111111111111111111111111111111111111111111111111111111" },
+        { "offset": 196608, "hex": "2222222222222222222222222222222222222222222222222222222222222222" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "0000000000000000000000000000000000000000000000000000000000000000" },
+        { "offset": 196608, "hex": "0000000000000000000000000000000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "invalid_dc_q_zero_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff" },
+        { "offset": 66048, "hex": "0000000014000000000000000a00000000000000000000000000000000000000" },
+        { "offset": 131072, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+        { "offset": 196608, "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+        { "offset": 196608, "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      ]
+    },
+    {
+      "name": "invalid_bias_ge_q_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff" },
+        { "offset": 66048, "hex": "0e00000014000000070000001400000000000000000000000000000000000000" },
+        { "offset": 131072, "hex": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" },
+        { "offset": 196608, "hex": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" },
+        { "offset": 196608, "hex": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+      ]
+    },
+    {
+      "name": "invalid_first_coeff_2_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "7800d3ff1e00f4ff40001600eeff0900dfff0f000700fcff0b00f8ff0300feff" },
+        { "offset": 66048, "hex": "0e00000014000000070000000a00000002000000000000000000000000000000" },
+        { "offset": 131072, "hex": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
+        { "offset": 196608, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:66048", "i32:131072", "i32:196608"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 131072, "hex": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" },
+        { "offset": 196608, "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff" }
+      ]
+    }
+  ]
+}

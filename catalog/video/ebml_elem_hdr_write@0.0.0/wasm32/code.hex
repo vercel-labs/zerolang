@@ -1,0 +1,62 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                              ; (i32, i32, i32) -> i32
+0012: 03 02                                                                ; function section
+0014: 01 00                                                                ; 1 func: type 0
+0016: 05 04                                                                ; memory section
+0018: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001c: 07 20                                                                ; export section
+001e: 02                                                                   ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0028: 13 65 62 6d 6c 5f 65 6c 65 6d 5f 68 64 72 5f 77 72 69 74 65 00 00    ; export "ebml_elem_hdr_write" func 0
+003e: 0a ec 04                                                             ; code section
+0041: 01                                                                   ; 1 body
+0042: e9 04                                                                ; body size
+0044: 02 04 7f 04 7e                                                       ; locals: 3=id_len,4=sz_len,5=sw,6=is_unk(i32); 7=eid,8=dsz,9=marker,10=enc(i64)
+0049: 20 00 41 80 80 02 4b 04 40 41 7f 0f 0b                               ; if dst >u 32768 return -1
+0056: 20 02 41 80 80 02 4b 04 40 41 7f 0f 0b                               ; if hdr_in >u 32768 return -1
+0063: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                                  ; if cap >u 4096 return -1
+006f: 20 02 29 00 10 22 09 42 08 56 04 40 41 7f 0f 0b                      ; sw64 = hdr[16..24]; if sw64 >u 8 return -1
+007f: 20 09 a7 21 05                                                       ; sw = i32.wrap(sw64)
+0084: 20 02 29 00 00 21 07                                                 ; eid = hdr[0..8]
+008b: 20 02 29 00 08 21 08                                                 ; dsz = hdr[8..16]
+0092: 41 00 21 03                                                          ; id_len = 0
+0096: 41 01 20 03 20 07 42 81 01 7d 42 fd 00 58 1b 21 03                   ; if (eid - 0x81) <=u 0x7d: id_len = 1
+00a7: 41 02 20 03 20 07 42 81 80 01 7d 42 fd ff 00 58 1b 21 03             ; if (eid - 0x4001) <=u 0x3ffd: id_len = 2
+00ba: 41 03 20 03 20 07 42 81 80 80 01 7d 42 fd ff ff 00 58 1b 21 03       ; if (eid - 0x200001) <=u 0x1ffffd: id_len = 3
+00cf: 41 04 20 03 20 07 42 81 80 80 80 01 7d 42 fd ff ff ff 00 58 1b 21 03 ; if (eid - 0x10000001) <=u 0x0ffffffd: id_len = 4
+00e6: 20 03 45 04 40 41 7f 0f 0b                                           ; if id_len == 0 return -1
+00ef: 20 08 42 7f 51 21 06                                                 ; is_unk = (dsz == -1)
+00f6: 41 08 21 04                                                          ; sz_len = 8 (min width candidate)
+00fa: 41 07 20 04 20 08 42 fe ff ff ff ff ff ff 00 58 1b 21 04             ; sz_len = select(7, sz_len, dsz <=u 0x1fffffffffffe)
+010d: 41 06 20 04 20 08 42 fe ff ff ff ff ff 00 58 1b 21 04                ; sz_len = select(6, sz_len, dsz <=u 0x3fffffffffe)
+011f: 41 05 20 04 20 08 42 fe ff ff ff ff 00 58 1b 21 04                   ; sz_len = select(5, sz_len, dsz <=u 0x7fffffffe)
+0130: 41 04 20 04 20 08 42 fe ff ff ff 00 58 1b 21 04                      ; sz_len = select(4, sz_len, dsz <=u 0x0ffffffe)
+0140: 41 03 20 04 20 08 42 fe ff ff 00 58 1b 21 04                         ; sz_len = select(3, sz_len, dsz <=u 0x1ffffe)
+014f: 41 02 20 04 20 08 42 fe ff 00 58 1b 21 04                            ; sz_len = select(2, sz_len, dsz <=u 0x3ffe)
+015d: 41 01 20 04 20 08 42 fe 00 58 1b 21 04                               ; sz_len = select(1, sz_len, dsz <=u 0x7e)
+016a: 20 05 20 04 20 05 1b 21 04                                           ; w_norm = select(sw, w_min, sw != 0)
+0173: 20 05 41 08 20 05 1b 20 04 20 06 1b 21 04                            ; sz_len = select(w_unk, w_norm, is_unk)
+0181: 42 01 20 04 41 07 6c ad 86 21 09                                     ; marker = 1 << (7 * sz_len)
+018c: 20 06 45 20 08 20 09 42 01 7d 5a 71 04 40 41 7f 0f 0b                ; if (!is_unk) & (dsz >=u marker - 1) return -1
+019e: 20 09 20 09 7c 42 01 7d 20 09 20 08 84 20 06 1b 21 0a                ; enc = select(marker+marker-1, marker|dsz, is_unk)
+01b0: 20 01 20 03 20 04 6a 49 04 40 41 7f 0f 0b                            ; if cap <u (id_len + sz_len) return -1
+01be: 20 07 41 08 20 03 6b 41 03 74 ad 86 21 07                            ; eid <<= (8 - id_len) * 8
+01cc: 20 00 20 07 42 38 88 3c 00 00                                        ; dst[0] = eid >>u 56
+01d6: 20 03 41 02 4f 04 40 20 00 20 07 42 30 88 3c 00 01                   ; if id_len >= 2: dst[1]
+01e7: 20 03 41 03 4f 04 40 20 00 20 07 42 28 88 3c 00 02                   ; if id_len >= 3: dst[2]
+01f8: 20 03 41 04 4f 04 40 20 00 20 07 42 20 88 3c 00 03                   ; if id_len >= 4: dst[3]
+0209: 0b 0b 0b                                                             ; end 3 nested ifs
+020c: 20 00 20 03 6a 21 05                                                 ; p = dst + id_len
+0213: 20 0a 41 08 20 04 6b 41 03 74 ad 86 21 0a                            ; enc <<= (8 - sz_len) * 8
+0221: 20 05 20 0a 42 38 88 3c 00 00                                        ; p[0] = enc >>u 56
+022b: 20 04 41 02 4f 04 40 20 05 20 0a 42 30 88 3c 00 01                   ; if sz_len >= 2: p[1]
+023c: 20 04 41 03 4f 04 40 20 05 20 0a 42 28 88 3c 00 02                   ; if sz_len >= 3: p[2]
+024d: 20 04 41 04 4f 04 40 20 05 20 0a 42 20 88 3c 00 03                   ; if sz_len >= 4: p[3]
+025e: 20 04 41 05 4f 04 40 20 05 20 0a 42 18 88 3c 00 04                   ; if sz_len >= 5: p[4]
+026f: 20 04 41 06 4f 04 40 20 05 20 0a 42 10 88 3c 00 05                   ; if sz_len >= 6: p[5]
+0280: 20 04 41 07 4f 04 40 20 05 20 0a 42 08 88 3c 00 06                   ; if sz_len >= 7: p[6]
+0291: 20 04 41 08 4f 04 40 20 05 20 0a 3c 00 07                            ; if sz_len >= 8: p[7]
+029f: 0b 0b 0b 0b 0b 0b 0b                                                 ; end 7 nested ifs
+02a6: 20 03 20 04 6a 0f 0b                                                 ; return id_len + sz_len; end

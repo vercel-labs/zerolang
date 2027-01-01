@@ -1,0 +1,377 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "kind": "routine",
+  "area": "video",
+  "name": "webm_cues_parse",
+  "version": "0.0.0",
+  "arches": {
+    "x86_64": {
+      "id": "video/webm_cues_parse",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "video/webm_cues_parse",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:ae874789b68f213e120c690b6a9088b4105cfb5cdcb28a2792428df1b11108c4",
+        "code_bytes": 1088,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "src",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rsi"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "rdx",
+              "name": "cues_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "rcx"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "rcx",
+              "name": "cues_cap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "rc",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 2048
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rdi",
+            "rsi",
+            "rdx",
+            "rbx",
+            "rbp",
+            "rsp",
+            "r12",
+            "r13",
+            "r14",
+            "r15"
+          ],
+          "stack_bytes": 128,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 1048576
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "video/ebml_elem_hdr_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:79d9dd98a05702c34b093e7bc572f2d2b12f39e0f50dfcc38ded57d129b0c8c2",
+            "slot_index": 0
+          }
+        ]
+      },
+      "files": {
+        "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
+        "tests/public.json": "sha256:99beafd92e5645b5dc25b2d110ed6f99de0bafa1dc7a061d11c90594e81b1cca",
+        "x86_64/code.hex": "sha256:68dc01eabb41170dd7a3ca9c902173a3b5c5a906f707e58399ac59fadb34b2f0"
+      },
+      "bundle_digest": "sha256:b641ab007792558cbec29be8c0a82643d2eb8e514e11eb2eb04f0373e9d6f107",
+      "tests_digest": "sha256:6758bb2498f3b03526f92df17d37e8db988e40f31f1b4634b42cb0187a610159"
+    },
+    "arm64": {
+      "id": "video-arm64/webm_cues_parse",
+      "contract": {
+        "schema": "zerolang-contract-v2",
+        "id": "video-arm64/webm_cues_parse",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:987848d2e61a461c54e6446cda6153e575b21f452d3c1ac82d4db67212ac5f7e",
+        "code_bytes": 988,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "src",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x1"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "len",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 1048576
+            },
+            {
+              "reg": "x2",
+              "name": "cues_out",
+              "kind": "ptr",
+              "access": "write",
+              "regions": [
+                "arena"
+              ],
+              "span_bytes": {
+                "op": "param",
+                "reg": "x3"
+              },
+              "align": 1,
+              "nullable": false
+            },
+            {
+              "reg": "x3",
+              "name": "cues_cap",
+              "kind": "int",
+              "width": 64,
+              "signed": false,
+              "min": 0,
+              "max": 65536
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "rc",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 2048
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x1",
+            "x2",
+            "x3",
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 1048576
+          }
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "video-arm64/ebml_elem_hdr_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:ac504996f39ab95ed100a221865c30d5cce1c893413007d086d9554fb68fe88b",
+            "slot_index": 0
+          }
+        ]
+      },
+      "files": {
+        "arm64/code.hex": "sha256:539fb18cf7505e90c15dceb0fb7360bcad9e69a8d09120fec07f2c30da4f8bd9",
+        "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
+        "tests/public.json": "sha256:99beafd92e5645b5dc25b2d110ed6f99de0bafa1dc7a061d11c90594e81b1cca"
+      },
+      "bundle_digest": "sha256:a3bf2ce14c0cbec43e9fdc454ed1a37ae9457407aad972f1ba5a2b18154785e0",
+      "tests_digest": "sha256:6758bb2498f3b03526f92df17d37e8db988e40f31f1b4634b42cb0187a610159"
+    },
+    "wasm32": {
+      "id": "video-wasm/webm_cues_parse",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "video-wasm/webm_cues_parse",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:503123120113301feb93766ac4ad5742c4db2bf21a25c34f1f6b56948d193b48",
+        "code_bytes": 1273,
+        "export": "webm_cues_parse",
+        "abi": {
+          "params": [
+            {
+              "index": 0,
+              "name": "src",
+              "type": "i32"
+            },
+            {
+              "index": 1,
+              "name": "len",
+              "type": "i32"
+            },
+            {
+              "index": 2,
+              "name": "cues_out",
+              "type": "i32"
+            },
+            {
+              "index": 3,
+              "name": "cues_cap",
+              "type": "i32"
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "rc",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "shared": false,
+          "min_pages": 256,
+          "max_pages": 256,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 1048576
+        }
+      },
+      "deps": {
+        "schema": "zerolang-deps-v1",
+        "deps": [
+          {
+            "id": "video-wasm/ebml_elem_hdr_parse",
+            "version": "0.0.0",
+            "bundle_digest": "sha256:17605a192f35c437fc45555cc02298cecabbcf63927af19c33b6ca4e873d3dc6",
+            "slot_index": 0
+          }
+        ]
+      },
+      "files": {
+        "intent.md": "sha256:8db99afde52a34de19086eee818397c2762c1d16b070e0ccb713a893bc6d8285",
+        "wasm32/code.hex": "sha256:a904a87c2729621920ee7ac796044a797878f37a5381960189753426bc48d49a",
+        "wasm32/proof.json": "sha256:1a93b77323d0a6bd7fae8827fe996c40ef0ab36bb1274283abbe2bc00301af56",
+        "wasm32/spec.json": "sha256:14479aff96143fcd4988ff579fa22def9eeaae6c8891544147d5d1a69277cb81",
+        "wasm32/tests/public.json": "sha256:52d8088bbc5a56b8848623ac3803910e2ec6b763bc484e1e762820ca3bc7f11a"
+      },
+      "bundle_digest": "sha256:adf155a048bd8f07c330159286e1ce646dc56e9d1e8f9dd010fb2e4fd8efb4e4",
+      "tests_digest": "sha256:d92a9a2ef2c1c88ea7c5e6d5fc98ee7cd50494da7a900caeff7cc5094d8453ec",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint src/cues_out): cue_cnt in {-1, 0..2048}, OOB -> -1 + mem_unchanged_all, len == 0 -> 0 + mem_unchanged_all, exact 13-byte CuePoint decode witness (CueTime=5, CueTrack=1, CueClusterPosition=42 -> cue_cnt=1, cues_out[0..31]=(5, 42, 0, 1, 0)), and termination of the monotone EBML loop and all 4 VINT/BE-uint inner loops; multi-cue tables and unknown elements are additionally verified by the concrete test suite."
+    }
+  }
+}

@@ -454,10 +454,13 @@
       "files": {
         "intent.md": "sha256:f692d6730a6bf5f11e916d6bc61985f5b715ea9fb75f11c0829c7727db96fe8e",
         "wasm32/code.hex": "sha256:f27140310bac7fde61878d23f574ff50fdb0aa816cfb282e664cf7b1fee532ed",
+        "wasm32/proof.json": "sha256:73aec1bb4ff56d82aabc720e122406b0ff6063f275bf96b60a01060c3331c8c3",
+        "wasm32/spec.json": "sha256:c9c6698972606d533c306b774088a381f90f366f4d431e9b09a52935cb34a19d",
         "wasm32/tests/public.json": "sha256:640b7c21c41e42bb704a8ae63b335129d833bc07b430a1fbc9259076b4cf67df"
       },
-      "bundle_digest": "sha256:4c0b4b066c84bb68b6f75512931dbb61c31fd0fdc1a96e1c999c18bcbf8f0f28",
-      "tests_digest": "sha256:36fd67e20205dc76b6b88c37d67880e9e8bb16ab1796c769b651c82b2b77001a"
+      "bundle_digest": "sha256:ff6768eb8e43e8a31b187d3e85a54f29a7809db4a8387658548a94b1f2bf5721",
+      "tests_digest": "sha256:36fd67e20205dc76b6b88c37d67880e9e8bb16ab1796c769b651c82b2b77001a",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_x/gids/advances/kern_buf in 64KiB): frame_outside(out_x, 0, okB ? count*4 : 0), OOB/over-cap -> INT32_MIN + mem_unchanged_all, count==0 && kern_len==0 -> 0 + mem_unchanged_all, exact 2-glyph 'AV' kerning witness (gids=[65,86], adv=[600,500], kern=-50 -> out_x=[0,550], pen_x=1050), and nested loop termination; multi-pair kern tables and longer runs are additionally verified by the concrete test suite."
     }
   }
 }

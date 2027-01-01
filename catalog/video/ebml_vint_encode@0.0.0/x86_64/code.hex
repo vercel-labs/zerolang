@@ -1,0 +1,115 @@
+0000: 48 83 f9 08                    ; cmp rcx, 8
+0004: 0f 87 04 02 00 00              ; ja fail
+000a: 48 8b 02                       ; mov rax, qword [rdx]
+000d: 48 83 f8 ff                    ; cmp rax, -1
+0011: 75 25                          ; jne normal
+0013: 49 89 c9                       ; mov r9, rcx
+0016: 4d 85 c9                       ; test r9, r9
+0019: 75 06                          ; jnz unk_got_w
+001b: 41 b9 08 00 00 00              ; mov r9d, 8
+0021: 41 6b c9 07                    ; unk_got_w: imul ecx, r9d, 7
+0025: 41 b8 01 00 00 00              ; mov r8d, 1
+002b: 49 d3 e0                       ; shl r8, cl
+002e: 4f 8d 44 00 ff                 ; lea r8, [r8+r8-1]
+0033: e9 d5 00 00 00                 ; jmp check_cap
+0038: 48 85 c9                       ; normal: test rcx, rcx
+003b: 0f 85 ac 00 00 00              ; jnz fixed_w
+0041: 41 b9 01 00 00 00              ; mov r9d, 1
+0047: 48 83 f8 7e                    ; cmp rax, 0x7e
+004b: 0f 86 9f 00 00 00              ; jbe got_norm_w
+0051: 41 b9 02 00 00 00              ; mov r9d, 2
+0057: 48 3d fe 3f 00 00              ; cmp rax, 0x3ffe
+005d: 0f 86 8d 00 00 00              ; jbe got_norm_w
+0063: 41 b9 03 00 00 00              ; mov r9d, 3
+0069: 48 3d fe ff 1f 00              ; cmp rax, 0x1ffffe
+006f: 0f 86 7b 00 00 00              ; jbe got_norm_w
+0075: 41 b9 04 00 00 00              ; mov r9d, 4
+007b: 48 3d fe ff ff 0f              ; cmp rax, 0x0ffffffe
+0081: 0f 86 69 00 00 00              ; jbe got_norm_w
+0087: 41 b9 05 00 00 00              ; mov r9d, 5
+008d: 49 ba fe ff ff ff 07 00 00 00  ; mov r10, 0x7fffffffe
+0097: 4c 39 d0                       ; cmp rax, r10
+009a: 0f 86 50 00 00 00              ; jbe got_norm_w
+00a0: 41 b9 06 00 00 00              ; mov r9d, 6
+00a6: 49 ba fe ff ff ff ff 03 00 00  ; mov r10, 0x3fffffffffe
+00b0: 4c 39 d0                       ; cmp rax, r10
+00b3: 0f 86 37 00 00 00              ; jbe got_norm_w
+00b9: 41 b9 07 00 00 00              ; mov r9d, 7
+00bf: 49 ba fe ff ff ff ff ff 01 00  ; mov r10, 0x1fffffffffffe
+00c9: 4c 39 d0                       ; cmp rax, r10
+00cc: 0f 86 1e 00 00 00              ; jbe got_norm_w
+00d2: 41 b9 08 00 00 00              ; mov r9d, 8
+00d8: 49 ba fe ff ff ff ff ff ff 00  ; mov r10, 0xfffffffffffffe
+00e2: 4c 39 d0                       ; cmp rax, r10
+00e5: 0f 87 23 01 00 00              ; ja fail
+00eb: eb 03                          ; jmp got_norm_w
+00ed: 49 89 c9                       ; fixed_w: mov r9, rcx
+00f0: 41 6b c9 07                    ; got_norm_w: imul ecx, r9d, 7
+00f4: 41 b8 01 00 00 00              ; mov r8d, 1
+00fa: 49 d3 e0                       ; shl r8, cl
+00fd: 4d 8d 50 ff                    ; lea r10, [r8-1]
+0101: 4c 39 d0                       ; cmp rax, r10
+0104: 0f 83 04 01 00 00              ; jae fail
+010a: 49 09 c0                       ; or r8, rax
+010d: 4c 39 ce                       ; check_cap: cmp rsi, r9
+0110: 0f 82 f8 00 00 00              ; jb fail
+0116: b9 08 00 00 00                 ; mov ecx, 8
+011b: 44 29 c9                       ; sub ecx, r9d
+011e: c1 e1 03                       ; shl ecx, 3
+0121: 49 d3 e0                       ; shl r8, cl
+0124: 48 83 fe 01                    ; cmp rsi, 1
+0128: 0f 82 e0 00 00 00              ; jb fail
+012e: 4d 89 c2                       ; mov r10, r8
+0131: 49 c1 ea 38                    ; shr r10, 56
+0135: 44 88 17                       ; mov byte [rdi], r10b
+0138: 49 83 f9 02                    ; cmp r9, 2
+013c: 0f 82 c8 00 00 00              ; jb done
+0142: 48 83 fe 02                    ; cmp rsi, 2
+0146: 0f 82 c2 00 00 00              ; jb fail
+014c: 4d 89 c2                       ; mov r10, r8
+014f: 49 c1 ea 30                    ; shr r10, 48
+0153: 44 88 57 01                    ; mov byte [rdi+1], r10b
+0157: 49 83 f9 03                    ; cmp r9, 3
+015b: 0f 82 a9 00 00 00              ; jb done
+0161: 48 83 fe 03                    ; cmp rsi, 3
+0165: 0f 82 a3 00 00 00              ; jb fail
+016b: 4d 89 c2                       ; mov r10, r8
+016e: 49 c1 ea 28                    ; shr r10, 40
+0172: 44 88 57 02                    ; mov byte [rdi+2], r10b
+0176: 49 83 f9 04                    ; cmp r9, 4
+017a: 0f 82 8a 00 00 00              ; jb done
+0180: 48 83 fe 04                    ; cmp rsi, 4
+0184: 0f 82 84 00 00 00              ; jb fail
+018a: 4d 89 c2                       ; mov r10, r8
+018d: 49 c1 ea 20                    ; shr r10, 32
+0191: 44 88 57 03                    ; mov byte [rdi+3], r10b
+0195: 49 83 f9 05                    ; cmp r9, 5
+0199: 0f 82 6b 00 00 00              ; jb done
+019f: 48 83 fe 05                    ; cmp rsi, 5
+01a3: 0f 82 65 00 00 00              ; jb fail
+01a9: 4d 89 c2                       ; mov r10, r8
+01ac: 49 c1 ea 18                    ; shr r10, 24
+01b0: 44 88 57 04                    ; mov byte [rdi+4], r10b
+01b4: 49 83 f9 06                    ; cmp r9, 6
+01b8: 0f 82 4c 00 00 00              ; jb done
+01be: 48 83 fe 06                    ; cmp rsi, 6
+01c2: 0f 82 46 00 00 00              ; jb fail
+01c8: 4d 89 c2                       ; mov r10, r8
+01cb: 49 c1 ea 10                    ; shr r10, 16
+01cf: 44 88 57 05                    ; mov byte [rdi+5], r10b
+01d3: 49 83 f9 07                    ; cmp r9, 7
+01d7: 0f 82 2d 00 00 00              ; jb done
+01dd: 48 83 fe 07                    ; cmp rsi, 7
+01e1: 0f 82 27 00 00 00              ; jb fail
+01e7: 4d 89 c2                       ; mov r10, r8
+01ea: 49 c1 ea 08                    ; shr r10, 8
+01ee: 44 88 57 06                    ; mov byte [rdi+6], r10b
+01f2: 49 83 f9 08                    ; cmp r9, 8
+01f6: 0f 82 0e 00 00 00              ; jb done
+01fc: 48 83 fe 08                    ; cmp rsi, 8
+0200: 0f 82 08 00 00 00              ; jb fail
+0206: 44 88 47 07                    ; mov byte [rdi+7], r8b
+020a: 4c 89 c8                       ; done: mov rax, r9
+020d: c3                             ; ret
+020e: 48 c7 c0 ff ff ff ff           ; fail: mov rax, -1
+0215: c3                             ; ret

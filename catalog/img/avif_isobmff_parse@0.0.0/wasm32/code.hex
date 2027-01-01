@@ -1,0 +1,349 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 08                                                                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                                                                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                                                                 ; function section
+0014: 01 00                                                                                                 ; 1 func: type 0
+0016: 05 06                                                                                                 ; memory section
+0018: 01 01 80 02 80 02                                                                                     ; 1 mem: min=256 max=256
+001e: 07 1f                                                                                                 ; export section
+0020: 02                                                                                                    ; 2 exports
+0021: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+002a: 12 61 76 69 66 5f 69 73 6f 62 6d 66 66 5f 70 61 72 73 65 00 00                                        ; export "avif_isobmff_parse" func 0
+003f: 0a a2 1c                                                                                              ; code section
+0042: 01                                                                                                    ; 1 body
+0043: 9f 1c                                                                                                 ; body size
+; params: 0=in_buf, 1=in_len, 2=info_out
+; locals: 37 x i32 (3..39), 2 x i64 (40..41)
+0045: 02 25 7f 02 7e
+; bounds checks
+004a: 20 00 41 80 80 bc 07 4b 04 40 41 7f 0f 0b                                                             ; in_buf >u 15663104 -> -1
+0058: 20 01 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; in_len >u 1048576 -> -1
+0066: 20 02 41 80 80 c0 07 4b 04 40 41 7f 0f 0b                                                             ; info_out >u 15728640 -> -1
+0074: 20 01 41 10 49 04 40 41 7f 0f 0b                                                                      ; in_len <u 16 -> -1
+; Top-level box walk: pos=0, box_idx=0..63
+007f: 02 40 03 40                                                                                           ; block $top_dn, loop $top_lp
+0083: 20 03 20 01 4f 0d 01                                                                                  ; if pos >=u in_len br $top_dn
+008a: 20 03 41 08 6a 20 01 4b 04 40 41 7f 0f 0b                                                             ; if pos + 8 >u in_len return -1
+; read be32 size (tmp1=32) and be32 type (box_type=7)
+0098: 20 00 20 03 6a 22 20 41 e6 ff ff 07 4b 04 40 41 7f 0f 0b 20 20                                        ; tmp1 = in_buf + pos (<= 16777190)
+00ad: 2d 00 00 41 18 74 20 20 2d 00 01 41 10 74 72 20 20 2d 00 02 41 08 74 72 20 20 2d 00 03 72 21 21       ; tmp2 = sz32
+00cd: 20 20 2d 00 04 41 18 74 20 20 2d 00 05 41 10 74 72 20 20 2d 00 06 41 08 74 72 20 20 2d 00 07 72 21 07 ; box_type
+; compute hdr_len(5) and sz64(40)
+00ef: 20 21 45 04 40                                                                                        ; if sz32 == 0 -> to EOF
+00f4: 41 08 21 05 20 01 20 03 6b ad 21 28
+0100: 05
+0101: 20 21 41 01 46 04 40                                                                                  ; else if sz32 == 1 -> largesize
+0108: 20 03 41 10 6a 20 01 4b 04 40 41 7f 0f 0b
+0116: 20 00 20 03 6a 21 20
+011d: 20 20 31 00 08 42 38 86 20 20 31 00 09 42 30 86 84 20 20 31 00 0a 42 28 86 84 20 20 31 00 0b 42 20 86 84 20 20 31 00 0c 42 18 86 84 20 20 31 00 0d 42 10 86 84 20 20 31 00 0e 42 08 86 84 20 20 31 00 0f 84 22 28
+0163: 42 10 54 04 40 41 7f 0f 0b                                                                            ; if sz64 < 16 return -1
+016c: 41 10 21 05
+0170: 05                                                                                                    ; else normal sz32
+0171: 20 21 41 08 49 04 40 41 7f 0f 0b
+017c: 41 08 21 05 20 21 ad 21 28
+0185: 0b 0b
+; check sz64 <= in_len - pos
+0187: 20 28 20 01 20 03 6b ad 56 04 40 41 7f 0f 0b
+0196: 20 03 20 28 a7 6a 21 06                                                                               ; box_end = pos + sz
+019e: 20 03 20 05 6a 21 22                                                                                  ; tmp3(34) = payload_off = pos + hdr_len
+01a5: 20 06 20 22 6b 21 23                                                                                  ; tmp4(35) = payload_len = box_end - payload_off
+; First box (box_idx == 0) MUST be 'ftyp' (0x66747970 = 1718909296)
+; SLEB128 for 0x66747970: 0x70->f0, (0x66747970>>7)&0x7f=0x72->f2, >>14=0x51->d1, >>21=0x33->b3, >>28=6->06
+01ac: 20 04 45 04 40
+01b1: 20 07 41 f0 f2 d1 b3 06 47 04 40 41 7f 0f 0b                                                          ; if box_type != 'ftyp' return -1
+01c0: 20 23 41 08 49 04 40 41 7f 0f 0b                                                                      ; if payload_len < 8 return -1
+; scan major_brand (at payload_off+0) and compatible brands (at payload_off+8, +12, ...)
+; tmp5(36) = cursor = 0, tmp6(37) = brand_idx = 0..32
+01cb: 41 00 21 24 41 00 21 25
+01d3: 02 40 03 40                                                                                           ; block $br_dn, loop $br_lp
+01d7: 20 24 41 04 6a 20 23 4b 0d 01                                                                         ; if cursor + 4 > payload_len br $br_dn
+01e1: 20 24 41 04 47 04 40                                                                                  ; if cursor != 4 (skip minor_version)
+01e8: 20 22 20 24 6a 22 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b 20 20 41 04 6a 20 01 4b 04 40 41 7f 0f 0b 20 00 20 20 6a 22 20 ; addr = in_buf + (payload_off + cursor)
+0210: 2d 00 00 41 18 74 20 20 2d 00 01 41 10 74 72 20 20 2d 00 02 41 08 74 72 20 20 2d 00 03 72 21 26       ; tmp7(38) = brand
+; 'avif' = 0x61766966 -> e6 d2 d9 8b 06
+0230: 20 26 41 e6 d2 d9 8b 06 46 04 40 20 08 41 01 72 21 08 0b
+; 'mif1' = 0x6d696631 -> b1 cc a5 eb 06
+0243: 20 26 41 b1 cc a5 eb 06 46 04 40 20 08 41 02 72 21 08 0b
+; 'miaf' = 0x6d696166 -> e6 c2 a5 eb 06
+0256: 20 26 41 e6 c2 a5 eb 06 46 04 40 20 08 41 04 72 21 08 0b
+; 'avis' = 0x61766973 -> f3 d2 d9 8b 06
+0269: 20 26 41 f3 d2 d9 8b 06 46 04 40 20 08 41 08 72 21 08 0b
+027c: 0b                                                                                                    ; end if cursor != 4
+027d: 20 24 41 04 6a 21 24                                                                                  ; cursor += 4
+0284: 20 25 41 01 6a 22 25 41 21 49 0d 00                                                                   ; brand_idx++; if < 33 br $br_lp
+0290: 0b 0b                                                                                                 ; end loop, end block $br_dn
+0292: 20 08 41 09 71 45 04 40 41 7f 0f 0b                                                                   ; require (brand_flags & 9) != 0 ('avif' or 'avis')
+029e: 0b                                                                                                    ; end if box_idx == 0
+; Check 'mdat' = 0x6d646174 -> f4 c2 91 eb 06
+029f: 20 07 41 f4 c2 91 eb 06 46 04 40
+02aa: 20 22 21 09 20 23 21 0a                                                                               ; mdat_off, mdat_len
+02b2: 0b
+; Check 'meta' = 0x6d657461 -> e1 e8 95 eb 06
+02b3: 20 07 41 e1 e8 95 eb 06 46 04 40
+02be: 20 23 41 04 49 04 40 41 7f 0f 0b                                                                      ; meta FullBox >= 4 bytes
+02c9: 20 22 41 04 6a 21 0b 20 06 21 0c                                                                      ; meta_pos = payload_off + 4, meta_end = box_end
+02d4: 41 00 21 0d                                                                                           ; sub_idx = 0
+02d8: 02 40 03 40                                                                                           ; block $meta_dn, loop $meta_lp
+02dc: 20 0b 20 0c 4f 0d 01                                                                                  ; if meta_pos >= meta_end br $meta_dn
+02e3: 20 0b 41 80 80 c0 00 4b 04 40 41 7f 0f 0b 20 0b 41 08 6a 20 0c 4b 04 40 41 7f 0f 0b 20 0b 41 08 6a 20 01 4b 04 40 41 7f 0f 0b ; meta_pos+8 <= meta_end && <= in_len
+030d: 20 00 20 0b 6a 22 20                                                                                  ; addr = in_buf + meta_pos
+0314: 2d 00 00 41 18 74 20 20 2d 00 01 41 10 74 72 20 20 2d 00 02 41 08 74 72 20 20 2d 00 03 72 21 21       ; sub_sz32
+0334: 20 20 2d 00 04 41 18 74 20 20 2d 00 05 41 10 74 72 20 20 2d 00 06 41 08 74 72 20 20 2d 00 07 72 21 0f ; sub_type
+; sub hdr_len (tmp5=36) and sz64(40)
+0356: 20 21 45 04 40
+035b: 41 08 21 24 20 0c 20 0b 6b ad 21 28
+0367: 05
+0368: 20 21 41 01 46 04 40
+036f: 20 0b 41 10 6a 20 0c 4b 04 40 41 7f 0f 0b 20 0b 41 10 6a 20 01 4b 04 40 41 7f 0f 0b
+038b: 20 00 20 0b 6a 21 20
+0392: 20 20 31 00 08 42 38 86 20 20 31 00 09 42 30 86 84 20 20 31 00 0a 42 28 86 84 20 20 31 00 0b 42 20 86 84 20 20 31 00 0c 42 18 86 84 20 20 31 00 0d 42 10 86 84 20 20 31 00 0e 42 08 86 84 20 20 31 00 0f 84 22 28
+03d8: 42 10 54 04 40 41 7f 0f 0b
+03e1: 41 10 21 24
+03e5: 05
+03e6: 20 21 41 08 49 04 40 41 7f 0f 0b
+03f1: 41 08 21 24 20 21 ad 21 28
+03fa: 0b 0b
+03fc: 20 28 20 0c 20 0b 6b ad 56 04 40 41 7f 0f 0b                                                          ; sub_sz <= meta_end - meta_pos
+040b: 20 0b 20 28 a7 6a 21 0e                                                                               ; sub_end = meta_pos + sub_sz
+0413: 20 0b 20 24 6a 21 25                                                                                  ; tmp6(37) = sub_pay_off
+041a: 20 0e 20 25 6b 21 26                                                                                  ; tmp7(38) = sub_pay_len
+; 'pitm' = 0x7069746d -> ed e8 a5 83 07
+0421: 20 0f 41 ed e8 a5 83 07 46 04 40
+042c: 20 26 41 06 49 04 40 41 7f 0f 0b 20 25 41 80 80 c0 00 4b 04 40 41 7f 0f 0b 20 25 41 06 6a 20 01 4b 04 40 41 7f 0f 0b ; >= 6 && sub_pay_off+6 <= in_len
+0453: 20 00 20 25 6a 22 20                                                                                  ; addr = in_buf + sub_pay_off
+045a: 2d 00 00 22 27                                                                                        ; version = u8[addr]
+045f: 45 04 40                                                                                              ; v == 0: u16 at +4
+0462: 20 20 2d 00 04 41 08 74 20 20 2d 00 05 72 21 10
+0472: 05
+0473: 20 27 41 01 46 04 40                                                                                  ; v == 1: u32 at +4
+047a: 20 26 41 08 49 04 40 41 7f 0f 0b 20 25 41 08 6a 20 01 4b 04 40 41 7f 0f 0b 20 00 20 25 6a 21 20
+049a: 20 20 2d 00 04 41 18 74 20 20 2d 00 05 41 10 74 72 20 20 2d 00 06 41 08 74 72 20 20 2d 00 07 72 21 10
+04bc: 05 41 7f 0f 0b 0b                                                                                     ; else fail
+04c2: 41 01 21 11                                                                                           ; has_pitm = 1
+04c6: 0b
+; 'idat' = 0x69646174 -> f4 c2 91 cb 06
+04c7: 20 0f 41 f4 c2 91 cb 06 46 04 40
+04d2: 20 25 21 12 20 26 21 13 41 01 21 14                                                                   ; idat_off, idat_len, has_idat=1
+04de: 0b
+; 'iloc' = 0x696c6f63 -> e3 de b1 cb 06
+04df: 20 0f 41 e3 de b1 cb 06 46 04 40
+04ea: 20 25 21 15 20 26 21 16 41 01 21 17                                                                   ; iloc_off, iloc_len, has_iloc=1
+04f6: 0b
+; 'iprp' = 0x69707270 -> f0 e4 c1 cb 06
+04f7: 20 0f 41 f0 e4 c1 cb 06 46 04 40
+; walk children of iprp (p = tmp6(37) .. sub_end(14), counter tmp7(38) = 0..31)
+0502: 41 00 21 26
+0506: 02 40 03 40                                                                                           ; block $iprp_dn, loop $iprp_lp
+050a: 20 25 20 0e 4f 0d 01                                                                                  ; if p >= sub_end br $iprp_dn
+0511: 20 25 41 80 80 c0 00 4b 04 40 41 7f 0f 0b 20 25 41 08 6a 20 0e 4b 04 40 41 7f 0f 0b 20 25 41 08 6a 20 01 4b 04 40 41 7f 0f 0b
+053b: 20 00 20 25 6a 22 20
+0542: 2d 00 00 41 18 74 20 20 2d 00 01 41 10 74 72 20 20 2d 00 02 41 08 74 72 20 20 2d 00 03 72 21 21       ; psz
+0562: 20 20 2d 00 04 41 18 74 20 20 2d 00 05 41 10 74 72 20 20 2d 00 06 41 08 74 72 20 20 2d 00 07 72 21 27 ; ptype
+0584: 20 21 41 08 49 20 21 20 0e 20 25 6b 4b 72 04 40 41 7f 0f 0b                                           ; require 8 <= psz <= sub_end - p
+0598: 20 25 20 21 6a 21 1f                                                                                  ; save p_next = p + psz in local 31 (cleared after iprp)
+; check 'ipco' = 0x6970636f -> ef c6 c1 cb 06
+059f: 20 27 41 ef c6 c1 cb 06 46 04 40
+; walk children of ipco: c = p + 8 .. p + psz (stored in tmp4=35=c, tmp3=34=c_end, tmp2=33=c_idx)
+05aa: 20 25 41 08 6a 21 23 20 25 20 21 6a 21 22 41 00 21 21
+05bc: 02 40 03 40                                                                                           ; block $ipco_dn, loop $ipco_lp
+05c0: 20 23 20 22 4f 0d 01                                                                                  ; if c >= c_end br $ipco_dn
+05c7: 20 23 41 80 80 c0 00 4b 04 40 41 7f 0f 0b 20 23 41 08 6a 20 22 4b 04 40 41 7f 0f 0b 20 23 41 08 6a 20 01 4b 04 40 41 7f 0f 0b
+05f1: 20 00 20 23 6a 22 20
+05f8: 2d 00 00 41 18 74 20 20 2d 00 01 41 10 74 72 20 20 2d 00 02 41 08 74 72 20 20 2d 00 03 72 21 24       ; csz
+0618: 20 20 2d 00 04 41 18 74 20 20 2d 00 05 41 10 74 72 20 20 2d 00 06 41 08 74 72 20 20 2d 00 07 72 21 27 ; ctype
+063a: 20 24 41 08 49 20 24 20 22 20 23 6b 4b 72 04 40 41 7f 0f 0b
+; 'ispe' = 0x69737065 -> e5 e0 cd cb 06
+064e: 20 27 41 e5 e0 cd cb 06 46 04 40
+0659: 20 24 41 14 4f 04 40 20 23 41 14 6a 20 01 4b 04 40 41 7f 0f 0b 20 00 20 23 6a 21 20                   ; csz >= 20 && c+20 <= in_len
+0675: 20 20 2d 00 0c 41 18 74 20 20 2d 00 0d 41 10 74 72 20 20 2d 00 0e 41 08 74 72 20 20 2d 00 0f 72 21 18 ; width
+0697: 20 20 2d 00 10 41 18 74 20 20 2d 00 11 41 10 74 72 20 20 2d 00 12 41 08 74 72 20 20 2d 00 13 72 21 19 ; height
+06b9: 0b 0b
+; 'av1C' = 0x61763143 -> c3 e2 d8 8b 06
+06bb: 20 27 41 c3 e2 d8 8b 06 46 04 40
+06c6: 20 24 41 0c 4f 04 40 20 23 41 0c 6a 20 01 4b 04 40 41 7f 0f 0b 20 00 20 23 6a 21 20                   ; csz >= 12 && c+12 <= in_len
+06e2: 20 20 2d 00 08 41 81 01 46 04 40                                                                      ; marker=1, version=1 (0x81)
+06ed: 20 23 41 08 6a 21 1a 20 24 41 08 6b 21 1b                                                             ; av1c_off, av1c_len
+; b1=[addr+9], b2=[addr+10]: pack av1c_flags
+06fb: 20 20 2d 00 09 21 27                                                                                  ; b1
+0702: 20 27 41 05 76 20 27 41 1f 71 41 18 74 72 21 1c                                                       ; profile | (level<<24)
+0712: 20 20 2d 00 0a 21 27                                                                                  ; b2
+; bd = (b2 & 0x40) ? ((b2 & 0x20) ? 12 : 10) : 8; pack into av1c_flags (local 28)
+0719: 20 27 41 c0 00 71 04 40 20 27 41 20 71 04 40 20 1c 41 80 18 72 21 1c 05 20 1c 41 80 14 72 21 1c 0b 05 20 1c 41 80 10 72 21 1c 0b ; bd<<8 (8<<8=2048=80 10, 10<<8=2560=80 14, 12<<8=3072=80 18)
+; mono=((b2>>4)&1)<<16, sx=((b2>>3)&1)<<17, sy=((b2>>2)&1)<<18, csp=(b2&3)<<19 -> notice:
+; b2 bit 4 -> bit 16; bit 3 -> bit 17; bit 2 -> bit 18; bits 1..0 -> bits 19..20
+0744: 20 1c 20 27 41 04 76 41 01 71 41 10 74 72 20 27 41 03 76 41 01 71 41 11 74 72 20 27 41 02 76 41 01 71 41 12 74 72 20 27 41 03 71 41 13 74 72 21 1c
+0775: 0b 0b 0b                                                                                              ; end if 0x81, end if csz>=12, end if av1C
+; advance ipco cursor: c += csz; c_idx++; if c_idx < 64 br $ipco_lp
+0778: 20 23 20 24 6a 21 23
+077f: 20 21 41 01 6a 22 21 41 c0 00 49 0d 00
+078c: 0b 0b                                                                                                 ; end loop, end block $ipco_dn
+078e: 0b                                                                                                    ; end if ipco
+; advance iprp cursor: p += psz (recompute psz from u32 at p? Wait: local 33 was overwritten by ipco! Save psz in local 29 before ipco? No, local 29 is item_off=0 until iloc! Wait: better, store p_next = p + psz in local 39 BEFORE ipco!)
+; Let's put p = local 37, and before ipco set local 37 += psz? No, ipco uses local 37! So use local 39 = p + psz BEFORE ipco!
+078f: 20 1f 21 25                                                                                           ; p = p_next
+0793: 20 26 41 01 6a 22 26 41 20 49 0d 00
+079f: 0b 0b                                                                                                 ; end loop, end block $iprp_dn
+07a1: 41 00 21 1f                                                                                           ; restore found_item = 0
+07a5: 0b                                                                                                    ; end if iprp
+; advance meta_pos = sub_end; sub_idx++; if sub_idx < 64 br $meta_lp
+07a6: 20 0e 21 0b
+07aa: 20 0d 41 01 6a 22 0d 41 c0 00 49 0d 00
+07b7: 0b 0b                                                                                                 ; end loop, end block $meta_dn
+07b9: 0b                                                                                                    ; end if meta
+; advance top-level pos = box_end; box_idx++; if box_idx < 64 br $top_lp
+07ba: 20 06 21 03
+07be: 20 04 41 01 6a 22 04 41 c0 00 49 0d 00
+07cb: 0b 0b                                                                                                 ; end loop, end block $top_dn
+; Require has_pitm && has_iloc && (brand_flags & 9) != 0
+07cd: 20 11 20 17 71 20 08 41 09 71 41 00 47 71 45 04 40 41 7f 0f 0b
+; Parse iloc at iloc_off(21) .. iloc_off+iloc_len(22)
+; tmp1(32)=q=iloc_off, tmp2(33)=q_end=iloc_off+iloc_len
+07e2: 20 15 21 20 20 15 20 16 6a 21 21
+07ed: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b 20 21 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                   ; q, q_end <= 1048576
+0809: 20 16 41 08 49 04 40 41 7f 0f 0b 20 20 41 08 6a 20 01 4b 04 40 41 7f 0f 0b                            ; iloc_len >= 8 && q+8 <= in_len
+; version -> tmp3(34) = u8[in_buf + q]; must be <= 2
+0822: 20 00 20 20 6a 2d 00 00 22 22 41 02 4b 04 40 41 7f 0f 0b
+; b0 = u8[in_buf + q + 4], b1 = u8[in_buf + q + 5]
+; off_sz -> tmp4(35), len_sz -> tmp5(36), base_sz -> tmp6(37), idx_sz -> tmp7(38)
+0835: 20 00 20 20 6a 2d 00 04 22 27 41 04 76 21 23 20 27 41 0f 71 21 24
+084b: 20 00 20 20 6a 2d 00 05 22 27 41 04 76 21 25 20 27 41 0f 71 21 26
+0861: 20 22 45 04 40 41 00 21 26 0b                                                                         ; if version == 0: idx_sz = 0
+; validate off_sz, len_sz, base_sz, idx_sz in {0, 4, 8}
+086b: 20 23 41 00 47 20 23 41 04 47 71 20 23 41 08 47 71 04 40 41 7f 0f 0b
+0882: 20 24 41 00 47 20 24 41 04 47 71 20 24 41 08 47 71 04 40 41 7f 0f 0b
+0899: 20 25 41 00 47 20 25 41 04 47 71 20 25 41 08 47 71 04 40 41 7f 0f 0b
+08b0: 20 26 41 00 47 20 26 41 04 47 71 20 26 41 08 47 71 04 40 41 7f 0f 0b
+; q += 6; read item_count -> local 13 (sub_idx reused!)
+08c7: 20 20 41 06 6a 21 20
+08ce: 20 22 41 02 49 04 40                                                                                  ; version < 2: u16
+08d5: 20 20 41 02 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 02 6a 20 01 4b 04 40 41 7f 0f 0b
+08f1: 20 00 20 20 6a 22 27 2d 00 00 41 08 74 20 27 2d 00 01 72 21 0d
+0906: 20 20 41 02 6a 21 20
+090d: 05                                                                                                    ; version == 2: u32
+090e: 20 20 41 04 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 04 6a 20 01 4b 04 40 41 7f 0f 0b
+092a: 20 00 20 20 6a 22 27 2d 00 00 41 18 74 20 27 2d 00 01 41 10 74 72 20 27 2d 00 02 41 08 74 72 20 27 2d 00 03 72 21 0d
+0951: 20 20 41 04 6a 21 20
+0958: 0b
+; cap item_count <= 256 (loop i in local 14 = 0 .. item_count - 1)
+0959: 41 00 21 0e
+095d: 02 40 03 40                                                                                           ; block $il_dn, loop $il_lp
+0961: 20 0e 20 0d 4f 0d 01                                                                                  ; if i >= item_count br $il_dn
+0968: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; q <= 1048576
+; read item_id -> local 15
+0976: 20 22 41 02 49 04 40
+097d: 20 20 41 02 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 02 6a 20 01 4b 04 40 41 7f 0f 0b
+0999: 20 00 20 20 6a 22 27 2d 00 00 41 08 74 20 27 2d 00 01 72 21 0f
+09ae: 20 20 41 02 6a 21 20
+09b5: 05
+09b6: 20 20 41 04 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 04 6a 20 01 4b 04 40 41 7f 0f 0b
+09d2: 20 00 20 20 6a 22 27 2d 00 00 41 18 74 20 27 2d 00 01 41 10 74 72 20 27 2d 00 02 41 08 74 72 20 27 2d 00 03 72 21 0f
+09f9: 20 20 41 04 6a 21 20
+0a00: 0b
+0a01: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; q <= 1048576
+; cm -> local 11 (reused) = 0; if version >= 1: cm = u16 & 0xf
+0a0f: 41 00 21 0b
+0a13: 20 22 41 01 4f 04 40
+0a1a: 20 20 41 02 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 02 6a 20 01 4b 04 40 41 7f 0f 0b
+0a36: 20 00 20 20 6a 2d 00 01 41 0f 71 21 0b                                                                ; low nibble of byte +1
+0a43: 20 20 41 02 6a 21 20
+0a4a: 0b
+; skip data_reference_index (2 bytes)
+0a4b: 20 21 20 20 6b 41 02 49 04 40 41 7f 0f 0b
+0a59: 20 20 41 02 6a 21 20
+0a60: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; q <= 1048576
+; read base_offset (base_sz = tmp6 = local 37) -> val64 (local 41)
+0a6e: 42 00 21 29                                                                                           ; val64 = 0
+0a72: 20 25 41 04 46 04 40
+0a79: 20 20 41 04 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 04 6a 20 01 4b 04 40 41 7f 0f 0b
+0a95: 20 00 20 20 6a 22 27 2d 00 00 41 18 74 20 27 2d 00 01 41 10 74 72 20 27 2d 00 02 41 08 74 72 20 27 2d 00 03 72 ad 21 29
+0abd: 20 20 41 04 6a 21 20
+0ac4: 05
+0ac5: 20 25 41 08 46 04 40
+0acc: 20 20 41 08 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 08 6a 20 01 4b 04 40 41 7f 0f 0b
+0ae8: 20 00 20 20 6a 22 27 31 00 00 42 38 86 20 27 31 00 01 42 30 86 84 20 27 31 00 02 42 28 86 84 20 27 31 00 03 42 20 86 84 20 27 31 00 04 42 18 86 84 20 27 31 00 05 42 10 86 84 20 27 31 00 06 42 08 86 84 20 27 31 00 07 84 21 29
+0b33: 20 20 41 08 6a 21 20
+0b3a: 0b 0b
+0b3c: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; q <= 1048576
+; read extent_count (2 bytes) -> local 12 (reused)
+0b4a: 20 20 41 02 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 02 6a 20 01 4b 04 40 41 7f 0f 0b
+0b66: 20 00 20 20 6a 22 27 2d 00 00 41 08 74 20 27 2d 00 01 72 21 0c
+0b7b: 20 20 41 02 6a 21 20
+; loop e (local 5 reused) = 0 .. extent_count - 1 (cap 64)
+0b82: 41 00 21 05
+0b86: 02 40 03 40                                                                                           ; block $ex_dn, loop $ex_lp
+0b8a: 20 05 20 0c 4f 0d 01                                                                                  ; if e >= ext_cnt br $ex_dn
+; skip idx_sz (local 38)
+0b91: 20 21 20 20 6b 20 26 49 04 40 41 7f 0f 0b
+0b9f: 20 20 20 26 6a 21 20
+0ba6: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; q <= 1048576
+; read ext_off (off_sz = local 35) -> sz64 (local 40)
+0bb4: 42 00 21 28
+0bb8: 20 23 41 04 46 04 40
+0bbf: 20 20 41 04 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 04 6a 20 01 4b 04 40 41 7f 0f 0b
+0bdb: 20 00 20 20 6a 22 27 2d 00 00 41 18 74 20 27 2d 00 01 41 10 74 72 20 27 2d 00 02 41 08 74 72 20 27 2d 00 03 72 ad 21 28
+0c03: 20 20 41 04 6a 21 20
+0c0a: 05
+0c0b: 20 23 41 08 46 04 40
+0c12: 20 20 41 08 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 08 6a 20 01 4b 04 40 41 7f 0f 0b
+0c2e: 20 00 20 20 6a 22 27 31 00 00 42 38 86 20 27 31 00 01 42 30 86 84 20 27 31 00 02 42 28 86 84 20 27 31 00 03 42 20 86 84 20 27 31 00 04 42 18 86 84 20 27 31 00 05 42 10 86 84 20 27 31 00 06 42 08 86 84 20 27 31 00 07 84 21 28
+0c79: 20 20 41 08 6a 21 20
+0c80: 0b 0b
+0c82: 20 20 41 80 80 c0 00 4b 04 40 41 7f 0f 0b                                                             ; q <= 1048576
+; read ext_len (len_sz = local 36) -> local 6 (reused; check fits in in_len via i64!)
+0c90: 41 00 21 06
+0c94: 20 24 41 04 46 04 40
+0c9b: 20 20 41 04 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 04 6a 20 01 4b 04 40 41 7f 0f 0b
+0cb7: 20 00 20 20 6a 22 27 2d 00 00 41 18 74 20 27 2d 00 01 41 10 74 72 20 27 2d 00 02 41 08 74 72 20 27 2d 00 03 72 21 06
+0cde: 20 20 41 04 6a 21 20
+0ce5: 05
+0ce6: 20 24 41 08 46 04 40
+0ced: 20 20 41 08 6a 20 21 4b 04 40 41 7f 0f 0b 20 20 41 08 6a 20 01 4b 04 40 41 7f 0f 0b
+0d09: 20 00 20 20 6a 22 27 2d 00 00 20 27 2d 00 01 72 20 27 2d 00 02 72 20 27 2d 00 03 72 04 40 41 7f 0f 0b ; high 32 bits must be 0
+0d2b: 20 27 2d 00 04 41 18 74 20 27 2d 00 05 41 10 74 72 20 27 2d 00 06 41 08 74 72 20 27 2d 00 07 72 21 06
+0d4d: 20 20 41 08 6a 21 20
+0d54: 0b 0b
+; if item_id == pitm_id && e == 0:
+0d56: 20 0f 20 10 46 20 05 45 71 04 40
+; compute total_off64 = val64 (base_off) + sz64 (ext_off) (+ idat_off if cm == 1)
+0d61: 20 0b 45 04 40                                                                                        ; cm == 0
+0d66: 20 29 20 28 7c 22 28                                                                                  ; sz64 = base_off + ext_off
+0d6d: 20 01 ad 56 04 40 41 7f 0f 0b                                                                         ; if > in_len return -1
+0d77: 20 28 a7 21 1d                                                                                        ; item_off
+0d7c: 05
+0d7d: 20 0b 41 01 46 04 40                                                                                  ; cm == 1 (idat)
+0d84: 20 14 45 04 40 41 7f 0f 0b                                                                            ; require has_idat
+0d8d: 20 12 ad 20 29 7c 20 28 7c 22 28                                                                      ; idat_off + base_off + ext_off
+0d98: 20 01 ad 56 04 40 41 7f 0f 0b
+0da2: 20 28 a7 21 1d
+0da7: 05 41 7f 0f 0b 0b                                                                                     ; else unsupported cm
+0dad: 20 06 21 1e                                                                                           ; item_len = ext_len
+0db1: 41 01 21 1f                                                                                           ; found_item = 1
+0db5: 0b                                                                                                    ; end if match
+; e++; if e < 64 br $ex_lp
+0db6: 20 05 41 01 6a 22 05 41 c0 00 49 0d 00
+0dc3: 0b 0b                                                                                                 ; end loop, end block $ex_dn
+; i++; if i < 256 br $il_lp
+0dc5: 20 0e 41 01 6a 22 0e 41 80 02 49 0d 00
+0dd2: 0b 0b                                                                                                 ; end loop, end block $il_dn
+; Final validation: found_item == 1 && item_len > 0 && item_off <= in_len && item_len <= in_len - item_off
+0dd4: 20 1f 45 20 1e 45 72 20 1d 20 01 4b 72 20 1e 20 01 20 1d 6b 4b 72 04 40 41 7f 0f 0b
+; Store info_out[0..64)
+0df0: 20 02 20 18 36 02 00                                                                                  ; [0] width
+0df7: 20 02 20 19 36 02 04                                                                                  ; [4] height
+0dfe: 20 02 20 10 36 02 08                                                                                  ; [8] primary_item_id
+0e05: 20 02 20 1d 36 02 0c                                                                                  ; [12] item_offset
+0e0c: 20 02 20 1e 36 02 10                                                                                  ; [16] item_length
+0e13: 20 02 20 1a 36 02 14                                                                                  ; [20] av1c_offset
+0e1a: 20 02 20 1b 36 02 18                                                                                  ; [24] av1c_length
+0e21: 20 02 20 1c 36 02 1c                                                                                  ; [28] av1c_flags
+0e28: 20 02 20 09 36 02 20                                                                                  ; [32] mdat_offset
+0e2f: 20 02 20 0a 36 02 24                                                                                  ; [36] mdat_length
+0e36: 20 02 20 08 36 02 28                                                                                  ; [40] brand_flags
+0e3d: 20 02 20 12 36 02 2c                                                                                  ; [44] idat_offset
+0e44: 20 02 20 13 36 02 30                                                                                  ; [48] idat_length
+0e4b: 20 02 41 00 36 02 34                                                                                  ; [52] 0
+0e52: 20 02 41 00 36 02 38                                                                                  ; [56] 0
+0e59: 20 02 41 00 36 02 3c                                                                                  ; [60] 0
+0e60: 20 1e 0f                                                                                              ; return item_length
+0e63: 0b                                                                                                    ; end func
