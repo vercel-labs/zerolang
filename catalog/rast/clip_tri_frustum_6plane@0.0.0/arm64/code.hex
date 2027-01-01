@@ -1,0 +1,152 @@
+; rast/clip_tri_frustum_6plane@0.0.0 — linux-aarch64 (zerolang-neon-arm64-v1, ZERO STACK!)
+; x0=tri_in(96B), x1=work(512B), x2=poly_out(512B) -> x0 (n_out in 0..9 or -1)
+; Registers (ZERO STACK! After copying tri_in -> poly_out, x0 is FREE!):
+; x3=p(0..5), x4=n_in, x5=n_out, x6=i, x7=src_ptr, x8=dst_ptr, x9=pa_ptr, x10=pb_ptr,
+; x11=da, x12=db, x13=tq, x14=c/b, x15..x17=scratch, x0=out_ptr!
+0000: 0f 20 a0 d2 ; movz x15, #0x0100, lsl #16
+0004: 10 40 a0 d2 ; movz x16, #0x0200, lsl #16
+0008: 03 00 80 d2 ; movz x3, #0 ; k = 0..23
+000c: 7f 60 00 f1 ; cp_in: cmp x3, #24
+0010: 42 01 00 54 ; b.hs cp_dn ; -> 0x038
+0014: 0e 08 03 8b ; add x14, x0, x3, lsl #2
+0018: ce 01 80 b9 ; ldrsw x14, [x14]
+001c: d1 01 0f 8b ; add x17, x14, x15
+0020: 3f 02 10 eb ; cmp x17, x16
+0024: e8 0f 00 54 ; b.hi ret_err ; -> 0x220
+0028: 51 08 03 8b ; add x17, x2, x3, lsl #2
+002c: 2e 02 00 b9 ; str w14, [x17]
+0030: 63 04 00 91 ; add x3, x3, #1
+0034: f6 ff ff 17 ; b cp_in ; -> 0x00c
+; === CLIP 6 PLANES: x3=p (0..5), x4=n_in (3) ===
+0038: 03 00 80 d2 ; cp_dn: movz x3, #0
+003c: 64 00 80 d2 ; movz x4, #3
+0040: 7f 18 00 f1 ; pl_lp: cmp x3, #6
+0044: e2 0d 00 54 ; b.hs pl_dn ; -> 0x200
+0048: 84 0e 00 b4 ; cbz x4, ret_zero ; -> 0x218
+004c: 05 00 80 d2 ; pp_ok: movz x5, #0 ; n_out = 0
+0050: 06 00 80 d2 ; movz x6, #0 ; i = 0..n_in-1
+0054: df 00 04 eb ; ed_lp: cmp x6, x4
+0058: 62 0b 00 54 ; b.hs ed_dn ; -> 0x1c4
+005c: df 40 00 f1 ; cmp x6, #16
+0060: 22 0b 00 54 ; b.hs ed_dn ; -> 0x1c4
+; pa_ptr(x9) = x2 + (i&15)<<5, pb_ptr(x10) = x2 + (((i+1==n_in?0:i+1)&15)<<5)
+0064: cf 0c 40 92 ; and x15, x6, #15
+0068: 49 14 0f 8b ; add x9, x2, x15, lsl #5
+006c: cf 04 00 91 ; add x15, x6, #1
+0070: ff 01 04 eb ; cmp x15, x4
+0074: 43 00 00 54 ; b.lo pb_ok ; -> 0x07c
+0078: 0f 00 80 d2 ; movz x15, #0
+007c: ef 0d 40 92 ; pb_ok: and x15, x15, #15
+0080: 4a 14 0f 8b ; add x10, x2, x15, lsl #5
+; da(x11), db(x12): axis_off(x15) = (p>>1)&3 (0, 1, or 2 -> <<2 = 0, 4, 8)
+0084: 6f fc 41 d3 ; lsr x15, x3, #1
+0088: ef 05 40 92 ; and x15, x15, #3
+008c: 30 09 0f 8b ; add x16, x9, x15, lsl #2 ; &A[axis]
+0090: 10 02 80 b9 ; ldrsw x16, [x16] ; ax
+0094: 2b 0d 80 b9 ; ldrsw x11, [x9, #12] ; aw
+0098: 51 09 0f 8b ; add x17, x10, x15, lsl #2 ; &B[axis]
+009c: 31 02 80 b9 ; ldrsw x17, [x17] ; bx
+00a0: 4c 0d 80 b9 ; ldrsw x12, [x10, #12] ; bw
+00a4: 6f 00 40 92 ; and x15, x3, #1
+00a8: 8f 00 00 b5 ; cbnz x15, pl_sub ; -> 0x0b8
+00ac: 6b 01 10 8b ; add x11, x11, x16 ; aw + ax
+00b0: 8c 01 11 8b ; add x12, x12, x17 ; bw + bx
+00b4: 03 00 00 14 ; b pl_sv ; -> 0x0c0
+00b8: 6b 01 10 cb ; pl_sub: sub x11, x11, x16 ; aw - ax
+00bc: 8c 01 11 cb ; sub x12, x12, x17 ; bw - bx
+; If da(x11) >= 0: emit A -> dst[n_out++]
+00c0: 7f 01 00 f1 ; pl_sv: cmp x11, #0
+00c4: eb 01 00 54 ; b.lt chk_cr ; -> 0x100
+00c8: bf 40 00 f1 ; cmp x5, #16
+00cc: a2 01 00 54 ; b.hs chk_cr ; -> 0x100
+00d0: af 0c 40 92 ; and x15, x5, #15
+00d4: 20 14 0f 8b ; add x0, x1, x15, lsl #5 ; &work[n_out]
+00d8: 0e 00 80 d2 ; movz x14, #0 ; c = 0..7
+00dc: df 21 00 f1 ; ca_lp: cmp x14, #8
+00e0: e2 00 00 54 ; b.hs ca_dn ; -> 0x0fc
+00e4: 2f 09 0e 8b ; add x15, x9, x14, lsl #2
+00e8: f0 01 40 b9 ; ldr w16, [x15]
+00ec: 0f 08 0e 8b ; add x15, x0, x14, lsl #2
+00f0: f0 01 00 b9 ; str w16, [x15]
+00f4: ce 05 00 91 ; add x14, x14, #1
+00f8: f9 ff ff 17 ; b ca_lp ; -> 0x0dc
+00fc: a5 04 00 91 ; ca_dn: add x5, x5, #1
+; Crossing check: (da ^ db) < 0
+0100: 6f 01 0c ca ; chk_cr: eor x15, x11, x12
+0104: ff 01 00 f1 ; cmp x15, #0
+0108: aa 05 00 54 ; b.ge ed_nx ; -> 0x1bc
+010c: bf 40 00 f1 ; cmp x5, #16
+0110: 62 05 00 54 ; b.hs ed_nx ; -> 0x1bc
+; abs_da(x15) = |da|, abs_db(x16) = |db|, den(x16) = abs_da + abs_db
+0114: ef 03 0b aa ; mov x15, x11
+0118: ff 01 00 f1 ; cmp x15, #0
+011c: 4a 00 00 54 ; b.ge da_p ; -> 0x124
+0120: ef 03 0f cb ; neg x15, x15
+0124: f0 03 0c aa ; da_p: mov x16, x12
+0128: 1f 02 00 f1 ; cmp x16, #0
+012c: 4a 00 00 54 ; b.ge db_p ; -> 0x134
+0130: f0 03 10 cb ; neg x16, x16
+0134: 10 02 0f 8b ; db_p: add x16, x16, x15 ; den
+; Exact 17-bit binary division: num(x15) = abs_da << 16, tq(x13) = 0, b(x14) = 17..1
+0138: ef bd 70 d3 ; lsl x15, x15, #16
+013c: 0d 00 80 d2 ; movz x13, #0 ; tq = 0
+0140: 2e 02 80 d2 ; movz x14, #17 ; b = 17
+0144: 4e 01 00 b4 ; dv_lp: cbz x14, dv_dn ; -> 0x16c
+0148: ce 05 00 d1 ; sub x14, x14, #1
+014c: 11 22 ce 9a ; lsl x17, x16, x14 ; den << b
+0150: ff 01 11 eb ; cmp x15, x17
+0154: 83 ff ff 54 ; b.lo dv_lp ; -> 0x144
+0158: ef 01 11 cb ; sub x15, x15, x17
+015c: 31 00 80 d2 ; movz x17, #1
+0160: 31 22 ce 9a ; lsl x17, x17, x14
+0164: ad 01 11 aa ; orr x13, x13, x17
+0168: f7 ff ff 17 ; b dv_lp ; -> 0x144
+; Lerp 8 attributes c(x14)=0..7 into dst[n_out]
+016c: af 0c 40 92 ; dv_dn: and x15, x5, #15
+0170: 20 14 0f 8b ; add x0, x1, x15, lsl #5 ; &work[n_out]
+0174: 0e 00 80 d2 ; movz x14, #0
+0178: df 21 00 f1 ; lr_lp: cmp x14, #8
+017c: e2 01 00 54 ; b.hs lr_dn ; -> 0x1b8
+0180: 2f 09 0e 8b ; add x15, x9, x14, lsl #2
+0184: ef 01 80 b9 ; ldrsw x15, [x15] ; va
+0188: 50 09 0e 8b ; add x16, x10, x14, lsl #2
+018c: 10 02 80 b9 ; ldrsw x16, [x16] ; vb
+0190: 10 02 0f cb ; sub x16, x16, x15 ; vb - va
+0194: 10 7e 0d 9b ; mul x16, x16, x13 ; * tq
+0198: 11 00 90 d2 ; movz x17, #32768
+019c: 10 02 11 8b ; add x16, x16, x17
+01a0: 10 fe 50 93 ; asr x16, x16, #16
+01a4: 10 02 0f 8b ; add x16, x16, x15 ; lerped val
+01a8: 0f 08 0e 8b ; add x15, x0, x14, lsl #2
+01ac: f0 01 00 b9 ; str w16, [x15]
+01b0: ce 05 00 91 ; add x14, x14, #1
+01b4: f1 ff ff 17 ; b lr_lp ; -> 0x178
+01b8: a5 04 00 91 ; lr_dn: add x5, x5, #1
+01bc: c6 04 00 91 ; ed_nx: add x6, x6, #1
+01c0: a5 ff ff 17 ; b ed_lp ; -> 0x054
+; Copy n_out*8 u32s from work(x1) -> poly_out(x2)
+01c4: af f0 7d d3 ; ed_dn: lsl x15, x5, #3 ; n_out * 8 (<= 128)
+01c8: 0e 00 80 d2 ; movz x14, #0
+01cc: df 01 0f eb ; cb_lp: cmp x14, x15
+01d0: 22 01 00 54 ; b.hs cb_dn ; -> 0x1f4
+01d4: df 01 02 f1 ; cmp x14, #128
+01d8: e2 00 00 54 ; b.hs cb_dn ; -> 0x1f4
+01dc: 30 08 0e 8b ; add x16, x1, x14, lsl #2
+01e0: 11 02 40 b9 ; ldr w17, [x16]
+01e4: 50 08 0e 8b ; add x16, x2, x14, lsl #2
+01e8: 11 02 00 b9 ; str w17, [x16]
+01ec: ce 05 00 91 ; add x14, x14, #1
+01f0: f7 ff ff 17 ; b cb_lp ; -> 0x1cc
+01f4: e4 03 05 aa ; cb_dn: mov x4, x5 ; n_in = n_out
+01f8: 63 04 00 91 ; add x3, x3, #1 ; p++
+01fc: 91 ff ff 17 ; b pl_lp ; -> 0x040
+0200: 9f 0c 00 f1 ; pl_dn: cmp x4, #3
+0204: a3 00 00 54 ; b.lo ret_zero ; -> 0x218
+0208: 9f 24 00 f1 ; cmp x4, #9
+020c: a8 00 00 54 ; b.hi ret_err ; -> 0x220
+0210: e0 03 04 aa ; mov x0, x4
+0214: c0 03 5f d6 ; ret
+0218: 00 00 80 d2 ; ret_zero: movz x0, #0
+021c: c0 03 5f d6 ; ret
+0220: 00 00 80 92 ; ret_err: movn x0, #0
+0224: c0 03 5f d6 ; ret

@@ -1298,11 +1298,11 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "tex/bc7_mode_0_3_decode", code: "capacity-overflow" },
   { id: "tex/bc7_mode_4_7_decode", code: "capacity-overflow" },
   { id: "tex/bc6h_full_block_decode", code: "capacity-overflow" },
-  // Phase 3 PR-19a (Certified 3D Geometry Predicates & Mesh Loaders: all 4 arm64 bundles prove directly under v1!)
-  { id: "geom/orient3d_certified", code: "capacity-overflow" },
-  { id: "geom/earcut_triangulate", code: "capacity-overflow" },
-  { id: "mesh3d/stl_bin_decode", code: "capacity-overflow" },
-  { id: "mesh3d/gltf_accessor_unpack", code: "capacity-overflow" },
+  // Phase 3 PR-17 (3D Software Rasterizer Core & SH9 Irradiance: all 4 arm64 bundles prove directly under v1!)
+  { id: "rast/msaa4x_resolve_rgba8", code: "capacity-overflow" },
+  { id: "shade/sh9_irradiance_eval", code: "capacity-overflow" },
+  { id: "rast/tri_raster_depth_only", code: "capacity-overflow" },
+  { id: "rast/clip_tri_frustum_6plane", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

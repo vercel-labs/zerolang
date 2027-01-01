@@ -1,0 +1,346 @@
+{
+  "schema": "zerolang-manifest-v3",
+  "area": "rast",
+  "name": "clip_tri_frustum_6plane",
+  "version": "0.0.0",
+  "kind": "routine",
+  "arches": {
+    "x86_64": {
+      "id": "rast/clip_tri_frustum_6plane",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "rast/clip_tri_frustum_6plane",
+        "version": "0.0.0",
+        "target": "linux-x86_64",
+        "isa_profile": "zerolang-func-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:bd7ec86fba0a36cae724a0a299c32eef3f53237c4802509db63b7f87e3280e44",
+        "code_bytes": 559,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "rdi",
+              "name": "tri_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 96
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rsi",
+              "name": "work",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "rdx",
+              "name": "poly_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "rax",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 9
+            }
+          ],
+          "clobbers": [
+            "rax",
+            "rcx",
+            "rdx",
+            "rsi",
+            "rdi",
+            "r8",
+            "r9",
+            "r10",
+            "r11",
+            "flags"
+          ],
+          "preserves": [
+            "rbx",
+            "rbp",
+            "r12",
+            "r13",
+            "r14",
+            "r15",
+            "rsp"
+          ],
+          "stack_bytes": 112,
+          "stack_align": 8
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "rdi",
+              "rsi"
+            ],
+            [
+              "rdi",
+              "rdx"
+            ],
+            [
+              "rsi",
+              "rdx"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 8192
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:a29d4de3b39fd41f4dc33466a9cec720adb843900a4ef8b60a086d5186de38e1",
+        "tests/public.json": "sha256:7c8ca32839fb43212c9e21f8a20c0b26d6ef39b4b7e273ab6a5257d55e38400e",
+        "x86_64/code.hex": "sha256:11bcc0a49be4f4e9570ccdcfbb5e64430f62d6c4949070ea6fb794b2f38347db"
+      },
+      "bundle_digest": "sha256:f08c6d08e4786105791f7d62122c316d1f0d939460fc49a33b7324189eba4f06",
+      "tests_digest": "sha256:13f99e197268f40c8032c601d501b0c03ba37d30e81bfe709f3fd80fa18f614d"
+    },
+    "arm64": {
+      "id": "rast-arm64/clip_tri_frustum_6plane",
+      "contract": {
+        "schema": "zerolang-contract-v1",
+        "id": "rast-arm64/clip_tri_frustum_6plane",
+        "version": "0.0.0",
+        "target": "linux-aarch64",
+        "isa_profile": "zerolang-func-arm64-v2",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:e03cf326003e9d6bc85f0a80a76007867902859d8fe41fd0096369d33d3c8e5d",
+        "code_bytes": 552,
+        "rodata": null,
+        "allowed_entry_offsets": [
+          0
+        ],
+        "abi": {
+          "params": [
+            {
+              "reg": "x0",
+              "name": "tri_in",
+              "kind": "ptr",
+              "access": "read",
+              "regions": [
+                "buf"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 96
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x1",
+              "name": "work",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 4,
+              "nullable": false
+            },
+            {
+              "reg": "x2",
+              "name": "poly_out",
+              "kind": "ptr",
+              "access": "readwrite",
+              "regions": [
+                "scratch"
+              ],
+              "span_bytes": {
+                "op": "const",
+                "value": 512
+              },
+              "align": 4,
+              "nullable": false
+            }
+          ],
+          "returns": [
+            {
+              "reg": "x0",
+              "name": "status",
+              "kind": "int",
+              "width": 64,
+              "signed": true,
+              "min": -1,
+              "max": 9
+            }
+          ],
+          "clobbers": [
+            "x0",
+            "x1",
+            "x2",
+            "x3",
+            "x4",
+            "x5",
+            "x6",
+            "x7",
+            "x8",
+            "x9",
+            "x10",
+            "x11",
+            "x12",
+            "x13",
+            "x14",
+            "x15",
+            "x16",
+            "x17",
+            "flags"
+          ],
+          "preserves": [
+            "x18",
+            "x19",
+            "x20",
+            "x21",
+            "x22",
+            "x23",
+            "x24",
+            "x25",
+            "x26",
+            "x27",
+            "x28",
+            "x29",
+            "x30",
+            "sp"
+          ],
+          "stack_bytes": 0,
+          "stack_align": 16
+        },
+        "memory": {
+          "side_effect_class": "mem_write",
+          "disjoint_pairs": [
+            [
+              "x0",
+              "x1"
+            ],
+            [
+              "x0",
+              "x2"
+            ],
+            [
+              "x1",
+              "x2"
+            ]
+          ],
+          "writes_only_declared_params": true
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": {
+            "op": "const",
+            "value": 8192
+          }
+        }
+      },
+      "files": {
+        "intent.md": "sha256:a29d4de3b39fd41f4dc33466a9cec720adb843900a4ef8b60a086d5186de38e1",
+        "tests/public.json": "sha256:7c8ca32839fb43212c9e21f8a20c0b26d6ef39b4b7e273ab6a5257d55e38400e",
+        "arm64/code.hex": "sha256:d911ad36c52cb4670bea52eaed270585ec2aa8ab4395bc55a8ebb80539633198"
+      },
+      "bundle_digest": "sha256:e8ec59c349ed7cba161be48e212c5cad02dcb029835265fa5d397da407d57f53",
+      "tests_digest": "sha256:13f99e197268f40c8032c601d501b0c03ba37d30e81bfe709f3fd80fa18f614d"
+    },
+    "wasm32": {
+      "id": "rast-wasm/clip_tri_frustum_6plane",
+      "contract": {
+        "schema": "zerolang-wasm-contract-v1",
+        "id": "rast-wasm/clip_tri_frustum_6plane",
+        "version": "0.0.0",
+        "target": "wasm32-browser",
+        "isa_profile": "zerolang-wasm32-browser-v1",
+        "verification_mode": "self_verified",
+        "code_sha256": "sha256:0a1403d6f2e4b97cee528149f8f69d4a97e4ad82e4224f67552c72ddbed81b27",
+        "code_bytes": 828,
+        "export": "clip_tri_frustum_6plane",
+        "abi": {
+          "params": [
+            {
+              "name": "tri_in",
+              "type": "i32",
+              "index": 0
+            },
+            {
+              "name": "work",
+              "type": "i32",
+              "index": 1
+            },
+            {
+              "name": "poly_out",
+              "type": "i32",
+              "index": 2
+            }
+          ],
+          "results": [
+            {
+              "index": 0,
+              "name": "status",
+              "type": "i32"
+            }
+          ]
+        },
+        "memory": {
+          "min_pages": 256,
+          "max_pages": 256,
+          "shared": false,
+          "side_effect_class": "mem_write"
+        },
+        "termination": {
+          "kind": "bounded_loop",
+          "max_iterations": 8192
+        }
+      },
+      "files": {
+        "intent.md": "sha256:a29d4de3b39fd41f4dc33466a9cec720adb843900a4ef8b60a086d5186de38e1",
+        "wasm32/code.hex": "sha256:4433a6da79545497ab29b4108b2dafbcb84aa0530ea42de7337c6c27b5c71108",
+        "wasm32/tests/public.json": "sha256:00a59530358328b22f9b4a0632c517657cca1f364709e6762794b16934ad2c6f"
+      },
+      "bundle_digest": "sha256:0a4e9aafc34bf5b074fb43417cafe4e4b384c560523ce5ecf2af388725b453df",
+      "tests_digest": "sha256:21af30c09ba82948c8fa61f8aa50316c7c7aa9f9a85c0fd8648fddd5721801c7"
+    }
+  }
+}
