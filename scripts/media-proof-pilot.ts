@@ -28,6 +28,7 @@ export interface PilotSpecRef {
   readonly specPath: string;
   readonly hintsPath: string | null;
   readonly funcName?: string;
+  readonly profile?: string;
 }
 
 export interface ByteMutant {
@@ -112,6 +113,58 @@ export const PILOT_SPECS: readonly PilotSpecRef[] = [
     bundleDir: "catalog/flac/streaminfo_parse@0.0.0",
     specPath: "catalog/flac/streaminfo_parse@0.0.0/arm64/spec.json",
     hintsPath: null,
+  },
+  {
+    id: "img/qoi_op_decode_rgba@0.0.0",
+    arch: "x86_64",
+    target: "linux-x86_64",
+    bundleDir: "catalog/img/qoi_op_decode_rgba@0.0.0",
+    specPath: "catalog/img/qoi_op_decode_rgba@0.0.0/x86_64/spec.json",
+    hintsPath: "catalog/img/qoi_op_decode_rgba@0.0.0/x86_64/proof.json",
+  },
+  {
+    id: "img/qoi_encode_rgba@0.0.0",
+    arch: "wasm32",
+    target: "wasm32",
+    bundleDir: "catalog/img/qoi_encode_rgba@0.0.0",
+    specPath: "catalog/img/qoi_encode_rgba@0.0.0/wasm32/spec.json",
+    hintsPath: "catalog/img/qoi_encode_rgba@0.0.0/wasm32/proof.json",
+    funcName: "qoi_encode_rgba",
+  },
+  {
+    id: "img/qoi_decode_rgba@0.0.0",
+    arch: "wasm32",
+    target: "wasm32",
+    bundleDir: "catalog/img/qoi_decode_rgba@0.0.0",
+    specPath: "catalog/img/qoi_decode_rgba@0.0.0/wasm32/spec.json",
+    hintsPath: "catalog/img/qoi_decode_rgba@0.0.0/wasm32/proof.json",
+    funcName: "qoi_decode_rgba",
+  },
+  {
+    id: "shade/fresnel_schlick@0.0.0",
+    arch: "x86_64",
+    target: "linux-x86_64",
+    bundleDir: "catalog/shade/fresnel_schlick@0.0.0",
+    specPath: "catalog/shade/fresnel_schlick@0.0.0/x86_64/spec.json",
+    hintsPath: null,
+  },
+  {
+    id: "shade/fresnel_schlick@0.0.0",
+    arch: "arm64",
+    target: "linux-aarch64",
+    bundleDir: "catalog/shade/fresnel_schlick@0.0.0",
+    specPath: "catalog/shade/fresnel_schlick@0.0.0/arm64/spec.json",
+    hintsPath: null,
+    profile: "zerolang-neon-arm64-v1",
+  },
+  {
+    id: "shade/fresnel_schlick@0.0.0",
+    arch: "wasm32",
+    target: "wasm32",
+    bundleDir: "catalog/shade/fresnel_schlick@0.0.0",
+    specPath: "catalog/shade/fresnel_schlick@0.0.0/wasm32/spec.json",
+    hintsPath: null,
+    funcName: "fresnel_schlick",
   },
 ];
 
@@ -200,6 +253,94 @@ export const BYTE_MUTANTS: readonly ByteMutant[] = [
     replaceLineFragment: "015f: 41 01 0f",
     description: "Mutate return 0 -> return 1 (breaks rc == 0 on valid search)",
   },
+  {
+    name: "qoi_op_x64_hash_coeff_8",
+    pilot: requirePilot("img/qoi_op_decode_rgba@0.0.0:x86_64"),
+    hexPath: "catalog/img/qoi_op_decode_rgba@0.0.0/x86_64/code.hex",
+    findLineFragment: "018f: 41 6b cc 07",
+    replaceLineFragment: "018f: 41 6b cc 08",
+    description: "Corrupt QOI hash blue multiplier imul ecx,r12d,7 -> 8 (breaks index hash slot)",
+  },
+  {
+    name: "qoi_op_x64_diff_bias_3",
+    pilot: requirePilot("img/qoi_op_decode_rgba@0.0.0:x86_64"),
+    hexPath: "catalog/img/qoi_op_decode_rgba@0.0.0/x86_64/code.hex",
+    findLineFragment: "00ee: 83 e8 02",
+    replaceLineFragment: "00ee: 83 e8 03",
+    description: "Corrupt QOI_OP_DIFF dr bias sub eax,2 -> sub eax,3 (breaks red channel diff)",
+  },
+  {
+    name: "qoi_enc_wasm32_magic_f_to_e",
+    pilot: requirePilot("img/qoi_encode_rgba@0.0.0:wasm32"),
+    hexPath: "catalog/img/qoi_encode_rgba@0.0.0/wasm32/code.hex",
+    findLineFragment: "41 e6 00 3a 00 03",
+    replaceLineFragment: "41 e5 00 3a 00 03",
+    description: "Corrupt QOI header magic byte 'f' (0x66) -> 'e' (0x65)",
+  },
+  {
+    name: "qoi_enc_wasm32_end_marker_0",
+    pilot: requirePilot("img/qoi_encode_rgba@0.0.0:wasm32"),
+    hexPath: "catalog/img/qoi_encode_rgba@0.0.0/wasm32/code.hex",
+    findLineFragment: "41 01 3a 00 07",
+    replaceLineFragment: "41 00 3a 00 07",
+    description: "Corrupt QOI 8-byte end marker final byte 0x01 -> 0x00",
+  },
+  {
+    name: "qoi_dec_wasm32_magic_q_to_r",
+    pilot: requirePilot("img/qoi_decode_rgba@0.0.0:wasm32"),
+    hexPath: "catalog/img/qoi_decode_rgba@0.0.0/wasm32/code.hex",
+    findLineFragment: "00c0: 00 2d 00 00 41 f1 00 47",
+    replaceLineFragment: "00c0: 00 2d 00 00 41 f2 00 47",
+    description: "Corrupt QOI magic check 'q' (0x71) -> 'r' (0x72) (rejects valid QOI header)",
+  },
+  {
+    name: "fresnel_x64_mulps_to_addps",
+    pilot: requirePilot("shade/fresnel_schlick@0.0.0:x86_64"),
+    hexPath: "catalog/shade/fresnel_schlick@0.0.0/x86_64/code.hex",
+    findLineFragment: "0035: 0f 59 dc",
+    replaceLineFragment: "0035: 0f 58 dc",
+    description: "Flip mulps xmm3,xmm4 -> addps xmm3,xmm4 (breaks (1-f0)*m^5 term)",
+  },
+  {
+    name: "fresnel_x64_one_const_2",
+    pilot: requirePilot("shade/fresnel_schlick@0.0.0:x86_64"),
+    hexPath: "catalog/shade/fresnel_schlick@0.0.0/x86_64/code.hex",
+    findLineFragment: "0003: b8 00 00 80 3f",
+    replaceLineFragment: "0003: b8 00 00 00 40",
+    description: "Mutate constant 1.0f (0x3f800000) -> 2.0f (0x40000000) on x86_64",
+  },
+  {
+    name: "fresnel_arm64_fadd_to_fsub",
+    pilot: requirePilot("shade/fresnel_schlick@0.0.0:arm64"),
+    hexPath: "catalog/shade/fresnel_schlick@0.0.0/arm64/code.hex",
+    findLineFragment: "0034: 00 d4 23 4e",
+    replaceLineFragment: "0034: 00 d4 a3 4e",
+    description: "Flip NEON fadd v0.4s,v0.4s,v3.4s -> fsub v0.4s,v0.4s,v3.4s",
+  },
+  {
+    name: "fresnel_arm64_one_const_2",
+    pilot: requirePilot("shade/fresnel_schlick@0.0.0:arm64"),
+    hexPath: "catalog/shade/fresnel_schlick@0.0.0/arm64/code.hex",
+    findLineFragment: "0004: 00 f0 a7 52",
+    replaceLineFragment: "0004: 00 00 a8 52",
+    description: "Mutate constant 1.0f (0x3f80<<16) -> 2.0f (0x4000<<16) on arm64",
+  },
+  {
+    name: "fresnel_wasm32_guard_dst_65521",
+    pilot: requirePilot("shade/fresnel_schlick@0.0.0:wasm32"),
+    hexPath: "catalog/shade/fresnel_schlick@0.0.0/wasm32/code.hex",
+    findLineFragment: "0043: 20 00 41 f0 ff 03 4b",
+    replaceLineFragment: "0043: 20 00 41 f1 ff 03 4b",
+    description: "Weaken dst <= 65520 guard to dst <= 65521 (breaks fail-closed return 0)",
+  },
+  {
+    name: "fresnel_wasm32_m5_mul_to_add",
+    pilot: requirePilot("shade/fresnel_schlick@0.0.0:wasm32"),
+    hexPath: "catalog/shade/fresnel_schlick@0.0.0/wasm32/code.hex",
+    findLineFragment: "20 03 94 21 03",
+    replaceLineFragment: "20 03 92 21 03",
+    description: "Flip final f32.mul -> f32.add in m^5 computation (breaks Schlick 5th power)",
+  },
 ];
 
 /**
@@ -232,15 +373,25 @@ export const EMPIRICAL_PROOF_ENVELOPE = {
   },
   ieee754_fp_envelope: {
     routines_probed: [
+      "shade/fresnel_schlick@0.0.0",
       "shade/mis_power@0.0.0",
       "shade/camera_exposure@0.0.0",
       "phys/verlet_step_2d@0.0.0",
     ],
+    native_ieee_float_class: {
+      routine: "shade/fresnel_schlick@0.0.0",
+      verdict: { x86_64: "PROVED", arm64: "PROVED", wasm32: "PROVED" },
+    },
     findings: [
       "fp_env auto-enables QF_FPBV on x86_64, arm64, and wasm32",
-      "native --contract currently rejects kind:'f32' register parameters (spec-type-error)",
-      "Z3 5.4.1 hits 15s timeout on chained f32 mul/add/div through byte-array memory; Bitwuzla 0.11.1 (pinned in CI, not wired into catalog-prove-shard.ts) is required for multi-op QF_FPBV",
+      "native --contract supports f32, f64, and vec4f register parameters/returns (finite_only -> preAsserts, vec4f_lane lane extraction, x64 shufps, Gate-0 checked FP clause splitting)",
+      "shade/fresnel_schlick@0.0.0 proves on all 3 architectures (x86_64 SSE, arm64 NEON, wasm32) under live Z3 with >=80% semantic byte-mutant kills",
     ],
+  },
+  qoi_codec_pilots: {
+    qoi_op_decode_rgba: { x86_64: "PROVED", arm64: "PROVED (pre-existing)", wasm32: "PROVED (pre-existing)" },
+    qoi_encode_rgba: { wasm32: "PROVED", x86_64: "VERIFY_FAILED (loops.ts second-position cap guard)", arm64: "VERIFY_FAILED (loops.ts second-position cap guard)" },
+    qoi_decode_rgba: { wasm32: "PROVED", x86_64: "VERIFY_FAILED (loops.ts second-position cap guard)", arm64: "VERIFY_FAILED (loops.ts second-position cap guard)" },
   },
 } as const;
 
@@ -287,15 +438,26 @@ function walkHasReflexiveTautology(node: unknown): boolean {
   return false;
 }
 
-function walkHasInputOrState(node: unknown): boolean {
+function walkHasInputOrState(
+  node: unknown,
+  letsObj?: Record<string, unknown>,
+  seenLets: Set<string> = new Set<string>(),
+): boolean {
   if (node === null || typeof node !== "object") return false;
   if (Array.isArray(node)) {
-    return node.some((item) => walkHasInputOrState(item));
+    return node.some((item) => walkHasInputOrState(item, letsObj, seenLets));
   }
   const rec = node as Record<string, unknown>;
   if (typeof rec.op === "string") {
     if (INPUT_OR_PRE_STATE_OPS.has(rec.op)) {
       return true;
+    }
+    if (rec.op === "let" && typeof rec.name === "string" && letsObj !== undefined && !seenLets.has(rec.name)) {
+      const def = letsObj[rec.name];
+      if (def !== undefined) {
+        seenLets.add(rec.name);
+        if (walkHasInputOrState(def, letsObj, seenLets)) return true;
+      }
     }
     // Only pre-state memory loads count as input/pre-state references (never post-state loads).
     if (rec.op.startsWith("load_") && rec.mem === "pre") {
@@ -303,7 +465,7 @@ function walkHasInputOrState(node: unknown): boolean {
     }
   }
   for (const val of Object.values(rec)) {
-    if (walkHasInputOrState(val)) return true;
+    if (walkHasInputOrState(val, letsObj, seenLets)) return true;
   }
   return false;
 }
@@ -344,6 +506,10 @@ export function lintSpecNonVacuity(specPath: string, specObj: Record<string, unk
     issues.push({ specPath, index: -1, reason: "ensures array is empty" });
     return issues;
   }
+  const letsObj =
+    specObj.lets !== null && typeof specObj.lets === "object" && !Array.isArray(specObj.lets)
+      ? (specObj.lets as Record<string, unknown>)
+      : undefined;
   let anyInputRef = false;
   for (let i = 0; i < ensures.length; i++) {
     const clause = ensures[i];
@@ -356,7 +522,7 @@ export function lintSpecNonVacuity(specPath: string, specObj: Record<string, unk
     if (!walkHasResultOrPostMem(clause)) {
       issues.push({ specPath, index: i, reason: "ensure does not constrain any result or post-state memory" });
     }
-    if (walkHasInputOrState(clause)) {
+    if (walkHasInputOrState(clause, letsObj)) {
       anyInputRef = true;
     }
   }
@@ -424,7 +590,7 @@ export function runMutantKillSuite(repoRoot: string, timeoutMs = 20_000): {
         const hexOut = join(workDir, `${mut.name}.hex`);
         writeFileSync(hexOut, mutatedHex, "utf8");
         if (mut.pilot.target === "linux-aarch64") {
-          args.push("--profile", "zerolang-func-arm64-v2");
+          args.push("--profile", mut.pilot.profile ?? "zerolang-func-arm64-v2");
         }
         args.push(
           "--hex",

@@ -163,6 +163,8 @@ export function formatCompactExpr(expr: SpecExpr): string {
       return "fp_" + expr.pred + "(" + formatCompactExpr(expr.x) + ")";
     case "fp_cast":
       return "fp_" + expr.kind + "(" + formatCompactExpr(expr.x) + ")";
+    case "vec4f_lane":
+      return "vec4f_lane(" + formatCompactExpr(expr.x) + ", " + String(expr.lane) + ")";
   }
 }
 
@@ -291,6 +293,8 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
       return "fp_" + expr.pred + "(" + formatCompactExprInScope(expr.x, scope) + ")";
     case "fp_cast":
       return "fp_" + expr.kind + "(" + formatCompactExprInScope(expr.x, scope) + ")";
+    case "vec4f_lane":
+      return "vec4f_lane(" + formatCompactExprInScope(expr.x, scope) + ", " + String(expr.lane) + ")";
   }
 }
 
@@ -1082,6 +1086,8 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
       return `{"op":${JSON.stringify("fp_" + expr.pred)},"x":${specExprToCanonicalJson(expr.x)}}`;
     case "fp_cast":
       return `{"op":${JSON.stringify("fp_" + expr.kind)},"to":${JSON.stringify(expr.toSort)},"rm":${JSON.stringify(expr.rm)},"x":${specExprToCanonicalJson(expr.x)}}`;
+    case "vec4f_lane":
+      return `{"op":"vec4f_lane","x":${specExprToCanonicalJson(expr.x)},"lane":${String(expr.lane)}}`;
   }
 }
 

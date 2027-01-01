@@ -1133,6 +1133,19 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     catalogOnlyFeature: "multi-region-dynamic-span",
     reason: "AArch64 deferred PBR tile pass tracks independent out (`tile_pixels*16`), gbuf (`tile_pixels*32`), and lights (`light_count*64`) spans",
   },
+  // Phase 2 PR-13a (2D curves, dash split, gradient stop LUT: 6/8 IR CLEAN; path_dash_split has 2 dynamic spans pts_bytes & out_bytes)
+  {
+    id: "vec2d/path_dash_split",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-13a SVG/Canvas polyline dash splitter tracks two independent dynamic buffer spans (pts_bytes and out_bytes)",
+  },
+  {
+    id: "vec2d-arm64/path_dash_split",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "PR-13a AArch64 SVG/Canvas polyline dash splitter tracks two independent dynamic buffer spans (pts_bytes and out_bytes)",
+  },
 ];
 
 const KNOWN_GAP_BY_ID = new Map<string, CatalogCutoverGap>(

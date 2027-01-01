@@ -26,7 +26,7 @@ import {
 } from "../../verify/jump-tables.ts";
 import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
 import { parseExtendedParamLoc } from "./hints.ts";
-import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { fpNanBvConstraint, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import type { FpRoundingMode } from "./fp-ieee.ts";
 import { stepArm64FpInsn } from "./smt-fp-native.ts";
 import type { ProveCallerStackWindow } from "./smt-x64.ts";
@@ -69,6 +69,9 @@ const MAX_TERM_CHARS = 262_144;
 const MAX_TERM_CHARS_VEC = 8_388_608;
 const MAX_VC_CHARS = 1_048_576;
 const MAX_TOTAL_SMT_CHARS = 8_388_608;
+const MAX_SPLIT_PARTS = 128;
+const MAX_SPLIT_TOTAL_LINES = 65_536;
+const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
 
 const WMASK_BUF = new Uint32Array(2);
 const TMASK_BUF = new Uint32Array(2);
@@ -516,13 +519,14 @@ function writeGprIdx(st: Arm64SymState, index: number, val: string, is64: boolea
 
 /** Reads an AArch64 register by spelling (`xN`/`sp`, `wN`/`wsp`, `sN`, `dN`) at the requested spec sort. */
 function readRegForSort(st: Arm64SymState, name: string, sort: SpecSort): string | null {
-  if (sort === "f32" || sort === "f64") {
+  if (sort === "f32" || sort === "f64" || sort === "vec4f") {
     const m = name.match(/^[sdv](\d+)$/);
     if (m === null || st.vecs === null) return null;
     const idx = Number(m[1]);
     if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
     const v = st.vecs.get(ARM64_REG_V[idx] as string);
     if (v === undefined) return null;
+    if (sort === "vec4f") return v;
     return sort === "f32" ? "((_ extract 31 0) " + v + ")" : "((_ extract 63 0) " + v + ")";
   }
   if (name === "xzr") return sort === "u64" ? bvZero(64) : null;
@@ -612,6 +616,7 @@ function hintExprUsesVec(expr: SpecExpr): boolean {
     case "fp_un":
     case "fp_pred":
     case "fp_cast":
+    case "vec4f_lane":
       return hintExprUsesVec(expr.x);
     case "and":
     case "or": {
@@ -3369,6 +3374,7 @@ function sortWidth(s: SpecSort): number {
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
+  if (s === "vec4f") return 128;
   throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
@@ -3384,7 +3390,7 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       return expr.sort;
     case "param": {
       const p = findParam(spec, expr.name);
-      return p !== null && p.kind === "int" ? p.sort : "u64";
+      return p !== null && (p.kind === "int" || p.kind === "float") ? p.sort : "u64";
     }
     case "result": {
       const r = findResult(spec, expr.name);
@@ -3432,6 +3438,8 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       return "bool";
     case "fp_cast":
       return expr.toSort;
+    case "vec4f_lane":
+      return "f32";
     case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3496,6 +3504,8 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
       return { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: substVar(expr.x, name, replacement) };
     case "fp_cast":
       return { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
+    case "vec4f_lane":
+      return { op: "vec4f_lane", x: substVar(expr.x, name, replacement), lane: expr.lane };
     case "bin":
       return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
     case "bitnot":
@@ -4111,6 +4121,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       );
       return term === null ? null : { term, safe: andSafe(safeParts) };
     }
+    case "vec4f_lane": {
+      const x = lowerExprChecked(expr.x, ctx);
+      if (x === null) return null;
+      const hi = expr.lane * 32 + 31;
+      const lo = expr.lane * 32;
+      return { term: "((_ extract " + String(hi) + " " + String(lo) + ") " + x.term + ")", safe: x.safe };
+    }
     case "flag": {
       const ft = readFlagByName(ctx.curState, expr.name);
       return ft === null ? null : { term: ft, safe: "true" };
@@ -4164,7 +4181,7 @@ function buildBindings(
     const p = spec.params[i] as SpecParam;
     if (p.kind === "float") {
       const hintBinding = hintParamMap.get(p.name);
-      const prefix = p.sort === "f32" ? "s" : "d";
+      const prefix = p.sort === "vec4f" ? "v" : p.sort === "f32" ? "s" : "d";
       let chosenReg: string;
       if (p.abiReg !== undefined) {
         chosenReg = p.abiReg;
@@ -4286,10 +4303,10 @@ function buildBindings(
   const usedRetLocs = new Map<string, string>();
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
-    if (r.sort === "f32" || r.sort === "f64") {
+    if (r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f") {
       if (retExprs.has(r.name)) continue;
       const hintBinding = hintRetMap.get(r.name);
-      const chosenLoc = r.abiReg ?? (hintBinding !== undefined ? hintBinding.loc : (r.sort === "f32" ? "s0" : "d0"));
+      const chosenLoc = r.abiReg ?? (hintBinding !== undefined ? hintBinding.loc : (r.sort === "vec4f" ? "v0" : r.sort === "f32" ? "s0" : "d0"));
       const fm = chosenLoc.match(/^[sdv](\d+)$/);
       if (fm === null || Number(fm[1]) > 31) {
         return { ok: false, code: "prove-invalid-bindings", message: `float result '${r.name}': invalid FP register '${chosenLoc}'` };
@@ -4488,6 +4505,7 @@ function makeVc(
   lines: string[],
   qfPartsLines?: string[][],
   refuteLines?: string[],
+  exactConjunctSplit?: boolean,
 ): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
@@ -4517,7 +4535,7 @@ function makeVc(
     const r = refuteLines.join("\n") + "\n";
     if (r.length <= MAX_VC_CHARS) refuteSmt2 = r;
   }
-  return { name, kind, smt2, qfSmt2, qfParts, refuteSmt2, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, exactConjunctSplit: exactConjunctSplit === true && qfParts !== undefined ? true : undefined, refuteSmt2, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -4845,7 +4863,7 @@ export function emitArm64ProofVcs(
   const specHasFloat =
     (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
     spec.params.some((p) => p.kind === "float") ||
-    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64" || r.sort === "vec4f");
   const allowArm64Fp = fpModel === "ieee" || specHasFloat;
   const useNeon = routineUsesNeon(decoded.insns) || allowArm64Fp || hintsUseVec(hints);
   const termBudgetLimit = useNeon ? MAX_TERM_CHARS_VEC : MAX_TERM_CHARS;
@@ -4874,6 +4892,19 @@ export function emitArm64ProofVcs(
     if (p.kind === "int") {
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
       if (p.max !== null) preAsserts.push("(bvule " + pTerm + " " + u65ToSmt(p.max, p.sort) + ")");
+    } else if (p.kind === "float") {
+      if (p.finiteOnly === true) {
+        if (p.sort === "vec4f") {
+          for (let lane = 0; lane < 4; lane++) {
+            const fp = "((_ to_fp 8 24) ((_ extract " + String(lane * 32 + 31) + " " + String(lane * 32) + ") " + pTerm + "))";
+            preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
+          }
+        } else {
+          const eb = p.sort === "f32" ? "8 24" : "11 53";
+          const fp = "((_ to_fp " + eb + ") " + pTerm + ")";
+          preAsserts.push("(and (not (fp.isNaN " + fp + ")) (not (fp.isInfinite " + fp + ")))");
+        }
+      }
     } else if (p.kind === "ptr") {
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bvZero(64) + "))");
       let spanTerm: string | null = null;
@@ -5142,8 +5173,8 @@ export function emitArm64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfParts, refuteLines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[], exactConjunctSplit?: boolean): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, refuteLines, exactConjunctSplit);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -5745,9 +5776,36 @@ export function emitArm64ProofVcs(
       maxVcChars: MAX_VC_CHARS,
     });
     const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
-    const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
+    let qfParts: string[][] | undefined = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
+    let exactConjunctSplit = false;
+    if (qfParts === undefined && allowArm64Fp) {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length > 1) {
+        const prefixLineCount = Math.max(0, lines.length - 2);
+        const projectedLines = clauses.length * (prefixLineCount + 2);
+        let prefixChars = 0;
+        for (let k = 0; k < prefixLineCount; k++) prefixChars += (lines[k] as string).length + 1;
+        let clausesChars = 0;
+        for (let k = 0; k < clauses.length; k++) clausesChars += (clauses[k] as string).length + 28;
+        const projectedChars = clauses.length * prefixChars + clausesChars;
+        if (
+          clauses.length > MAX_SPLIT_PARTS ||
+          projectedLines > MAX_SPLIT_TOTAL_LINES ||
+          projectedChars > MAX_SPLIT_TOTAL_CHARS
+        ) {
+          return {
+            ok: false,
+            code: "prove-vc-budget",
+            message: `arm64 VC 'vc_entry_${String(i)}_${tag}' split query budget exceeded (${String(clauses.length)} parts, ${String(projectedLines)} lines, ${String(projectedChars)} chars)`,
+          };
+        }
+        const prefix = lines.slice(0, prefixLineCount);
+        qfParts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+        exactConjunctSplit = true;
+      }
+    }
     const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines, exactConjunctSplit);
     if (!pushed.ok) return pushed;
   }
 

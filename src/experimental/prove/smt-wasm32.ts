@@ -54,7 +54,7 @@ import {
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
-import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { fpFromBvSmt, fpNanBvConstraint, fpToBvSmt, lowerFpSpecExprToSmt, splitSmtTopAndClauses } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
@@ -63,6 +63,10 @@ const MAX_LOCALS = 256;
 const MAX_TERM_CHARS = 262_144;
 const MAX_VC_CHARS = 2_097_152;
 const MAX_TOTAL_SMT_CHARS = 16_777_216;
+const MAX_SPLIT_PARTS = 128;
+const MAX_SPLIT_TOTAL_LINES = 65_536;
+const MAX_SPLIT_TOTAL_CHARS = 16_777_216;
+const MAX_TOTAL_SPLIT_SMT_CHARS = 134_217_728;
 
 export type WasmSymType = "i32" | "i64" | "f32" | "f64" | "v128";
 export type WasmFpModel = "refuse" | "opaque-bv" | "ieee";
@@ -961,6 +965,7 @@ function exprReadsMemory(expr: SpecExpr): boolean {
     case "fp_un":
     case "fp_pred":
     case "fp_cast":
+    case "vec4f_lane":
       return exprReadsMemory(expr.x);
   }
 }
@@ -3484,6 +3489,8 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
       return "bool";
     case "fp_cast":
       return expr.toSort;
+    case "vec4f_lane":
+      return "f32";
     case "ite": return exprSort(expr.thenExpr, spec);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3969,6 +3976,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
+    case "vec4f_lane":
       return null;
     case "fp_bin":
     case "fp_fma":
@@ -4584,9 +4592,23 @@ export function buildWasmBindings(
   return { ok: true, paramBindings, retBindings };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[]): SmtVc {
+function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][], exactConjunctSplit?: boolean): SmtVc {
   const smt2 = lines.join("\n") + "\n";
-  return { name, kind, smt2, sha256: sha256Text(smt2) };
+  let qfParts: string[] | undefined = undefined;
+  if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
+    const built: string[] = [];
+    let okLen = true;
+    for (let i = 0; i < qfPartsLines.length; i++) {
+      const q = (qfPartsLines[i] as string[]).join("\n") + "\n";
+      if (q.length > MAX_VC_CHARS) {
+        okLen = false;
+        break;
+      }
+      built.push(q);
+    }
+    if (okLen) qfParts = built;
+  }
+  return { name, kind, smt2, qfParts, exactConjunctSplit: exactConjunctSplit === true && qfParts !== undefined ? true : undefined, sha256: sha256Text(smt2) };
 }
 
 function wasmByteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]): SpecExpr {
@@ -5131,8 +5153,144 @@ function emitWasmProofVcsImpl(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines);
+  let totalSplitSmtChars = 0;
+  function buildBoundedGoalSplit(
+    vcName: string,
+    lines: readonly string[],
+    goal: string,
+  ):
+    | { ok: true; qfParts: string[][] | undefined; exactConjunctSplit: boolean }
+    | { ok: false; code: string; message: string } {
+    if (fpModel === "ieee") {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length <= 1) return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+      if (clauses.length > MAX_SPLIT_PARTS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split conjunct count (${String(clauses.length)}) exceeds cap of ${String(MAX_SPLIT_PARTS)}`,
+        };
+      }
+      const prefixLineCount = Math.max(0, lines.length - 2);
+      const projectedLines = clauses.length * (prefixLineCount + 2);
+      if (projectedLines > MAX_SPLIT_TOTAL_LINES) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query lines (${String(projectedLines)}) exceed cap of ${String(MAX_SPLIT_TOTAL_LINES)}`,
+        };
+      }
+      let prefixChars = 0;
+      for (let i = 0; i < prefixLineCount; i++) prefixChars += (lines[i] as string).length + 1;
+      let clausesChars = 0;
+      for (let i = 0; i < clauses.length; i++) clausesChars += (clauses[i] as string).length + 28;
+      const projectedChars = clauses.length * prefixChars + clausesChars;
+      if (projectedChars > MAX_SPLIT_TOTAL_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query size (${String(projectedChars)}) exceeds cap of ${String(MAX_SPLIT_TOTAL_CHARS)}`,
+        };
+      }
+      if (totalSplitSmtChars + projectedChars > MAX_TOTAL_SPLIT_SMT_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `total wasm split SMT-LIB2 output exceeds cap of ${String(MAX_TOTAL_SPLIT_SMT_CHARS)}`,
+        };
+      }
+      const prefix = lines.slice(0, prefixLineCount);
+      const parts = clauses.map((cl) => [...prefix, "(assert (not " + cl + "))", "(check-sat)"]);
+      totalSplitSmtChars += projectedChars;
+      return { ok: true, qfParts: parts, exactConjunctSplit: true };
+    }
+    if (goal.indexOf("(forall ") < 0 && goal.indexOf("(exists ") < 0) {
+      const clauses = splitSmtTopAndClauses(goal);
+      if (clauses.length <= 1) return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+      const nonMem: string[] = [];
+      const memClauses: string[] = [];
+      for (let ci = 0; ci < clauses.length; ci++) {
+        const cl = clauses[ci] as string;
+        if (cl.indexOf("(select ") >= 0) memClauses.push(cl);
+        else nonMem.push(cl);
+      }
+      if (memClauses.length < 4) return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+      const partCount = memClauses.length + (nonMem.length > 0 ? 1 : 0);
+      if (partCount > MAX_SPLIT_PARTS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split part count (${String(partCount)}) exceeds cap of ${String(MAX_SPLIT_PARTS)}`,
+        };
+      }
+      const prefixLineCount = Math.max(0, lines.length - 2);
+      const projectedLines = partCount * (prefixLineCount + 2);
+      if (projectedLines > MAX_SPLIT_TOTAL_LINES) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query lines (${String(projectedLines)}) exceed cap of ${String(MAX_SPLIT_TOTAL_LINES)}`,
+        };
+      }
+      let prefixChars = 0;
+      for (let i = 0; i < prefixLineCount; i++) prefixChars += (lines[i] as string).length + 1;
+      let clausesChars = 0;
+      for (let i = 0; i < clauses.length; i++) clausesChars += (clauses[i] as string).length + 28;
+      const projectedChars = partCount * prefixChars + clausesChars;
+      if (projectedChars > MAX_SPLIT_TOTAL_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `wasm VC '${vcName}' split query size (${String(projectedChars)}) exceeds cap of ${String(MAX_SPLIT_TOTAL_CHARS)}`,
+        };
+      }
+      if (totalSplitSmtChars + projectedChars > MAX_TOTAL_SPLIT_SMT_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `total wasm split SMT-LIB2 output exceeds cap of ${String(MAX_TOTAL_SPLIT_SMT_CHARS)}`,
+        };
+      }
+      const prefix = lines.slice(0, prefixLineCount);
+      const parts: string[][] = [];
+      let actualChars = 0;
+      if (nonMem.length > 0) {
+        const nmGoal = nonMem.length === 1 ? (nonMem[0] as string) : "(and " + nonMem.join(" ") + ")";
+        const pLines = [...prefix, "(assert (not " + nmGoal + "))", "(check-sat)"];
+        for (let k = 0; k < pLines.length; k++) actualChars += (pLines[k] as string).length + 1;
+        parts.push(pLines);
+      }
+      for (let mi = 0; mi < memClauses.length; mi++) {
+        const cl = memClauses[mi] as string;
+        let maxLetRef = -1;
+        const lm = cl.matchAll(/\blet_(\d+)\b/g);
+        for (const m of lm) {
+          const n = Number(m[1]);
+          if (n > maxLetRef) maxLetRef = n;
+        }
+        const partPrefix = prefix.filter((ln) => {
+          if (!ln.startsWith("(assert (= let_") || ln.indexOf("(bvmul ") < 0) return true;
+          const km = ln.match(/^\(assert \(= let_(\d+) /);
+          return km === null || Number(km[1]) <= maxLetRef;
+        });
+        const pLines = [...partPrefix, "(assert (not " + cl + "))", "(check-sat)"];
+        for (let k = 0; k < pLines.length; k++) actualChars += (pLines[k] as string).length + 1;
+        if (actualChars > MAX_SPLIT_TOTAL_CHARS || totalSplitSmtChars + actualChars > MAX_TOTAL_SPLIT_SMT_CHARS) {
+          return {
+            ok: false,
+            code: "prove-vc-budget",
+            message: `wasm VC '${vcName}' split query size exceeds budget cap`,
+          };
+        }
+        parts.push(pLines);
+      }
+      totalSplitSmtChars += actualChars;
+      return { ok: true, qfParts: parts, exactConjunctSplit: false };
+    }
+    return { ok: true, qfParts: undefined, exactConjunctSplit: false };
+  }
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], exactConjunctSplit?: boolean): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, exactConjunctSplit);
     if (vc.smt2.length > MAX_VC_CHARS) {
       return { ok: false, code: "prove-vc-budget", message: `wasm VC '${name}' size (${String(vc.smt2.length)}) exceeds cap of ${String(MAX_VC_CHARS)}` };
     }
@@ -5473,7 +5631,10 @@ function emitWasmProofVcsImpl(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines);
+    const vcName = "vc_entry_" + String(i) + "_" + tag;
+    const splitRes = buildBoundedGoalSplit(vcName, lines, goal);
+    if (!splitRes.ok) return splitRes;
+    const pushed = pushVc(vcName, "proof", lines, splitRes.qfParts, splitRes.exactConjunctSplit);
     if (!pushed.ok) return pushed;
   }
 
@@ -5759,7 +5920,10 @@ function emitWasmProofVcsImpl(
       for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
       lines.push("(assert (not " + goal + "))");
       lines.push("(check-sat)");
-      const pushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag, "proof", lines);
+      const vcName = "vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + tag;
+      const splitRes = buildBoundedGoalSplit(vcName, lines, goal);
+      if (!splitRes.ok) return splitRes;
+      const pushed = pushVc(vcName, "proof", lines, splitRes.qfParts, splitRes.exactConjunctSplit);
       if (!pushed.ok) return pushed;
     }
   }

@@ -300,6 +300,56 @@ export function fpBitwiseNegSmt(sort: FpSort, bv: string): string {
     : `(bvxor ${bv} #x8000000000000000)`;
 }
 
+/**
+ * Recursively flattens a top-level SMT-LIB2 `(and ...)` goal string into its
+ * individual conjunct strings, matching `flattenAndConjuncts` in `reduction-check.ts`.
+ */
+export function splitSmtTopAndClauses(expr: string): string[] {
+  const s = expr.trim();
+  if (!s.startsWith("(and ") || !s.endsWith(")")) return [s];
+  // Verify the opening '(' matches the final ')'
+  let depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch === 0x28) depth += 1;
+    else if (ch === 0x29) {
+      depth -= 1;
+      if (depth === 0 && i !== s.length - 1) return [s];
+    }
+  }
+  if (depth !== 0) return [s];
+  const out: string[] = [];
+  let i = 5; // right after "(and "
+  const end = s.length - 1;
+  while (i < end) {
+    while (i < end && s.charCodeAt(i) <= 0x20) i += 1;
+    if (i >= end) break;
+    const start = i;
+    if (s.charCodeAt(i) === 0x28) {
+      let d = 0;
+      while (i < end) {
+        const c = s.charCodeAt(i);
+        if (c === 0x28) d += 1;
+        else if (c === 0x29) {
+          d -= 1;
+          i += 1;
+          if (d === 0) break;
+          continue;
+        }
+        i += 1;
+      }
+    } else {
+      while (i < end && s.charCodeAt(i) > 0x20) i += 1;
+    }
+    const piece = s.slice(start, i).trim();
+    if (piece.length > 0) {
+      const sub = splitSmtTopAndClauses(piece);
+      for (let j = 0; j < sub.length; j++) out.push(sub[j] as string);
+    }
+  }
+  return out.length > 0 ? out : [s];
+}
+
 /** Bit-exact IEEE-754 `copysign(a, b)` over raw bit-vectors (preserving all NaN payload bits). */
 export function fpBitwiseCopysignSmt(sort: FpSort, aBv: string, bBv: string): string {
   return sort === "f32"

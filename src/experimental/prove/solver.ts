@@ -24,7 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { resolveAttestedSolverExecutable } from "./attestation.ts";
-import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "./fp-smt.ts";
+import { smtUsesFloatingPointTheory, splitSmtTopAndClauses, upgradeSmtLogicForFp } from "./fp-smt.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -132,6 +132,8 @@ export type VcSolveInput = {
   smt2: string;
   qfSmt2?: string;
   qfParts?: readonly string[];
+  /** True only when `qfParts` are exact-premise goal-conjunct splits (verified by `isExactGoalConjunctSplit`). */
+  exactConjunctSplit?: boolean;
   /**
    * A sound strengthening of `smt2` (`smt2` plus a bounded fold count): `sat` here means `sat`
    * for `smt2`, so a weakening that answers `sat` can be confirmed as a counterexample without
@@ -1609,6 +1611,31 @@ function sumQuerySteps(queries: readonly SolvedQueryRecord[]): number | null {
 }
 
 /**
+ * Returns true iff `partSmt2` has byte-identical declarations/premises to `origSmt2` and its
+ * negated goal is a non-empty subset of the top-level conjuncts of `origSmt2`'s goal. Any `sat`
+ * model of such a part is mathematically guaranteed to be a genuine unweakened model of `origSmt2`.
+ */
+function isExactGoalConjunctSplit(origSmt2: string, partSmt2: string): boolean {
+  const oLines = origSmt2.trim().split("\n");
+  const pLines = partSmt2.trim().split("\n");
+  if (oLines.length < 2 || oLines.length !== pLines.length) return false;
+  if (oLines[oLines.length - 1] !== "(check-sat)" || pLines[pLines.length - 1] !== "(check-sat)") return false;
+  for (let i = 0; i < oLines.length - 2; i++) {
+    if (oLines[i] !== pLines[i]) return false;
+  }
+  const oGoalLine = oLines[oLines.length - 2] as string;
+  const pGoalLine = pLines[pLines.length - 2] as string;
+  if (!oGoalLine.startsWith("(assert (not ") || !oGoalLine.endsWith("))")) return false;
+  if (!pGoalLine.startsWith("(assert (not ") || !pGoalLine.endsWith("))")) return false;
+  const oGoal = oGoalLine.slice("(assert (not ".length, oGoalLine.length - 2);
+  const pGoal = pGoalLine.slice("(assert (not ".length, pGoalLine.length - 2);
+  const oClauses = splitSmtTopAndClauses(oGoal);
+  const pClauses = splitSmtTopAndClauses(pGoal);
+  const oSet = new Set<string>(oClauses);
+  return pClauses.length > 0 && pClauses.every((c) => oSet.has(c));
+}
+
+/**
  * Synchronous single-solver VC execution with Gate 0 reduction check, cumulative deadline
  * (or deterministic `rlimit` step budget), and query-digest recording.
  */
@@ -1723,6 +1750,7 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
       const reductionBudgetMs =
         rlimit !== null ? Number.POSITIVE_INFINITY : Math.floor(deadline.limitMs * REDUCTION_BUDGET_SHARE);
       let allUnsat = true;
+      let satPartSmt2: string | null = null;
       for (let p = 0; p < candidateParts.length; p++) {
         if (totalMs >= reductionBudgetMs) {
           allUnsat = false;
@@ -1734,7 +1762,10 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
         totalMs += pr.ms;
         if (pr.status !== "unsat") {
           allUnsat = false;
-          if (pr.status === "sat") satPart = pr;
+          if (pr.status === "sat") {
+            satPart = pr;
+            satPartSmt2 = partSmt;
+          }
           break;
         }
       }
@@ -1751,6 +1782,38 @@ export function solveVcWithEvidence(opts: SolveVcOptions): VcSolveResult {
           crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
           solvedQueryDigests: digests,
           queries,
+        };
+      }
+      if (vc.exactConjunctSplit === true && satPart !== null && satPartSmt2 !== null && isExactGoalConjunctSplit(vc.smt2, satPartSmt2)) {
+        const shouldExtract = opts.collectCounterexample ?? (opts.runQuery === undefined);
+        let counterexample: ProofCounterexample | null = null;
+        if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+          const ceOpts: ExtractCounterexampleOptions = {
+            vcName: vc.name,
+            solver: opts.solver,
+            originalSmt2: vc.smt2,
+            candidateSmt2: satPartSmt2,
+            source: "refute_confirmation",
+            remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+          };
+          counterexample =
+            opts.extractCounterexample !== undefined
+              ? opts.extractCounterexample(ceOpts)
+              : extractUnweakenedCounterexample(ceOpts);
+        }
+        return {
+          status: "sat",
+          ms: totalMs,
+          steps: sumQuerySteps(queries),
+          detail: "sat",
+          solverDisagreement: false,
+          reductionChecked: true,
+          reductionStatus: "checked",
+          reductionError: null,
+          crosscheck: { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 },
+          solvedQueryDigests: digests,
+          queries,
+          counterexample,
         };
       }
       reductionStatus = "fallback";
@@ -2144,6 +2207,7 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
       let allUnsat = true;
       let disagreementDetail = "";
       let satPart: SmtCheckResult | null = null;
+      let satPartSmt2: string | null = null;
       if (partJobs >= 2 && candidateParts.length >= 2) {
         const partAbort = createAbortSignal();
         const partStarter = wrapStarterWithAbort(starter, partAbort);
@@ -2186,7 +2250,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
                 }
                 if (pr.status !== "unsat") {
                   allUnsat = false;
-                  if (pr.status === "sat" && satPart === null) satPart = pr;
+                  if (pr.status === "sat" && satPart === null) {
+                    satPart = pr;
+                    satPartSmt2 = candidateParts[p] as string;
+                  }
                   triggerAbort(partAbort);
                   break;
                 }
@@ -2232,7 +2299,10 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           }
           if (pr.status !== "unsat") {
             allUnsat = false;
-            if (pr.status === "sat") satPart = pr;
+            if (pr.status === "sat") {
+              satPart = pr;
+              satPartSmt2 = candidateParts[p] as string;
+            }
             break;
           }
         }
@@ -2265,6 +2335,38 @@ export async function solveVcWithEvidenceAsync(opts: SolveVcAsyncOptions): Promi
           crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
           solvedQueryDigests: digests,
           queries,
+        };
+      }
+      if (vc.exactConjunctSplit === true && satPart !== null && satPartSmt2 !== null && isExactGoalConjunctSplit(vc.smt2, satPartSmt2)) {
+        const shouldExtract = opts.collectCounterexample ?? (opts.startQuery === undefined);
+        let counterexample: ProofCounterexample | null = null;
+        if (vc.kind === "proof" && (opts.extractCounterexample !== undefined || shouldExtract)) {
+          const ceOpts: ExtractCounterexampleOptions = {
+            vcName: vc.name,
+            solver: lastSatSolver,
+            originalSmt2: vc.smt2,
+            candidateSmt2: satPartSmt2,
+            source: "refute_confirmation",
+            remainingMs: Math.max(remainingBudgetMs(deadline, nowFn()), 1000),
+          };
+          counterexample =
+            opts.extractCounterexample !== undefined
+              ? await opts.extractCounterexample(ceOpts)
+              : await extractUnweakenedCounterexampleAsync(ceOpts);
+        }
+        return {
+          status: "sat",
+          ms: totalWallMs,
+          steps: sumQuerySteps(queries),
+          detail: "sat",
+          solverDisagreement: false,
+          reductionChecked: true,
+          reductionStatus: "checked",
+          reductionError: null,
+          crosscheck: { enabled: crosscheckEnabled, agreed: ccAgreed, disagreed: ccDisagreed, ineligible: ccIneligible },
+          solvedQueryDigests: digests,
+          queries,
+          counterexample,
         };
       }
       reductionStatus = "fallback";

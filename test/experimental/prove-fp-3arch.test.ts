@@ -857,3 +857,187 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
     }
   }
 });
+
+test("Native IEEE float vec4f proof class: x64 shufps, arm64 vec4f_lane, and negative controls", () => {
+  const avail = resolveFpTestSolver();
+
+  // Negative schema controls for vec4f_lane
+  const badLane = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "v", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 4 } }],
+    }),
+    null,
+  );
+  assert.equal(badLane.ok, false);
+  if (!badLane.ok) assert.equal(badLane.code, "spec-invalid");
+
+  const badType = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "vec4f_lane", x: { op: "param", name: "x" }, lane: 0 } }],
+    }),
+    null,
+  );
+  assert.equal(badType.ok, false);
+  if (!badType.ok) assert.equal(badType.code, "spec-type-error");
+
+  // x64 shufps xmm0, xmm0, 0x00; ret (0f c6 c0 00 c3): broadcasts lane 0 across all 4 lanes
+  const x64Bcast = [0x0f, 0xc6, 0xc0, 0x00, 0xc3];
+  // arm64 dup v0.4s, v0.s[0]; ret (00 04 04 4e c0 03 5f d6)
+  const arm64Bcast = [0x00, 0x04, 0x04, 0x4e, 0xc0, 0x03, 0x5f, 0xd6];
+  const bcastSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "v", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [],
+      ensures: [0, 1, 2, 3].map((lane) => ({
+        op: "fp_bit_eq",
+        a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane },
+        b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 0 },
+      })),
+    }),
+    null,
+  );
+  assert.equal(bcastSpec.ok, true, bcastSpec.ok ? "" : bcastSpec.message);
+  if (bcastSpec.ok) {
+    const x64Vcs = emitX64ProofVcs(x64Bcast, bcastSpec.spec, null, false);
+    assert.equal(x64Vcs.ok, true, x64Vcs.ok ? "" : x64Vcs.message);
+    const armVcs = emitArm64ProofVcs(arm64Bcast, bcastSpec.spec, null, false);
+    assert.equal(armVcs.ok, true, armVcs.ok ? "" : armVcs.message);
+    if (x64Vcs.ok && armVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(x64Vcs.vcs).allUnsat, true, "x64 shufps broadcast must prove all 4 lanes equal lane 0");
+      assert.equal(solveAllVcs(armVcs.vcs).allUnsat, true, "arm64 dup.4s broadcast must prove all 4 lanes equal lane 0");
+    }
+  }
+
+  // Negative semantic control: shufps broadcast must refute out[3] == v[3]
+  const wrongLaneSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "v", kind: "float", sort: "vec4f" }],
+      returns: [{ name: "out", sort: "vec4f" }],
+      requires: [],
+      ensures: [
+        {
+          op: "fp_bit_eq",
+          a: { op: "vec4f_lane", x: { op: "result", name: "out" }, lane: 3 },
+          b: { op: "vec4f_lane", x: { op: "param", name: "v" }, lane: 3 },
+        },
+      ],
+    }),
+    null,
+  );
+  assert.equal(wrongLaneSpec.ok, true);
+  if (wrongLaneSpec.ok && avail.ok) {
+    const wrongVcs = emitX64ProofVcs(x64Bcast, wrongLaneSpec.spec, null, false);
+    assert.equal(wrongVcs.ok, true);
+    if (wrongVcs.ok) {
+      assert.equal(solveAllVcs(wrongVcs.vcs).allUnsat, false, "shufps 0x00 must refute out[3] == v[3]");
+    }
+  }
+});
+
+test("Wasm goal splitting enforces pre-allocation conjunct and premises*conjuncts budget (fail-closed)", () => {
+  // Minimal valid wasm32 module exporting f(f32) -> f32 returning local.get 0
+  const idF32Wasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7d, 0x01, 0x7d,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const manyEnsures = [];
+  for (let i = 0; i < 140; i++) {
+    manyEnsures.push({
+      op: "fp_bit_eq",
+      a: { op: "result", name: "r" },
+      b: { op: "param", name: "x" },
+    });
+  }
+  const oversizedFpSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: manyEnsures,
+    }),
+    null,
+  );
+  assert.equal(oversizedFpSpec.ok, true, oversizedFpSpec.ok ? "" : oversizedFpSpec.message);
+  if (oversizedFpSpec.ok) {
+    const res = emitWasm32ProofVcs(idF32Wasm, "f", oversizedFpSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(res.ok, false, "wasm goal splitting with >128 IEEE FP conjuncts must fail closed before allocating");
+    if (!res.ok) assert.equal(res.code, "prove-vc-budget");
+  }
+
+  // Also test memory-select split budget on non-FP wasm32 spec (>128 memory-select ensures)
+  // Minimal wasm32 module with 1 page linear memory exporting g(i32) -> i32 returning local.get 0
+  const memIdWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x06, 0x01, 0x60, 0x01, 0x7f, 0x01, 0x7f,
+    0x03, 0x02, 0x01, 0x00,
+    0x05, 0x03, 0x01, 0x00, 0x01,
+    0x07, 0x05, 0x01, 0x01, 0x67, 0x00, 0x00,
+    0x0a, 0x06, 0x01, 0x04, 0x00, 0x20, 0x00, 0x0b,
+  ];
+  const manyMemEnsures = [];
+  for (let i = 0; i < 130; i++) {
+    manyMemEnsures.push({
+      op: "eq",
+      a: { op: "load_u8", mem: "post", ptr: "p", off: { op: "lit", sort: "u64", v: i } },
+      b: { op: "lit", sort: "u8", v: 0 },
+    });
+  }
+  const oversizedMemSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "p", kind: "ptr", elem: "u8", access: "read", fixed_span: 256, nullable: true }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "trunc", target: "u32", x: { op: "param", name: "p" } }, b: { op: "lit", sort: "u32", v: 65000 } }],
+      ensures: manyMemEnsures,
+    }),
+    null,
+  );
+  assert.equal(oversizedMemSpec.ok, true, oversizedMemSpec.ok ? "" : oversizedMemSpec.message);
+  if (oversizedMemSpec.ok) {
+    const res = emitWasm32ProofVcs(memIdWasm, "g", oversizedMemSpec.spec, null, false);
+    assert.equal(res.ok, false, "wasm goal splitting with >128 memory-select conjuncts must fail closed before allocating");
+    if (!res.ok) assert.equal(res.code, "prove-vc-budget");
+  }
+
+  // Also test premises * conjuncts line cap when conjuncts <= 128 (80 conjuncts * ~900 requires > 65,536 lines)
+  const manyRequires = [];
+  for (let i = 0; i < 900; i++) {
+    manyRequires.push({
+      op: "fp_bit_eq",
+      a: { op: "param", name: "x" },
+      b: { op: "param", name: "x" },
+    });
+  }
+  const eightyEnsures = manyEnsures.slice(0, 80);
+  const quadraticFpSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: manyRequires,
+      ensures: eightyEnsures,
+    }),
+    null,
+  );
+  assert.equal(quadraticFpSpec.ok, true, quadraticFpSpec.ok ? "" : quadraticFpSpec.message);
+  if (quadraticFpSpec.ok) {
+    const res = emitWasm32ProofVcs(idF32Wasm, "f", quadraticFpSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(res.ok, false, "wasm goal splitting exceeding premises*conjuncts line budget must fail closed");
+    if (!res.ok) assert.equal(res.code, "prove-vc-budget");
+  }
+});

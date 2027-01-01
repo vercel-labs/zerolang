@@ -1273,6 +1273,12 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "img/vp8_ref_border_extend", code: "capacity-overflow" },
   { id: "img/vp8_subpel_pred", code: "capacity-overflow" },
   { id: "img-arm64/vp8_subpel_pred", code: "illegal-memory-access" },
+  // Phase 2 PR-13a (2D curves, dash split, gradient stop LUT: 3/4 arm64 bundles prove under v1!)
+  { id: "vec2d/grad_stop_lut_build", code: "capacity-overflow" },
+  { id: "vec2d/cubic_bezier_flatten_adaptive", code: "capacity-overflow" },
+  { id: "vec2d/path_dash_split", code: "capacity-overflow" },
+  { id: "vec2d-arm64/path_dash_split", code: "illegal-memory-access" },
+  { id: "vec2d/svg_arc_to_cubics", code: "capacity-overflow" },
   // Lossy WebP / VP8 keyframe encode (img-arm64/vp8_fdct4x4_wht and img-arm64/vp8_quantize_4x4 prove under v1!)
   { id: "img/webp_riff_vp8_write", code: "capacity-overflow" },
   { id: "img-arm64/webp_riff_vp8_write", code: "non-monotone-back-edge" },

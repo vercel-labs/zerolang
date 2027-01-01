@@ -17,9 +17,9 @@ function hasZ3(): boolean {
   return r.status === 0;
 }
 
-describe("Phase 0 PR-00b: media proof-envelope pilot & spec-strength gate", () => {
-  it("passes static non-vacuity lint on all 7 newly sealed pilot specs", () => {
-    assert.equal(PILOT_SPECS.length, 7);
+describe("Phase 0 PR-00b + v2 pilots: media proof-envelope pilot & spec-strength gate", () => {
+  it("passes static non-vacuity lint on all 13 sealed pilot specs", () => {
+    assert.equal(PILOT_SPECS.length, 13);
     for (const pilot of PILOT_SPECS) {
       const raw = JSON.parse(readFileSync(join(REPO_ROOT, pilot.specPath), "utf8")) as Record<string, unknown>;
       const issues = lintSpecNonVacuity(pilot.specPath, raw);
@@ -64,12 +64,16 @@ describe("Phase 0 PR-00b: media proof-envelope pilot & spec-strength gate", () =
     );
   });
 
-  it("validates and verifies all 4 sealed pilot bundles across all 3 architectures", () => {
+  it("validates and verifies all 8 sealed pilot bundles across all 3 architectures", () => {
     const bundles = [
       "catalog/video/block_match_sad_8x8@0.0.0",
       "catalog/png/unfilter_row@0.0.0",
       "catalog/vec2d/path_bool_combine@0.0.0",
       "catalog/flac/streaminfo_parse@0.0.0",
+      "catalog/img/qoi_op_decode_rgba@0.0.0",
+      "catalog/img/qoi_encode_rgba@0.0.0",
+      "catalog/img/qoi_decode_rgba@0.0.0",
+      "catalog/shade/fresnel_schlick@0.0.0",
     ];
     for (const b of bundles) {
       const val = spawnSync(process.execPath, [join(REPO_ROOT, "src/cli.ts"), "catalog", "validate", "--dir", b, "--json"], {
