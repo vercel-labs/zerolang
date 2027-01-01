@@ -332,13 +332,15 @@
           "max_iterations": 4294967296
         }
       },
-      "proof_notes": "Verified wasm32 implementation of geom/halfedge_build_twins@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): n_he==0 -> 0 + mem_unchanged_all, n_he>65536 or OOB -> -1 + mem_unchanged_all, pairs == -1 or <= n_he, exact 2-halfedge opposite-edge twin pairing witness (he[0]=(10->20), he[1]=(20->10) -> he[0].twin=1, he[1].twin=0, pairs=1), and termination of init/outer/inner loops; large meshes are additionally verified by the concrete test suite.",
       "files": {
         "intent.md": "sha256:3765cbe659899b4145b072671246d1fb9f6726524bd7c1ab304e1e5c7898d279",
         "wasm32/code.hex": "sha256:c865b91dc2b8f95235c5ec66c0aac3c58e4d766c0fdae73c3ad65515517f6b0d",
+        "wasm32/proof.json": "sha256:877160e5704f895ca64fab0b1330700d13393fe0adc5d5cd192e76a97502c622",
+        "wasm32/spec.json": "sha256:7b32b96013673a8d8bca9cd9828ede9f65d180b8572786ddeef694f929c675a2",
         "wasm32/tests/public.json": "sha256:6765462cf6267d09b301ebcf68a88358197dd23048d8ce5183bf128811c83b5d"
       },
-      "bundle_digest": "sha256:f1844d356498a16b67b2fdc66c84f091f7e81abd7fc9d649ea75b5f11beabe93",
+      "bundle_digest": "sha256:84f486bce8df81b464cd789726cf6332b20b69483f6df6df7f659f7a8a7d3e53",
       "tests_digest": "sha256:b017c4a9263dbb00770bba2f3e0f3aef81b22b8c2b6fb9d7181e4022bd82b29a"
     }
   }

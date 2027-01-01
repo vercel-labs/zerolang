@@ -356,10 +356,13 @@
       "files": {
         "intent.md": "sha256:ff6da5c4a9931fe279ddd925146e48fa5bd7aab72012b50a8b55a6da64e8c09d",
         "wasm32/code.hex": "sha256:4db62f16dd2e1f486f3d07023b8eac5327105c532046d84c4cfe9d616e766830",
+        "wasm32/proof.json": "sha256:d6e8f3e63a7a65a05aa656c75e5a2f5b65098c2602f8df6d8a7596d9dabab07e",
+        "wasm32/spec.json": "sha256:47654ba7ed1b070ae35c37b1cc43d6509db90bde9972b88ffeebdd1dac88f92c",
         "wasm32/tests/public.json": "sha256:29f2026f17cb147129db385d9ad10b5fbf8e0bc381c8d6499ac353c2e7d8a37c"
       },
-      "bundle_digest": "sha256:d428c0eb4f6aba01095e354c18321161bd96cf4297eca52678819cc44cd5e482",
-      "tests_digest": "sha256:7458102a051d0b14622ac4be96db4f7a0921c889e277ce0a1118d729f81c7668"
+      "bundle_digest": "sha256:db0fb6adb755a8aa9b9feb69516f99ba654b4a44ebb348b264f42def02b8c2ba",
+      "tests_digest": "sha256:7458102a051d0b14622ac4be96db4f7a0921c889e277ce0a1118d729f81c7668",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint tbl_out/bits_in/vals_in): total_syms in {-1, 0..vals_len}, OOB -> -1 + mem_unchanged_all, exact 1-symbol 1-bit canonical Huffman table witness (bits_in=[1,0..0], vals_in=[0x42] -> count[1]=1, total_syms=1, huffval[0]=0x42), and termination of zero/code-length/symbol-copy loops; full 16-bit Huffman trees and Kraft overflow are additionally verified by the concrete test suite."
     }
   }
 }
