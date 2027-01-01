@@ -378,10 +378,13 @@
       "files": {
         "intent.md": "sha256:23acad52e5cc71bbac693890dd8f79a48d8eec8be7f3ba8240d73dc06e79e8d4",
         "wasm32/code.hex": "sha256:869bf08b695d807abfb722ed2256bb9bd4a7ca2d685134a457ab5bad6b2af046",
+        "wasm32/proof.json": "sha256:ebafbc3905db9cad2c92f2bdc68587f670c5f1725854ae474fda2731dea35eaa",
+        "wasm32/spec.json": "sha256:36d7d750d9e6cbf7b629f9cb1180d3fd1f6a049bc272a8691960b7f82f74ddaa",
         "wasm32/tests/public.json": "sha256:95f0ba7c2eeca421024331087021d37906af9dc241eff37c53ba8d72a3c4e6fb"
       },
-      "bundle_digest": "sha256:5833ce22cf3dbc59ea81b6e45bb927ea99cf297775e67abb5ed0e2d7fbc94410",
-      "tests_digest": "sha256:5d402a0c3bef4ca244fd866036025fef795504f9e271b764203616ac71969c13"
+      "bundle_digest": "sha256:d7088a6599dee0de431b04deab2b0c53533144f633575bf9ea4b1076d8c8be79",
+      "tests_digest": "sha256:5d402a0c3bef4ca244fd866036025fef795504f9e271b764203616ac71969c13",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out/pred/coeff): rc == (okB ? 0 : -1), OOB/tx_type>16 -> -1 + mem_unchanged_all, exact WHT4 zero-residual passthrough witness (tx_type==16, coeff==0, pred==0x42 -> out==0x42 across all 16 bytes), and nested pass/k loop termination; out-of-slice preservation and all 17 AV1 4x4 inverse transform types are additionally verified by the concrete test suite."
     }
   }
 }
