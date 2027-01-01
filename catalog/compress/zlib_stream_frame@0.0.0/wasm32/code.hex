@@ -1,0 +1,37 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 0b                                                                                                 ; type section
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                                      ; type 0: (i32*6)->i32
+0015: 03 02                                                                                                 ; function section
+0017: 01 00                                                                                                 ; func 0
+0019: 05 04                                                                                                 ; memory section
+001b: 01 01 01 01                                                                                           ; 1 page
+001f: 07 1e                                                                                                 ; export section (1+9+20=30=0x1e)
+0021: 02                                                                                                    ; 2 exports
+0022: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory" mem 0
+002b: 11 7a 6c 69 62 5f 73 74 72 65 61 6d 5f 66 72 61 6d 65 00 00                                           ; export "zlib_stream_frame" (17=0x11)
+003f: 0a a5 03                                                                                              ; code section
+0042: 01                                                                                                    ; 1 body
+0043: a2 03                                                                                                 ; body 0
+0045: 01 0a 7f                                                                                              ; 10 i32 locals (6=cmf,7=flg,8=cinfo,9=fdict,10=doff,11=dlen,12=exp_adl,13=s1,14=s2,15=addr)
+0048: 20 01 41 06 49 04 40 41 7f 0f 0b 20 01 41 80 80 04 4b 04 40 41 7f 0f 0b                               ; guard 6 <= in_len <= 65536
+0060: 20 03 41 80 80 04 4b 04 40 41 7f 0f 0b                                                                ; guard pay_len <= 65536
+006d: 20 00 41 80 80 04 20 01 6b 4b 04 40 41 7f 0f 0b 20 00 41 fe ff 03 4b 04 40 41 7f 0f 0b                ; guard zlib_in & p0<=65534
+008a: 20 02 41 80 80 04 20 03 6b 4b 04 40 41 7f 0f 0b                                                       ; guard payload
+009a: 20 05 41 f0 ff 03 4b 04 40 41 7f 0f 0b                                                                ; guard info_out (16B)
+00a7: 20 00 2d 00 00 22 06 41 0f 71 41 08 47 04 40 41 7f 0f 0b                                              ; cmf, check CM==8
+00ba: 20 06 41 04 76 22 08 41 07 4b 04 40 41 7f 0f 0b                                                       ; cinfo <= 7
+00ca: 20 00 2d 00 01 22 07 20 06 41 08 74 72 41 1f 70 04 40 41 7f 0f 0b                                     ; (cmf<<8 | flg) % 31 == 0
+00e0: 20 07 41 05 76 41 01 71 22 09 41 02 21 0a 04 40 20 01 41 0a 49 04 40 41 7f 0f 0b 41 06 21 0a 0b       ; fdict, doff
+0100: 20 01 41 04 6b 20 0a 6b 21 0b                                                                         ; dlen = in_len - 4 - doff
+010a: 20 00 20 01 6a 41 04 6b 22 0f 41 fc ff 03 4b 04 40 41 7f 0f 0b                                        ; trailer_addr <= 65532
+011f: 20 0f 2d 00 00 41 18 74 20 0f 2d 00 01 41 10 74 72 20 0f 2d 00 02 41 08 74 72 20 0f 2d 00 03 72 21 0c ; BE32 exp_adl
+0141: 20 05 20 0a 36 02 00 20 05 20 0b 36 02 04 20 05 20 08 41 08 74 20 09 72 36 02 08 20 05 20 0c 36 02 0c ; store info_out
+0163: 20 04 45 04 40 20 0b 0f 0b                                                                            ; if verify_adler == 0: return dlen
+016c: 41 01 21 0d 41 00 21 0e 41 00 21 0a                                                                   ; s1=1, s2=0, i=0
+0178: 02 40 03 40 20 0a 20 03 4f 0d 01                                                                      ; aloop
+0183: 20 02 20 0a 6a 22 0f 41 ff ff 03 4b 04 40 41 7f 0f 0b                                                 ; guard payload+i <= 65535
+0195: 20 0d 20 0f 2d 00 00 6a 22 0d 41 f1 ff 03 4f 04 40 20 0d 41 f1 ff 03 6b 21 0d 0b                      ; s1 = (s1 + b) % 65521
+01b0: 20 0e 20 0d 6a 22 0e 41 f1 ff 03 4f 04 40 20 0e 41 f1 ff 03 6b 21 0e 0b                               ; s2 = (s2 + s1) % 65521
+01c8: 20 0a 41 01 6a 21 0a 0c 00 0b 0b                                                                      ; i++, next
+01d3: 20 0e 41 10 74 20 0d 72 20 0c 47 04 40 41 7f 0f 0b 20 0b 0b                                           ; check adler32, return dlen

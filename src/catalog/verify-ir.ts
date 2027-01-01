@@ -388,6 +388,30 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "PR-08a x86-64 ISLOW 8x8 IDCT reuses rdi as monotone induction register across two sequential loops",
   },
   {
+    id: "compress/zlib_stream_frame",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "compress-arm64/zlib_stream_frame",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "compress/deflate_inflate_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
+    id: "compress-arm64/deflate_inflate_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "multi-region-dynamic-span",
+    reason: "RFC 1950/1951 dynamic trailer/scratch offset exceeds IR single-pass affine span domain",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
