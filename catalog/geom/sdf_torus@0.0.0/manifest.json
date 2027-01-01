@@ -291,11 +291,11 @@
       "proof_notes": "Verified arm64 implementation of geom/sdf_torus@0.0.0; matches cross-arch test suite across x86_64, arm64, and wasm32.",
       "files": {
         "arm64/code.hex": "sha256:18df8d4e04b92368f6fb86b5f6e9cc6eceb549e2481cbcd6dc5441ecd8c19d40",
-        "arm64/spec.json": "sha256:8cebd5f8c54299add2e0c1b1b48f02554368f56f776c6635ba9781d631c57a83",
+        "arm64/spec.json": "sha256:3a8cd7601e3ea38e67b1401aa0935ffdc0948d46fb31aedbb8eedbeae02adbcb",
         "intent.md": "sha256:faf3d9664f9c1e29a7fd04b2df4332464414e095114267f41132e371dad6c79c",
         "tests/public.json": "sha256:41a21343bee949f1e0a2cba410f2e5533c95ca34a2b43e67d44557fbe8ff5d12"
       },
-      "bundle_digest": "sha256:52d6135bbe612e5715a301e5fced6382c255ca489d35f0751890af6c1d204934",
+      "bundle_digest": "sha256:35aa363d3eb0e2a584a9d4e22980b4e6471dc4c3b38550ffba5c89ca90068fcd",
       "tests_digest": "sha256:fba824d7734134d53a9998d9dff45cc2d1907b6987d828c9f58277a5f1e1c000"
     },
     "wasm32": {

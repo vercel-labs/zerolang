@@ -402,7 +402,7 @@
           {
             "id": "geom-arm64/qem_quadric_accum",
             "version": "0.0.0",
-            "bundle_digest": "sha256:6388a6672db416e4c1076d1713bcae30d828bc0bc57df5b41b5c3fc789534240"
+            "bundle_digest": "sha256:3968dacc4b468b00f90adee760730dd727b142096178b1cad53dbaee80ba2b64"
           }
         ]
       },
@@ -412,7 +412,7 @@
         "intent.md": "sha256:612d1bc8c77f2e8ae3c064def0bd052f5bdfd6b33f12e69b63593cdcd9b39386",
         "tests/public.json": "sha256:4b61b5df0ab407567793bb14296cadb179135c57502b861acab567b3a62aadfa"
       },
-      "bundle_digest": "sha256:e94c354ecdb4d5658262d05399a8998ad8729a30f4ef1e34dfd894f31c196748",
+      "bundle_digest": "sha256:06ea22de2a55b755236154fb5e0ec72c5a12f9701d7f24dbdd389174d940a55e",
       "tests_digest": "sha256:77a7c26e384f90573f661b2fa703266394d78065154e53f34bedc6c157cb78bc"
     },
     "wasm32": {

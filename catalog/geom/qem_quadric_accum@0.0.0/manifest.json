@@ -329,12 +329,12 @@
       "proof_notes": "Verified arm64 Garland-Heckbert plane error quadric accumulator (Tier 2, 1e-5).",
       "files": {
         "arm64/code.hex": "sha256:6abc259f87e08dafc3dac7cfe319a5961cd9ef6e18554a27d11ea51fd43ca8a4",
-        "arm64/proof.json": "sha256:7b9697270e5e034dab32125394f2b13518cec02081955f4dad20de2727b9deef",
-        "arm64/spec.json": "sha256:690416f17d5d88e9c41861f9efc144a534d6da9b59830f899db53390ba27dafa",
+        "arm64/proof.json": "sha256:43868d16ee0194b366df77147a0990ddfb8e5ddeaeefe20e032472a0ffde74c6",
+        "arm64/spec.json": "sha256:9aec5349061a75ba0f0b4d747391d200ddc5b8d2af1a4d7cd71fedfe428b5629",
         "intent.md": "sha256:d4983814f129d146885f848b659b6bd911b9bb1540c4beb5d179aaf39029b083",
         "tests/public.json": "sha256:1b2a5361c42b9f189caa69cc983317939b682ed81e75357e11565df2c6d2b4d9"
       },
-      "bundle_digest": "sha256:6388a6672db416e4c1076d1713bcae30d828bc0bc57df5b41b5c3fc789534240",
+      "bundle_digest": "sha256:3968dacc4b468b00f90adee760730dd727b142096178b1cad53dbaee80ba2b64",
       "tests_digest": "sha256:0ed5727e94ff92a4b37380c46627ff7fa6f59e1ad5258f9e7808247f8c598874"
     },
     "wasm32": {
