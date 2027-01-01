@@ -48,6 +48,8 @@ export type EntryWitnessArmQuery = {
   arm: number;
   /** Unweakened SMT-LIB2 feasibility query for this arm from entry under `requires`. */
   smt2: string;
+  /** Optional arm-body executable instruction offsets witnessed feasible when this arm query is `sat`. */
+  insns?: readonly number[];
 };
 
 export type EntryWitnessPlan = {
@@ -205,7 +207,7 @@ function collectArmSets(
 ): {
   shift: (off: number) => number;
   cutpointOrApproxSet: Set<string>;
-  selectByArm: Map<string, { arm: ProofPathArm; queries: string[] }>;
+  selectByArm: Map<string, { arm: ProofPathArm; queries: string[]; insns: number[] }>;
   prefixByArm: Map<string, { arm: ProofPathArm; queries: string[] }>;
 } {
   const shift = (off: number): number => (plan.offsetsAreAbsolute ? off : sliceOffset + off);
@@ -215,16 +217,19 @@ function collectArmSets(
     cutpointOrApproxSet.add(armKey(shift(a.image_offset), a.arm));
   }
 
-  const selectByArm = new Map<string, { arm: ProofPathArm; queries: string[] }>();
+  const selectByArm = new Map<string, { arm: ProofPathArm; queries: string[]; insns: number[] }>();
   for (let i = 0; i < plan.selectArmQueries.length; i++) {
     const q = plan.selectArmQueries[i]!;
     const sa: ProofPathArm = { image_offset: shift(q.image_offset), arm: q.arm };
     const k = armKey(sa.image_offset, sa.arm);
     const existing = selectByArm.get(k);
     if (existing === undefined) {
-      selectByArm.set(k, { arm: sa, queries: [q.smt2] });
+      selectByArm.set(k, { arm: sa, queries: [q.smt2], insns: q.insns !== undefined ? q.insns.slice() : [] });
     } else {
       existing.queries.push(q.smt2);
+      if (q.insns !== undefined) {
+        for (let j = 0; j < q.insns.length; j++) existing.insns.push(q.insns[j] as number);
+      }
     }
   }
 
@@ -304,6 +309,9 @@ export function evaluateEntryWitnessPlanSync(opts: EvaluateEntryWitnessOptions):
       if (st === "sat") {
         anySat = true;
         feasibleArms.set(k, entry.arm);
+        for (let j = 0; j < entry.insns.length; j++) {
+          feasibleInsns.add(shift(entry.insns[j] as number));
+        }
         break;
       }
       if (st !== "unsat") allUnsat = false;
@@ -450,6 +458,9 @@ export async function evaluateEntryWitnessPlanAsync(
         if (st === "sat") {
           anySat = true;
           feasibleArms.set(k, entry.arm);
+          for (let j = 0; j < entry.insns.length; j++) {
+            feasibleInsns.add(shift(entry.insns[j] as number));
+          }
           break;
         }
         if (st !== "unsat") allUnsat = false;
