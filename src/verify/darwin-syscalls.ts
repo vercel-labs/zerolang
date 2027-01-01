@@ -531,8 +531,6 @@ const PURE_USERSPACE_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
   "strstr",
   "snprintf",
   "vsnprintf",
-  "qsort",
-  "bsearch",
   "atoi",
   "strtol",
   "strtoll",
@@ -549,6 +547,174 @@ const PURE_USERSPACE_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
   "abort",
   "__assert_rtn",
 ]);
+
+/**
+ * Darwin libSystem imports that invoke a caller-supplied function-pointer callback (arbitrary
+ * indirect control transfer into attacker-chosen addresses).
+ */
+const CALLBACK_TAKING_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
+  "qsort",
+  "qsort_r",
+  "qsort_b",
+  "bsearch",
+  "bsearch_b",
+  "heapsort",
+  "mergesort",
+  "psort",
+  "pthread_create",
+  "atexit",
+  "on_exit",
+  "signal",
+  "sigaction",
+  "sigset",
+  "scandir",
+  "fts_open",
+  "twalk",
+  "tsearch",
+  "tfind",
+  "tdelete",
+]);
+
+/** Returns true if a Darwin import takes a function-pointer callback that can transfer control to an arbitrary VA. */
+export function isCallbackTakingDarwinImport(rawName: string): boolean {
+  return CALLBACK_TAKING_DARWIN_IMPORTS.has(normalizeDarwinSymbolName(rawName));
+}
+
+/**
+ * macOS syscalls that transfer control to a kernel-chosen / signal-trampoline / thread-entry
+ * address or remap executable/stack memory, making whole-image CFG incomplete even without `ret`.
+ */
+const CONTROL_TRANSFER_DARWIN_SYSCALLS: ReadonlySet<string> = new Set<string>([
+  "sigaction",
+  "sigreturn",
+  "bsdthread_create",
+  "bsdthread_register",
+  "mprotect",
+  "mmap",
+]);
+
+export function isControlTransferDarwinSyscall(name: string): boolean {
+  return CONTROL_TRANSFER_DARWIN_SYSCALLS.has(name);
+}
+
+/**
+ * macOS syscalls that write bytes into a caller-supplied user-memory buffer (which can point at
+ * `[rsp]` / the stack frame, letting the kernel overwrite a return address without any userspace
+ * store instruction in the binary).
+ */
+const MEMORY_WRITING_DARWIN_SYSCALLS: ReadonlySet<string> = new Set<string>([
+  "read",
+  "pread",
+  "readv",
+  "read_nocancel",
+  "recvfrom",
+  "getentropy",
+  "gettimeofday",
+  "getrusage",
+  "ioctl",
+  "fcntl",
+  "fcntl_nocancel",
+  "select",
+  "poll",
+  "kevent",
+  "kevent64",
+  "kevent_qos",
+  "readlink",
+  "readlinkat",
+  "stat",
+  "fstat",
+  "lstat",
+  "stat64",
+  "fstat64",
+  "lstat64",
+  "fstatat64",
+  "getdirentries64",
+  "pipe",
+  "socketpair",
+  "accept",
+  "getpeername",
+  "getsockname",
+  "getsockopt",
+  "sysctl",
+  "sysctlbyname",
+  "proc_info",
+  "getrlimit",
+  "sigprocmask",
+  "sigaltstack",
+  "mach_msg_trap",
+  "mach_msg2_trap",
+  "mach_timebase_info_trap",
+]);
+
+export function isMemoryWritingDarwinSyscall(name: string): boolean {
+  return MEMORY_WRITING_DARWIN_SYSCALLS.has(name);
+}
+
+/**
+ * Modeled libSystem imports that can write into a caller-supplied user-memory buffer (e.g. `[rsp]`),
+ * potentially overwriting a saved return address before a subsequent `ret`.
+ */
+const MEMORY_WRITING_DARWIN_IMPORTS: ReadonlySet<string> = new Set<string>([
+  "memcpy",
+  "memmove",
+  "memset",
+  "bzero",
+  "__bzero",
+  "strcpy",
+  "strncpy",
+  "snprintf",
+  "vsnprintf",
+  "printf",
+  "fprintf",
+  "vprintf",
+  "vfprintf",
+  "strtol",
+  "strtoll",
+  "strtoul",
+  "strtoull",
+  "__memcpy_chk",
+  "__memmove_chk",
+  "__memset_chk",
+  "__strcpy_chk",
+  "__strncpy_chk",
+  "__snprintf_chk",
+  "read",
+  "pread",
+  "readv",
+  "fread",
+  "fgets",
+  "getline",
+  "getentropy",
+  "arc4random_buf",
+  "gettimeofday",
+  "clock_gettime",
+  "stat",
+  "fstat",
+  "lstat",
+  "readlink",
+  "ioctl",
+  "fcntl",
+  "pipe",
+  "kevent",
+  "kevent64",
+  "poll",
+  "select",
+  "accept",
+  "recv",
+  "recvfrom",
+  "getsockopt",
+  "sysctl",
+  "sysctlbyname",
+  "mach_msg",
+  "mach_msg2",
+  "mmap",
+  "mprotect",
+]);
+
+export function isMemoryWritingDarwinImport(rawName: string): boolean {
+  const norm = normalizeDarwinSymbolName(rawName);
+  return MEMORY_WRITING_DARWIN_IMPORTS.has(norm) || MEMORY_WRITING_DARWIN_SYSCALLS.has(norm);
+}
 
 export type DarwinImportClassification =
   | { readonly kind: "forbidden"; readonly syscalls: readonly string[]; readonly reason: string }

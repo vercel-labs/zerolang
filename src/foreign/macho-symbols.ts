@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { lstatSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchId } from "../arch/descriptor.ts";
 import { decodeForArch } from "../arch/dispatch.ts";
+import { decodeOneX64 } from "../verify/decode-x64.ts";
 import { readForeignElfFileBounded } from "./elf-symbols.ts";
 import { sha256BytesHex } from "./subject.ts";
 
@@ -45,6 +46,7 @@ const LC_LOAD_WEAK_DYLIB = 0x80000018;
 const LC_REEXPORT_DYLIB = 0x8000001f;
 const LC_LOAD_UPWARD_DYLIB = 0x80000023;
 const LC_SEGMENT_64 = 0x19;
+const LC_ROUTINES_64 = 0x1b;
 const LC_CODE_SIGNATURE = 0x1d;
 const LC_DYLD_INFO = 0x22;
 const LC_DYLD_INFO_ONLY = 0x80000022;
@@ -75,7 +77,11 @@ const S_ZEROFILL = 0x01;
 const S_NON_LAZY_SYMBOL_POINTERS = 0x06;
 const S_LAZY_SYMBOL_POINTERS = 0x07;
 const S_SYMBOL_STUBS = 0x08;
+const S_MOD_INIT_FUNC_POINTERS = 0x09;
+const S_MOD_TERM_FUNC_POINTERS = 0x0a;
 const S_GB_ZEROFILL = 0x0c;
+const S_THREAD_LOCAL_INIT_FUNCTION_POINTERS = 0x15;
+const S_INIT_FUNC_OFFSETS = 0x16;
 const S_ATTR_PURE_INSTRUCTIONS = 0x80000000;
 const S_ATTR_SOME_INSTRUCTIONS = 0x00000400;
 
@@ -166,6 +172,9 @@ export type ParsedForeignMachO = {
   readonly cmds_end: number;
   readonly entryoff: number | null;
   readonly has_legacy_thread_entry: boolean;
+  /** Resolved VAs from module initializers/terminators (S_MOD_INIT_FUNC_POINTERS, S_MOD_TERM_FUNC_POINTERS, S_INIT_FUNC_OFFSETS, S_THREAD_LOCAL_INIT_FUNCTION_POINTERS, LC_ROUTINES_64). */
+  readonly init_term_entries: readonly number[];
+  readonly has_unparseable_init_term: boolean;
   readonly segments: readonly MachOSegment64[];
   readonly sections: readonly MachOSection64[];
   readonly symbols: readonly MachOSymbolEntry[];
@@ -294,10 +303,11 @@ function readChainedImportEntry(
   importsFmt: number,
   importsCount: number,
   ordinal: number,
-): { readonly libOrdinal: number; readonly name: string } | null {
+): { readonly libOrdinal: number; readonly name: string; readonly addendNonZero: boolean } | null {
   if (ordinal < 0 || ordinal >= importsCount) return null;
   let libOrdinal: number;
   let nameOff: number;
+  let addendNonZero = false;
   if (importsFmt === 1) {
     // DYLD_CHAINED_IMPORT (4 bytes): bits [7:0] = signed int8 lib_ordinal, [31:9] = name_offset
     const off = dataoff + importsOff + ordinal * 4;
@@ -307,27 +317,29 @@ function readChainedImportEntry(
     libOrdinal = raw >= 128 ? raw - 256 : raw;
     nameOff = (w >>> 9) & 0x7fffff;
   } else if (importsFmt === 2) {
-    // DYLD_CHAINED_IMPORT_ADDEND (8 bytes): word 0 identical layout to DYLD_CHAINED_IMPORT
+    // DYLD_CHAINED_IMPORT_ADDEND (8 bytes): word 0 identical layout to DYLD_CHAINED_IMPORT, word 1 = int32 addend
     const off = dataoff + importsOff + ordinal * 8;
     if (off + 8 > dataoff + datasize || off + 8 > bytes.length) return null;
     const w = readU32LE(bytes, off);
     const raw = w & 0xff;
     libOrdinal = raw >= 128 ? raw - 256 : raw;
     nameOff = (w >>> 9) & 0x7fffff;
+    addendNonZero = readU32LE(bytes, off + 4) !== 0;
   } else if (importsFmt === 3) {
-    // DYLD_CHAINED_IMPORT_ADDEND64 (16 bytes): [15:0]=signed int16 lib_ordinal, [63:32]=name_offset
+    // DYLD_CHAINED_IMPORT_ADDEND64 (16 bytes): [15:0]=signed int16 lib_ordinal, [63:32]=name_offset, [127:64]=int64 addend
     const off = dataoff + importsOff + ordinal * 16;
     if (off + 16 > dataoff + datasize || off + 16 > bytes.length) return null;
     const raw = readU16LE(bytes, off);
     libOrdinal = raw >= 32768 ? raw - 65536 : raw;
     nameOff = readU32LE(bytes, off + 4);
+    addendNonZero = readU32LE(bytes, off + 8) !== 0 || readU32LE(bytes, off + 12) !== 0;
   } else {
     return null;
   }
   const strStart = dataoff + symbolsOff + nameOff;
   const strEnd = Math.min(bytes.length, dataoff + datasize);
   const name = strStart < strEnd ? (readCStringBounded(bytes, strStart, strEnd, 512) ?? "") : "";
-  return { libOrdinal, name };
+  return { libOrdinal, name, addendNonZero };
 }
 
 /**
@@ -362,7 +374,9 @@ function collectVerifiedChainedBindSlots(
   segments: readonly MachOSegment64[],
   sections: readonly MachOSection64[],
   dylibs: readonly string[],
+  textSegmentVmaddr: number | null,
   out: Map<number, string>,
+  chainedRebaseTargets: Map<number, number>,
   dyldImportNames: Set<string>,
   dyldImportBindings: MachOImportBinding[],
   execFixupViolations: string[],
@@ -409,6 +423,13 @@ function collectVerifiedChainedBindSlots(
       );
       if (entry === null) {
         return { ok: false, code: "macho-bind-truncated", message: `LC_DYLD_CHAINED_FIXUPS import #${String(idx)} truncated` };
+      }
+      if (entry.addendNonZero) {
+        return {
+          ok: false,
+          code: "macho-nonzero-bind-addend",
+          message: `LC_DYLD_CHAINED_FIXUPS import #${String(idx)} ("${entry.name}") carries a non-zero bind addend; refusing fail-closed`,
+        };
       }
       if (entry.name.length > 0) {
         dyldImportNames.add(entry.name);
@@ -503,29 +524,79 @@ function collectVerifiedChainedBindSlots(
           return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_CHAINED_FIXUPS chain walk exceeded fail-closed cap" };
         }
         const slotVa = seg.vmaddr + (curOff - seg.fileoff);
-        if (isFixupTargetingExecutable(seg, slotVa, sections)) {
+        const targetsExec = isFixupTargetingExecutable(seg, slotVa, sections);
+        if (targetsExec) {
           execFixupViolations.push(
             `LC_DYLD_CHAINED_FIXUPS fixup at 0x${slotVa.toString(16)} targets executable segment/section ${seg.segname}`,
           );
         }
         const lo = readU32LE(bytes, curOff);
         const hi = readU32LE(bytes, curOff + 4);
-        const isBind = (hi & 0x80000000) !== 0;
+        // For DYLD_CHAINED_PTR_64/64_OFFSET, bit 63 is `bind` and bits [31:24] are `addend`.
+        // For ARM64E pointer formats (1, 7, 9, 12), bit 63 is `auth`, bit 62 is `bind`, and
+        // when `auth === 0` bits [50:32] (`hi & 0x7ffff`) are the 19-bit inline `addend`.
+        const isBind = isPtr64 ? (hi & 0x80000000) !== 0 : (hi & 0x40000000) !== 0;
         const next = isPtr64 ? (hi >>> 19) & 0xfff : (hi >>> 19) & 0x7ff;
         const ordinal = isPtr64 || ptrFmt === 12 ? lo & 0x00ffffff : lo & 0x0000ffff;
-        if (isBind && ordinal < importsCount) {
-          const entry = readChainedImportEntry(
-            bytes,
-            dataoff,
-            datasize,
-            importsOff,
-            symbolsOff,
-            importsFmt,
-            importsCount,
-            ordinal,
-          );
-          if (entry !== null && entry.name.length > 0 && entry.libOrdinal >= 1 && entry.libOrdinal <= dylibCount) {
-            out.set(slotVa, entry.name);
+        if (isBind && !targetsExec) {
+          const inlineAddend = isPtr64
+            ? (lo >>> 24) & 0xff
+            : (hi & 0x80000000) === 0
+              ? hi & 0x0007ffff
+              : 0;
+          if (inlineAddend !== 0) {
+            return {
+              ok: false,
+              code: "macho-nonzero-bind-addend",
+              message: `LC_DYLD_CHAINED_FIXUPS inline bind at 0x${slotVa.toString(16)} carries non-zero addend 0x${inlineAddend.toString(16)}; refusing fail-closed`,
+            };
+          }
+          if (ordinal < importsCount) {
+            const entry = readChainedImportEntry(
+              bytes,
+              dataoff,
+              datasize,
+              importsOff,
+              symbolsOff,
+              importsFmt,
+              importsCount,
+              ordinal,
+            );
+            if (entry !== null && entry.addendNonZero) {
+              return {
+                ok: false,
+                code: "macho-nonzero-bind-addend",
+                message: `LC_DYLD_CHAINED_FIXUPS bind at 0x${slotVa.toString(16)} ("${entry.name}") carries a non-zero addend; refusing fail-closed`,
+              };
+            }
+            if (entry !== null && entry.name.length > 0 && entry.libOrdinal >= 1 && entry.libOrdinal <= dylibCount) {
+              out.set(slotVa, entry.name);
+            }
+          }
+        } else {
+          // Chained rebase: record resolved target VA so module initializer/terminator slots resolve accurately.
+          let rebaseTarget: number | null = null;
+          if (ptrFmt === 2) {
+            rebaseTarget = lo + (hi & 0xf) * 4294967296;
+          } else if (ptrFmt === 6) {
+            if (textSegmentVmaddr !== null) {
+              rebaseTarget = textSegmentVmaddr + lo + (hi & 0xf) * 4294967296;
+            }
+          } else if (isArm64e) {
+            const isAuth = (hi & 0x80000000) !== 0;
+            if (isAuth) {
+              if (textSegmentVmaddr !== null) rebaseTarget = textSegmentVmaddr + lo;
+            } else {
+              const raw43 = lo + (hi & 0x7ff) * 4294967296;
+              if (ptrFmt === 7 || ptrFmt === 12) {
+                if (textSegmentVmaddr !== null) rebaseTarget = textSegmentVmaddr + raw43;
+              } else {
+                rebaseTarget = raw43;
+              }
+            }
+          }
+          if (rebaseTarget !== null && Number.isSafeInteger(rebaseTarget)) {
+            chainedRebaseTargets.set(slotVa, rebaseTarget);
           }
         }
         if (next === 0) break;
@@ -678,10 +749,20 @@ function collectVerifiedDyldInfoBindSlots(
   let segIndex = -1;
   let segOffset = 0;
   let currentSymName = "";
+  let addend = 0;
   let work = 0;
-  const recordSlot = (): boolean => {
+  const recordSlot = (): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } => {
     work++;
-    if (work > MAX_DYLD_WORK || out.size >= maxSlots) return false;
+    if (work > MAX_DYLD_WORK || out.size >= maxSlots) {
+      return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
+    }
+    if (addend !== 0) {
+      return {
+        ok: false,
+        code: "macho-nonzero-bind-addend",
+        message: `LC_DYLD_INFO bind for "${currentSymName}" carries non-zero addend ${String(addend)}; refusing fail-closed`,
+      };
+    }
     if (currentSymName.length > 0) {
       dyldImportNames.add(currentSymName);
       const dPath =
@@ -702,7 +783,7 @@ function collectVerifiedDyldInfoBindSlots(
         }
       }
     }
-    return true;
+    return { ok: true };
   };
   while (pos < end) {
     work++;
@@ -748,6 +829,7 @@ function collectVerifiedDyldInfoBindSlots(
     } else if (opcode === 0x60) {
       const s = readSleb128(bytes, pos, end);
       if (s === null) return { ok: false, code: "macho-bind-truncated", message: "truncated SLEB128 in dyld bind stream" };
+      addend = s.value;
       pos = s.nextPos;
     } else if (opcode === 0x70) {
       segIndex = imm;
@@ -761,22 +843,19 @@ function collectVerifiedDyldInfoBindSlots(
       segOffset += u.value;
       pos = u.nextPos;
     } else if (opcode === 0x90) {
-      if (!recordSlot()) {
-        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
-      }
+      const rec = recordSlot();
+      if (rec.ok === false) return rec;
       segOffset += 8;
     } else if (opcode === 0xa0) {
-      if (!recordSlot()) {
-        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
-      }
+      const rec = recordSlot();
+      if (rec.ok === false) return rec;
       const u = readUleb128(bytes, pos, end);
       if (u === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       segOffset += 8 + u.value;
       pos = u.nextPos;
     } else if (opcode === 0xb0) {
-      if (!recordSlot()) {
-        return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind slots exceeded fail-closed cap" };
-      }
+      const rec = recordSlot();
+      if (rec.ok === false) return rec;
       segOffset += 8 + imm * 8;
     } else if (opcode === 0xc0) {
       const cnt = readUleb128(bytes, pos, end);
@@ -786,9 +865,8 @@ function collectVerifiedDyldInfoBindSlots(
       if (skip === null) return { ok: false, code: "macho-bind-truncated", message: "truncated ULEB128 in dyld bind stream" };
       pos = skip.nextPos;
       for (let i = 0; i < cnt.value; i++) {
-        if (!recordSlot()) {
-          return { ok: false, code: "macho-bind-truncated", message: "LC_DYLD_INFO bind repeat exceeded fail-closed cap" };
-        }
+        const rec = recordSlot();
+        if (rec.ok === false) return rec;
         segOffset += 8 + skip.value;
       }
     } else {
@@ -1042,6 +1120,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
 
   let entryoff: number | null = null;
   let hasLegacyThreadEntry = false;
+  const routineInitAddrs: number[] = [];
+  let hasUnparseableInitTerm = false;
   let codeSignature: MachOCodeSignatureInfo = {
     present: false,
     dataoff: 0,
@@ -1265,6 +1345,17 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
     } else if (cmd === LC_MAIN) {
       if (cmdsize >= 24) {
         entryoff = readU64LESafe(bytes, cmdOff + 8);
+      }
+    } else if (cmd === LC_ROUTINES_64) {
+      if (cmdsize < 72) {
+        hasUnparseableInitTerm = true;
+      } else {
+        const initAddr = readU64LESafe(bytes, cmdOff + 8);
+        if (initAddr === null) {
+          hasUnparseableInitTerm = true;
+        } else if (initAddr > 0) {
+          routineInitAddrs.push(initAddr);
+        }
       }
     } else if (cmd === LC_THREAD || cmd === LC_UNIXTHREAD) {
       hasLegacyThreadEntry = true;
@@ -1523,6 +1614,7 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
   // `LC_DYLD_INFO`/`LC_DYLD_INFO_ONLY` bind/lazy-bind opcode streams. Slots without an actual dyld
   // external binding entry (e.g., rebases or unverified GOT metadata) are NEVER trusted.
   const verifiedDyldBindSlots = new Map<number, string>();
+  const chainedRebaseTargets = new Map<number, number>();
   const dyldImportNames = new Set<string>();
   const execFixupViolations: string[] = [];
   if (hasDysymtab && (nextrel > 0 || nlocrel > 0)) {
@@ -1538,7 +1630,9 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       segments,
       sections,
       dylibs,
+      textSegmentVmaddr,
       verifiedDyldBindSlots,
+      chainedRebaseTargets,
       dyldImportNames,
       importBindings,
       execFixupViolations,
@@ -1661,14 +1755,82 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
         if (slotFileOff + 8 > bytes.length) break;
         const lo = readU32LE(bytes, slotFileOff);
         const hi = readU32LE(bytes, slotFileOff + 4);
-        // Accept only unbound (0) or dyld chained-fixup external bind (bit 63 = 1) slots; refuse any
-        // slot whose on-disk bytes hold an internal image pointer.
-        if ((lo === 0 && hi === 0) || (hi & 0x80000000) !== 0) {
+        // Accept only unbound (0) or dyld chained-fixup external bind (bit 63 = 1 for ptr64,
+        // bit 62 = 1 for arm64e) slots; refuse any slot whose on-disk bytes hold an internal image pointer.
+        if ((lo === 0 && hi === 0) || (hi & 0x80000000) !== 0 || (hi & 0x40000000) !== 0) {
           externalPointerSlots.push(slotVa);
         }
       }
     }
   }
+
+  // Extract module initializer & terminator entry VAs (`S_MOD_INIT_FUNC_POINTERS`, `S_MOD_TERM_FUNC_POINTERS`,
+  // `S_THREAD_LOCAL_INIT_FUNCTION_POINTERS`, `S_INIT_FUNC_OFFSETS`, and `LC_ROUTINES_64`) so whole-image
+  // verification and patch isolation treat every dyld-invoked initializer/terminator target as an entry point.
+  const initTermSet = new Set<number>(routineInitAddrs);
+  const MAX_INIT_TERM_ENTRIES = 65536;
+  let initTermWork = 0;
+  for (let s = 0; s < sections.length; s++) {
+    const sec = sections[s]!;
+    const secType = sec.flags & SECTION_TYPE_MASK;
+    if (
+      secType !== S_MOD_INIT_FUNC_POINTERS &&
+      secType !== S_MOD_TERM_FUNC_POINTERS &&
+      secType !== S_THREAD_LOCAL_INIT_FUNCTION_POINTERS &&
+      secType !== S_INIT_FUNC_OFFSETS
+    ) {
+      continue;
+    }
+    if (sec.size === 0) continue;
+    if (sec.isZeroFill || sec.offset + sec.size > bytes.length) {
+      hasUnparseableInitTerm = true;
+      continue;
+    }
+    if (secType === S_INIT_FUNC_OFFSETS) {
+      if ((sec.size & 3) !== 0 || textSegmentVmaddr === null) {
+        hasUnparseableInitTerm = true;
+        continue;
+      }
+      const cnt = sec.size / 4;
+      for (let i = 0; i < cnt; i++) {
+        initTermWork++;
+        if (initTermWork > MAX_INIT_TERM_ENTRIES) {
+          hasUnparseableInitTerm = true;
+          break;
+        }
+        const relOff = readU32LE(bytes, sec.offset + i * 4);
+        initTermSet.add(textSegmentVmaddr + relOff);
+      }
+    } else {
+      if ((sec.size & 7) !== 0) {
+        hasUnparseableInitTerm = true;
+        continue;
+      }
+      const cnt = sec.size / 8;
+      for (let i = 0; i < cnt; i++) {
+        initTermWork++;
+        if (initTermWork > MAX_INIT_TERM_ENTRIES) {
+          hasUnparseableInitTerm = true;
+          break;
+        }
+        const slotVa = sec.addr + i * 8;
+        const chainedTgt = chainedRebaseTargets.get(slotVa);
+        if (chainedTgt !== undefined) {
+          initTermSet.add(chainedTgt);
+        } else if (verifiedDyldBindSlots.has(slotVa)) {
+          hasUnparseableInitTerm = true;
+        } else {
+          const ptrVa = readU64LESafe(bytes, sec.offset + i * 8);
+          if (ptrVa === null || ptrVa === 0) {
+            hasUnparseableInitTerm = true;
+          } else {
+            initTermSet.add(ptrVa);
+          }
+        }
+      }
+    }
+  }
+  const initTermEntries = Array.from(initTermSet).sort((a, b) => a - b);
 
   // Deduplicate undefined symbols deterministically
   const undefSet = new Set<string>(undefinedSymbols);
@@ -1689,6 +1851,8 @@ export function parseForeignMachO(bytes: Uint8Array): MachOParseResult {
       cmds_end: cmdsEnd,
       entryoff,
       has_legacy_thread_entry: hasLegacyThreadEntry,
+      init_term_entries: initTermEntries,
+      has_unparseable_init_term: hasUnparseableInitTerm,
       segments,
       sections,
       symbols,
@@ -1717,6 +1881,58 @@ export type ResolvedMachOSymbol = {
 export type ResolveMachOSymbolResult =
   | ResolvedMachOSymbol
   | { readonly ok: false; readonly code: string; readonly message: string };
+
+function resolveMachOVaRangeToFileOffset(
+  segments: readonly MachOSegment64[],
+  vaddr: number,
+  size: number,
+  imageLength: number,
+):
+  | { readonly ok: true; readonly fileOffset: number; readonly segment: MachOSegment64 }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  const endVa = vaddr + size;
+  let owner: MachOSegment64 | null = null;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i]!;
+    const segSpan = Math.max(seg.vmsize, seg.filesize);
+    if (segSpan <= 0) continue;
+    const segEnd = seg.vmaddr + segSpan;
+    if (seg.vmaddr < endVa && segEnd > vaddr) {
+      if (owner !== null) {
+        return {
+          ok: false,
+          code: "macho-ambiguous-segment-mapping",
+          message: `VA range 0x${vaddr.toString(16)}..0x${endVa.toString(16)} overlaps multiple LC_SEGMENT_64 mappings (${owner.segname}, ${seg.segname})`,
+        };
+      }
+      owner = seg;
+    }
+  }
+  if (owner === null) {
+    return {
+      ok: false,
+      code: "macho-unmapped-symbol",
+      message: `VA range 0x${vaddr.toString(16)}..0x${endVa.toString(16)} is not mapped by any LC_SEGMENT_64 segment`,
+    };
+  }
+  const fileBackedSpan = Math.min(owner.vmsize, owner.filesize);
+  if (vaddr < owner.vmaddr || endVa > owner.vmaddr + fileBackedSpan) {
+    return {
+      ok: false,
+      code: "macho-unmapped-symbol",
+      message: `VA range 0x${vaddr.toString(16)}..0x${endVa.toString(16)} exceeds file-backed span of segment ${owner.segname}`,
+    };
+  }
+  const fileOffset = owner.fileoff + (vaddr - owner.vmaddr);
+  if (fileOffset < 0 || fileOffset + size > imageLength) {
+    return {
+      ok: false,
+      code: "macho-unmapped-symbol",
+      message: `segment-mapped file range (${String(fileOffset)}..${String(fileOffset + size)}) extends past EOF`,
+    };
+  }
+  return { ok: true, fileOffset, segment: owner };
+}
 
 /**
  * Resolves one text function symbol from a parsed Mach-O 64-bit image by exact Mach-O name
@@ -1768,9 +1984,27 @@ export function resolveMachOSymbol(
       message: `symbol "${sym.name}" is ${String(sym.size)} bytes, past the ${String(MAX_RESOLVE_MACHO_SYMBOL_BYTES)}-byte resolve cap`,
     };
   }
+  // Always resolve bytes through the owning LC_SEGMENT_64 VA->file mapping (never trust a
+  // drifted `section_64.offset` that points at decoy bytes instead of what dyld/XNU maps at VA!).
+  const mapped = resolveMachOVaRangeToFileOffset(macho.segments, sym.vaddr, sym.size, image.length);
+  if (mapped.ok === false) return mapped;
+  if (mapped.fileOffset !== sym.file_offset) {
+    return {
+      ok: false,
+      code: "macho-section-segment-mismatch",
+      message: `symbol "${sym.name}" section file offset 0x${sym.file_offset.toString(16)} disagrees with segment ${mapped.segment.segname} mapping 0x${mapped.fileOffset.toString(16)} for VA 0x${sym.vaddr.toString(16)}`,
+    };
+  }
+  if (macho.filetype !== "MH_OBJECT" && (mapped.segment.initprot & VM_PROT_EXECUTE) === 0) {
+    return {
+      ok: false,
+      code: "macho-nonexec-segment-mapping",
+      message: `symbol "${sym.name}" at VA 0x${sym.vaddr.toString(16)} is mapped by non-executable segment ${mapped.segment.segname}`,
+    };
+  }
   const out: number[] = [];
   for (let i = 0; i < sym.size; i++) {
-    out.push(image[sym.file_offset + i]!);
+    out.push(image[mapped.fileOffset + i]!);
   }
   // Mach-O `nlist_64` carries no `st_size`, so `nextSym - sym` often includes trailing
   // inter-function alignment padding (`nop` / `66 90` / `int3`) after the final `ret`/`jmp`.
@@ -1899,6 +2133,340 @@ export type MachOPatchCheckResult =
       readonly message: string;
     };
 
+const MAX_MACHO_PATCH_SCAN_BYTES = 16 * 1024 * 1024;
+
+function signExtendBitsMachO(val: number, bits: number): number {
+  const signBit = 1 << (bits - 1);
+  return (val & signBit) !== 0 ? val - (signBit * 2) : val;
+}
+
+function arm64MachOInteriorBranchTarget(
+  word: number,
+  pc: number,
+  targetVa: number,
+  targetEnd: number,
+): number | null {
+  let dest: number | null = null;
+  if (((word & 0x7c000000) >>> 0) === 0x14000000) {
+    dest = pc + signExtendBitsMachO(word & 0x03ffffff, 26) * 4;
+  } else if (
+    ((word & 0xff000010) >>> 0) === 0x54000000 ||
+    ((word & 0x7e000000) >>> 0) === 0x34000000
+  ) {
+    dest = pc + signExtendBitsMachO((word >>> 5) & 0x7ffff, 19) * 4;
+  } else if (((word & 0x7e000000) >>> 0) === 0x36000000) {
+    dest = pc + signExtendBitsMachO((word >>> 5) & 0x3fff, 14) * 4;
+  }
+  if (dest !== null && dest > targetVa && dest < targetEnd) return dest;
+  return null;
+}
+
+function x64MachORawBranchInteriorTarget(
+  buf: Uint8Array | readonly number[],
+  baseOff: number,
+  bufEnd: number,
+  relOff: number,
+  baseVa: number,
+  targetVa: number,
+  targetEnd: number,
+): number | null {
+  const p = baseOff + relOff;
+  if (p >= bufEnd) return null;
+  const b0 = buf[p]!;
+  const pcVa = baseVa + relOff;
+  if ((b0 === 0xeb || (b0 >= 0x70 && b0 <= 0x7f) || (b0 >= 0xe0 && b0 <= 0xe3)) && p + 2 <= bufEnd) {
+    const raw = buf[p + 1]!;
+    const rel8 = raw >= 128 ? raw - 256 : raw;
+    const dest = pcVa + 2 + rel8;
+    if (dest > targetVa && dest < targetEnd) return dest;
+  } else if (b0 === 0xe8 || b0 === 0xe9) {
+    if (p + 5 <= bufEnd) {
+      const rel32 =
+        (buf[p + 1]! | (buf[p + 2]! << 8) | (buf[p + 3]! << 16) | (buf[p + 4]! << 24)) | 0;
+      const dest = pcVa + 5 + rel32;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    if (p + 3 <= bufEnd) {
+      const raw16 = (buf[p + 1]! | (buf[p + 2]! << 8)) & 0xffff;
+      const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
+      const dest = pcVa + 3 + rel16;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+  } else if (b0 === 0x0f && p + 2 <= bufEnd && buf[p + 1]! >= 0x80 && buf[p + 1]! <= 0x8f) {
+    if (p + 6 <= bufEnd) {
+      const rel32 =
+        (buf[p + 2]! | (buf[p + 3]! << 8) | (buf[p + 4]! << 16) | (buf[p + 5]! << 24)) | 0;
+      const dest = pcVa + 6 + rel32;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    if (p + 4 <= bufEnd) {
+      const raw16 = (buf[p + 2]! | (buf[p + 3]! << 8)) & 0xffff;
+      const rel16 = raw16 >= 32768 ? raw16 - 65536 : raw16;
+      const dest = pcVa + 4 + rel16;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+  }
+  return null;
+}
+
+function scanMachOSiblingForInteriorBranch(
+  target: ForeignMachOTargetId,
+  image: Uint8Array,
+  fileOffset: number,
+  baseVa: number,
+  size: number,
+  segFileEnd: number,
+  targetVa: number,
+  targetEnd: number,
+  decodeStructured: boolean,
+): number | null {
+  if (size <= 0 || fileOffset < 0 || fileOffset + size > image.length) return null;
+  const bufEnd = Math.min(image.length, Math.max(fileOffset + size, segFileEnd));
+  if (target === "darwin-aarch64") {
+    const rem = baseVa & 3;
+    const startOff = rem === 0 ? 0 : 4 - rem;
+    for (let off = startOff; off < size && fileOffset + off + 4 <= bufEnd; off += 4) {
+      const word = readU32LE(image, fileOffset + off);
+      const hit = arm64MachOInteriorBranchTarget(word, baseVa + off, targetVa, targetEnd);
+      if (hit !== null) return hit;
+    }
+    return null;
+  }
+  if (!decodeStructured) {
+    for (let off = 0; off < size; off++) {
+      const hit = x64MachORawBranchInteriorTarget(image, fileOffset, bufEnd, off, baseVa, targetVa, targetEnd);
+      if (hit !== null) return hit;
+    }
+    return null;
+  }
+  const readLen = Math.min(bufEnd - fileOffset, size + 15);
+  const slice: number[] = [];
+  for (let k = 0; k < readLen; k++) slice.push(image[fileOffset + k]!);
+  let off = 0;
+  while (off < size) {
+    const dec = decodeOneX64(slice, off);
+    if (dec.ok === false || dec.insn.length <= 0 || off + dec.insn.length > slice.length) {
+      for (let k = off; k < size; k++) {
+        const hit = x64MachORawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
+        if (hit !== null) return hit;
+      }
+      return null;
+    }
+    const insn = dec.insn;
+    if (insn.branchTarget !== null) {
+      const dest = baseVa + insn.branchTarget;
+      if (dest > targetVa && dest < targetEnd) return dest;
+    }
+    if (off + insn.length > size) {
+      for (let k = off; k < size; k++) {
+        const hit = x64MachORawBranchInteriorTarget(slice, 0, slice.length, k, baseVa, targetVa, targetEnd);
+        if (hit !== null) return hit;
+      }
+      return null;
+    }
+    off += insn.length;
+  }
+  return null;
+}
+
+function checkMachOPatchTargetIsolation(
+  image: Uint8Array,
+  macho: ParsedForeignMachO,
+  sym: MachOSymbolEntry,
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const targetVa = sym.vaddr;
+  const targetEnd = sym.vaddr + sym.size;
+  const targetOff = sym.file_offset;
+  const targetOffEnd = sym.file_offset + sym.size;
+
+  // 1. Reject overlapping symbols, ICF aliases, LC_MAIN entry, or initializer/terminator entries inside `(targetVa, targetEnd)`.
+  for (let i = 0; i < macho.symbols.length; i++) {
+    const other = macho.symbols[i]!;
+    if (!other.is_text) continue;
+    if (other.name === sym.name && other.vaddr === sym.vaddr) continue;
+    if (other.vaddr === targetVa) {
+      return {
+        ok: false,
+        code: "macho-patch-overlapping-symbol",
+        message: `symbol "${sym.name}" shares VA 0x${targetVa.toString(16)} with distinct symbol "${other.name}"`,
+      };
+    }
+    const otherEndVa = other.vaddr + other.size;
+    const otherEndOff = other.file_offset + other.size;
+    if (
+      (other.vaddr > targetVa && other.vaddr < targetEnd) ||
+      (other.vaddr < targetEnd && otherEndVa > targetVa) ||
+      (other.file_offset < targetOffEnd && otherEndOff > targetOff)
+    ) {
+      return {
+        ok: false,
+        code: "macho-patch-overlapping-symbol",
+        message: `symbol "${sym.name}" span overlaps symbol "${other.name}" at 0x${other.vaddr.toString(16)}`,
+      };
+    }
+  }
+  if (macho.entryoff !== null) {
+    for (let i = 0; i < macho.segments.length; i++) {
+      const seg = macho.segments[i]!;
+      if (seg.segname === "__TEXT" || (seg.fileoff === 0 && seg.filesize > 0)) {
+        const entryVa = seg.vmaddr + macho.entryoff;
+        if (entryVa > targetVa && entryVa < targetEnd) {
+          return {
+            ok: false,
+            code: "macho-patch-interior-target",
+            message: `LC_MAIN entry 0x${entryVa.toString(16)} lands inside "${sym.name}" span 0x${targetVa.toString(16)}..0x${targetEnd.toString(16)}`,
+          };
+        }
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < macho.init_term_entries.length; i++) {
+    const itVa = macho.init_term_entries[i]!;
+    if (itVa > targetVa && itVa < targetEnd) {
+      return {
+        ok: false,
+        code: "macho-patch-interior-target",
+        message: `module initializer/terminator entry 0x${itVa.toString(16)} lands inside "${sym.name}" span 0x${targetVa.toString(16)}..0x${targetEnd.toString(16)}`,
+      };
+    }
+  }
+
+  // 2. Scan every retained executable sibling symbol and every uncovered executable gap across
+  //    executable segments/sections for any direct branch or call landing strictly inside `(targetVa, targetEnd)`.
+  const coveredVaIntervals: { readonly start: number; readonly end: number }[] = [
+    { start: targetVa, end: targetEnd },
+  ];
+  let scannedBytes = 0;
+
+  const findExecSegFileEnd = (vaddr: number): number => {
+    for (let i = 0; i < macho.segments.length; i++) {
+      const seg = macho.segments[i]!;
+      const segExec = (seg.initprot & VM_PROT_EXECUTE) !== 0 || (seg.maxprot & VM_PROT_EXECUTE) !== 0;
+      if (!segExec || seg.filesize <= 0) continue;
+      if (vaddr >= seg.vmaddr && vaddr < seg.vmaddr + seg.filesize) {
+        return Math.min(image.length, seg.fileoff + seg.filesize);
+      }
+    }
+    return image.length;
+  };
+
+  for (let i = 0; i < macho.symbols.length; i++) {
+    const other = macho.symbols[i]!;
+    if (!other.is_text || other.size <= 0) continue;
+    if (other.vaddr === targetVa) continue;
+    const mapped = resolveMachOVaRangeToFileOffset(macho.segments, other.vaddr, other.size, image.length);
+    if (mapped.ok === false) continue;
+    coveredVaIntervals.push({ start: other.vaddr, end: other.vaddr + other.size });
+    scannedBytes += other.size;
+    if (scannedBytes > MAX_MACHO_PATCH_SCAN_BYTES) {
+      return {
+        ok: false,
+        code: "macho-patch-scan-limit",
+        message: `retained executable code exceeds ${String(MAX_MACHO_PATCH_SCAN_BYTES)}-byte isolation scan cap`,
+      };
+    }
+    const segFileEnd = findExecSegFileEnd(other.vaddr);
+    const hit = scanMachOSiblingForInteriorBranch(
+      macho.target,
+      image,
+      mapped.fileOffset,
+      other.vaddr,
+      other.size,
+      segFileEnd,
+      targetVa,
+      targetEnd,
+      true,
+    );
+    if (hit !== null) {
+      return {
+        ok: false,
+        code: "macho-patch-interior-target",
+        message: `retained symbol "${other.name}" branches/calls into interior 0x${hit.toString(16)} of "${sym.name}" (0x${targetVa.toString(16)}..0x${targetEnd.toString(16)})`,
+      };
+    }
+  }
+
+  // Scan uncovered gaps in executable sections (including __TEXT,__stubs) and unsectioned executable segment bytes.
+  for (let si = 0; si < macho.segments.length; si++) {
+    const seg = macho.segments[si]!;
+    const segExec = (seg.initprot & VM_PROT_EXECUTE) !== 0 || (seg.maxprot & VM_PROT_EXECUTE) !== 0;
+    if (!segExec || seg.filesize <= 0) continue;
+    const segFileEnd = Math.min(image.length, seg.fileoff + seg.filesize);
+    const segStart = seg.vmaddr;
+    const segEnd = seg.vmaddr + (segFileEnd - seg.fileoff);
+    const segCovered: { readonly start: number; readonly end: number }[] = [];
+    // Skip Mach-O header/load commands prefix [seg.fileoff, cmds_end) so header bytes don't cause false positives.
+    if (seg.fileoff < macho.cmds_end && macho.cmds_end > 0) {
+      const hdrLen = Math.min(segFileEnd - seg.fileoff, macho.cmds_end - seg.fileoff);
+      if (hdrLen > 0) segCovered.push({ start: segStart, end: segStart + hdrLen });
+    }
+    for (let ci = 0; ci < coveredVaIntervals.length; ci++) {
+      const iv = coveredVaIntervals[ci]!;
+      if (iv.end <= segStart || iv.start >= segEnd) continue;
+      segCovered.push({ start: Math.max(segStart, iv.start), end: Math.min(segEnd, iv.end) });
+    }
+    segCovered.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+
+    const scanGap = (gapStart: number, gapEnd: number): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } => {
+      const gapSize = gapEnd - gapStart;
+      if (gapSize <= 0) return { ok: true };
+      const gapOff = seg.fileoff + (gapStart - seg.vmaddr);
+      let hasNonZero = false;
+      for (let p = gapOff; p < gapOff + gapSize; p++) {
+        const b = image[p]!;
+        if (b !== 0x00 && b !== 0x90 && b !== 0xcc) {
+          hasNonZero = true;
+          break;
+        }
+      }
+      if (!hasNonZero) return { ok: true };
+      scannedBytes += gapSize;
+      if (scannedBytes > MAX_MACHO_PATCH_SCAN_BYTES) {
+        return {
+          ok: false,
+          code: "macho-patch-scan-limit",
+          message: `retained executable code exceeds ${String(MAX_MACHO_PATCH_SCAN_BYTES)}-byte isolation scan cap`,
+        };
+      }
+      const hit = scanMachOSiblingForInteriorBranch(
+        macho.target,
+        image,
+        gapOff,
+        gapStart,
+        gapSize,
+        segFileEnd,
+        targetVa,
+        targetEnd,
+        false,
+      );
+      if (hit !== null) {
+        return {
+          ok: false,
+          code: "macho-patch-interior-target",
+          message: `retained executable code in ${seg.segname} (0x${gapStart.toString(16)}..0x${gapEnd.toString(16)}) branches/calls into interior 0x${hit.toString(16)} of "${sym.name}"`,
+        };
+      }
+      return { ok: true };
+    };
+
+    let cursor = segStart;
+    for (let ci = 0; ci < segCovered.length; ci++) {
+      const iv = segCovered[ci]!;
+      if (iv.start > cursor) {
+        const res = scanGap(cursor, iv.start);
+        if (res.ok === false) return res;
+      }
+      if (iv.end > cursor) cursor = iv.end;
+    }
+    if (cursor < segEnd) {
+      const res = scanGap(cursor, segEnd);
+      if (res.ok === false) return res;
+    }
+  }
+  return { ok: true };
+}
+
 /**
  * Fail-closed symbol-span patch checker for Mach-O 64-bit (`darwin-x86_64` & `darwin-aarch64`).
  *
@@ -1953,6 +2521,10 @@ export function checkAndApplyMachOSymbolPatch(
       };
     }
   }
+  const fixupFree = checkMachOSymbolFixupFree(macho, sym);
+  if (fixupFree.ok === false) return fixupFree;
+  const isoRes = checkMachOPatchTargetIsolation(image, macho, sym);
+  if (isoRes.ok === false) return isoRes;
   if (replacementBytes.length === 0) {
     return { ok: false, code: "macho-patch-empty", message: "replacement byte sequence must not be empty" };
   }
