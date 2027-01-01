@@ -1800,3 +1800,321 @@ test("security regression: jump-over constant-setup gadget and uncovered __text 
   assert.equal(verifyForeignMachOContainer(dysymLocOnly).code, "macho-exec-fixup-refused");
   assert.equal(checkAndApplyMachOSymbolPatch(dysymLocOnly, pDysymLoc.macho, "_add_u32", [0x31, 0xc0, 0xc3]).code, "macho-exec-fixup-refused");
 });
+
+test("security sweep (Mach-O): shared tails (#1), init/term entries (#2), qsort/bsearch (#3), bind addends (#4), segment mapping (#9), kernel/signal returns (#10), verify-leaf cputype mismatch (#11)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-macho-sweep-"));
+  try {
+    // #1: macho-patch-check rejects retained branch/call into interior of replaced span (shared tail), x86-64 & ARM64
+    // x86-64: `_target` @ 0x100001000 (8 B: `nop*4; xor eax, eax; ret; nop`), `_sibling` @ 0x100001008 (`jmp -6` -> 0x100001004, interior!)
+    const sharedTailX64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90] },
+        { name: "_sibling", bytes: [0xeb, 0xfa, 0xc3] }, // 0x100001008 + 2 - 6 = 0x100001004 (inside _target!)
+      ],
+    });
+    const pSharedX64 = parseForeignMachO(sharedTailX64);
+    assert.equal(pSharedX64.ok, true);
+    const patchSharedX64 = checkAndApplyMachOSymbolPatch(sharedTailX64, pSharedX64.macho, "_target", [0x31, 0xc0, 0xc3]);
+    assert.equal(patchSharedX64.ok, false);
+    assert.equal(patchSharedX64.code, "macho-patch-interior-target");
+
+    // Positive check: `_sibling` calling `_target + 0` (exact entry: 0x100001008 + 5 - 13 = 0x100001000) MUST succeed
+    const entryCallX64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90] },
+        { name: "_sibling", bytes: [0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3] }, // call 0x100001000 (entry!)
+      ],
+    });
+    const pEntryX64 = parseForeignMachO(entryCallX64);
+    assert.equal(pEntryX64.ok, true);
+    assert.equal(checkAndApplyMachOSymbolPatch(entryCallX64, pEntryX64.macho, "_target", [0x31, 0xc0, 0xc3]).ok, true);
+
+    // Positive check: unprefixed `e8 rel32` in raw scan (after `ud2` = `0f 0b`) whose low 16 bits
+    // would land inside `_target` if misinterpreted as `rel16`, while true `rel32` targets far away,
+    // MUST NOT falsely reject a valid patch; prefixed `66 e9 rel16` targeting interior MUST still fail!
+    // `_target` @ 0x100001000..0x100001008; `_raw_sib` @ 0x100001008: `ud2 (0f 0b); call +0x0001fff5`
+    //   at pc = 0x10000100a: rel32 = 0x0001fff5 -> 0x100011004 (outside _target!),
+    //   low16 = 0xfff5 (-11) -> pc + 3 - 11 = 0x100001002 (would be INSIDE _target if treated as rel16!)
+    const unprefixedNearX64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90] },
+        { name: "_raw_sib", bytes: [0x0f, 0x0b, 0xe8, 0xf5, 0xff, 0x01, 0x00, 0xc3] },
+      ],
+    });
+    const pUnprefNear = parseForeignMachO(unprefixedNearX64);
+    assert.equal(pUnprefNear.ok, true);
+    assert.equal(checkAndApplyMachOSymbolPatch(unprefixedNearX64, pUnprefNear.macho, "_target", [0x31, 0xc0, 0xc3]).ok, true);
+
+    const prefixedRel16X64 = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_target", bytes: [0x90, 0x90, 0x90, 0x90, 0x31, 0xc0, 0xc3, 0x90] },
+        // `ud2; 66 e9 f4 ff` at 0x10000100b -> pc + 3 - 12 = 0x100001002 (interior!)
+        { name: "_rel16_sib", bytes: [0x0f, 0x0b, 0x66, 0xe9, 0xf4, 0xff, 0xc3] },
+      ],
+    });
+    const pPrefRel16 = parseForeignMachO(prefixedRel16X64);
+    assert.equal(pPrefRel16.ok, true);
+    assert.equal(checkAndApplyMachOSymbolPatch(prefixedRel16X64, pPrefRel16.macho, "_target", [0x31, 0xc0, 0xc3]).code, "macho-patch-interior-target");
+
+    // ARM64: `_target` @ 0x100001000 (8 B: `nop; ret`), `_sibling` @ 0x100001008 (`b -4` -> 0x100001004, interior!)
+    const sharedTailArm = buildSyntheticMachO64({
+      cputype: CPU_TYPE_ARM64,
+      textSymbols: [
+        { name: "_target", bytes: [0x1f, 0x20, 0x03, 0xd5, 0xc0, 0x03, 0x5f, 0xd6] },
+        { name: "_sibling", bytes: [0xff, 0xff, 0xff, 0x17] }, // b -4 -> 0x100001004 (shared tail!)
+      ],
+    });
+    const pSharedArm = parseForeignMachO(sharedTailArm);
+    assert.equal(pSharedArm.ok, true);
+    const patchSharedArm = checkAndApplyMachOSymbolPatch(sharedTailArm, pSharedArm.macho, "_target", [0xc0, 0x03, 0x5f, 0xd6]);
+    assert.equal(patchSharedArm.ok, false);
+    assert.equal(patchSharedArm.code, "macho-patch-interior-target");
+
+    // #2: module initializer/terminator pointers (`S_MOD_INIT_FUNC_POINTERS`, `S_MOD_TERM_FUNC_POINTERS`,
+    //     `S_INIT_FUNC_OFFSETS`, `LC_ROUTINES_64`) targeting mid-instruction `0f 05` MUST be refused!
+    const buildInitTermMachO = (
+      mode: "mod-init" | "mod-term" | "init-offsets" | "routines64",
+      targetVa: number,
+    ): Uint8Array => {
+      const out = new Uint8Array(0x4000);
+      const dv = new DataView(out.buffer);
+      const hasDataSec = mode !== "routines64";
+      const seg1Sz = 72 + 80;
+      const seg2Sz = hasDataSec ? 72 + 80 : 0;
+      const symSz = 24;
+      const routSz = mode === "routines64" ? 72 : 0;
+      const ncmds = 2 + (hasDataSec ? 1 : 0) + (routSz > 0 ? 1 : 0);
+      dv.setUint32(0, 0xfeedfacf, true);
+      dv.setUint32(4, CPU_TYPE_X86_64, true);
+      dv.setUint32(8, 3, true);
+      dv.setUint32(12, 2, true);
+      dv.setUint32(16, ncmds, true);
+      dv.setUint32(20, seg1Sz + seg2Sz + symSz + routSz, true);
+      dv.setUint32(24, 0x200080, true);
+      let co = 32;
+      // __TEXT with __text @ 0x1000 (VA 0x100001000): `mov eax, 0x050f9090; ret` (`b8 90 90 0f 05 c3`)
+      dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, seg1Sz, true);
+      writeFixedStr(out, co + 8, "__TEXT", 16);
+      dv.setBigUint64(co + 24, 0x100000000n, true); dv.setBigUint64(co + 32, 0x2000n, true);
+      dv.setBigUint64(co + 40, 0n, true); dv.setBigUint64(co + 48, 0x2000n, true);
+      dv.setUint32(co + 56, 5, true); dv.setUint32(co + 60, 5, true); dv.setUint32(co + 64, 1, true);
+      writeFixedStr(out, co + 72, "__text", 16); writeFixedStr(out, co + 88, "__TEXT", 16);
+      dv.setBigUint64(co + 104, 0x100001000n, true); dv.setBigUint64(co + 112, 6n, true);
+      dv.setUint32(co + 120, 0x1000, true); dv.setUint32(co + 136, 0x80000400, true);
+      out.set([0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3], 0x1000);
+      co += seg1Sz;
+      if (hasDataSec) {
+        dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, seg2Sz, true);
+        writeFixedStr(out, co + 8, "__DATA_CONST", 16);
+        dv.setBigUint64(co + 24, 0x100002000n, true); dv.setBigUint64(co + 32, 0x1000n, true);
+        dv.setBigUint64(co + 40, 0x2000n, true); dv.setBigUint64(co + 48, 0x1000n, true);
+        dv.setUint32(co + 56, 3, true); dv.setUint32(co + 60, 3, true); dv.setUint32(co + 64, 1, true);
+        dv.setUint32(co + 68, 0x10, true);
+        const sName = mode === "mod-init" ? "__mod_init_func" : mode === "mod-term" ? "__mod_term_func" : "__init_offsets";
+        const sType = mode === "mod-init" ? 0x09 : mode === "mod-term" ? 0x0a : 0x16;
+        const sSize = mode === "init-offsets" ? 4n : 8n;
+        writeFixedStr(out, co + 72, sName, 16); writeFixedStr(out, co + 88, "__DATA_CONST", 16);
+        dv.setBigUint64(co + 104, 0x100002000n, true); dv.setBigUint64(co + 112, sSize, true);
+        dv.setUint32(co + 120, 0x2000, true); dv.setUint32(co + 136, sType, true);
+        if (mode === "init-offsets") {
+          dv.setUint32(0x2000, targetVa - 0x100000000, true);
+        } else {
+          dv.setBigUint64(0x2000, BigInt(targetVa), true);
+        }
+        co += seg2Sz;
+      }
+      if (mode === "routines64") {
+        dv.setUint32(co, 0x1b, true); dv.setUint32(co + 4, 72, true);
+        dv.setBigUint64(co + 8, BigInt(targetVa), true);
+        co += 72;
+      }
+      dv.setUint32(co, 0x02, true); dv.setUint32(co + 4, symSz, true);
+      dv.setUint32(co + 8, 0x3000, true); dv.setUint32(co + 12, 1, true);
+      dv.setUint32(co + 16, 0x3100, true); dv.setUint32(co + 20, 16, true);
+      dv.setUint32(0x3000, 1, true); out[0x3004] = 0x0f; out[0x3005] = 1;
+      dv.setBigUint64(0x3008, 0x100001000n, true);
+      writeFixedStr(out, 0x3101, "_emb", 5);
+      return out;
+    };
+    for (const mode of ["mod-init", "mod-term", "init-offsets", "routines64"] as const) {
+      // Mid-instruction target (+3 = 0x100001003 lands directly on `0f 05`!) -> MUST fail closed!
+      const badInit = buildInitTermMachO(mode, 0x100001003);
+      const verBadInit = verifyForeignMachOContainer(badInit, { allowedSyscalls: [] });
+      assert.equal(verBadInit.ok, false, `${mode} mid-insn target must be refused`);
+      assert.equal(verBadInit.code, "macho-syscall-refused");
+      // Valid function-entry target (+0 = 0x100001000) -> MUST pass!
+      const okInit = buildInitTermMachO(mode, 0x100001000);
+      assert.equal(verifyForeignMachOContainer(okInit, { allowedSyscalls: [] }).ok, true, `${mode} entry target should pass`);
+    }
+
+    // #3: callback-taking imports (`qsort` / `bsearch`) MUST be refused by verify-macho and disable
+    //     embedded `0f 05` false-positive filtering!
+    for (const cbSym of ["_qsort", "_bsearch"] as const) {
+      const cbMacho = buildSyntheticMachO64({
+        cputype: CPU_TYPE_X86_64,
+        textSymbols: [
+          { name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+        ],
+        stubSymbols: [cbSym],
+        includeDylib: true,
+      });
+      const invCb = buildForeignMachOSyscallInventory(cbMacho);
+      assert.equal(invCb.ok, true);
+      assert.equal(invCb.site_count >= 1, true, `${cbSym} must prevent embedded 0f 05 filtering`);
+      const verCb = verifyForeignMachOContainer(cbMacho, { allowedSyscalls: [] });
+      assert.equal(verCb.ok, false, `${cbSym} must be refused by verify-macho`);
+      assert.equal(verCb.code, "macho-syscall-refused");
+    }
+
+    // #4: non-zero dyld bind addends across ALL 3 paths (classic bind stream, chained import addend, inline chained bind)
+    const buildBindAddendMachO = (kind: "classic" | "chained-fmt2" | "chained-fmt3" | "inline-ptr64" | "inline-arm64e"): Uint8Array => {
+      const out = new Uint8Array(0x4000);
+      const dv = new DataView(out.buffer);
+      const seg1Sz = 72 + 80;
+      const seg2Sz = 72 + 80;
+      const dylibSz = 56;
+      const extraSz = kind === "classic" ? 48 : 16;
+      dv.setUint32(0, 0xfeedfacf, true);
+      dv.setUint32(4, kind === "inline-arm64e" ? CPU_TYPE_ARM64 : CPU_TYPE_X86_64, true);
+      dv.setUint32(12, 2, true);
+      dv.setUint32(16, 4, true);
+      dv.setUint32(20, seg1Sz + seg2Sz + dylibSz + extraSz, true);
+      dv.setUint32(24, 0x200080, true);
+      let co = 32;
+      dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, seg1Sz, true);
+      writeFixedStr(out, co + 8, "__TEXT", 16);
+      dv.setBigUint64(co + 24, 0x100000000n, true); dv.setBigUint64(co + 32, 0x2000n, true);
+      dv.setBigUint64(co + 40, 0n, true); dv.setBigUint64(co + 48, 0x2000n, true);
+      dv.setUint32(co + 56, 5, true); dv.setUint32(co + 60, 5, true); dv.setUint32(co + 64, 1, true);
+      writeFixedStr(out, co + 72, "__text", 16); writeFixedStr(out, co + 88, "__TEXT", 16);
+      dv.setBigUint64(co + 104, 0x100001000n, true); dv.setBigUint64(co + 112, 4n, true);
+      dv.setUint32(co + 120, 0x1000, true); dv.setUint32(co + 136, 0x80000400, true);
+      co += seg1Sz;
+      dv.setUint32(co, 0x19, true); dv.setUint32(co + 4, seg2Sz, true);
+      writeFixedStr(out, co + 8, "__DATA_CONST", 16);
+      dv.setBigUint64(co + 24, 0x100002000n, true); dv.setBigUint64(co + 32, 0x1000n, true);
+      dv.setBigUint64(co + 40, 0x2000n, true); dv.setBigUint64(co + 48, 0x1000n, true);
+      dv.setUint32(co + 56, 3, true); dv.setUint32(co + 60, 3, true); dv.setUint32(co + 64, 1, true);
+      dv.setUint32(co + 68, 0x10, true);
+      writeFixedStr(out, co + 72, "__got", 16); writeFixedStr(out, co + 88, "__DATA_CONST", 16);
+      dv.setBigUint64(co + 104, 0x100002000n, true); dv.setBigUint64(co + 112, 8n, true);
+      dv.setUint32(co + 120, 0x2000, true); dv.setUint32(co + 136, 0x06, true);
+      co += seg2Sz;
+      dv.setUint32(co, 0x0c, true); dv.setUint32(co + 4, dylibSz, true);
+      dv.setUint32(co + 8, 24, true);
+      writeFixedStr(out, co + 24, "/usr/lib/libSystem.B.dylib", 32);
+      co += dylibSz;
+      if (kind === "classic") {
+        dv.setUint32(co, 0x80000022, true); dv.setUint32(co + 4, 48, true);
+        dv.setUint32(co + 16, 0x3000, true); dv.setUint32(co + 20, 14, true);
+        // SET_DYLIB_ORDINAL_IMM(1), SET_SYMBOL "_puts\0", SET_ADDEND_SLEB(+8), SET_SEGMENT_AND_OFFSET(1, 0), DO_BIND, DONE
+        out.set([0x11, 0x40, 0x5f, 0x70, 0x75, 0x74, 0x73, 0x00, 0x60, 0x08, 0x71, 0x00, 0x90, 0x00], 0x3000);
+      } else {
+        dv.setUint32(co, 0x80000034, true); dv.setUint32(co + 4, 16, true);
+        dv.setUint32(co + 8, 0x3000, true); dv.setUint32(co + 12, 0x200, true);
+        const impFmt = kind === "chained-fmt2" ? 2 : kind === "chained-fmt3" ? 3 : 1;
+        dv.setUint32(0x3004, 32, true); // starts_off
+        dv.setUint32(0x3008, 96, true); // imports_off
+        dv.setUint32(0x300c, 128, true); // symbols_off
+        dv.setUint32(0x3010, 1, true); // imports_count
+        dv.setUint32(0x3014, impFmt, true);
+        dv.setUint32(0x3020, 2, true);
+        dv.setUint32(0x3028, 16, true);
+        dv.setUint16(0x3030 + 4, 4096, true);
+        dv.setUint16(0x3030 + 6, kind === "inline-arm64e" ? 1 : 6, true);
+        dv.setBigUint64(0x3030 + 8, 0x2000n, true);
+        dv.setUint16(0x3030 + 20, 1, true);
+        dv.setUint16(0x3030 + 22, 0, true);
+        writeFixedStr(out, 0x3081, "_puts", 6);
+        if (kind === "chained-fmt2") {
+          dv.setUint32(0x3060, 0x00000201, true); // lib_ordinal=1, name_offset=1
+          dv.setInt32(0x3064, 16, true); // non-zero addend!
+          dv.setUint32(0x2000, 0, true); dv.setUint32(0x2004, 0x80000000, true);
+        } else if (kind === "chained-fmt3") {
+          dv.setUint16(0x3060, 1, true); // lib_ordinal=1
+          dv.setUint32(0x3064, 1, true); // name_offset=1
+          dv.setBigInt64(0x3068, 32n, true); // non-zero 64-bit addend!
+          dv.setUint32(0x2000, 0, true); dv.setUint32(0x2004, 0x80000000, true);
+        } else if (kind === "inline-ptr64") {
+          dv.setUint32(0x3060, 0x00000201, true);
+          dv.setUint32(0x2000, 0x04000000, true); // inline addend = 4 in bits [31:24]!
+          dv.setUint32(0x2004, 0x80000000, true); // bind=1
+        } else {
+          // inline-arm64e: auth=0 (bit 63=0), bind=1 (bit 62=1), inline addend=8 in bits [50:32]
+          dv.setUint32(0x3060, 0x00000201, true);
+          dv.setUint32(0x2000, 0, true);
+          dv.setUint32(0x2004, 0x40000008, true);
+        }
+      }
+      return out;
+    };
+    for (const kind of ["classic", "chained-fmt2", "chained-fmt3", "inline-ptr64", "inline-arm64e"] as const) {
+      const res = parseForeignMachO(buildBindAddendMachO(kind));
+      assert.equal(res.ok, false, `bind addend ${kind} must fail closed`);
+      assert.equal(res.code, "macho-nonzero-bind-addend");
+    }
+
+    // #9: Mach-O symbol resolution MUST resolve bytes through LC_SEGMENT_64 mapping and refuse
+    //     section_64.offset pointing at decoy bytes instead of what's mapped at the symbol's VA!
+    const decoyMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [{ name: "_decoy_fn", bytes: [0xb8, 0x3b, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }], // real mapped bytes @ 0x1000 = execve!
+    });
+    // Put benign `xor eax, eax; ret` at file offset 0x2000 and point section_64.offset there while keeping addr = 0x100001000!
+    decoyMacho.set([0x31, 0xc0, 0xc3, 0x90, 0x90, 0x90, 0x90, 0x90], 0x2000);
+    new DataView(decoyMacho.buffer).setUint32(32 + 72 + 48, 0x2000, true);
+    const decoyPath = join(dir, "decoy_seg.macho");
+    writeFileSync(decoyPath, decoyMacho);
+    const verDecoyLeaf = runCli(["verify-leaf", "--macho", decoyPath, "--symbol", "decoy_fn"]);
+    assert.equal(verDecoyLeaf.status, 1);
+    assert.equal((JSON.parse(verDecoyLeaf.stdout) as { code: string }).code, "macho-section-segment-mismatch");
+
+    // #10: Kernel-written return addresses (`read` syscall + `ret`, zero userspace stores) and
+    //      signal/trampoline syscalls (`sigaction` / `sigreturn`) MUST NOT allow embedded `0f 05` filtering!
+    const readRetMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_do_read", bytes: [0xb8, 0x03, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }, // read(fd, rsp, 8); ret
+        { name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+      ],
+    });
+    assert.equal(verifyForeignMachOContainer(readRetMacho, { allowedSyscalls: ["read"] }).ok, false);
+
+    const sigRetMacho = buildSyntheticMachO64({
+      cputype: CPU_TYPE_X86_64,
+      textSymbols: [
+        { name: "_do_sigret", bytes: [0xb8, 0xb8, 0x00, 0x00, 0x02, 0x0f, 0x05, 0xc3] }, // sigreturn (184)
+        { name: "_emb_holder", bytes: [0xb8, 0x90, 0x90, 0x0f, 0x05, 0xc3] },
+      ],
+    });
+    assert.equal(verifyForeignMachOContainer(sigRetMacho, { allowedSyscalls: ["sigreturn"] }).ok, false);
+
+    // #11: verify-leaf --macho MUST refuse a Mach-O whose cputype conflicts with --target!
+    const x64Path = join(dir, "leaf_x64.macho");
+    writeFileSync(
+      x64Path,
+      buildSyntheticMachO64({
+        cputype: CPU_TYPE_X86_64,
+        textSymbols: [{ name: "_add_u32", bytes: [0x8d, 0x04, 0x37, 0xc3] }],
+      }),
+    );
+    const armPath = join(dir, "leaf_arm64.macho");
+    writeFileSync(
+      armPath,
+      buildSyntheticMachO64({
+        cputype: CPU_TYPE_ARM64,
+        textSymbols: [{ name: "_add_arm64", bytes: [0x00, 0x00, 0x01, 0x0b, 0xc0, 0x03, 0x5f, 0xd6] }],
+      }),
+    );
+    const mis1 = runCli(["verify-leaf", "--macho", x64Path, "--symbol", "add_u32", "--target", "linux-aarch64"]);
+    assert.equal(mis1.status, 2, "x86-64 Mach-O with --target linux-aarch64 must be refused");
+    const mis2 = runCli(["verify-leaf", "--macho", armPath, "--symbol", "add_arm64", "--target", "linux-x86_64"]);
+    assert.equal(mis2.status, 2, "ARM64 Mach-O with --target linux-x86_64 must be refused");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

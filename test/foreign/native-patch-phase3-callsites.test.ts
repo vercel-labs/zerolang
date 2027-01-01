@@ -1029,3 +1029,213 @@ test("Phase 3.1: fail-closed security matrix (.bss overlap, page misalignment, W
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("security sweep (patch/callsites): fallback guard clobbering live incoming flags (#5/#6) and AArch64 retargeting ignoring .rodata words (#7)", () => {
+  const dir = fresh("sweep-p3");
+  try {
+    // #5/#6 (x86-64): `orig_va` reads incoming CF (`adc rax, rdi; ret` = `48 11 f8 c3`), so a guard
+    // executing `cmp rdi, 16; jae orig_va` clobbers live incoming CF before fallback tail-jump!
+    // MUST be refused in BOTH native-patch-check AND applyNativePatch, even with `--extra-clobbers rflags`!
+    const adcX64Code = [
+      0x48, 0x11, 0xf8, 0xc3, 0x90, 0x90, 0x90, 0x90, // 0x1000: adc_fn (`adc rax, rdi; ret`)
+      0xe8, 0xf3, 0xff, 0xff, 0xff, 0xc3, 0x90, 0x90, // 0x1008: caller (`call 0x1000; ret`)
+    ];
+    const adcX64Elf = buildPhase3SyntheticPie({
+      machine: 62,
+      codeBytes: adcX64Code,
+      symbols: [
+        { name: "adc_fn", off: 0, size: 4, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+      bssMemsz: 0x4500, // rxVaddr = 0x8000
+    });
+    const adcX64Path = join(dir, "adc-x64.elf");
+    writeFileSync(adcX64Path, adcX64Elf);
+    const adcLayout = readElf64LayoutForNewSegment(adcX64Elf, "linux-x86_64");
+    assert.equal(adcLayout.ok, true);
+    const fastVaX64 = adcLayout.layout.rxVaddr;
+    // Guard: `cmp rdi, 16 (48 83 ff 10); jae +5 (73 05); lea rax, [rdi+rdi] (48 8d 04 3f); ret (c3); jmp orig_va`
+    const x64ClobberGuard = [
+      0x48, 0x83, 0xff, 0x10,
+      0x73, 0x05,
+      0x48, 0x8d, 0x04, 0x3f,
+      0xc3,
+      0xe9, ...encodeI32LE(0x1000 - (fastVaX64 + 11 + 5)),
+    ];
+    const rX64FlagsChk = runCli([
+      "native-patch-check", "--elf", adcX64Path, "--symbol", "adc_fn",
+      "--placement", "new-segment", "--hex", bytesToHexLower(x64ClobberGuard),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "rflags",
+      "--clobber-justification", "testing live incoming CF refusal across fallback guard",
+    ]);
+    assert.equal(rX64FlagsChk.status, 1, "check must refuse guard clobbering live incoming CF before fallback");
+    assert.equal((JSON.parse(rX64FlagsChk.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // Also verify applyNativePatch refuses a hand-crafted manifest with that same clobbering guard!
+    const okBaseChk = runCli([
+      "native-patch-check", "--elf", adcX64Path, "--symbol", "adc_fn",
+      "--placement", "new-segment", "--hex", "488d043fc3",
+    ]);
+    assert.equal(okBaseChk.status, 0, okBaseChk.stdout + okBaseChk.stderr);
+    const baseMan = (JSON.parse(okBaseChk.stdout) as { proposed_manifest: NativePatchManifest }).proposed_manifest;
+    const badFlagsMan: NativePatchManifest = {
+      ...baseMan,
+      clobber_assumption: {
+        basis: "verified-callers-dead",
+        extra_clobbers: ["rflags"],
+        justification: "testing live incoming CF refusal in apply",
+      },
+      append_pages: baseMan.append_pages!.map((p) => {
+        if (p.kind === "code_rx") return { ...p, length: x64ClobberGuard.length, hex: bytesToHexLower(x64ClobberGuard) };
+        const ph = new Uint8Array(p.hex.length / 2);
+        for (let b = 0; b < ph.length; b++) ph[b] = parseInt(p.hex.slice(b * 2, b * 2 + 2), 16);
+        w64(ph, ph.length - 24, x64ClobberGuard.length);
+        w64(ph, ph.length - 16, x64ClobberGuard.length);
+        return { ...p, hex: bytesToHexLower(ph) };
+      }),
+    };
+    const badFlagsDig = computeExpectedOutputDigest(adcX64Elf, badFlagsMan.splices, badFlagsMan.append_pages);
+    assert.equal(badFlagsDig.ok, true);
+    badFlagsMan.expected_output_sha256 = badFlagsDig.sha256;
+    badFlagsMan.expected_output_bytes = badFlagsDig.outputBytes;
+    const rX64FlagsApp = applyNativePatch(adcX64Elf, badFlagsMan);
+    assert.equal(rX64FlagsApp.ok, false, "apply must refuse guard clobbering live incoming CF before fallback");
+    if (rX64FlagsApp.ok === false) assert.equal(rX64FlagsApp.code, "patch-fallback-guard-impure");
+
+    // #5/#6 (AArch64): `orig_va` reads incoming C flag (`adc x0, x0, x1; ret` = `00 00 01 9a c0 03 5f d6`).
+    // Guard `cmp x0, #16; b.hs orig_va` clobbers NZCV -> refused! Flag-preserving `cbz x0, orig_va` -> passes!
+    const adcArmCode = [
+      0x00, 0x00, 0x01, 0x9a, // 0x10000: adc x0, x0, x1 (reads live incoming C flag!)
+      0xc0, 0x03, 0x5f, 0xd6, // 0x10004: ret
+      0xfe, 0xff, 0xff, 0x97, // 0x10008: bl 0x10000
+      0xc0, 0x03, 0x5f, 0xd6, // 0x1000c: ret
+    ];
+    const adcArmElf = buildPhase3SyntheticPie({
+      machine: 183,
+      codeBytes: adcArmCode,
+      symbols: [
+        { name: "adc_arm", off: 0, size: 8, binding: "local" },
+        { name: "caller", off: 8, size: 8, binding: "global" },
+      ],
+      bssMemsz: 0x12000, // rxVaddr = 0x50000
+    });
+    const adcArmPath = join(dir, "adc-arm.elf");
+    writeFileSync(adcArmPath, adcArmElf);
+    // 0: cmp x0, #16 (subs xzr, x0, #16 = 0xf100401f)
+    // 4: b.hs +12 -> offset 16 (0x54000062)
+    // 8: add x0, x0, x1 (0x8b010000)
+    // 12: ret (0xd65f03c0)
+    // 16: b 0x10000 (delta = 0x10000 - 0x50010 = -0x40010)
+    const armFbW16 = (0x14000000 | ((((0x10000 - 0x50010) / 4) | 0) & 0x03ffffff)) >>> 0;
+    const armCmpGuard = [
+      0x1f, 0x40, 0x00, 0xf1, // cmp x0, #16 (clobbers NZCV!)
+      0x62, 0x00, 0x00, 0x54, // b.hs +12 -> 16
+      0x00, 0x00, 0x01, 0x8b, // add x0, x0, x1
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      armFbW16 & 0xff, (armFbW16 >>> 8) & 0xff, (armFbW16 >>> 16) & 0xff, (armFbW16 >>> 24) & 0xff,
+    ];
+    const rArmFlagsChk = runCli([
+      "native-patch-check", "--elf", adcArmPath, "--symbol", "adc_arm",
+      "--placement", "new-segment", "--hex", bytesToHexLower(armCmpGuard),
+      "--clobber-basis", "verified-callers-dead", "--extra-clobbers", "nzcv",
+      "--clobber-justification", "testing live incoming NZCV refusal on AArch64 fallback guard",
+    ]);
+    assert.equal(rArmFlagsChk.status, 1, "AArch64 check must refuse cmp guard clobbering live NZCV");
+    assert.equal((JSON.parse(rArmFlagsChk.stdout) as { code: string }).code, "patch-fallback-guard-impure");
+
+    // Positive check: flag-preserving `cbz x0, +12 -> b orig_va` does NOT clobber NZCV -> passes!
+    const armFbW12 = (0x14000000 | ((((0x10000 - 0x5000c) / 4) | 0) & 0x03ffffff)) >>> 0;
+    const armCbzGuard = [
+      0x60, 0x00, 0x00, 0xb4, // cbz x0, +12 (no flag clobber!)
+      0x00, 0x00, 0x01, 0x8b, // add x0, x0, x1
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+      armFbW12 & 0xff, (armFbW12 >>> 8) & 0xff, (armFbW12 >>> 16) & 0xff, (armFbW12 >>> 24) & 0xff,
+    ];
+    const rArmCbzOk = runCli([
+      "native-patch-check", "--elf", adcArmPath, "--symbol", "adc_arm",
+      "--placement", "new-segment", "--hex", bytesToHexLower(armCbzGuard),
+    ]);
+    assert.equal(rArmCbzOk.status, 0, rArmCbzOk.stdout + rArmCbzOk.stderr);
+
+    // #7: AArch64 retargeting MUST only decode executable code sections (SHF_EXECINSTR) and NEVER
+    //     treat read-only data words in `.rodata` inside the same RX PT_LOAD segment as call sites!
+    // Build an AArch64 PIE where PT_LOAD #0 RX (0x10000..0x10050) holds:
+    //   - .text   @ 0x10000..0x10010 (`fn_target` @ 0x10000, `caller` @ 0x10008 calling 0x10000)
+    //   - .rodata @ 0x10010..0x10018 (SHF_ALLOC only, NO SHF_EXECINSTR!) containing:
+    //       0x10010: 0x97fffffc (exact encoding of `bl 0x10000`!)
+    //       0x10014: 0xb4ffff60 (exact encoding of `cbz x0, 0x10000`!)
+    const roDataBl = (0x94000000 | (((-0x10 / 4) | 0) & 0x03ffffff)) >>> 0;
+    const roDataCbz = (0xb4000000 | (((((-0x14 / 4) | 0) & 0x7ffff) << 5) >>> 0)) >>> 0;
+    const armCombined = new Uint8Array(0x4000);
+    // Construct a minimal AArch64 ELF64 with .text (SHF_ALLOC|SHF_EXECINSTR) and .rodata (SHF_ALLOC only) inside RX PT_LOAD!
+    const shstr = "\0.text\0.rodata\0.symtab\0.strtab\0.shstrtab\0";
+    const strtab = "\0fn_target\0caller\0";
+    const textOff = 0x1000;
+    const roOff = 0x1010;
+    const rwOff = 0x2000;
+    const symOff = 0x2200;
+    const strOff = 0x2300;
+    const shstrOff = 0x2340;
+    const shdrOff = 0x2400;
+    armCombined[0] = 0x7f; armCombined[1] = 0x45; armCombined[2] = 0x4c; armCombined[3] = 0x46;
+    armCombined[4] = 2; armCombined[5] = 1; armCombined[6] = 1;
+    w16(armCombined, 16, 3); w16(armCombined, 18, 183); w32(armCombined, 20, 1);
+    w64(armCombined, 24, 0x10000); w64(armCombined, 32, 64); w64(armCombined, 40, shdrOff);
+    w16(armCombined, 52, 64); w16(armCombined, 54, 56); w16(armCombined, 56, 3);
+    w16(armCombined, 58, 64); w16(armCombined, 60, 6); w16(armCombined, 62, 5);
+    // PT_LOAD #0 RX (file 0x1000..0x1018 -> VA 0x10000..0x10018, covers both .text and .rodata!)
+    w32(armCombined, 64, 1); w32(armCombined, 68, 5);
+    w64(armCombined, 72, textOff); w64(armCombined, 80, 0x10000); w64(armCombined, 88, 0x10000);
+    w64(armCombined, 96, 0x18); w64(armCombined, 104, 0x18); w64(armCombined, 112, 0x10000);
+    // PT_LOAD #1 RW (file 0x2000..0x2100 -> VA 0x20000..0x32000)
+    w32(armCombined, 120, 1); w32(armCombined, 124, 6);
+    w64(armCombined, 128, rwOff); w64(armCombined, 136, 0x20000); w64(armCombined, 144, 0x20000);
+    w64(armCombined, 152, 0x100); w64(armCombined, 160, 0x12000); w64(armCombined, 168, 0x10000);
+    // PT_GNU_STACK RW
+    w32(armCombined, 176, 0x6474e551); w32(armCombined, 180, 6); w64(armCombined, 224, 16);
+    // Write .text (16 bytes): fn_target + caller
+    armCombined.set([
+      0x00, 0x04, 0x00, 0x8b, 0xc0, 0x03, 0x5f, 0xd6, // 0x10000: fn_target
+      0xfe, 0xff, 0xff, 0x97, 0xc0, 0x03, 0x5f, 0xd6, // 0x10008: caller (`bl 0x10000; ret`)
+    ], textOff);
+    // Write .rodata (8 bytes): fake `bl 0x10000` and fake `cbz x0, 0x10000`!
+    w32(armCombined, roOff, roDataBl);
+    w32(armCombined, roOff + 4, roDataCbz);
+    // Symbols: [0]=undef, [1]=fn_target (0x10000, 8B), [2]=caller (0x10008, 8B)
+    w32(armCombined, symOff + 24, 1); armCombined[symOff + 28] = 0x12; w16(armCombined, symOff + 30, 1);
+    w64(armCombined, symOff + 32, 0x10000); w64(armCombined, symOff + 40, 8);
+    w32(armCombined, symOff + 48, 11); armCombined[symOff + 52] = 0x12; w16(armCombined, symOff + 54, 1);
+    w64(armCombined, symOff + 56, 0x10008); w64(armCombined, symOff + 64, 8);
+    for (let i = 0; i < strtab.length; i++) armCombined[strOff + i] = strtab.charCodeAt(i);
+    for (let i = 0; i < shstr.length; i++) armCombined[shstrOff + i] = shstr.charCodeAt(i);
+    const putSh = (idx: number, nameOff: number, type: number, flags: number, addr: number, off: number, size: number, link: number, info: number, align: number, ent: number): void => {
+      const p = shdrOff + idx * 64;
+      w32(armCombined, p, nameOff); w32(armCombined, p + 4, type); w64(armCombined, p + 8, flags);
+      w64(armCombined, p + 16, addr); w64(armCombined, p + 24, off); w64(armCombined, p + 32, size);
+      w32(armCombined, p + 40, link); w32(armCombined, p + 44, info); w64(armCombined, p + 48, align); w64(armCombined, p + 56, ent);
+    };
+    putSh(1, 1, 1, 6, 0x10000, textOff, 16, 0, 0, 4, 0);          // .text (SHF_ALLOC | SHF_EXECINSTR)
+    putSh(2, 7, 1, 2, 0x10010, roOff, 8, 0, 0, 4, 0);             // .rodata (SHF_ALLOC only!)
+    putSh(3, 15, 2, 0, 0, symOff, 3 * 24, 4, 1, 8, 24);           // .symtab
+    putSh(4, 23, 3, 0, 0, strOff, strtab.length, 0, 0, 1, 0);     // .strtab
+    putSh(5, 31, 3, 0, 0, shstrOff, shstr.length, 0, 0, 1, 0);    // .shstrtab
+    const armRoPath = join(dir, "arm-rodata-word.elf");
+    writeFileSync(armRoPath, armCombined);
+
+    const rArmRo = runCli([
+      "native-patch-check", "--elf", armRoPath, "--symbol", "fn_target",
+      "--placement", "new-segment", "--hex", "0004008bc0035fd6",
+    ]);
+    assert.equal(rArmRo.status, 0, rArmRo.stdout + rArmRo.stderr);
+    const armRoObj = JSON.parse(rArmRo.stdout) as { direct_call_sites: number; proposed_manifest: NativePatchManifest };
+    assert.equal(armRoObj.direct_call_sites, 1, "only the real .text bl call site may be retargeted, NOT .rodata words");
+    const appArmRo = applyNativePatch(armCombined, armRoObj.proposed_manifest);
+    assert.equal(appArmRo.ok, true);
+    if (appArmRo.ok) {
+      // Confirm .rodata words at 0x1010..0x1018 are 100% UNCHANGED!
+      assert.deepEqual(appArmRo.outputBytes.subarray(roOff, roOff + 8), armCombined.subarray(roOff, roOff + 8));
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

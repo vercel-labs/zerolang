@@ -1138,6 +1138,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "jpeg/fdct_8x8_islow_i16", code: "capacity-overflow" },
   { id: "jpeg/huffman_mcu_encode", code: "capacity-overflow" },
   { id: "jpeg/prog_scan_decode", code: "capacity-overflow" },
+  // Phase 1 PR-08a (Production JPEG core decode pipeline: >128B v1 leaf cap on x86-64; 4/5 arm64 prove under v1!)
+  { id: "jpeg/huffman_table_build", code: "capacity-overflow" },
+  { id: "jpeg/mcu_chroma_resample", code: "capacity-overflow" },
+  { id: "jpeg/idct_8x8_islow_i16", code: "capacity-overflow" },
+  { id: "jpeg/huffman_mcu_decode", code: "capacity-overflow" },
+  { id: "jpeg/marker_scan_parse", code: "capacity-overflow" },
+  { id: "jpeg-arm64/marker_scan_parse", code: "non-monotone-back-edge" },
   // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
   { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
   { id: "img-arm64/write_png_stored", code: "capacity-overflow" },

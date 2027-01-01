@@ -135,13 +135,14 @@
       },
       "files": {
         "intent.md": "sha256:0f122a75a80e3c1dcd64b44586044af670fecf87802e8a6a74c72f551b2f6e54",
-        "spec.json": "sha256:b2365c55c917782464b06290f58ca97bdbd59443425eaf49a749aa9d3523b7cf",
+        "spec.json": "sha256:e68dead2e3e70348472cbc7d9660efdde47d86119897b2ceca5db8fa100ac9c5",
         "tests/public.json": "sha256:00d0a6f6453699c2549fe316827c603267bd0481cb43ab88a9b4c546a83021cb",
         "x86_64/code.hex": "sha256:e8e54d567f631d82576f14ff3b51aa26bec0d5e6485fd7d2e433b8e4aa63368c",
-        "x86_64/proof.json": "sha256:ff2b699ce4e7eeeca11bc9aea06641f6b8e5bc4f90cff9965c7c81d8758619fb"
+        "x86_64/proof.json": "sha256:53926a274735884d1756d152a3a8fbd163199ee47cf6afb3f548ebe56b351dbd"
       },
-      "bundle_digest": "sha256:fe4555fcd97f0cd765e7d2d91e69cdf48b810e2bbe55a5475069814889979c74",
-      "tests_digest": "sha256:cf1591b26123d28e686b606760aef9e46d74f932d955f543a7915887b5c5d8c9"
+      "bundle_digest": "sha256:41cbdd6805b03893a2b9837344cf6a10aecc9b5bdb328f2b6d678502a1db4519",
+      "tests_digest": "sha256:cf1591b26123d28e686b606760aef9e46d74f932d955f543a7915887b5c5d8c9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): exact RFC 4648 §5 Base64URL output length ceil(4*src_len/3) (or -1 on overflow), bit-exact first 4-char block dst[0..4) from src[0..3), and frame_outside(dst, 0, buf_len)."
     },
     "arm64": {
       "id": "jwt-arm64/b64url_encode",
@@ -289,13 +290,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:cb61fff88276e7ebe3f5795e976f732a8f4e84c813dfff1b00dee6ca83e5b09f",
-        "arm64/proof.json": "sha256:0ec603dc8cd307c8f94b865daa64ceeeea7013165df0d348d06d0d879d51aea1",
+        "arm64/proof.json": "sha256:e0e32023464dc84884cc497e985283d48e5e4e2102c09b1875bbcd979c991d7c",
         "intent.md": "sha256:0f122a75a80e3c1dcd64b44586044af670fecf87802e8a6a74c72f551b2f6e54",
-        "spec.json": "sha256:b2365c55c917782464b06290f58ca97bdbd59443425eaf49a749aa9d3523b7cf",
+        "spec.json": "sha256:e68dead2e3e70348472cbc7d9660efdde47d86119897b2ceca5db8fa100ac9c5",
         "tests/public.json": "sha256:00d0a6f6453699c2549fe316827c603267bd0481cb43ab88a9b4c546a83021cb"
       },
-      "bundle_digest": "sha256:ffc0a8ca8e0e1a90ee0306856a241ee9233e6dc27f376409f4de23be31a8e6c0",
-      "tests_digest": "sha256:cf1591b26123d28e686b606760aef9e46d74f932d955f543a7915887b5c5d8c9"
+      "bundle_digest": "sha256:ed3422952824108917bc6639b7700ec5de0ce5a6c807dd3162e43ac1b099f935",
+      "tests_digest": "sha256:cf1591b26123d28e686b606760aef9e46d74f932d955f543a7915887b5c5d8c9",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): exact RFC 4648 §5 Base64URL output length ceil(4*src_len/3) (or -1 on overflow), bit-exact first 4-char block dst[0..4) from src[0..3), and frame_outside(dst, 0, buf_len)."
     },
     "wasm32": {
       "id": "jwt-wasm/b64url_encode",
