@@ -119,10 +119,13 @@
       "files": {
         "intent.md": "sha256:a67a2f987f37d3e67084dff7baddb4ae8ec76e73924da8f7e2b074165de073f3",
         "tests/public.json": "sha256:73fb2c94ccd6e22282f452e5baedaf110b7fae5c643ea82c8f0fe887d17d63e0",
-        "x86_64/code.hex": "sha256:e9bef3f434f8eadab2a222eb952572610cb654c1061d50169eec15d06c736678"
+        "x86_64/code.hex": "sha256:e9bef3f434f8eadab2a222eb952572610cb654c1061d50169eec15d06c736678",
+        "x86_64/proof.json": "sha256:9e6c49f8bb83ae9db8d9d9f6171543172b38086f323be1ae63960d66b7c80c9f",
+        "x86_64/spec.json": "sha256:0c6965fa8d63ef4d54a4b86b6333e16f08c5f3336354f26f139790b2bdfb54cb"
       },
-      "bundle_digest": "sha256:7df6c3dbe5c5154bd36b097d50ad9dd4f5cabb6010a42d32356971c08b4eb495",
-      "tests_digest": "sha256:1a53071931b943179390ea4bbdbaa191411e0250a404e2cfe48876e718ef17e1"
+      "bundle_digest": "sha256:8989f8e1fb5b7b628769a62950fe726c05a67342f99f3a0f69f18e7eaf4c00f7",
+      "tests_digest": "sha256:1a53071931b943179390ea4bbdbaa191411e0250a404e2cfe48876e718ef17e1",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): mem_unchanged_all, status in 0..3 (val == 0 on error), empty & lone '+'/'-' -> 1, invalid first digit -> 2, exact 1-digit unsigned and 2-byte '+d'/'-d' witnesses (and invalid byte after sign -> 2), and loop termination; multi-digit parsing and INT64_MIN/MAX overflow are additionally verified by the concrete test suite."
     },
     "arm64": {
       "id": "core-arm64/parse_i64_dec",
@@ -253,11 +256,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:9426176317500368bc4de420437cb2dc7ba1ff3c603184fc8cffb2febfa9c0c0",
+        "arm64/proof.json": "sha256:446f68b18584234fae5776723a4437a3359785eb10eef3a7c244497b8819243a",
+        "arm64/spec.json": "sha256:0c6965fa8d63ef4d54a4b86b6333e16f08c5f3336354f26f139790b2bdfb54cb",
         "intent.md": "sha256:a67a2f987f37d3e67084dff7baddb4ae8ec76e73924da8f7e2b074165de073f3",
         "tests/public.json": "sha256:73fb2c94ccd6e22282f452e5baedaf110b7fae5c643ea82c8f0fe887d17d63e0"
       },
-      "bundle_digest": "sha256:d17f23c3fb8b677392a7b6750033fbb7532fdcbafc8e02a23a0793b749cb87b5",
-      "tests_digest": "sha256:1a53071931b943179390ea4bbdbaa191411e0250a404e2cfe48876e718ef17e1"
+      "bundle_digest": "sha256:ecceeff933334ae507f7fde4ba9acc564e96b26131a48925a1a92127649843a6",
+      "tests_digest": "sha256:1a53071931b943179390ea4bbdbaa191411e0250a404e2cfe48876e718ef17e1",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): mem_unchanged_all, status in 0..3 (val == 0 on error), empty & lone '+'/'-' -> 1, invalid first digit -> 2, exact 1-digit unsigned and 2-byte '+d'/'-d' witnesses (and invalid byte after sign -> 2), and loop termination; multi-digit parsing and INT64_MIN/MAX overflow are additionally verified by the concrete test suite."
     },
     "wasm32": {
       "id": "core-wasm/parse_i64_dec",
@@ -311,10 +317,13 @@
       "files": {
         "intent.md": "sha256:a67a2f987f37d3e67084dff7baddb4ae8ec76e73924da8f7e2b074165de073f3",
         "wasm32/code.hex": "sha256:fdbf92e5d5441ea90953e3bfa8a6fb4b52e510353c5c8ab5f038a009ab7d8d13",
+        "wasm32/proof.json": "sha256:2ff069c1d5d1f0459a00f76d136e4c4cfc9a3ab0f0ade8ac1531dc1bf61f2e47",
+        "wasm32/spec.json": "sha256:91e85688065ace04239c8fccf0502a0fd954f16ff37953f2482234ffbfac37e9",
         "wasm32/tests/public.json": "sha256:51ae632d827e879d3a973979504a4bc4e1d08f9b4183d291e95e15c3c9ba57b3"
       },
-      "bundle_digest": "sha256:51ec0e3811bb391e6035ed34cc35ef538aea5a14b71695347872394ef2194245",
-      "tests_digest": "sha256:6f6b35d363311edc8f326d2a9811ade8273247fe744d8264a59b45a9a121c171"
+      "bundle_digest": "sha256:d1d36d3285830927f0999c8eb9a49aac13b83dab9cfc6a6f6225a531db74f9db",
+      "tests_digest": "sha256:6f6b35d363311edc8f326d2a9811ade8273247fe744d8264a59b45a9a121c171",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): OOB -> -1 + mem_unchanged_all, valid -> err in 0..3 & frame_outside(out_ptr, 0, 12) (out_ptr[0..8]==0 on error), empty & lone '+'/'-' -> 1, invalid first digit -> 2, exact 1-digit unsigned and 2-byte '+d'/'-d' witnesses (and invalid byte after sign -> 2), and loop termination; multi-digit parsing and INT64_MIN/MAX overflow are additionally verified by the concrete test suite."
     }
   }
 }
