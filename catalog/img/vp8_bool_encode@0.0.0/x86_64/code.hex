@@ -1,0 +1,164 @@
+0000: 53                           ; push rbx
+0001: 55                           ; push rbp
+0002: 41 54                        ; push r12
+0004: 41 55                        ; push r13
+0006: 41 56                        ; push r14
+0008: 41 57                        ; push r15
+000a: 48 81 fe 00 00 10 00         ; cmp rsi, 1048576 ; out_cap <= 1 MiB
+0011: 0f 87 68 02 00 00            ; ja ret_err                     ; -> 0x27f
+0017: 49 81 f8 00 00 01 00         ; cmp r8, 65536 ; n_cmds <= 65536
+001e: 0f 87 5b 02 00 00            ; ja ret_err                     ; -> 0x27f
+0024: 49 83 f9 01                  ; cmp r9, 1 ; flags <= 1
+0028: 0f 87 51 02 00 00            ; ja ret_err                     ; -> 0x27f
+002e: 48 89 cd                     ; mov rbp, rcx ; rbp = cmds_in
+0031: 44 8b 12                     ; mov r10d, dword [rdx] ; byte_pos
+0034: 44 8b 5a 04                  ; mov r11d, dword [rdx+4] ; bottom
+0038: 44 8b 62 08                  ; mov r12d, dword [rdx+8] ; range
+003c: 44 8b 6a 0c                  ; mov r13d, dword [rdx+12] ; bit_count
+0040: 4d 85 e4                     ; test r12, r12
+0043: 0f 85 17 00 00 00            ; jnz st_chk                     ; -> 0x060
+0049: 45 31 d2                     ; xor r10d, r10d ; auto-init: pos=0, bottom=0, range=255, bc=24
+004c: 45 31 db                     ; xor r11d, r11d
+004f: 41 bc ff 00 00 00            ; mov r12d, 255
+0055: 41 bd 18 00 00 00            ; mov r13d, 24
+005b: e9 36 00 00 00               ; jmp lp_init                    ; -> 0x096
+0060: 49 81 fc 80 00 00 00         ; st_chk: cmp r12, 128
+0067: 0f 82 12 02 00 00            ; jb ret_err                     ; -> 0x27f
+006d: 49 81 fc ff 00 00 00         ; cmp r12, 255
+0074: 0f 87 05 02 00 00            ; ja ret_err                     ; -> 0x27f
+007a: 4d 85 ed                     ; test r13, r13 ; bit_count in 1..24
+007d: 0f 84 fc 01 00 00            ; jz ret_err                     ; -> 0x27f
+0083: 49 83 fd 18                  ; cmp r13, 24
+0087: 0f 87 f2 01 00 00            ; ja ret_err                     ; -> 0x27f
+008d: 49 39 f2                     ; cmp r10, rsi ; byte_pos <= out_cap
+0090: 0f 87 e9 01 00 00            ; ja ret_err                     ; -> 0x27f
+0096: 31 db                        ; lp_init: xor ebx, ebx ; i = 0..n_cmds-1
+0098: 4c 39 c3                     ; cmd_lp: cmp rbx, r8
+009b: 0f 83 0b 01 00 00            ; jae cmd_done                   ; -> 0x1ac
+00a1: 48 81 fb 00 00 01 00         ; cmp rbx, 65536
+00a8: 0f 83 d1 01 00 00            ; jae ret_err                    ; -> 0x27f
+00ae: 0f b6 44 5d 00               ; movzx eax, byte [rbp+rbx*2] ; prob
+00b3: 85 c0                        ; test eax, eax
+00b5: 0f 84 c4 01 00 00            ; jz ret_err                     ; -> 0x27f
+00bb: 0f b6 4c 5d 01               ; movzx ecx, byte [rbp+rbx*2+1] ; bit
+00c0: 83 f9 01                     ; cmp ecx, 1
+00c3: 0f 87 b6 01 00 00            ; ja ret_err                     ; -> 0x27f
+00c9: 4d 8d 74 24 ff               ; lea r14, [r12-1] ; split = 1 + (((range-1)*prob)>>8)
+00ce: 4c 0f af f0                  ; imul r14, rax
+00d2: 49 c1 ee 08                  ; shr r14, 8
+00d6: 49 ff c6                     ; inc r14 ; r14 = split
+00d9: 85 c9                        ; test ecx, ecx
+00db: 0f 84 0b 00 00 00            ; jz bit_zero                    ; -> 0x0ec
+00e1: 45 01 f3                     ; add r11d, r14d ; bottom = (bottom + split) & 0xffffffff
+00e4: 4d 29 f4                     ; sub r12, r14 ; range -= split
+00e7: e9 03 00 00 00               ; jmp do_renorm                  ; -> 0x0ef
+00ec: 4d 89 f4                     ; bit_zero: mov r12, r14 ; range = split
+00ef: 45 31 f6                     ; do_renorm: xor r14d, r14d ; k = 0..7
+00f2: 49 81 fc 80 00 00 00         ; rn_lp: cmp r12, 128
+00f9: 0f 83 a5 00 00 00            ; jae rn_dn                      ; -> 0x1a4
+00ff: 49 83 fe 08                  ; cmp r14, 8
+0103: 0f 83 76 01 00 00            ; jae ret_err                    ; -> 0x27f
+0109: 49 d1 e4                     ; shl r12, 1 ; range <<= 1
+010c: 41 f7 c3 00 00 00 80         ; test r11d, 0x80000000 ; carry?
+0113: 0f 84 4e 00 00 00            ; jz no_carry                    ; -> 0x167
+0119: 45 31 ff                     ; xor r15d, r15d ; c = 0..byte_pos-1
+011c: 4d 39 d7                     ; cy_lp: cmp r15, r10
+011f: 0f 83 42 00 00 00            ; jae no_carry                   ; -> 0x167
+0125: 49 81 ff 00 00 10 00         ; cmp r15, 1048576
+012c: 0f 83 4d 01 00 00            ; jae ret_err                    ; -> 0x27f
+0132: 4c 89 d0                     ; mov rax, r10 ; idx = byte_pos - c - 1
+0135: 4c 29 f8                     ; sub rax, r15
+0138: 48 ff c8                     ; dec rax
+013b: 89 c0                        ; mov eax, eax
+013d: 48 39 f0                     ; cmp rax, rsi
+0140: 0f 83 39 01 00 00            ; jae ret_err                    ; -> 0x27f
+0146: 0f b6 0c 07                  ; movzx ecx, byte [rdi+rax]
+014a: 81 f9 ff 00 00 00            ; cmp ecx, 255
+0150: 0f 85 0c 00 00 00            ; jne cy_inc                     ; -> 0x162
+0156: c6 04 07 00                  ; mov byte [rdi+rax], 0
+015a: 49 ff c7                     ; inc r15
+015d: e9 ba ff ff ff               ; jmp cy_lp                      ; -> 0x11c
+0162: ff c1                        ; cy_inc: inc ecx
+0164: 88 0c 07                     ; mov byte [rdi+rax], cl
+0167: 41 d1 e3                     ; no_carry: shl r11d, 1 ; bottom = (bottom << 1) & 0xffffffff
+016a: 49 ff cd                     ; dec r13 ; bit_count--
+016d: 4d 85 ed                     ; test r13, r13
+0170: 0f 85 26 00 00 00            ; jnz rn_nx                      ; -> 0x19c
+0176: 45 89 d2                     ; mov r10d, r10d
+0179: 49 39 f2                     ; cmp r10, rsi ; byte_pos < out_cap
+017c: 0f 83 fd 00 00 00            ; jae ret_err                    ; -> 0x27f
+0182: 44 89 d8                     ; mov eax, r11d
+0185: c1 e8 18                     ; shr eax, 24
+0188: 42 88 04 17                  ; mov byte [rdi+r10], al
+018c: 49 ff c2                     ; inc r10
+018f: 41 81 e3 ff ff ff 00         ; and r11d, 0x00ffffff
+0196: 41 bd 08 00 00 00            ; mov r13d, 8
+019c: 49 ff c6                     ; rn_nx: inc r14
+019f: e9 4e ff ff ff               ; jmp rn_lp                      ; -> 0x0f2
+01a4: 48 ff c3                     ; rn_dn: inc rbx
+01a7: e9 ec fe ff ff               ; jmp cmd_lp                     ; -> 0x098
+01ac: 4d 85 c9                     ; cmd_done: test r9, r9 ; flush?
+01af: 0f 84 ad 00 00 00            ; jz save_st                     ; -> 0x262
+01b5: b9 20 00 00 00               ; mov ecx, 32 ; mask = 1 << (32 - bit_count)
+01ba: 44 29 e9                     ; sub ecx, r13d
+01bd: b8 01 00 00 00               ; mov eax, 1
+01c2: d3 e0                        ; shl eax, cl
+01c4: 41 85 c3                     ; test r11d, eax ; flush carry?
+01c7: 0f 84 4e 00 00 00            ; jz fl_emit                     ; -> 0x21b
+01cd: 45 31 ff                     ; xor r15d, r15d ; flush carry loop
+01d0: 4d 39 d7                     ; fc_lp: cmp r15, r10
+01d3: 0f 83 42 00 00 00            ; jae fl_emit                    ; -> 0x21b
+01d9: 49 81 ff 00 00 10 00         ; cmp r15, 1048576
+01e0: 0f 83 99 00 00 00            ; jae ret_err                    ; -> 0x27f
+01e6: 4c 89 d0                     ; mov rax, r10
+01e9: 4c 29 f8                     ; sub rax, r15
+01ec: 48 ff c8                     ; dec rax
+01ef: 89 c0                        ; mov eax, eax
+01f1: 48 39 f0                     ; cmp rax, rsi
+01f4: 0f 83 85 00 00 00            ; jae ret_err                    ; -> 0x27f
+01fa: 0f b6 0c 07                  ; movzx ecx, byte [rdi+rax]
+01fe: 81 f9 ff 00 00 00            ; cmp ecx, 255
+0204: 0f 85 0c 00 00 00            ; jne fc_inc                     ; -> 0x216
+020a: c6 04 07 00                  ; mov byte [rdi+rax], 0
+020e: 49 ff c7                     ; inc r15
+0211: e9 ba ff ff ff               ; jmp fc_lp                      ; -> 0x1d0
+0216: ff c1                        ; fc_inc: inc ecx
+0218: 88 0c 07                     ; mov byte [rdi+rax], cl
+021b: 44 89 e9                     ; fl_emit: mov ecx, r13d ; v = (bottom << bit_count) & 0xffffffff
+021e: 41 d3 e3                     ; shl r11d, cl
+0221: 45 31 f6                     ; xor r14d, r14d ; emit 4 bytes (k = 0..3)
+0224: 49 83 fe 04                  ; fl_lp: cmp r14, 4
+0228: 0f 83 25 00 00 00            ; jae fl_done                    ; -> 0x253
+022e: 45 89 d2                     ; mov r10d, r10d
+0231: 49 39 f2                     ; cmp r10, rsi
+0234: 0f 83 45 00 00 00            ; jae ret_err                    ; -> 0x27f
+023a: 44 89 d8                     ; mov eax, r11d
+023d: c1 e8 18                     ; shr eax, 24
+0240: 42 88 04 17                  ; mov byte [rdi+r10], al
+0244: 49 ff c2                     ; inc r10
+0247: 41 c1 e3 08                  ; shl r11d, 8
+024b: 49 ff c6                     ; inc r14
+024e: e9 d1 ff ff ff               ; jmp fl_lp                      ; -> 0x224
+0253: 45 31 db                     ; fl_done: xor r11d, r11d ; reset flushed coder to valid init state
+0256: 41 bc ff 00 00 00            ; mov r12d, 255
+025c: 41 bd 18 00 00 00            ; mov r13d, 24
+0262: 44 89 12                     ; save_st: mov dword [rdx], r10d
+0265: 44 89 5a 04                  ; mov dword [rdx+4], r11d
+0269: 44 89 62 08                  ; mov dword [rdx+8], r12d
+026d: 44 89 6a 0c                  ; mov dword [rdx+12], r13d
+0271: 4c 89 d0                     ; mov rax, r10 ; return byte_pos
+0274: 41 5f                        ; pop r15
+0276: 41 5e                        ; pop r14
+0278: 41 5d                        ; pop r13
+027a: 41 5c                        ; pop r12
+027c: 5d                           ; pop rbp
+027d: 5b                           ; pop rbx
+027e: c3                           ; ret
+027f: 48 c7 c0 ff ff ff ff         ; ret_err: mov rax, -1
+0286: 41 5f                        ; pop r15
+0288: 41 5e                        ; pop r14
+028a: 41 5d                        ; pop r13
+028c: 41 5c                        ; pop r12
+028e: 5d                           ; pop rbp
+028f: 5b                           ; pop rbx
+0290: c3                           ; ret

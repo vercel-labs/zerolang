@@ -1,0 +1,103 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "riff_even_payload_16x16",
+      "mem_writes": [
+        { "offset": 65536, "hex": "1000000010000000080000000000000001000000000000000000000000000000" },
+        { "offset": 131072, "hex": "4a912cf0118855aa" },
+        { "offset": 196608, "hex": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:8", "i32:196608", "i32:38"], "expected": "i32:38" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "524946461e0000005745425056503820120000001001009d012a100010004a912cf0118855aa" }
+      ]
+    },
+    {
+      "name": "riff_odd_payload_padded",
+      "mem_writes": [
+        { "offset": 65536, "hex": "40010000f0000000030000000100000001000000010000000200000000000000" },
+        { "offset": 131072, "hex": "1122334455" },
+        { "offset": 196608, "hex": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:5", "i32:196608", "i32:36"], "expected": "i32:36" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "524946461c00000057454250565038200f0000007200009d012a4041f080112233445500" }
+      ]
+    },
+    {
+      "name": "raw_vp8_flags1_720p",
+      "mem_writes": [
+        { "offset": 65536, "hex": "00050000d0020000140000000000000001000000000000000000000001000000" },
+        { "offset": 131072, "hex": "abababababababababababababababababababab" },
+        { "offset": 196608, "hex": "000000000000000000000000000000000000000000000000000000000000" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:20", "i32:196608", "i32:30"], "expected": "i32:30" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "9002009d012a0005d002abababababababababababababababababababab" }
+      ]
+    },
+    {
+      "name": "zero_width_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "0000000010000000080000000000000001000000000000000000000000000000" },
+        { "offset": 131072, "hex": "4a912cf0118855aa" },
+        { "offset": 196608, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:8", "i32:196608", "i32:38"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" }
+      ]
+    },
+    {
+      "name": "first_part_gt_payload_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "1000000010000000090000000000000001000000000000000000000000000000" },
+        { "offset": 131072, "hex": "4a912cf0118855aa" },
+        { "offset": 196608, "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:8", "i32:196608", "i32:38"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      ]
+    },
+    {
+      "name": "undersized_dst_cap_odd_pad_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "40010000f0000000030000000100000001000000010000000200000000000000" },
+        { "offset": 131072, "hex": "1122334455" },
+        { "offset": 196608, "hex": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:5", "i32:196608", "i32:35"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd" }
+      ]
+    },
+    {
+      "name": "invalid_flags_fail_closed",
+      "mem_writes": [
+        { "offset": 65536, "hex": "1000000010000000080000000000000001000000000000000000000002000000" },
+        { "offset": 131072, "hex": "4a912cf0118855aa" },
+        { "offset": 196608, "hex": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" }
+      ],
+      "steps": [
+        { "args": ["i32:65536", "i32:131072", "i32:8", "i32:196608", "i32:38"], "expected": "i32:-1" }
+      ],
+      "mem_checks": [
+        { "offset": 196608, "hex": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee" }
+      ]
+    }
+  ]
+}

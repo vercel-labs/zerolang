@@ -1,0 +1,357 @@
+0000: 0e 00 80 d2 ; movz x14, #0 ; out_cap <= 1 MiB
+0004: 0e 02 a0 f2 ; movk x14, #0x0010, lsl #16
+0008: 3f 00 0e eb ; cmp  x1, x14
+000c: 08 2c 00 54 ; b.hi ret_err                 ; -> 0x58c
+0010: 8e 00 40 b9 ; ldr  w14, [x4, #0] ; bt <= 3
+0014: df 0d 00 f1 ; cmp  x14, #3
+0018: a8 2b 00 54 ; b.hi ret_err                 ; -> 0x58c
+001c: 8a 04 40 b9 ; ldr  w10, [x4, #4] ; k = first_coeff <= 1
+0020: 5f 05 00 f1 ; cmp  x10, #1
+0024: 48 2b 00 54 ; b.hi ret_err                 ; -> 0x58c
+0028: 8f 08 40 b9 ; ldr  w15, [x4, #8] ; ctx <= 2
+002c: ff 09 00 f1 ; cmp  x15, #2
+0030: e8 2a 00 54 ; b.hi ret_err                 ; -> 0x58c
+0034: cc cd 74 d3 ; lsl  x12, x14, #12 ; x12 = phase(0..7) | ctx(8..11) | bt(12..15) | last_nz_p1(16..23) | sign(24) | stop(25)
+0038: 8c 21 0f aa ; orr  x12, x12, x15, lsl #8
+003c: 46 00 40 b9 ; ldr  w6, [x2, #0] ; pos
+0040: 47 04 40 b9 ; ldr  w7, [x2, #4] ; bottom (u32)
+0044: 48 08 40 b9 ; ldr  w8, [x2, #8] ; range
+0048: 49 0c 40 b9 ; ldr  w9, [x2, #12] ; bit_count
+004c: c8 00 00 b5 ; cbnz x8, val_st              ; -> 0x064
+0050: 06 00 80 d2 ; movz x6, #0 ; auto-init
+0054: 07 00 80 d2 ; movz x7, #0
+0058: e8 1f 80 d2 ; movz x8, #255
+005c: 09 03 80 d2 ; movz x9, #24
+0060: 0a 00 00 14 ; b    prescan                 ; -> 0x088
+0064: 1f 01 02 f1 ; val_st: cmp x8, #128
+0068: 23 29 00 54 ; b.lo ret_err                 ; -> 0x58c
+006c: 1f fd 03 f1 ; cmp  x8, #255
+0070: e8 28 00 54 ; b.hi ret_err                 ; -> 0x58c
+0074: c9 28 00 b4 ; cbz  x9, ret_err             ; -> 0x58c
+0078: 3f 61 00 f1 ; cmp  x9, #24
+007c: 88 28 00 54 ; b.hi ret_err                 ; -> 0x58c
+0080: df 00 01 eb ; cmp  x6, x1
+0084: 48 28 00 54 ; b.hi ret_err                 ; -> 0x58c
+0088: eb 03 0a aa ; prescan: mov x11, x10 ; sk = first_coeff..15
+008c: 0d 00 80 d2 ; movz x13, #0 ; last_nz_p1 = 0
+0090: 7f 41 00 f1 ; ps_lp: cmp x11, #16
+0094: 62 02 00 54 ; b.hs ps_dn                   ; -> 0x0e0
+0098: 0e 82 90 d2 ; movz x14, #0x8410 ; ZIGZAG = 0xfeb7adc963258410
+009c: ae 64 ac f2 ; movk x14, #0x6325, lsl #16
+00a0: 2e b9 d5 f2 ; movk x14, #0xadc9, lsl #32
+00a4: ee d6 ff f2 ; movk x14, #0xfeb7, lsl #48
+00a8: 6f f5 7e d3 ; lsl  x15, x11, #2 ; sk * 4
+00ac: ce 25 cf 9a ; lsr  x14, x14, x15
+00b0: ce 0d 40 92 ; and  x14, x14, #15 ; zz_idx
+00b4: ae 78 ae 78 ; ldrsh x14, [x5, x14, lsl #1]
+00b8: df 01 00 f1 ; cmp  x14, #0
+00bc: 4a 00 00 54 ; b.ge ps_pos                  ; -> 0x0c4
+00c0: ee 03 0e cb ; neg  x14, x14
+00c4: 4f 08 81 d2 ; ps_pos: movz x15, #2114 ; 0x0842
+00c8: df 01 0f eb ; cmp  x14, x15
+00cc: 08 26 00 54 ; b.hi ret_err                 ; -> 0x58c
+00d0: 4e 00 00 b4 ; cbz  x14, ps_nx              ; -> 0x0d8
+00d4: 6d 05 00 91 ; add  x13, x11, #1 ; last_nz_p1 = sk + 1
+00d8: 6b 05 00 91 ; ps_nx: add x11, x11, #1
+00dc: ed ff ff 17 ; b    ps_lp                   ; -> 0x090
+00e0: 8c 41 0d aa ; ps_dn: orr x12, x12, x13, lsl #16 ; pack last_nz_p1 into x12[16..23]
+00e4: 0b 00 80 d2 ; movz x11, #0 ; iter = 0
+00e8: 0d 00 80 d2 ; movz x13, #0 ; x13 = mag(0..15) | ci(16..23) | rem(24..31) | diff(32..47)
+00ec: 5f 41 00 f1 ; main_lp: cmp x10, #16 ; completion FIRST
+00f0: e2 23 00 54 ; b.hs done                    ; -> 0x56c
+00f4: 7f 01 06 f1 ; cmp  x11, #384 ; cap SECOND
+00f8: a2 24 00 54 ; b.hs ret_err                 ; -> 0x58c
+00fc: 8e 1d 40 92 ; and  x14, x12, #255 ; x14 = phase (0..12)
+0100: df 25 00 f1 ; cmp  x14, #9
+0104: 29 01 00 54 ; b.ls prob_tree               ; -> 0x128
+0108: df 31 00 f1 ; cmp  x14, #12
+010c: a0 00 00 54 ; b.eq prob_tree10             ; -> 0x120
+0110: df 29 00 f1 ; cmp  x14, #10
+0114: 20 03 00 54 ; b.eq prob_cat                ; -> 0x178
+0118: 0f 10 80 d2 ; movz x15, #128 ; phase == 11 (sign): prob = 128
+011c: 33 00 00 14 ; b    have_prob               ; -> 0x1e8
+0120: 4f 01 80 d2 ; prob_tree10: movz x15, #10
+0124: 02 00 00 14 ; b    prob_tree_idx           ; -> 0x12c
+0128: ef 03 0e aa ; prob_tree: mov x15, x14 ; node = phase
+012c: 10 42 86 d2 ; prob_tree_idx: movz x16, #0x3210 ; BANDS = 0x7666666665463210
+0130: d0 a8 ac f2 ; movk x16, #0x6546, lsl #16
+0134: d0 cc cc f2 ; movk x16, #0x6666, lsl #32
+0138: d0 cc ee f2 ; movk x16, #0x7666, lsl #48
+013c: 51 f5 7e d3 ; lsl  x17, x10, #2 ; k * 4
+0140: 10 26 d1 9a ; lsr  x16, x16, x17
+0144: 10 0a 40 92 ; and  x16, x16, #7 ; band
+0148: 91 39 4c d3 ; ubfx x17, x12, #12, #3 ; bt
+014c: 10 0e 11 8b ; add  x16, x16, x17, lsl #3 ; bt*8 + band
+0150: 10 06 10 8b ; add  x16, x16, x16, lsl #1 ; * 3
+0154: 91 2d 48 d3 ; ubfx x17, x12, #8, #4 ; ctx
+0158: 10 02 11 8b ; add  x16, x16, x17 ; + ctx
+015c: 71 01 80 d2 ; movz x17, #11
+0160: 10 7e 11 9b ; mul  x16, x16, x17 ; * 11
+0164: 10 02 0f 0b ; add  w16, w16, w15 ; + node (32-bit zero-extend for int bound)
+0168: 1f 82 10 f1 ; cmp  x16, #1056
+016c: 02 21 00 54 ; b.hs ret_err                 ; -> 0x58c
+0170: 6f 68 70 38 ; ldrb w15, [x3, x16] ; x15 = prob
+0174: 1d 00 00 14 ; b    have_prob               ; -> 0x1e8
+0178: b0 5d 50 d3 ; prob_cat: ubfx x16, x13, #16, #8 ; ci (0..25)
+017c: 11 fe 43 d3 ; lsr  x17, x16, #3 ; word idx 0..3
+0180: 3f 02 00 f1 ; cmp  x17, #0
+0184: c1 00 00 54 ; b.ne cp_w1                   ; -> 0x19c
+0188: ef b3 94 d2 ; movz x15, #0xa59f ; CP_W0 = 0x9bb08c94ad91a59f
+018c: 2f b2 b5 f2 ; movk x15, #0xad91, lsl #16
+0190: 8f 92 d1 f2 ; movk x15, #0x8c94, lsl #32
+0194: 0f 76 f3 f2 ; movk x15, #0x9bb0, lsl #48
+0198: 10 00 00 14 ; b    cp_ext                  ; -> 0x1d8
+019c: 3f 06 00 f1 ; cp_w1: cmp x17, #1
+01a0: c1 00 00 54 ; b.ne cp_w2                   ; -> 0x1b8
+01a4: 8f f1 90 d2 ; movz x15, #0x878c ; CP_W1 = 0xfe82868d9db4878c
+01a8: 8f b6 b3 f2 ; movk x15, #0x9db4, lsl #16
+01ac: af d1 d0 f2 ; movk x15, #0x868d, lsl #32
+01b0: 4f d0 ff f2 ; movk x15, #0xfe82, lsl #48
+01b4: 09 00 00 14 ; b    cp_ext                  ; -> 0x1d8
+01b8: 3f 0a 00 f1 ; cp_w2: cmp x17, #2
+01bc: c1 00 00 54 ; b.ne cp_w3                   ; -> 0x1d4
+01c0: cf 7f 9e d2 ; movz x15, #0xf3fe ; CP_W2 = 0x858c99b1c4e6f3fe
+01c4: cf 9c b8 f2 ; movk x15, #0xc4e6, lsl #16
+01c8: 2f 36 d3 f2 ; movk x15, #0x99b1, lsl #32
+01cc: 8f b1 f0 f2 ; movk x15, #0x858c, lsl #48
+01d0: 02 00 00 14 ; b    cp_ext                  ; -> 0x1d8
+01d4: 4f 30 90 d2 ; cp_w3: movz x15, #0x8182
+01d8: 10 0a 40 92 ; cp_ext: and x16, x16, #7
+01dc: 10 f2 7d d3 ; lsl  x16, x16, #3
+01e0: ef 25 d0 9a ; lsr  x15, x15, x16
+01e4: ef 1d 40 92 ; and  x15, x15, #255 ; x15 = prob
+01e8: 2f 1d 00 b4 ; have_prob: cbz x15, ret_err  ; -> 0x58c
+01ec: 8c f9 66 92 ; and  x12, x12, #~0x02000000 ; clear stop bit (bit 25)
+01f0: 6e 01 00 b5 ; cbnz x14, ph1                ; -> 0x21c
+01f4: 90 5d 50 d3 ; ubfx x16, x12, #16, #8 ; last_nz_p1
+01f8: 5f 01 10 eb ; cmp  x10, x16 ; k < last_nz_p1?
+01fc: 83 00 00 54 ; b.lo ph0_not_eob             ; -> 0x20c
+0200: 10 00 80 d2 ; movz x16, #0 ; bit = 0 (EOB)
+0204: 8c 01 67 b2 ; orr  x12, x12, #0x02000000 ; stop = 1 (bit 25)
+0208: a7 00 00 14 ; b    emit_bool               ; -> 0x4a4
+020c: 30 00 80 d2 ; ph0_not_eob: movz x16, #1 ; bit = 1
+0210: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 1
+0214: 8c 01 40 b2 ; orr  x12, x12, #1
+0218: a3 00 00 14 ; b    emit_bool               ; -> 0x4a4
+021c: df 05 00 f1 ; ph1: cmp x14, #1 ; === phase 1 (ZERO) ===
+0220: 41 03 00 54 ; b.ne ph2                     ; -> 0x288
+0224: 10 82 90 d2 ; movz x16, #0x8410 ; ZIGZAG
+0228: b0 64 ac f2 ; movk x16, #0x6325, lsl #16
+022c: 30 b9 d5 f2 ; movk x16, #0xadc9, lsl #32
+0230: f0 d6 ff f2 ; movk x16, #0xfeb7, lsl #48
+0234: 51 f5 7e d3 ; lsl  x17, x10, #2
+0238: 10 26 d1 9a ; lsr  x16, x16, x17
+023c: 10 0e 40 92 ; and  x16, x16, #15
+0240: b0 78 b0 78 ; ldrsh x16, [x5, x16, lsl #1] ; v
+0244: 8c f9 67 92 ; and  x12, x12, #~0x01000000 ; sign = 0 (bit 24)
+0248: 1f 02 00 f1 ; cmp  x16, #0
+024c: 6a 00 00 54 ; b.ge ph1_pos                 ; -> 0x258
+0250: f0 03 10 cb ; neg  x16, x16
+0254: 8c 01 68 b2 ; orr  x12, x12, #0x01000000 ; sign = 1
+0258: ad bd 70 92 ; ph1_pos: and x13, x13, #~0xffff ; pack mag into x13[0..15]
+025c: ad 01 10 aa ; orr  x13, x13, x16
+0260: d0 00 00 b5 ; cbnz x16, ph1_nz             ; -> 0x278
+0264: 10 00 80 d2 ; movz x16, #0 ; bit = 0 (ZERO)
+0268: 8c cd 74 92 ; and  x12, x12, #~0xfff ; ctx = 0, phase = 1
+026c: 8c 01 40 b2 ; orr  x12, x12, #1
+0270: 4a 05 00 91 ; add  x10, x10, #1 ; k++
+0274: 8c 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0278: 30 00 80 d2 ; ph1_nz: movz x16, #1 ; bit = 1
+027c: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 2
+0280: 8c 01 7f b2 ; orr  x12, x12, #2
+0284: 88 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0288: b1 3d 40 92 ; ph2: and x17, x13, #0xffff ; x17 = mag
+028c: df 09 00 f1 ; cmp  x14, #2 ; === phase 2 (ONE) ===
+0290: 61 01 00 54 ; b.ne ph3                     ; -> 0x2bc
+0294: 3f 06 00 f1 ; cmp  x17, #1
+0298: a1 00 00 54 ; b.ne ph2_gt1                 ; -> 0x2ac
+029c: 10 00 80 d2 ; movz x16, #0 ; bit = 0
+02a0: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 11
+02a4: 8c 2d 00 91 ; add  x12, x12, #11
+02a8: 7f 00 00 14 ; b    emit_bool               ; -> 0x4a4
+02ac: 30 00 80 d2 ; ph2_gt1: movz x16, #1
+02b0: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 3
+02b4: 8c 0d 00 91 ; add  x12, x12, #3
+02b8: 7b 00 00 14 ; b    emit_bool               ; -> 0x4a4
+02bc: df 0d 00 f1 ; ph3: cmp x14, #3 ; === phase 3 (<=4 vs >=5) ===
+02c0: 61 01 00 54 ; b.ne ph4                     ; -> 0x2ec
+02c4: 3f 12 00 f1 ; cmp  x17, #4
+02c8: a8 00 00 54 ; b.hi ph3_hi                  ; -> 0x2dc
+02cc: 10 00 80 d2 ; movz x16, #0
+02d0: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 4
+02d4: 8c 11 00 91 ; add  x12, x12, #4
+02d8: 73 00 00 14 ; b    emit_bool               ; -> 0x4a4
+02dc: 30 00 80 d2 ; ph3_hi: movz x16, #1
+02e0: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 6
+02e4: 8c 19 00 91 ; add  x12, x12, #6
+02e8: 6f 00 00 14 ; b    emit_bool               ; -> 0x4a4
+02ec: df 11 00 f1 ; ph4: cmp x14, #4 ; === phase 4 (2 vs 3/4) ===
+02f0: 61 01 00 54 ; b.ne ph5                     ; -> 0x31c
+02f4: 3f 0a 00 f1 ; cmp  x17, #2
+02f8: a1 00 00 54 ; b.ne ph4_34                  ; -> 0x30c
+02fc: 10 00 80 d2 ; movz x16, #0
+0300: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 11
+0304: 8c 2d 00 91 ; add  x12, x12, #11
+0308: 67 00 00 14 ; b    emit_bool               ; -> 0x4a4
+030c: 30 00 80 d2 ; ph4_34: movz x16, #1
+0310: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 5
+0314: 8c 15 00 91 ; add  x12, x12, #5
+0318: 63 00 00 14 ; b    emit_bool               ; -> 0x4a4
+031c: df 15 00 f1 ; ph5: cmp x14, #5 ; === phase 5 (3 vs 4) ===
+0320: 01 01 00 54 ; b.ne ph6                     ; -> 0x340
+0324: 10 00 80 d2 ; movz x16, #0
+0328: 3f 12 00 f1 ; cmp  x17, #4
+032c: 41 00 00 54 ; b.ne ph5_st                  ; -> 0x334
+0330: 30 00 80 d2 ; movz x16, #1
+0334: 8c dd 78 92 ; ph5_st: and x12, x12, #~0xff ; phase = 11
+0338: 8c 2d 00 91 ; add  x12, x12, #11
+033c: 5a 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0340: df 19 00 f1 ; ph6: cmp x14, #6 ; === phase 6 (<=10 vs >=11) ===
+0344: 61 01 00 54 ; b.ne ph7                     ; -> 0x370
+0348: 3f 2a 00 f1 ; cmp  x17, #10
+034c: a8 00 00 54 ; b.hi ph6_hi                  ; -> 0x360
+0350: 10 00 80 d2 ; movz x16, #0
+0354: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 7
+0358: 8c 1d 00 91 ; add  x12, x12, #7
+035c: 52 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0360: 30 00 80 d2 ; ph6_hi: movz x16, #1
+0364: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 8
+0368: 8c 21 00 91 ; add  x12, x12, #8
+036c: 4e 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0370: df 1d 00 f1 ; ph7: cmp x14, #7 ; === phase 7 (CAT1 vs CAT2) ===
+0374: 61 01 00 54 ; b.ne ph8                     ; -> 0x3a0
+0378: 3f 1a 00 f1 ; cmp  x17, #6
+037c: a8 00 00 54 ; b.hi ph7_c2                  ; -> 0x390
+0380: 10 00 80 d2 ; movz x16, #0 ; CAT1: diff=mag-5, ci=0, rem=1
+0384: 31 16 00 d1 ; sub  x17, x17, #5
+0388: 0e 20 80 d2 ; movz x14, #0x0100
+038c: 28 00 00 14 ; b    set_cat                 ; -> 0x42c
+0390: 30 00 80 d2 ; ph7_c2: movz x16, #1 ; CAT2: diff=mag-7, ci=1, rem=2
+0394: 31 1e 00 d1 ; sub  x17, x17, #7
+0398: 2e 40 80 d2 ; movz x14, #0x0201
+039c: 24 00 00 14 ; b    set_cat                 ; -> 0x42c
+03a0: df 21 00 f1 ; ph8: cmp x14, #8 ; === phase 8 (<=34 vs >=35) ===
+03a4: 61 01 00 54 ; b.ne ph9                     ; -> 0x3d0
+03a8: 3f 8a 00 f1 ; cmp  x17, #34
+03ac: a8 00 00 54 ; b.hi ph8_hi                  ; -> 0x3c0
+03b0: 10 00 80 d2 ; movz x16, #0
+03b4: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 9
+03b8: 8c 25 00 91 ; add  x12, x12, #9
+03bc: 3a 00 00 14 ; b    emit_bool               ; -> 0x4a4
+03c0: 30 00 80 d2 ; ph8_hi: movz x16, #1
+03c4: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 12
+03c8: 8c 31 00 91 ; add  x12, x12, #12
+03cc: 36 00 00 14 ; b    emit_bool               ; -> 0x4a4
+03d0: df 25 00 f1 ; ph9: cmp x14, #9 ; === phase 9 (CAT3 vs CAT4) ===
+03d4: 61 01 00 54 ; b.ne ph12                    ; -> 0x400
+03d8: 3f 4a 00 f1 ; cmp  x17, #18
+03dc: a8 00 00 54 ; b.hi ph9_c4                  ; -> 0x3f0
+03e0: 10 00 80 d2 ; movz x16, #0 ; CAT3: diff=mag-11, ci=3, rem=3
+03e4: 31 2e 00 d1 ; sub  x17, x17, #11
+03e8: 6e 60 80 d2 ; movz x14, #0x0303
+03ec: 10 00 00 14 ; b    set_cat                 ; -> 0x42c
+03f0: 30 00 80 d2 ; ph9_c4: movz x16, #1 ; CAT4: diff=mag-19, ci=6, rem=4
+03f4: 31 4e 00 d1 ; sub  x17, x17, #19
+03f8: ce 80 80 d2 ; movz x14, #0x0406
+03fc: 0c 00 00 14 ; b    set_cat                 ; -> 0x42c
+0400: df 31 00 f1 ; ph12: cmp x14, #12 ; === phase 12 (CAT5 vs CAT6) ===
+0404: 01 02 00 54 ; b.ne ph10                    ; -> 0x444
+0408: 3f 0a 01 f1 ; cmp  x17, #66
+040c: a8 00 00 54 ; b.hi ph12_c6                 ; -> 0x420
+0410: 10 00 80 d2 ; movz x16, #0 ; CAT5: diff=mag-35, ci=10, rem=5
+0414: 31 8e 00 d1 ; sub  x17, x17, #35
+0418: 4e a1 80 d2 ; movz x14, #0x050a
+041c: 04 00 00 14 ; b    set_cat                 ; -> 0x42c
+0420: 30 00 80 d2 ; ph12_c6: movz x16, #1 ; CAT6: diff=mag-67, ci=15, rem=11
+0424: 31 0e 01 d1 ; sub  x17, x17, #67
+0428: ee 61 81 d2 ; movz x14, #0x0b0f
+042c: ad 3d 40 92 ; set_cat: and x13, x13, #0xffff ; keep mag, pack ci/rem (x14<<16) | diff (x17<<32)
+0430: ad 41 0e aa ; orr  x13, x13, x14, lsl #16
+0434: ad 81 11 aa ; orr  x13, x13, x17, lsl #32
+0438: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 10
+043c: 8c 29 00 91 ; add  x12, x12, #10
+0440: 19 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0444: df 29 00 f1 ; ph10: cmp x14, #10 ; === phase 10 (CAT extra bit) ===
+0448: e1 01 00 54 ; b.ne ph11                    ; -> 0x484
+044c: ae 7d 58 d3 ; ubfx x14, x13, #24, #8 ; rem
+0450: ce 05 00 d1 ; sub  x14, x14, #1 ; rem - 1
+0454: b0 bd 60 d3 ; ubfx x16, x13, #32, #16 ; diff
+0458: 10 26 ce 9a ; lsr  x16, x16, x14
+045c: 10 02 40 92 ; and  x16, x16, #1 ; bit
+0460: b1 5d 50 d3 ; ubfx x17, x13, #16, #8 ; ci
+0464: 31 06 00 91 ; add  x17, x17, #1 ; ci++
+0468: ad bd 60 92 ; and  x13, x13, #~0xffff0000 ; clear bits 16..31
+046c: ad 41 11 aa ; orr  x13, x13, x17, lsl #16 ; store ci
+0470: ad 61 0e aa ; orr  x13, x13, x14, lsl #24 ; store rem
+0474: 8e 01 00 b5 ; cbnz x14, emit_bool          ; -> 0x4a4
+0478: 8c dd 78 92 ; and  x12, x12, #~0xff ; phase = 11
+047c: 8c 2d 00 91 ; add  x12, x12, #11
+0480: 09 00 00 14 ; b    emit_bool               ; -> 0x4a4
+0484: 90 61 58 d3 ; ph11: ubfx x16, x12, #24, #1 ; === phase 11 (sign): bit = sign ===
+0488: 8c cd 74 92 ; and  x12, x12, #~0xfff ; clear ctx & phase (phase=0)
+048c: 3f 06 00 f1 ; cmp  x17, #1 ; mag == 1 ? ctx=1 : ctx=2
+0490: 60 00 00 54 ; b.eq ph11_one                ; -> 0x49c
+0494: 8c 01 77 b2 ; orr  x12, x12, #0x200 ; ctx = 2
+0498: 02 00 00 14 ; b    ph11_nx                 ; -> 0x4a0
+049c: 8c 01 78 b2 ; ph11_one: orr x12, x12, #0x100 ; ctx = 1
+04a0: 4a 05 00 91 ; ph11_nx: add x10, x10, #1 ; k++
+04a4: 0e 05 00 d1 ; emit_bool: sub x14, x8, #1 ; split = 1 + (((rng-1)*prob)>>8)
+04a8: ce 7d 0f 9b ; mul  x14, x14, x15
+04ac: ce fd 48 d3 ; lsr  x14, x14, #8
+04b0: ce 05 00 91 ; add  x14, x14, #1 ; x14 = split
+04b4: 90 00 00 b4 ; cbz  x16, eb_zero            ; -> 0x4c4
+04b8: e7 00 0e 0b ; add  w7, w7, w14 ; bottom = (bottom + split) & 0xffffffff
+04bc: 08 01 0e cb ; sub  x8, x8, x14 ; rng -= split
+04c0: 02 00 00 14 ; b    eb_rn                   ; -> 0x4c8
+04c4: e8 03 0e aa ; eb_zero: mov x8, x14
+04c8: 0e 00 80 d2 ; eb_rn: movz x14, #0 ; r = 0..7
+04cc: 1f 01 02 f1 ; rn_lp: cmp x8, #128
+04d0: 82 04 00 54 ; b.hs rn_dn                   ; -> 0x560
+04d4: df 21 00 f1 ; cmp  x14, #8
+04d8: a2 05 00 54 ; b.hs ret_err                 ; -> 0x58c
+04dc: 08 f9 7f d3 ; lsl  x8, x8, #1
+04e0: 67 02 f8 36 ; tbz  w7, #31, no_cy          ; -> 0x52c
+04e4: 0f 00 80 d2 ; movz x15, #0 ; c = 0..pos-1
+04e8: ff 01 06 eb ; cy_lp: cmp x15, x6
+04ec: 02 02 00 54 ; b.hs no_cy                   ; -> 0x52c
+04f0: ff 01 44 f1 ; cmp  x15, #1048576 ; 0x100 << 12
+04f4: c2 04 00 54 ; b.hs ret_err                 ; -> 0x58c
+04f8: d0 00 0f cb ; sub  x16, x6, x15 ; idx = pos - c - 1
+04fc: 10 06 00 d1 ; sub  x16, x16, #1
+0500: f0 03 10 2a ; mov  w16, w16
+0504: 1f 02 01 eb ; cmp  x16, x1
+0508: 22 04 00 54 ; b.hs ret_err                 ; -> 0x58c
+050c: 11 68 70 38 ; ldrb w17, [x0, x16]
+0510: 3f fe 03 f1 ; cmp  x17, #255
+0514: 81 00 00 54 ; b.ne cy_inc                  ; -> 0x524
+0518: 1f 68 30 38 ; strb wzr, [x0, x16]
+051c: ef 05 00 91 ; add  x15, x15, #1
+0520: f2 ff ff 17 ; b    cy_lp                   ; -> 0x4e8
+0524: 31 06 00 91 ; cy_inc: add x17, x17, #1
+0528: 11 68 30 38 ; strb w17, [x0, x16]
+052c: e7 78 1f 53 ; no_cy: lsl w7, w7, #1
+0530: 29 05 00 d1 ; sub  x9, x9, #1
+0534: 29 01 00 b5 ; cbnz x9, rn_nx               ; -> 0x558
+0538: e6 03 06 2a ; mov  w6, w6
+053c: df 00 01 eb ; cmp  x6, x1
+0540: 62 02 00 54 ; b.hs ret_err                 ; -> 0x58c
+0544: f1 7c 18 53 ; lsr  w17, w7, #24
+0548: 11 68 26 38 ; strb w17, [x0, x6]
+054c: c6 04 00 91 ; add  x6, x6, #1
+0550: e7 5c 00 12 ; and  w7, w7, #0x00ffffff
+0554: 09 01 80 d2 ; movz x9, #8
+0558: ce 05 00 91 ; rn_nx: add x14, x14, #1
+055c: dc ff ff 17 ; b    rn_lp                   ; -> 0x4cc
+0560: 6c 00 c8 37 ; rn_dn: tbnz w12, #25, done   ; -> 0x56c
+0564: 6b 05 00 91 ; add  x11, x11, #1
+0568: e1 fe ff 17 ; b    main_lp                 ; -> 0x0ec
+056c: 46 00 00 b9 ; done: str w6, [x2, #0]
+0570: 47 04 00 b9 ; str  w7, [x2, #4]
+0574: 48 08 00 b9 ; str  w8, [x2, #8]
+0578: 49 0c 00 b9 ; str  w9, [x2, #12]
+057c: 80 5d 50 d3 ; ubfx x0, x12, #16, #8 ; last_nz_p1
+0580: 1f 00 00 f1 ; cmp  x0, #0
+0584: e0 07 9f 9a ; cset x0, ne ; 1 if nonzero else 0
+0588: c0 03 5f d6 ; ret
+058c: 00 00 80 92 ; ret_err: movn x0, #0
+0590: c0 03 5f d6 ; ret

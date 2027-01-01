@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "encode_16_mixed_symbols_flush",
+      "buffers": {
+        "out": "0000000000000000",
+        "st": "00000000000000000000000000000000",
+        "cmds": "8001c80032018001ff000101b4015a0080008001f001100080018000c8014000"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 8,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 32 },
+        "n_cmds": 16,
+        "flags": 1
+      },
+      "returns": { "byte_pos": 4 },
+      "post": {
+        "out": "d8fec80000000000",
+        "st": "0400000000000000ff00000018000000"
+      }
+    },
+    {
+      "name": "encode_multibyte_ff_carry_propagation",
+      "buffers": {
+        "out": "00000000000000000000000000000000",
+        "st": "00000000000000000000000000000000",
+        "cmds": "c80080018000800180008000800180008000800080008001800180008000800180018001800080018001800080018001800180018000800080018001800080008000800180008000800180008000800080008001800180018001800180018001800180018001"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 16 },
+        "out_cap": 16,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 102 },
+        "n_cmds": 51,
+        "flags": 1
+      },
+      "returns": { "byte_pos": 8 },
+      "post": {
+        "out": "800000000025ce800000000000000000"
+      }
+    },
+    {
+      "name": "encode_streaming_no_flush_part1",
+      "buffers": {
+        "out": "0000000000000000",
+        "st": "00000000000000000000000000000000",
+        "cmds": "8001c80032018001ff000101b4015a00"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 8,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 16 },
+        "n_cmds": 8,
+        "flags": 0
+      },
+      "returns": { "byte_pos": 0 },
+      "post": {
+        "st": "00000000e01a00008400000013000000"
+      }
+    },
+    {
+      "name": "encode_streaming_resume_and_flush_part2",
+      "buffers": {
+        "out": "0000000000000000",
+        "st": "00000000e01a00008400000013000000",
+        "cmds": "80008001f001100080018000c8014000"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 8,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 16 },
+        "n_cmds": 8,
+        "flags": 1
+      },
+      "returns": { "byte_pos": 4 },
+      "post": {
+        "out": "d8fec80000000000"
+      }
+    },
+    {
+      "name": "zero_prob_fail_closed",
+      "buffers": {
+        "out": "0000000000000000",
+        "st": "00000000000000000000000000000000",
+        "cmds": "0001"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 8,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 2 },
+        "n_cmds": 1,
+        "flags": 1
+      },
+      "returns": { "byte_pos": -1 }
+    },
+    {
+      "name": "invalid_bit_2_fail_closed",
+      "buffers": {
+        "out": "0000000000000000",
+        "st": "00000000000000000000000000000000",
+        "cmds": "8002"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 8 },
+        "out_cap": 8,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 2 },
+        "n_cmds": 1,
+        "flags": 1
+      },
+      "returns": { "byte_pos": -1 }
+    },
+    {
+      "name": "undersized_out_cap_flush_fail_closed",
+      "buffers": {
+        "out": "000000",
+        "st": "00000000000000000000000000000000",
+        "cmds": "8001"
+      },
+      "params": {
+        "out_buf": { "buffer": "out", "offset": 0, "len": 3 },
+        "out_cap": 3,
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "cmds_in": { "buffer": "cmds", "offset": 0, "len": 2 },
+        "n_cmds": 1,
+        "flags": 1
+      },
+      "returns": { "byte_pos": -1 }
+    }
+  ]
+}

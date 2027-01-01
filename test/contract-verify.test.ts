@@ -1289,6 +1289,15 @@ const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "video/av1_intra_pred", code: "capacity-overflow" },
   { id: "video/av1_itx_4x4", code: "capacity-overflow" },
   { id: "video/av1_cdef_filter_8x8", code: "capacity-overflow" },
+  // Lossy WebP / VP8 keyframe encode (img-arm64/vp8_fdct4x4_wht and img-arm64/vp8_quantize_4x4 prove under v1!)
+  { id: "img/webp_riff_vp8_write", code: "capacity-overflow" },
+  { id: "img-arm64/webp_riff_vp8_write", code: "non-monotone-back-edge" },
+  { id: "img/vp8_quantize_4x4", code: "capacity-overflow" },
+  { id: "img/vp8_fdct4x4_wht", code: "capacity-overflow" },
+  { id: "img/vp8_bool_encode", code: "capacity-overflow" },
+  { id: "img-arm64/vp8_bool_encode", code: "non-monotone-back-edge" },
+  { id: "img/vp8_coeff_tree_encode", code: "capacity-overflow" },
+  { id: "img-arm64/vp8_coeff_tree_encode", code: "non-monotone-back-edge" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

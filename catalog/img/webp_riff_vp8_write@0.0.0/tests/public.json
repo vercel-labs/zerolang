@@ -1,0 +1,138 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "riff_even_payload_16x16",
+      "buffers": {
+        "cfg": "1000000010000000080000000000000001000000000000000000000000000000",
+        "pay": "4a912cf0118855aa",
+        "dst": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 8 },
+        "payload_len": 8,
+        "dst": { "buffer": "dst", "offset": 0, "len": 38 },
+        "dst_cap": 38
+      },
+      "returns": { "total_bytes": 38 },
+      "post": {
+        "dst": "524946461e0000005745425056503820120000001001009d012a100010004a912cf0118855aa"
+      }
+    },
+    {
+      "name": "riff_odd_payload_padded",
+      "buffers": {
+        "cfg": "40010000f0000000030000000100000001000000010000000200000000000000",
+        "pay": "1122334455",
+        "dst": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 5 },
+        "payload_len": 5,
+        "dst": { "buffer": "dst", "offset": 0, "len": 36 },
+        "dst_cap": 36
+      },
+      "returns": { "total_bytes": 36 },
+      "post": {
+        "dst": "524946461c00000057454250565038200f0000007200009d012a4041f080112233445500"
+      }
+    },
+    {
+      "name": "raw_vp8_flags1_720p",
+      "buffers": {
+        "cfg": "00050000d0020000140000000000000001000000000000000000000001000000",
+        "pay": "abababababababababababababababababababab",
+        "dst": "000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 20 },
+        "payload_len": 20,
+        "dst": { "buffer": "dst", "offset": 0, "len": 30 },
+        "dst_cap": 30
+      },
+      "returns": { "total_bytes": 30 },
+      "post": {
+        "dst": "9002009d012a0005d002abababababababababababababababababababab"
+      }
+    },
+    {
+      "name": "zero_width_fail_closed",
+      "buffers": {
+        "cfg": "0000000010000000080000000000000001000000000000000000000000000000",
+        "pay": "4a912cf0118855aa",
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 8 },
+        "payload_len": 8,
+        "dst": { "buffer": "dst", "offset": 0, "len": 38 },
+        "dst_cap": 38
+      },
+      "returns": { "total_bytes": -1 },
+      "post": {
+        "dst": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "first_part_gt_payload_fail_closed",
+      "buffers": {
+        "cfg": "1000000010000000090000000000000001000000000000000000000000000000",
+        "pay": "4a912cf0118855aa",
+        "dst": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 8 },
+        "payload_len": 8,
+        "dst": { "buffer": "dst", "offset": 0, "len": 38 },
+        "dst_cap": 38
+      },
+      "returns": { "total_bytes": -1 },
+      "post": {
+        "dst": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    },
+    {
+      "name": "undersized_dst_cap_odd_pad_fail_closed",
+      "buffers": {
+        "cfg": "40010000f0000000030000000100000001000000010000000200000000000000",
+        "pay": "1122334455",
+        "dst": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 5 },
+        "payload_len": 5,
+        "dst": { "buffer": "dst", "offset": 0, "len": 35 },
+        "dst_cap": 35
+      },
+      "returns": { "total_bytes": -1 },
+      "post": {
+        "dst": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    },
+    {
+      "name": "invalid_flags_fail_closed",
+      "buffers": {
+        "cfg": "1000000010000000080000000000000001000000000000000000000002000000",
+        "pay": "4a912cf0118855aa",
+        "dst": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      },
+      "params": {
+        "cfg": { "buffer": "cfg", "offset": 0, "len": 32 },
+        "payload_in": { "buffer": "pay", "offset": 0, "len": 8 },
+        "payload_len": 8,
+        "dst": { "buffer": "dst", "offset": 0, "len": 38 },
+        "dst_cap": 38
+      },
+      "returns": { "total_bytes": -1 },
+      "post": {
+        "dst": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+      }
+    }
+  ]
+}
