@@ -133,6 +133,43 @@
           "expected": "i32:-1"
         }
       ]
+    },
+    {
+      "name": "reject_huge_edge_base_i32_wraparound",
+      "mem_writes": [
+        {
+          "offset": 65536,
+          "hex": "08000000feffffff01000000000000000000000001000000c8000000640000000a00000000000000"
+        },
+        {
+          "offset": 131008,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "offset": 131072,
+          "hex": "55555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:131072",
+            "i32:64",
+            "i32:65536"
+          ],
+          "expected": "i32:-1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 131008,
+          "hex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "offset": 131072,
+          "hex": "55555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555555"
+        }
+      ]
     }
   ]
 }

@@ -1,0 +1,283 @@
+{
+  "schema": "zerolang-spec-v1",
+  "lets": {
+    "s0": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      }
+    },
+    "s1": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 8
+      }
+    },
+    "s2": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 16
+      }
+    },
+    "s3": {
+      "op": "load_u64",
+      "mem": "pre",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 24
+      }
+    },
+    "out": {
+      "op": "add",
+      "a": {
+        "op": "bitor",
+        "a": {
+          "op": "shl",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "let",
+              "name": "s0"
+            },
+            "b": {
+              "op": "let",
+              "name": "s3"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 23
+          }
+        },
+        "b": {
+          "op": "lshr",
+          "a": {
+            "op": "add",
+            "a": {
+              "op": "let",
+              "name": "s0"
+            },
+            "b": {
+              "op": "let",
+              "name": "s3"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 41
+          }
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "s0"
+      }
+    },
+    "t": {
+      "op": "shl",
+      "a": {
+        "op": "let",
+        "name": "s1"
+      },
+      "b": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 17
+      }
+    },
+    "s2a": {
+      "op": "bitxor",
+      "a": {
+        "op": "let",
+        "name": "s2"
+      },
+      "b": {
+        "op": "let",
+        "name": "s0"
+      }
+    },
+    "s3a": {
+      "op": "bitxor",
+      "a": {
+        "op": "let",
+        "name": "s3"
+      },
+      "b": {
+        "op": "let",
+        "name": "s1"
+      }
+    },
+    "ns1": {
+      "op": "bitxor",
+      "a": {
+        "op": "let",
+        "name": "s1"
+      },
+      "b": {
+        "op": "let",
+        "name": "s2a"
+      }
+    },
+    "ns0": {
+      "op": "bitxor",
+      "a": {
+        "op": "let",
+        "name": "s0"
+      },
+      "b": {
+        "op": "let",
+        "name": "s3a"
+      }
+    },
+    "ns2": {
+      "op": "bitxor",
+      "a": {
+        "op": "let",
+        "name": "s2a"
+      },
+      "b": {
+        "op": "let",
+        "name": "t"
+      }
+    },
+    "ns3": {
+      "op": "bitor",
+      "a": {
+        "op": "shl",
+        "a": {
+          "op": "let",
+          "name": "s3a"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 45
+        }
+      },
+      "b": {
+        "op": "lshr",
+        "a": {
+          "op": "let",
+          "name": "s3a"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 19
+        }
+      }
+    }
+  },
+  "requires": [],
+  "ensures": [
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "value"
+      },
+      "b": {
+        "op": "let",
+        "name": "out"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "ns0"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 8
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "ns1"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 16
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "ns2"
+      }
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "load_u64",
+        "mem": "post",
+        "ptr": "state",
+        "off": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 24
+        }
+      },
+      "b": {
+        "op": "let",
+        "name": "ns3"
+      }
+    },
+    {
+      "op": "frame_outside",
+      "ptr": "state",
+      "off": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "len": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 32
+      }
+    }
+  ]
+}

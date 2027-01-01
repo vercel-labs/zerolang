@@ -17,9 +17,8 @@
       "ranking": {
         "op": "sub",
         "a": {
-          "op": "reg",
-          "name": "x4",
-          "sort": "u64"
+          "op": "let",
+          "name": "np"
         },
         "b": {
           "op": "reg",
@@ -30,9 +29,6 @@
       "expr": {
         "op": "and",
         "args": [
-          {
-            "op": "mem_unchanged_all"
-          },
           {
             "op": "eq",
             "a": {
@@ -58,6 +54,34 @@
             }
           },
           {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x4",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "np"
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x9",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "let",
+              "name": "key"
+            }
+          },
+          {
+            "op": "let",
+            "name": "hdr_ok"
+          },
+          {
             "op": "ule",
             "a": {
               "op": "reg",
@@ -65,10 +89,86 @@
               "sort": "u64"
             },
             "b": {
-              "op": "reg",
-              "name": "x4",
-              "sort": "u64"
+              "op": "let",
+              "name": "np"
             }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "reg",
+              "name": "x6",
+              "sort": "u64"
+            },
+            "b": {
+              "op": "add",
+              "a": {
+                "op": "add",
+                "a": {
+                  "op": "shl",
+                  "a": {
+                    "op": "reg",
+                    "name": "x5",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 2
+                  }
+                },
+                "b": {
+                  "op": "shl",
+                  "a": {
+                    "op": "reg",
+                    "name": "x5",
+                    "sort": "u64"
+                  },
+                  "b": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  }
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 8
+              }
+            }
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "op": "eq",
+                "a": {
+                  "op": "reg",
+                  "name": "x5",
+                  "sort": "u64"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              {
+                "op": "ne",
+                "a": {
+                  "op": "let",
+                  "name": "key0"
+                },
+                "b": {
+                  "op": "let",
+                  "name": "key"
+                }
+              }
+            ]
+          },
+          {
+            "op": "mem_unchanged_all"
           }
         ]
       }

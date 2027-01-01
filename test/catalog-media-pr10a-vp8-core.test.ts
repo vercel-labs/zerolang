@@ -165,4 +165,46 @@ describe("Phase 1 PR-10a: RFC 6386 Lossy WebP & VP8 Keyframe Core (5 bundles x 3
     const afterJump = Math.abs(lfilt.mem[131072 + 3]! - lfilt.mem[131072 + 4]!);
     assert.ok(afterJump < beforeJump, `expected loop filter to smooth jump: ${beforeJump} -> ${afterJump}`);
   });
+
+  it("security regression (PR #1942): wasm32 vp8_loop_filter_mb rejects huge edge_base without i32 wraparound or out-of-bounds access", () => {
+    const lfilt = loadWasm("catalog/img/vp8_loop_filter_mb@0.0.0", "vp8_loop_filter_mb");
+    const planeOff = 131072;
+    const planeLen = 64;
+    const canaryBefore = Buffer.alloc(64, 0xaa);
+    const planeData = Buffer.alloc(planeLen, 0x55);
+    const canaryAfter = Buffer.alloc(64, 0xcc);
+
+    const badConfigs: readonly [string, readonly number[]][] = [
+      // Previously wrapped: (0xfffffffe + 3) mod 2^32 == 1 < 64, causing accesses at planeOff - 3 .. planeOff + 1!
+      ["edge_base=0xfffffffe_simple_vert", [8, 0xfffffffe, 1, 0, 0, 1, 200, 100, 10, 0]],
+      ["edge_base=0xfffffff8_normal_vert", [8, 0xfffffff8, 2, 0, 1, 0, 200, 100, 10, 0]],
+      ["edge_base=0xffff0000_horiz_wrap", [4096, 0xffff0000, 16, 1, 0, 0, 200, 100, 10, 0]],
+      ["edge_base=plane_len_boundary", [8, planeLen, 1, 0, 0, 1, 200, 100, 10, 0]],
+      ["edge_base+span==plane_len_exact_oob", [8, planeLen - 3, 1, 0, 0, 1, 200, 100, 10, 0]],
+    ];
+
+    for (const [label, cfg] of badConfigs) {
+      lfilt.mem.set(canaryBefore, planeOff - 64);
+      lfilt.mem.set(planeData, planeOff);
+      lfilt.mem.set(canaryAfter, planeOff + planeLen);
+      for (let i = 0; i < 10; i++) lfilt.dv.setUint32(65536 + i * 4, cfg[i]!, true);
+      const rc = lfilt.call([planeOff, planeLen, 65536]);
+      assert.equal(rc, -1, `${label}: expected -1 rejection, got ${rc}`);
+      assert.deepEqual(
+        Buffer.from(lfilt.mem.subarray(planeOff - 64, planeOff)),
+        canaryBefore,
+        `${label}: bytes preceding plane were corrupted`,
+      );
+      assert.deepEqual(
+        Buffer.from(lfilt.mem.subarray(planeOff, planeOff + planeLen)),
+        planeData,
+        `${label}: plane bytes were modified on rejected call`,
+      );
+      assert.deepEqual(
+        Buffer.from(lfilt.mem.subarray(planeOff + planeLen, planeOff + planeLen + 64)),
+        canaryAfter,
+        `${label}: bytes following plane were corrupted`,
+      );
+    }
+  });
 });

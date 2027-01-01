@@ -1145,6 +1145,28 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "jpeg/huffman_mcu_decode", code: "capacity-overflow" },
   { id: "jpeg/marker_scan_parse", code: "capacity-overflow" },
   { id: "jpeg-arm64/marker_scan_parse", code: "non-monotone-back-edge" },
+  // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
+  { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
+  { id: "img-arm64/write_png_stored", code: "capacity-overflow" },
+  { id: "img-arm64/write_png_stream", code: "capacity-overflow" },
+  { id: "rast-arm64/tri_raster_z", code: "illegal-memory-access" },
+  // Phase 1 PR-09 (GIF89a LZW + compositor & QOI codec)
+  { id: "img/qoi_decode_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/qoi_decode_rgba", code: "non-monotone-back-edge" },
+  { id: "img/qoi_encode_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/qoi_encode_rgba", code: "non-monotone-back-edge" },
+  { id: "img/gif_lzw_decode", code: "capacity-overflow" },
+  { id: "img-arm64/gif_lzw_decode", code: "non-monotone-back-edge" },
+  { id: "img/gif_lzw_encode", code: "capacity-overflow" },
+  { id: "img-arm64/gif_lzw_encode", code: "non-monotone-back-edge" },
+  { id: "img/gif_frame_composite_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/gif_frame_composite_rgba", code: "illegal-memory-access" },
+  // Phase 1 PR-06 (RFC 1950+1951 DEFLATE inflate: >128B v1 leaf cap on x86-64, AArch64 LZ77 index sub+zero-extend)
+  { id: "compress/huff_canon_build", code: "capacity-overflow" },
+  { id: "compress/zlib_stream_frame", code: "capacity-overflow" },
+  { id: "compress-arm64/zlib_stream_frame", code: "illegal-memory-access" },
+  { id: "compress/deflate_inflate_stream", code: "capacity-overflow" },
+  { id: "compress-arm64/deflate_inflate_stream", code: "illegal-memory-access" },
   // Phase 1 PR-10a (RFC 6386 VP8/WebP keyframe core: 4/5 arm64 bundles prove under v1!)
   { id: "img/vp8_idct4x4_wht", code: "capacity-overflow" },
   { id: "img/vp8_bool_decode", code: "capacity-overflow" },

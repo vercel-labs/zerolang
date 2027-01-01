@@ -1,0 +1,63 @@
+0000: 48 85 f6                        ; test rsi, rsi                 ; n_syms == 0?
+0003: 0f 84 eb 00 00 00               ; jz ret_err                    ; -> 0x00f4
+0009: 48 81 fe 40 01 00 00            ; cmp rsi, 320                  ; n_syms > 320?
+0010: 0f 87 de 00 00 00               ; ja ret_err                    ; -> 0x00f4
+0016: 31 c9                           ; xor ecx, ecx                  ; zero table_out[0..127] (16 * 8B)
+0018: 31 c0                           ; xor eax, eax
+001a: 48 83 f9 10                     ; zloop: cmp rcx, 16
+001e: 73 09                           ; jae zdone
+0020: 48 89 04 ca                     ; mov [rdx+rcx*8], rax
+0024: 48 ff c1                        ; inc rcx
+0027: eb f1                           ; jmp zloop
+0029: 31 c9                           ; zdone: xor ecx, ecx           ; histogram loop
+002b: 48 39 f1                        ; hloop: cmp rcx, rsi
+002e: 73 19                           ; jae hdone
+0030: 44 0f b6 04 0f                  ; movzx r8d, byte [rdi+rcx]     ; len = lengths[i]
+0035: 49 83 f8 0f                     ; cmp r8, 15
+0039: 0f 87 b5 00 00 00               ; ja ret_err                    ; -> 0x00f4
+003f: 66 42 ff 04 42                  ; inc word [rdx+r8*2]           ; count[len]++
+0044: 48 ff c1                        ; inc rcx
+0047: eb e2                           ; jmp hloop
+0049: 45 31 c9                        ; hdone: xor r9d, r9d           ; r9 = code = 0
+004c: 45 31 d2                        ; xor r10d, r10d                ; r10 = off = 0
+004f: 45 31 db                        ; xor r11d, r11d                ; r11 = kraft = 0
+0052: 41 b8 01 00 00 00               ; mov r8d, 1                    ; l = 1..15 (use r8 for shift for shift!)
+0058: 49 83 f8 10                     ; kloop: cmp r8, 16
+005c: 73 45                           ; jae kdone
+005e: 42 0f b7 04 42                  ; movzx eax, word [rdx+r8*2]    ; c = count[l]
+0063: b9 0f 00 00 00                  ; mov ecx, 15
+0068: 44 29 c1                        ; sub ecx, r8d                  ; 15 - l
+006b: 48 d3 e0                        ; shl rax, cl                   ; c << (15 - l)
+006e: 49 01 c3                        ; add r11, rax                  ; kraft += c << (15 - l)
+0071: 49 81 fb 00 80 00 00            ; cmp r11, 32768
+0078: 0f 87 76 00 00 00               ; ja ret_err                    ; -> 0x00f4
+007e: 42 0f b7 04 42                  ; movzx eax, word [rdx+r8*2]    ; reload c = count[l]
+0083: 66 46 89 4c 42 20               ; mov [rdx+r8*2+32], r9w        ; first_code[l] = code
+0089: 66 46 89 54 42 40               ; mov [rdx+r8*2+64], r10w       ; first_sym[l] = off
+008f: 66 46 89 54 42 60               ; mov [rdx+r8*2+96], r10w       ; cursor[l] = off
+0095: 49 01 c1                        ; add r9, rax                   ; code = (code + c) << 1
+0098: 49 d1 e1                        ; shl r9, 1
+009b: 49 01 c2                        ; add r10, rax                  ; off += c
+009e: 49 ff c0                        ; inc r8
+00a1: eb b5                           ; jmp kloop
+00a3: 31 c9                           ; kdone: xor ecx, ecx           ; scatter i = 0..n_syms-1
+00a5: 48 39 f1                        ; sloop: cmp rcx, rsi
+00a8: 73 39                           ; jae sdone
+00aa: 44 0f b6 04 0f                  ; movzx r8d, byte [rdi+rcx]     ; len = lengths[i]
+00af: 4d 85 c0                        ; test r8, r8
+00b2: 74 2a                           ; jz snext
+00b4: 49 83 f8 0f                     ; cmp r8, 15
+00b8: 0f 87 36 00 00 00               ; ja ret_err                    ; -> 0x00f4
+00be: 42 0f b7 44 42 60               ; movzx eax, word [rdx+r8*2+96] ; pos = cursor[len]
+00c4: 48 3d 40 01 00 00               ; cmp rax, 320
+00ca: 0f 83 24 00 00 00               ; jae ret_err                   ; -> 0x00f4
+00d0: 66 89 8c 42 80 00 00 00         ; mov [rdx+rax*2+128], cx       ; syms[pos] = i
+00d8: 66 42 ff 44 42 60               ; inc word [rdx+r8*2+96]        ; cursor[len]++
+00de: 48 ff c1                        ; snext: inc rcx
+00e1: eb c2                           ; jmp sloop
+00e3: 49 81 fa 40 01 00 00            ; sdone: cmp r10, 320
+00ea: 0f 87 04 00 00 00               ; ja ret_err                    ; -> 0x00f4
+00f0: 4c 89 d0                        ; mov rax, r10                  ; return total assigned symbols
+00f3: c3                              ; ret
+00f4: 48 c7 c0 ff ff ff ff            ; ret_err: mov rax, -1
+00fb: c3                              ; ret
