@@ -1,0 +1,93 @@
+{
+  "schema": "zerolang-cases-v1",
+  "cases": [
+    {
+      "name": "d65_to_d50_icc_pcs",
+      "buffers": [
+        {
+          "name": "whitepoints",
+          "hex": "0052733f0000803fc85e8b3f1fd7763f0000803ff640533f"
+        },
+        {
+          "name": "out_mat",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "whitepoints": "whitepoints",
+        "out_mat": "out_mat"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "out_mat": "ad1e863fb07cbb3cf4514dbdef02f23c63907d3f90aa8bbc484c17bc9479763cb28b403f"
+      }
+    },
+    {
+      "name": "identity_d65_to_d65",
+      "buffers": [
+        {
+          "name": "whitepoints",
+          "hex": "0052733f0000803fc85e8b3f0052733f0000803fc85e8b3f"
+        },
+        {
+          "name": "out_mat",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "whitepoints": "whitepoints",
+        "out_mat": "out_mat"
+      },
+      "expected": {
+        "status": 0
+      },
+      "expected_buffers": {
+        "out_mat": "0000803f000010320000803200801d330000803f000000b200000000000000000000803f"
+      }
+    },
+    {
+      "name": "err_zero_wp",
+      "buffers": [
+        {
+          "name": "whitepoints",
+          "hex": "000000000000803f0000803f1fd7763f0000803ff640533f"
+        },
+        {
+          "name": "out_mat",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "whitepoints": "whitepoints",
+        "out_mat": "out_mat"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    },
+    {
+      "name": "err_nan_wp",
+      "buffers": [
+        {
+          "name": "whitepoints",
+          "hex": "0000c07f0000803f0000803f1fd7763f0000803ff640533f"
+        },
+        {
+          "name": "out_mat",
+          "hex": "000000000000000000000000000000000000000000000000000000000000000000000000"
+        }
+      ],
+      "params": {
+        "whitepoints": "whitepoints",
+        "out_mat": "out_mat"
+      },
+      "expected": {
+        "status": -1
+      },
+      "expected_buffers": {}
+    }
+  ]
+}
