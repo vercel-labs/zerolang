@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "node:test";
 
@@ -89,6 +89,7 @@ function buildNativeStressC(arch: "x86_64" | "arm64"): string {
 #include <string.h>
 #include <pthread.h>
 #include <sched.h>
+#include <unistd.h>
 #include <sys/mman.h>
 #if defined(__APPLE__)
 #include <libkern/OSCacheControl.h>
@@ -319,12 +320,26 @@ int main(void) {
   f_seqlock_step = (fn2_t)map_code(code_seqlock_step, sizeof(code_seqlock_step));
   f_old_mutex_try_lock = (fn1_t)map_code(code_old_nonatomic_mutex_try_lock, sizeof(code_old_nonatomic_mutex_try_lock));
 
-  // Negative control: old non-atomic code MUST fail (race violation or lost update)
-  run_group(old_mutex_worker, 0);
-  int old_raced = (old_violations > 0) || (old_counter != (uint64_t)NTHREADS * 40000ULL);
-  printf("OLD_NONATOMIC: counter=%llu/%llu violations=%d raced=%d\\n",
-         (unsigned long long)old_counter, (unsigned long long)(NTHREADS * 40000ULL), (int)old_violations, old_raced);
-  if (!old_raced) { fprintf(stderr, "FAIL: old non-atomic mutex did not race!\\n"); return 10; }
+  // Negative control: on multi-CPU runners (>= 2 online CPUs), old non-atomic code MUST race.
+  // On single-CPU runners, OS threads cannot execute concurrently so skip the negative-control assertion
+  // instead of flaking when every atomic routine is correct.
+  long ncpus = sysconf(_SC_NPROCESSORS_ONLN);
+  if (ncpus >= 2) {
+    int old_raced = 0;
+    for (int attempt = 0; attempt < 3 && !old_raced; attempt++) {
+      old_mtx = 0;
+      old_counter = 0;
+      __atomic_store_n(&old_in_cs, 0, __ATOMIC_RELEASE);
+      __atomic_store_n(&old_violations, 0, __ATOMIC_RELEASE);
+      run_group(old_mutex_worker, 0);
+      old_raced = (old_violations > 0) || (old_counter != (uint64_t)NTHREADS * 40000ULL);
+    }
+    printf("OLD_NONATOMIC: ncpus=%ld counter=%llu/%llu violations=%d raced=%d\\n",
+           ncpus, (unsigned long long)old_counter, (unsigned long long)(NTHREADS * 40000ULL), (int)old_violations, old_raced);
+    if (!old_raced) { fprintf(stderr, "FAIL: old non-atomic mutex did not race on %ld CPUs!\\n", ncpus); return 10; }
+  } else {
+    printf("OLD_NONATOMIC: ncpus=%ld skipped_single_cpu=1\\n", ncpus);
+  }
 
   // Positive tests for all 12 new atomic routines
   run_group(new_mutex_worker, 0);
@@ -523,7 +538,14 @@ describe("catalog/sync stdlib area (Area 24: atomic native mutex, rwlock, once, 
       assert.equal(build.status, 0, `clang failed: ${build.stderr}`);
       const run = spawnSync(binPath, [], { encoding: "utf8", timeout: 60000 });
       assert.equal(run.status, 0, `native ${hostArch} multithreaded stress failed:\n${run.stdout}\n${run.stderr}`);
-      assert.ok(run.stdout.includes("raced=1"), `expected old non-atomic mutex to fail under contention:\n${run.stdout}`);
+      if (availableParallelism() >= 2) {
+        assert.ok(run.stdout.includes("raced=1"), `expected old non-atomic mutex to fail under contention:\n${run.stdout}`);
+      } else {
+        assert.ok(
+          run.stdout.includes("raced=1") || run.stdout.includes("skipped_single_cpu=1"),
+          `expected negative-control status line:\n${run.stdout}`,
+        );
+      }
       assert.ok(run.stdout.includes("ALL_12_ATOMIC_SYNC_STRESS_PASSED"), `missing pass sentinel:\n${run.stdout}`);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
