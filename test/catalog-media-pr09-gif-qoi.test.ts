@@ -205,4 +205,29 @@ describe("Phase 1 PR-09: Production GIF89a LZW + Compositor & QOI Codec (5 bundl
     const p54 = (4 * cw + 5) * 4;
     assert.deepEqual(Array.from(afterFrame1.subarray(p54, p54 + 4)), [pal[6]!, pal[7]!, pal[8]!, 255]);
   });
+
+  it("review regressions (PR #1939): gif_lzw_encode widens EOI on code-width boundary and qoi_decode_rgba updates index on RUN", () => {
+    const lzwEnc = loadWasm("catalog/img/gif_lzw_encode@0.0.0", "gif_lzw_encode");
+    const lzwDec = loadWasm("catalog/img/gif_lzw_decode@0.0.0", "gif_lzw_decode");
+    const edgeData = Buffer.from([0, 1, 2]);
+    lzwEnc.mem.set(edgeData, 65536);
+    const encLen = lzwEnc.call([65536, edgeData.length, 131072, 64, 2, 262144]);
+    assert.equal(encLen, 2);
+    assert.deepEqual(Array.from(lzwEnc.mem.subarray(131072, 131072 + encLen)), [0x44, 0x54]);
+    lzwDec.mem.set(lzwEnc.mem.subarray(131072, 131072 + encLen), 65536);
+    const decLen = lzwDec.call([65536, encLen, 131072, 16, 2, 262144]);
+    assert.equal(decLen, edgeData.length);
+    assert.deepEqual(Buffer.from(lzwDec.mem.subarray(131072, 131072 + decLen)), edgeData);
+
+    const qdec = loadWasm("catalog/img/qoi_decode_rgba@0.0.0", "qoi_decode_rgba");
+    const qoiRunIdx = Buffer.concat([
+      Buffer.from("qoif"),
+      Buffer.from([0, 0, 0, 2, 0, 0, 0, 1, 4, 0]),
+      Buffer.from([0xc0, 0x35]),
+      Buffer.from([0, 0, 0, 0, 0, 0, 0, 1]),
+    ]);
+    qdec.mem.set(qoiRunIdx, 131072);
+    assert.equal(qdec.call([131072, qoiRunIdx.length, 262144, 8, 393216, 65536]), 2);
+    assert.deepEqual(Array.from(qdec.mem.subarray(262144, 262144 + 8)), [0, 0, 0, 255, 0, 0, 0, 255]);
+  });
 });

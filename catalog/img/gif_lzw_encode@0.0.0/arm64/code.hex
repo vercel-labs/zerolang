@@ -1,15 +1,15 @@
 0000: 06 00 80 d2 ; movz x6, #0 ; in_len <= 4 MiB && out_cap <= 8 MiB
 0004: 06 08 a0 f2 ; movk x6, #0x0040, lsl #16
 0008: 3f 00 06 eb ; cmp  x1, x6
-000c: c8 18 00 54 ; b.hi ret_err                 ; -> 0x324
+000c: a8 19 00 54 ; b.hi ret_err                 ; -> 0x340
 0010: 06 00 80 d2 ; movz x6, #0
 0014: 06 10 a0 f2 ; movk x6, #0x0080, lsl #16
 0018: 7f 00 06 eb ; cmp  x3, x6
-001c: 48 18 00 54 ; b.hi ret_err                 ; -> 0x324
+001c: 28 19 00 54 ; b.hi ret_err                 ; -> 0x340
 0020: 9f 08 00 f1 ; cmp  x4, #2 ; 2 <= min_code_size <= 8
-0024: 03 18 00 54 ; b.lo ret_err                 ; -> 0x324
+0024: e3 18 00 54 ; b.lo ret_err                 ; -> 0x340
 0028: 9f 20 00 f1 ; cmp  x4, #8
-002c: c8 17 00 54 ; b.hi ret_err                 ; -> 0x324
+002c: a8 18 00 54 ; b.hi ret_err                 ; -> 0x340
 0030: 06 00 80 d2 ; movz x6, #0 ; zero scratch[0..65535] (8192 qwords)
 0034: df 08 40 f1 ; zs_lp: cmp x6, #8192
 0038: 82 00 00 54 ; b.hs zs_dn                   ; -> 0x048
@@ -28,23 +28,23 @@
 006c: 03 01 00 54 ; b.lo chk_empty               ; -> 0x08c
 0070: ec 03 0c 2a ; mov  w12, w12
 0074: 9f 01 03 eb ; cmp  x12, x3
-0078: 62 15 00 54 ; b.hs ret_err                 ; -> 0x324
+0078: 42 16 00 54 ; b.hs ret_err                 ; -> 0x340
 007c: 4a 68 2c 38 ; strb w10, [x2, x12]
 0080: 8c 05 00 91 ; add  x12, x12, #1
 0084: 4a fd 48 d3 ; lsr  x10, x10, #8
 0088: 6b 21 00 d1 ; sub  x11, x11, #8
-008c: 01 11 00 b4 ; chk_empty: cbz x1, em_eoi    ; -> 0x2ac
+008c: e1 11 00 b4 ; chk_empty: cbz x1, em_eoi    ; -> 0x2c8
 0090: 0d 00 40 39 ; ldrb w13, [x0, #0] ; x13 = cur = in_idx[0]
 0094: bf 01 06 eb ; cmp  x13, x6 ; cur < clear_code?
-0098: 62 14 00 54 ; b.hs ret_err                 ; -> 0x324
+0098: 42 15 00 54 ; b.hs ret_err                 ; -> 0x340
 009c: 2e 00 80 d2 ; movz x14, #1 ; x14 = i = 1..in_len-1 (pure +1 monotone!)
 00a0: df 01 01 eb ; main_lp: cmp x14, x1 ; completion FIRST!
 00a4: a2 0d 00 54 ; b.hs em_last                 ; -> 0x258
 00a8: df 01 50 f1 ; cmp  x14, #4194304 ; cap SECOND!
-00ac: c2 13 00 54 ; b.hs ret_err                 ; -> 0x324
+00ac: a2 14 00 54 ; b.hs ret_err                 ; -> 0x340
 00b0: 0f 68 6e 38 ; ldrb w15, [x0, x14] ; x15 = b = in_idx[i]
 00b4: ff 01 06 eb ; cmp  x15, x6 ; b < clear_code?
-00b8: 62 13 00 54 ; b.hs ret_err                 ; -> 0x324
+00b8: 42 14 00 54 ; b.hs ret_err                 ; -> 0x340
 00bc: b0 e9 7b d3 ; lsl  x16, x13, #5 ; slot = ((cur << 5) ^ (cur >> 3) ^ (b * 17)) & 8191
 00c0: b1 fd 43 d3 ; lsr  x17, x13, #3
 00c4: 10 02 11 ca ; eor  x16, x16, x17
@@ -55,7 +55,7 @@
 00d8: ef 51 09 aa ; orr  x15, x15, x9, lsl #20
 00dc: 11 00 80 d2 ; movz x17, #0 ; x17 = probe = 0..8191 (pure +1 monotone!)
 00e0: 3f 0a 40 f1 ; pr_lp: cmp x17, #8192 ; use x6 as slot_u64 temp (recompute clear = 1<<x4 after!)
-00e4: 02 12 00 54 ; b.hs ret_err                 ; -> 0x324
+00e4: e2 12 00 54 ; b.hs ret_err                 ; -> 0x340
 00e8: 10 32 40 92 ; and  x16, x16, #8191
 00ec: a6 78 70 f8 ; ldr  x6, [x5, x16, lsl #3] ; x6 = (val << 32) | key
 00f0: c6 7c 40 92 ; and  x6, x6, #0xffffffff ; wait: need both key & val! Reload or test w6!
@@ -80,7 +80,7 @@
 013c: 03 01 00 54 ; b.lo ms_f2                   ; -> 0x15c
 0140: ec 03 0c 2a ; mov  w12, w12
 0144: 9f 01 03 eb ; cmp  x12, x3
-0148: e2 0e 00 54 ; b.hs ret_err                 ; -> 0x324
+0148: c2 0f 00 54 ; b.hs ret_err                 ; -> 0x340
 014c: 4a 68 2c 38 ; strb w10, [x2, x12]
 0150: 8c 05 00 91 ; add  x12, x12, #1
 0154: 4a fd 48 d3 ; lsr  x10, x10, #8
@@ -89,7 +89,7 @@
 0160: 03 01 00 54 ; b.lo ms_ins                  ; -> 0x180
 0164: ec 03 0c 2a ; mov  w12, w12
 0168: 9f 01 03 eb ; cmp  x12, x3
-016c: c2 0d 00 54 ; b.hs ret_err                 ; -> 0x324
+016c: a2 0e 00 54 ; b.hs ret_err                 ; -> 0x340
 0170: 4a 68 2c 38 ; strb w10, [x2, x12]
 0174: 8c 05 00 91 ; add  x12, x12, #1
 0178: 4a fd 48 d3 ; lsr  x10, x10, #8
@@ -117,7 +117,7 @@
 01d0: 03 01 00 54 ; b.lo mc_f2                   ; -> 0x1f0
 01d4: ec 03 0c 2a ; mov  w12, w12
 01d8: 9f 01 03 eb ; cmp  x12, x3
-01dc: 42 0a 00 54 ; b.hs ret_err                 ; -> 0x324
+01dc: 22 0b 00 54 ; b.hs ret_err                 ; -> 0x340
 01e0: 4a 68 2c 38 ; strb w10, [x2, x12]
 01e4: 8c 05 00 91 ; add  x12, x12, #1
 01e8: 4a fd 48 d3 ; lsr  x10, x10, #8
@@ -126,7 +126,7 @@
 01f4: 03 01 00 54 ; b.lo mc_rst                  ; -> 0x214
 01f8: ec 03 0c 2a ; mov  w12, w12
 01fc: 9f 01 03 eb ; cmp  x12, x3
-0200: 22 09 00 54 ; b.hs ret_err                 ; -> 0x324
+0200: 02 0a 00 54 ; b.hs ret_err                 ; -> 0x340
 0204: 4a 68 2c 38 ; strb w10, [x2, x12]
 0208: 8c 05 00 91 ; add  x12, x12, #1
 020c: 4a fd 48 d3 ; lsr  x10, x10, #8
@@ -155,49 +155,56 @@
 0268: 03 01 00 54 ; b.lo el_f2                   ; -> 0x288
 026c: ec 03 0c 2a ; mov  w12, w12
 0270: 9f 01 03 eb ; cmp  x12, x3
-0274: 82 05 00 54 ; b.hs ret_err                 ; -> 0x324
+0274: 62 06 00 54 ; b.hs ret_err                 ; -> 0x340
 0278: 4a 68 2c 38 ; strb w10, [x2, x12]
 027c: 8c 05 00 91 ; add  x12, x12, #1
 0280: 4a fd 48 d3 ; lsr  x10, x10, #8
 0284: 6b 21 00 d1 ; sub  x11, x11, #8
 0288: 7f 21 00 f1 ; el_f2: cmp x11, #8
-028c: 03 01 00 54 ; b.lo em_eoi                  ; -> 0x2ac
+028c: 03 01 00 54 ; b.lo chk_eoi_w               ; -> 0x2ac
 0290: ec 03 0c 2a ; mov  w12, w12
 0294: 9f 01 03 eb ; cmp  x12, x3
-0298: 62 04 00 54 ; b.hs ret_err                 ; -> 0x324
+0298: 42 05 00 54 ; b.hs ret_err                 ; -> 0x340
 029c: 4a 68 2c 38 ; strb w10, [x2, x12]
 02a0: 8c 05 00 91 ; add  x12, x12, #1
 02a4: 4a fd 48 d3 ; lsr  x10, x10, #8
 02a8: 6b 21 00 d1 ; sub  x11, x11, #8
-02ac: d0 04 00 91 ; em_eoi: add x16, x6, #1 ; emit EOI = clear_code + 1
-02b0: 10 22 cb 9a ; lsl  x16, x16, x11
-02b4: 4a 01 10 aa ; orr  x10, x10, x16
-02b8: 6b 01 07 8b ; add  x11, x11, x7
-02bc: 7f 21 00 f1 ; cmp  x11, #8
-02c0: 03 01 00 54 ; b.lo ee_f2                   ; -> 0x2e0
-02c4: ec 03 0c 2a ; mov  w12, w12
-02c8: 9f 01 03 eb ; cmp  x12, x3
-02cc: c2 02 00 54 ; b.hs ret_err                 ; -> 0x324
-02d0: 4a 68 2c 38 ; strb w10, [x2, x12]
-02d4: 8c 05 00 91 ; add  x12, x12, #1
-02d8: 4a fd 48 d3 ; lsr  x10, x10, #8
-02dc: 6b 21 00 d1 ; sub  x11, x11, #8
-02e0: 7f 21 00 f1 ; ee_f2: cmp x11, #8
-02e4: 03 01 00 54 ; b.lo ee_rem                  ; -> 0x304
-02e8: ec 03 0c 2a ; mov  w12, w12
-02ec: 9f 01 03 eb ; cmp  x12, x3
-02f0: a2 01 00 54 ; b.hs ret_err                 ; -> 0x324
-02f4: 4a 68 2c 38 ; strb w10, [x2, x12]
-02f8: 8c 05 00 91 ; add  x12, x12, #1
-02fc: 4a fd 48 d3 ; lsr  x10, x10, #8
-0300: 6b 21 00 d1 ; sub  x11, x11, #8
-0304: cb 00 00 b4 ; ee_rem: cbz x11, ret_ok      ; -> 0x31c
-0308: ec 03 0c 2a ; mov  w12, w12
-030c: 9f 01 03 eb ; cmp  x12, x3
-0310: a2 00 00 54 ; b.hs ret_err                 ; -> 0x324
-0314: 4a 68 2c 38 ; strb w10, [x2, x12]
-0318: 8c 05 00 91 ; add  x12, x12, #1
-031c: e0 03 0c aa ; ret_ok: mov x0, x12 ; return bytes_written
-0320: c0 03 5f d6 ; ret
-0324: 00 00 80 92 ; ret_err: movn x0, #0
-0328: c0 03 5f d6 ; ret
+02ac: 30 00 80 d2 ; chk_eoi_w: movz x16, #1
+02b0: 10 22 c7 9a ; lsl  x16, x16, x7
+02b4: 1f 01 10 eb ; cmp  x8, x16
+02b8: 81 00 00 54 ; b.ne em_eoi                  ; -> 0x2c8
+02bc: ff 30 00 f1 ; cmp  x7, #12
+02c0: 42 00 00 54 ; b.hs em_eoi                  ; -> 0x2c8
+02c4: e7 04 00 91 ; add  x7, x7, #1
+02c8: d0 04 00 91 ; em_eoi: add x16, x6, #1 ; emit EOI = clear_code + 1
+02cc: 10 22 cb 9a ; lsl  x16, x16, x11
+02d0: 4a 01 10 aa ; orr  x10, x10, x16
+02d4: 6b 01 07 8b ; add  x11, x11, x7
+02d8: 7f 21 00 f1 ; cmp  x11, #8
+02dc: 03 01 00 54 ; b.lo ee_f2                   ; -> 0x2fc
+02e0: ec 03 0c 2a ; mov  w12, w12
+02e4: 9f 01 03 eb ; cmp  x12, x3
+02e8: c2 02 00 54 ; b.hs ret_err                 ; -> 0x340
+02ec: 4a 68 2c 38 ; strb w10, [x2, x12]
+02f0: 8c 05 00 91 ; add  x12, x12, #1
+02f4: 4a fd 48 d3 ; lsr  x10, x10, #8
+02f8: 6b 21 00 d1 ; sub  x11, x11, #8
+02fc: 7f 21 00 f1 ; ee_f2: cmp x11, #8
+0300: 03 01 00 54 ; b.lo ee_rem                  ; -> 0x320
+0304: ec 03 0c 2a ; mov  w12, w12
+0308: 9f 01 03 eb ; cmp  x12, x3
+030c: a2 01 00 54 ; b.hs ret_err                 ; -> 0x340
+0310: 4a 68 2c 38 ; strb w10, [x2, x12]
+0314: 8c 05 00 91 ; add  x12, x12, #1
+0318: 4a fd 48 d3 ; lsr  x10, x10, #8
+031c: 6b 21 00 d1 ; sub  x11, x11, #8
+0320: cb 00 00 b4 ; ee_rem: cbz x11, ret_ok      ; -> 0x338
+0324: ec 03 0c 2a ; mov  w12, w12
+0328: 9f 01 03 eb ; cmp  x12, x3
+032c: a2 00 00 54 ; b.hs ret_err                 ; -> 0x340
+0330: 4a 68 2c 38 ; strb w10, [x2, x12]
+0334: 8c 05 00 91 ; add  x12, x12, #1
+0338: e0 03 0c aa ; ret_ok: mov x0, x12 ; return bytes_written
+033c: c0 03 5f d6 ; ret
+0340: 00 00 80 92 ; ret_err: movn x0, #0
+0344: c0 03 5f d6 ; ret
