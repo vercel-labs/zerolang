@@ -1,0 +1,117 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "keyframe_resets_all_refs_and_picks_free_cur",
+      "buffers": {
+        "st": "01000000020000000300000000000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 1
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "st": "00000000000000000000000001000000"
+      }
+    },
+    {
+      "name": "pframe_refresh_last_only",
+      "buffers": {
+        "st": "00000000000000000000000001000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 2
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "st": "01000000000000000000000002000000"
+      }
+    },
+    {
+      "name": "pframe_copy_arf_from_gf_then_copy_gf_from_arf_libvpx_order",
+      "buffers": {
+        "st": "00000000010000000200000003000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 162
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "st": "03000000010000000100000000000000"
+      }
+    },
+    {
+      "name": "pframe_refresh_altref_invisible_no_refresh_last",
+      "buffers": {
+        "st": "00000000010000000200000003000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 8
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "st": "00000000010000000300000002000000"
+      }
+    },
+    {
+      "name": "pframe_copy_gf_from_last_and_refresh_arf",
+      "buffers": {
+        "st": "01000000000000000200000003000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 26
+      },
+      "returns": { "status": 0 },
+      "post": {
+        "st": "03000000010000000300000000000000"
+      }
+    },
+    {
+      "name": "reject_invalid_copy_to_gf_3",
+      "buffers": {
+        "st": "00000000010000000200000003000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 48
+      },
+      "returns": { "status": -1 },
+      "post": {
+        "st": "00000000010000000200000003000000"
+      }
+    },
+    {
+      "name": "reject_invalid_slot_gt_3",
+      "buffers": {
+        "st": "00000000040000000200000003000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 2
+      },
+      "returns": { "status": -1 },
+      "post": {
+        "st": "00000000040000000200000003000000"
+      }
+    },
+    {
+      "name": "reject_flags_above_0x3ff",
+      "buffers": {
+        "st": "00000000010000000200000003000000"
+      },
+      "params": {
+        "state_io": { "buffer": "st", "offset": 0, "len": 16 },
+        "flags": 1024
+      },
+      "returns": { "status": -1 },
+      "post": {
+        "st": "00000000010000000200000003000000"
+      }
+    }
+  ]
+}
