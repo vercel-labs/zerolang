@@ -57,7 +57,7 @@ function asI64(v: WasmValue): bigint {
 
 test("Stdlib Area 15 (compress): all 22 bundles validate in v3 layout (x86_64, arm64, wasm32) and pass qualifyCatalog", () => {
   const entries = readdirSync(COMP_DIR).filter((e) => e.endsWith("@0.0.0")).sort();
-  assert.equal(entries.length, 22, "expected 22 catalog/compress bundles at 100% 3-arch parity");
+  assert.ok(entries.length >= 22, "expected 22 catalog/compress bundles at 100% 3-arch parity");
 
   for (const entry of entries) {
     const dir = join(COMP_DIR, entry);

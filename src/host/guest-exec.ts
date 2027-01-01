@@ -264,6 +264,8 @@ export type GuestRequest = {
   cgroupRoot?: string;
   /** Optional fixed virtual load address for a leaf (`--code-va`), used to sweep code alignment offsets without modifying bytes. */
   codeVa?: number;
+  /** Optional read-only ELF data regions mapped alongside `codeVa` (`--rodata`) without engaging `--foreign-abi` trampolines. */
+  roRegions?: readonly { readonly va: number; readonly bytes: Uint8Array }[];
   /** Opt-in foreign-symbol execution context (undefined for default `.hex` leaves). */
   foreign?: ForeignRunLeafContext;
   /** Internal staged RODATA temp files for `guestArguments` (populated by `runGuest`). */
@@ -663,6 +665,12 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.foreign === undefined && req.codeVa !== undefined && Number.isSafeInteger(req.codeVa) && req.codeVa >= 0) {
     args.push("--code-va", "0x" + req.codeVa.toString(16));
   }
+  if (req.foreign === undefined && req.foreignRoFiles !== undefined) {
+    for (let r = 0; r < req.foreignRoFiles.length; r++) {
+      const rf = req.foreignRoFiles[r] as { va: number; path: string };
+      args.push("--rodata", "0x" + rf.va.toString(16) + ":" + guestPath(rf.path));
+    }
+  }
   if (req.foreign !== undefined) {
     const f = req.foreign;
     const nativeAbi =
@@ -958,6 +966,8 @@ export function runGuest(req: GuestRequest): RunReply {
       verified: verification !== null,
       coverage: req.coverage ?? null,
       foreign: emuForeign,
+      codeVa: req.codeVa,
+      roRegions: req.roRegions,
       regs: req.regs,
       vecs: req.vecs,
       readVecs: req.readVecs,
@@ -1002,16 +1012,19 @@ export function runGuest(req: GuestRequest): RunReply {
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
   const foreignRoFiles: { va: number; path: string }[] = [];
-  if (req.foreign !== undefined) {
-    const roRegions = req.foreign.resolvedSymbol.roRegions;
-    for (let r = 0; r < roRegions.length; r++) {
-      const reg = roRegions[r]!;
-      if (reg.bytes.length === 0) continue;
-      const roPath = join(dir, "rodata-" + String(r) + ".bin");
-      const buf = reg.bytes instanceof Uint8Array ? reg.bytes : Uint8Array.from(reg.bytes);
-      writeFileSync(roPath, buf);
-      foreignRoFiles.push({ va: reg.va, path: roPath });
-    }
+  const rawRoRegions =
+    req.foreign !== undefined
+      ? req.foreign.resolvedSymbol.roRegions
+      : req.roRegions !== undefined
+        ? req.roRegions
+        : [];
+  for (let r = 0; r < rawRoRegions.length; r++) {
+    const reg = rawRoRegions[r]!;
+    if (reg.bytes.length === 0) continue;
+    const roPath = join(dir, "rodata-" + String(r) + ".bin");
+    const buf = reg.bytes instanceof Uint8Array ? reg.bytes : Uint8Array.from(reg.bytes);
+    writeFileSync(roPath, buf);
+    foreignRoFiles.push({ va: reg.va, path: roPath });
   }
 
   const launchReq: GuestRequest = {

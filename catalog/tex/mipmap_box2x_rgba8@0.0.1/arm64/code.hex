@@ -1,0 +1,164 @@
+0000: 05 00 80 d2 ; movz x5, #0
+0004: 05 80 a0 f2 ; movk x5, #0x0400, lsl #16 ; x5 = 67108864 (64 MiB)
+0008: 3f 00 05 eb ; cmp  x1, x5 ; dst_cap <= 64 MiB?
+000c: e8 13 00 54 ; b.hi ret_err                 ; -> 0x288
+0010: 7f 00 05 eb ; cmp  x3, x5 ; src_len <= 64 MiB?
+0014: a8 13 00 54 ; b.hi ret_err                 ; -> 0x288
+0018: 86 00 40 b9 ; ldr  w6, [x4, #0] ; src_w
+001c: 87 04 40 b9 ; ldr  w7, [x4, #4] ; src_h
+0020: 46 13 00 b4 ; cbz  x6, ret_err             ; -> 0x288
+0024: df 04 40 f1 ; cmp  x6, #4096
+0028: 08 13 00 54 ; b.hi ret_err                 ; -> 0x288
+002c: e7 12 00 b4 ; cbz  x7, ret_err             ; -> 0x288
+0030: ff 04 40 f1 ; cmp  x7, #4096
+0034: a8 12 00 54 ; b.hi ret_err                 ; -> 0x288
+0038: 88 08 40 b9 ; ldr  w8, [x4, #8] ; src_stride
+003c: 89 0c 40 b9 ; ldr  w9, [x4, #12] ; dst_stride
+0040: ca f4 7e d3 ; lsl  x10, x6, #2 ; src_row_bytes = src_w * 4
+0044: 1f 01 0a eb ; cmp  x8, x10 ; src_stride >= src_row_bytes?
+0048: 03 12 00 54 ; b.lo ret_err                 ; -> 0x288
+004c: 1f 01 05 eb ; cmp  x8, x5
+0050: c8 11 00 54 ; b.hi ret_err                 ; -> 0x288
+0054: eb 04 00 d1 ; sub  x11, x7, #1
+0058: 6b 7d 08 9b ; mul  x11, x11, x8 ; (src_h - 1) * src_stride
+005c: 6b 01 0a 8b ; add  x11, x11, x10 ; + src_row_bytes
+0060: 7f 01 03 eb ; cmp  x11, x3 ; <= src_len?
+0064: 28 11 00 54 ; b.hi ret_err                 ; -> 0x288
+0068: ca fc 41 d3 ; lsr  x10, x6, #1 ; dst_w = max(1, src_w >> 1)
+006c: 4a 00 00 b5 ; cbnz x10, dw_ok              ; -> 0x074
+0070: 2a 00 80 d2 ; movz x10, #1
+0074: eb fc 41 d3 ; dw_ok: lsr x11, x7, #1 ; dst_h = max(1, src_h >> 1)
+0078: 4b 00 00 b5 ; cbnz x11, dh_ok              ; -> 0x080
+007c: 2b 00 80 d2 ; movz x11, #1
+0080: 8c 10 40 b9 ; dh_ok: ldr w12, [x4, #16] ; tile_x
+0084: 8d 14 40 b9 ; ldr  w13, [x4, #20] ; tile_y
+0088: 8e 18 40 b9 ; ldr  w14, [x4, #24] ; tile_w
+008c: 8f 1c 40 b9 ; ldr  w15, [x4, #28] ; tile_h
+0090: ce 0f 00 b4 ; cbz  x14, ret_err            ; -> 0x288
+0094: af 0f 00 b4 ; cbz  x15, ret_err            ; -> 0x288
+0098: 90 01 0e 8b ; add  x16, x12, x14 ; tile_x_end
+009c: 1f 02 0a eb ; cmp  x16, x10 ; <= dst_w?
+00a0: 48 0f 00 54 ; b.hi ret_err                 ; -> 0x288
+00a4: b1 01 0f 8b ; add  x17, x13, x15 ; tile_y_end
+00a8: 3f 02 0b eb ; cmp  x17, x11 ; <= dst_h?
+00ac: e8 0e 00 54 ; b.hi ret_err                 ; -> 0x288
+00b0: 10 f6 7e d3 ; lsl  x16, x16, #2 ; (tile_x + tile_w) * 4
+00b4: 3f 01 10 eb ; cmp  x9, x16 ; dst_stride >= dst_min_row?
+00b8: 83 0e 00 54 ; b.lo ret_err                 ; -> 0x288
+00bc: 3f 01 05 eb ; cmp  x9, x5
+00c0: 48 0e 00 54 ; b.hi ret_err                 ; -> 0x288
+00c4: 31 06 00 d1 ; sub  x17, x17, #1
+00c8: 31 7e 09 9b ; mul  x17, x17, x9
+00cc: 31 02 10 8b ; add  x17, x17, x16
+00d0: 3f 02 01 eb ; cmp  x17, x1 ; <= dst_cap?
+00d4: a8 0d 00 54 ; b.hi ret_err                 ; -> 0x288
+00d8: 3f 10 00 f1 ; cmp  x1, #4 ; prove dst_cap >= 4
+00dc: 63 0d 00 54 ; b.lo ret_err                 ; -> 0x288
+00e0: 7f 10 00 f1 ; cmp  x3, #4 ; prove src_len >= 4
+00e4: 23 0d 00 54 ; b.lo ret_err                 ; -> 0x288
+00e8: 25 10 00 d1 ; sub  x5, x1, #4 ; x5 = dst_cap - 4
+00ec: 66 10 00 d1 ; sub  x6, x3, #4 ; x6 = src_len - 4
+00f0: 07 00 80 d2 ; movz x7, #0 ; x7 = ty = 0..tile_h-1
+00f4: 90 1c 40 b9 ; y_lp: ldr w16, [x4, #28]
+00f8: ff 00 10 eb ; cmp  x7, x16
+00fc: c2 0b 00 54 ; b.hs ret_ok                  ; -> 0x274
+0100: ff 00 20 f1 ; cmp  x7, #2048
+0104: 22 0c 00 54 ; b.hs ret_err                 ; -> 0x288
+0108: 90 14 40 b9 ; ldr  w16, [x4, #20] ; tile_y
+010c: 10 02 07 8b ; add  x16, x16, x7 ; oy = tile_y + ty
+0110: 91 0c 40 b9 ; ldr  w17, [x4, #12] ; dst_stride
+0114: 0b 7e 11 9b ; mul  x11, x16, x17 ; x11 = dst_row_byte = oy * dst_stride
+0118: 09 fa 7f d3 ; lsl  x9, x16, #1 ; sy0 = oy * 2
+011c: 2a 05 00 91 ; add  x10, x9, #1 ; sy1 = min(sy0 + 1, src_h - 1)
+0120: 90 04 40 b9 ; ldr  w16, [x4, #4] ; src_h
+0124: 5f 01 10 eb ; cmp  x10, x16
+0128: 43 00 00 54 ; b.lo sy1_ok                  ; -> 0x130
+012c: ea 03 09 aa ; mov  x10, x9
+0130: 90 08 40 b9 ; sy1_ok: ldr w16, [x4, #8] ; src_stride
+0134: 29 7d 10 9b ; mul  x9, x9, x16 ; x9 = row0_byte
+0138: 4a 7d 10 9b ; mul  x10, x10, x16 ; x10 = row1_byte
+013c: 08 00 80 d2 ; movz x8, #0 ; x8 = tx = 0..tile_w-1
+0140: 90 18 40 b9 ; x_lp: ldr w16, [x4, #24]
+0144: 1f 01 10 eb ; cmp  x8, x16
+0148: 22 09 00 54 ; b.hs y_nx                    ; -> 0x26c
+014c: 1f 01 20 f1 ; cmp  x8, #2048
+0150: c2 09 00 54 ; b.hs ret_err                 ; -> 0x288
+0154: 90 10 40 b9 ; ldr  w16, [x4, #16] ; tile_x
+0158: 10 02 08 8b ; add  x16, x16, x8 ; ox = tile_x + tx
+015c: 0c fa 7f d3 ; lsl  x12, x16, #1 ; sx0 = ox * 2
+0160: 8d 05 00 91 ; add  x13, x12, #1 ; sx1 = min(sx0 + 1, src_w - 1)
+0164: 91 00 40 b9 ; ldr  w17, [x4, #0] ; src_w
+0168: bf 01 11 eb ; cmp  x13, x17
+016c: 43 00 00 54 ; b.lo sx1_ok                  ; -> 0x174
+0170: ed 03 0c aa ; mov  x13, x12
+0174: 8c f5 7e d3 ; sx1_ok: lsl x12, x12, #2 ; x12 = sx0 * 4
+0178: ad f5 7e d3 ; lsl  x13, x13, #2 ; x13 = sx1 * 4
+017c: 4e 00 80 52 ; movz w14, #2 ; w14 = rb = 0x00020002
+0180: 4e 00 a0 72 ; movk w14, #2, lsl #16
+0184: 4f 00 80 52 ; movz w15, #2 ; w15 = ga = 0x00020002
+0188: 4f 00 a0 72 ; movk w15, #2, lsl #16
+018c: 30 01 0c 8b ; add  x16, x9, x12 ; p00 = src[row0 + sx0*4]
+0190: f0 03 10 2a ; mov  w16, w16
+0194: 1f 02 06 eb ; cmp  x16, x6
+0198: 88 07 00 54 ; b.hi ret_err                 ; -> 0x288
+019c: 50 68 70 b8 ; ldr  w16, [x2, x16]
+01a0: 11 9e 00 12 ; and  w17, w16, #0x00ff00ff
+01a4: ce 01 11 0b ; add  w14, w14, w17
+01a8: 10 7e 08 53 ; lsr  w16, w16, #8
+01ac: 10 9e 00 12 ; and  w16, w16, #0x00ff00ff
+01b0: ef 01 10 0b ; add  w15, w15, w16
+01b4: 30 01 0d 8b ; add  x16, x9, x13 ; p01 = src[row0 + sx1*4]
+01b8: f0 03 10 2a ; mov  w16, w16
+01bc: 1f 02 06 eb ; cmp  x16, x6
+01c0: 48 06 00 54 ; b.hi ret_err                 ; -> 0x288
+01c4: 50 68 70 b8 ; ldr  w16, [x2, x16]
+01c8: 11 9e 00 12 ; and  w17, w16, #0x00ff00ff
+01cc: ce 01 11 0b ; add  w14, w14, w17
+01d0: 10 7e 08 53 ; lsr  w16, w16, #8
+01d4: 10 9e 00 12 ; and  w16, w16, #0x00ff00ff
+01d8: ef 01 10 0b ; add  w15, w15, w16
+01dc: 50 01 0c 8b ; add  x16, x10, x12 ; p10 = src[row1 + sx0*4]
+01e0: f0 03 10 2a ; mov  w16, w16
+01e4: 1f 02 06 eb ; cmp  x16, x6
+01e8: 08 05 00 54 ; b.hi ret_err                 ; -> 0x288
+01ec: 50 68 70 b8 ; ldr  w16, [x2, x16]
+01f0: 11 9e 00 12 ; and  w17, w16, #0x00ff00ff
+01f4: ce 01 11 0b ; add  w14, w14, w17
+01f8: 10 7e 08 53 ; lsr  w16, w16, #8
+01fc: 10 9e 00 12 ; and  w16, w16, #0x00ff00ff
+0200: ef 01 10 0b ; add  w15, w15, w16
+0204: 50 01 0d 8b ; add  x16, x10, x13 ; p11 = src[row1 + sx1*4]
+0208: f0 03 10 2a ; mov  w16, w16
+020c: 1f 02 06 eb ; cmp  x16, x6
+0210: c8 03 00 54 ; b.hi ret_err                 ; -> 0x288
+0214: 50 68 70 b8 ; ldr  w16, [x2, x16]
+0218: 11 9e 00 12 ; and  w17, w16, #0x00ff00ff
+021c: ce 01 11 0b ; add  w14, w14, w17
+0220: 10 7e 08 53 ; lsr  w16, w16, #8
+0224: 10 9e 00 12 ; and  w16, w16, #0x00ff00ff
+0228: ef 01 10 0b ; add  w15, w15, w16
+022c: ce 7d 02 53 ; lsr  w14, w14, #2 ; (rb + 2) >> 2 & 0x00ff00ff
+0230: ce 9d 00 12 ; and  w14, w14, #0x00ff00ff
+0234: ef 7d 02 53 ; lsr  w15, w15, #2 ; ((ga + 2) >> 2 & 0x00ff00ff) << 8
+0238: ef 9d 00 12 ; and  w15, w15, #0x00ff00ff
+023c: ef 5d 18 53 ; lsl  w15, w15, #8
+0240: ce 01 0f 2a ; orr  w14, w14, w15 ; packed RGBA8 pixel!
+0244: 90 10 40 b9 ; ldr  w16, [x4, #16] ; tile_x
+0248: 10 02 08 8b ; add  x16, x16, x8 ; ox = tile_x + tx
+024c: 10 f6 7e d3 ; lsl  x16, x16, #2 ; ox * 4
+0250: 10 02 0b 8b ; add  x16, x16, x11 ; dst_off = oy * dst_stride + ox * 4
+0254: f0 03 10 2a ; mov  w16, w16
+0258: 1f 02 05 eb ; cmp  x16, x5 ; <= dst_cap - 4?
+025c: 68 01 00 54 ; b.hi ret_err                 ; -> 0x288
+0260: 0e 68 30 b8 ; str  w14, [x0, x16] ; dst[dst_off] = RGBA8
+0264: 08 05 00 91 ; add  x8, x8, #1
+0268: b6 ff ff 17 ; b    x_lp                    ; -> 0x140
+026c: e7 04 00 91 ; y_nx: add x7, x7, #1
+0270: a1 ff ff 17 ; b    y_lp                    ; -> 0x0f4
+0274: 80 18 40 b9 ; ret_ok: ldr w0, [x4, #24] ; tile_w
+0278: 90 1c 40 b9 ; ldr  w16, [x4, #28] ; tile_h
+027c: 00 7c 10 9b ; mul  x0, x0, x16 ; tile_w * tile_h
+0280: 00 f4 7e d3 ; lsl  x0, x0, #2 ; * 4 = bytes written
+0284: c0 03 5f d6 ; ret
+0288: 00 00 80 92 ; ret_err: movn x0, #0
+028c: c0 03 5f d6 ; ret

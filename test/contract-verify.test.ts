@@ -489,7 +489,7 @@ test("a span with no bound in the tracked domain is refused", () => {
  * is decoded or checked against the allowlist, so those rows read `capacity-overflow` even
  * though the bundle's own profile proves the routine.
  */
-const CATALOG_REFUSALS: { id: string; code: string }[] = [
+const CATALOG_REFUSALS: { id: string; version?: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
   { id: "core-arm64/fmt_i64_dec", code: "contract-unsupported" },
@@ -1129,6 +1129,61 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/light_grid_2d_f32", code: "capacity-overflow" },
   { id: "shade-arm64/light_grid_2d_f32", code: "illegal-memory-access" },
   { id: "phys/pyro_shell_emit_f32", code: "capacity-overflow" },
+  // Phase 1 PR-07 (Compressed PNG codec pipeline: >128B v1 leaf cap on x86-64, multi-region/nested-loop arm64)
+  { id: "png/adam7_deinterlace_row", code: "capacity-overflow" },
+  { id: "png-arm64/adam7_deinterlace_row", code: "illegal-memory-access" },
+  { id: "png/filter_row_adaptive", code: "capacity-overflow" },
+  { id: "png-arm64/filter_row_adaptive", code: "illegal-memory-access" },
+  { id: "png/plte_expand_rgba8", code: "capacity-overflow" },
+  { id: "png-arm64/plte_expand_rgba8", code: "illegal-memory-access" },
+  { id: "png/chunk_stream_iter", code: "capacity-overflow" },
+  { id: "png-arm64/chunk_stream_iter", code: "non-monotone-back-edge" },
+  // Phase 1 PR-08b (JPEG ISLOW FDCT + Huffman Encoder + Progressive Scan Decode: >128B v1 leaf cap on x86-64; 3/3 arm64 prove under v1!)
+  { id: "jpeg/fdct_8x8_islow_i16", code: "capacity-overflow" },
+  { id: "jpeg/huffman_mcu_encode", code: "capacity-overflow" },
+  { id: "jpeg/prog_scan_decode", code: "capacity-overflow" },
+  // Phase 1 PR-08a (Production JPEG core decode pipeline: >128B v1 leaf cap on x86-64; 4/5 arm64 prove under v1!)
+  { id: "jpeg/huffman_table_build", code: "capacity-overflow" },
+  { id: "jpeg/mcu_chroma_resample", code: "capacity-overflow" },
+  { id: "jpeg/idct_8x8_islow_i16", code: "capacity-overflow" },
+  { id: "jpeg/huffman_mcu_decode", code: "capacity-overflow" },
+  { id: "jpeg/marker_scan_parse", code: "capacity-overflow" },
+  { id: "jpeg-arm64/marker_scan_parse", code: "non-monotone-back-edge" },
+  // Phase 0 PR-02c (AArch64 ports: 4-deep A-Trous loop, `(w*h)*4` raster span, & >256B `zerolang-leaf-arm64-v1` PNG encoders)
+  { id: "img-arm64/denoise_atrous", code: "non-monotone-back-edge" },
+  { id: "img-arm64/write_png_stored", code: "capacity-overflow" },
+  { id: "img-arm64/write_png_stream", code: "capacity-overflow" },
+  { id: "rast-arm64/tri_raster_z", code: "illegal-memory-access" },
+  // Phase 1 PR-09 (GIF89a LZW + compositor & QOI codec)
+  { id: "img/qoi_decode_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/qoi_decode_rgba", code: "non-monotone-back-edge" },
+  { id: "img/qoi_encode_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/qoi_encode_rgba", code: "non-monotone-back-edge" },
+  { id: "img/gif_lzw_decode", code: "capacity-overflow" },
+  { id: "img-arm64/gif_lzw_decode", code: "non-monotone-back-edge" },
+  { id: "img/gif_lzw_encode", code: "capacity-overflow" },
+  { id: "img-arm64/gif_lzw_encode", code: "non-monotone-back-edge" },
+  { id: "img/gif_frame_composite_rgba", code: "capacity-overflow" },
+  { id: "img-arm64/gif_frame_composite_rgba", code: "illegal-memory-access" },
+  // Phase 1 PR-06 (RFC 1950+1951 DEFLATE inflate: >128B v1 leaf cap on x86-64, AArch64 LZ77 index sub+zero-extend)
+  { id: "compress/huff_canon_build", code: "capacity-overflow" },
+  { id: "compress/zlib_stream_frame", code: "capacity-overflow" },
+  { id: "compress-arm64/zlib_stream_frame", code: "illegal-memory-access" },
+  { id: "compress/deflate_inflate_stream", code: "capacity-overflow" },
+  { id: "compress-arm64/deflate_inflate_stream", code: "illegal-memory-access" },
+  // Phase 1 PR-10a (RFC 6386 VP8/WebP keyframe core: 4/5 arm64 bundles prove under v1!)
+  { id: "img/vp8_idct4x4_wht", code: "capacity-overflow" },
+  { id: "img/vp8_bool_decode", code: "capacity-overflow" },
+  { id: "img-arm64/vp8_bool_decode", code: "illegal-memory-access" },
+  { id: "img/webp_riff_vp8_parse", code: "capacity-overflow" },
+  { id: "img/vp8_intra_pred_16x16_4x4", code: "capacity-overflow" },
+  { id: "img/vp8_loop_filter_mb", code: "capacity-overflow" },
+  // Phase 0 PR-04 (@0.0.1 tiled/strided cap-lifted AArch64 variants whose @0.0.0 predecessors proved under v1)
+  { id: "audio-arm64/resample_polyphase_f32", version: "0.0.1", code: "illegal-memory-access" },
+  { id: "img-arm64/blur_box_1d_u8", version: "0.0.1", code: "illegal-memory-access" },
+  { id: "phys-arm64/grid2d_advect_f32", version: "0.0.1", code: "non-monotone-back-edge" },
+  { id: "phys-arm64/grid2d_project_jacobi_f32", version: "0.0.1", code: "non-monotone-back-edge" },
+  { id: "video-arm64/perspective_warp_u8", version: "0.0.1", code: "illegal-memory-access" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -1189,10 +1244,11 @@ test("the contract engine proves every catalog routine the boundary table accept
       assert.equal(result.code, "capacity-overflow", bundle.id + ": " + result.message);
       assert.equal(result.instructions.length, 0, bundle.id + " must be refused before decoding");
     }
-    let refusal: { id: string; code: string } | null = null;
+    let refusal: { id: string; version?: string; code: string } | null = null;
     for (const entry of CATALOG_REFUSALS) {
-      if (entry.id === bundle.id) {
-        refusal = entry;
+      const e = entry as { id: string; version?: string; code: string };
+      if (e.id === bundle.id && (e.version === undefined || e.version === validated.value.version)) {
+        refusal = e;
       }
     }
     if (refusal === null) {

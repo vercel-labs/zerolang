@@ -125,10 +125,13 @@
       "files": {
         "intent.md": "sha256:3f876bdd5259f98feb8451cb0684eb1ea7c0ed5cd1bca816662a2120f8f2f702",
         "tests/public.json": "sha256:3282e5d1eb391e7cf89d323cc562d2272c838eb7478faea6f8a779d38924a360",
-        "x86_64/code.hex": "sha256:a5ee09bfe21f4bcec3219c4c8938fa953ae5d8ddb36d223ae41bb1650527e2eb"
+        "x86_64/code.hex": "sha256:a5ee09bfe21f4bcec3219c4c8938fa953ae5d8ddb36d223ae41bb1650527e2eb",
+        "x86_64/proof.json": "sha256:9754e668b16e71910630e76e4cbb818ce48dbc29e4b732bdc33d0b6ac64da5bf",
+        "x86_64/spec.json": "sha256:92e37c16429a61078416f7719522daa22cceeecef5f524179a4b1805ee991026"
       },
-      "bundle_digest": "sha256:80e3ab18cce77321bb29cabe2450ff5df11802295fb6c21cddd308cec97e42a2",
-      "tests_digest": "sha256:ebd076c0ec2ada658dc774f3638664595fcfdd1fb4c16d3f224c74cbf917dd10"
+      "bundle_digest": "sha256:bf0b5432741906fce2be634bd2cc1cf14034c1661f8f44be54f9b2e89f4aace2",
+      "tests_digest": "sha256:ebd076c0ec2ada658dc774f3638664595fcfdd1fb4c16d3f224c74cbf917dd10",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free x86_64): bit-exact ASS/SSA Dialogue parser (len>=38 & 'Dialogue:' header enforcement, start<=end<=35999990ms, layer<=999999, exact layer=0 witness, text_off>=39 & text_off+text_len<=len, reserved==0, frame_outside(out,0,24), mem_unchanged_all on -1)."
     },
     "arm64": {
       "id": "caption-arm64/ass_dialogue_parse",
@@ -265,11 +268,14 @@
       },
       "files": {
         "arm64/code.hex": "sha256:fdd88eb0a13300d8d4d94a959eb24c51915f829d3a1632d45ac4314971f16ead",
+        "arm64/proof.json": "sha256:0563f61d0d84884439c5acb8b437866ae756983e949dc11a5f868675aa9e79b0",
+        "arm64/spec.json": "sha256:83803f176b7c12860875c4c2e2a9725da6d4035bed59e222974c6a5cd091ff5d",
         "intent.md": "sha256:3f876bdd5259f98feb8451cb0684eb1ea7c0ed5cd1bca816662a2120f8f2f702",
         "tests/public.json": "sha256:3282e5d1eb391e7cf89d323cc562d2272c838eb7478faea6f8a779d38924a360"
       },
-      "bundle_digest": "sha256:84270a65bf1f6e086314cdd2bbe59f35df8ed259d81dd7e152d2e5bae95acd69",
-      "tests_digest": "sha256:ebd076c0ec2ada658dc774f3638664595fcfdd1fb4c16d3f224c74cbf917dd10"
+      "bundle_digest": "sha256:e67da2a9bf059107d5a71f7911e376824e527142db905b31be9399ce7ed8464b",
+      "tests_digest": "sha256:ebd076c0ec2ada658dc774f3638664595fcfdd1fb4c16d3f224c74cbf917dd10",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free arm64): bit-exact ASS/SSA Dialogue parser (len>=38 & 'Dialogue:' header enforcement, start<=end<=35999990ms, layer<=999999, exact layer=0 witness, text_off>=39 & text_off+text_len<=len, reserved==0, frame_outside(out,0,24), mem_unchanged_all on -1)."
     },
     "wasm32": {
       "id": "caption-wasm/ass_dialogue_parse",
@@ -323,10 +329,13 @@
       "files": {
         "intent.md": "sha256:3f876bdd5259f98feb8451cb0684eb1ea7c0ed5cd1bca816662a2120f8f2f702",
         "wasm32/code.hex": "sha256:2633fefa8d6dca340ebf21e403fe70d3779f2e0b6d0aa09661ed743dd5c861bb",
+        "wasm32/proof.json": "sha256:42814afee9fb0b2ceb961018573658158d1708f79c92fe5207dc5272d7175a17",
+        "wasm32/spec.json": "sha256:7f2a6f505212017775457d1709f8f01ab378d803c54478e254fd738c1e2a0797",
         "wasm32/tests/public.json": "sha256:826052a30dad326c5813dfcb6a917b87c6aeb86f5cb3b3bfb8d27598bd947c7e"
       },
-      "bundle_digest": "sha256:862175ae744a890dfee977b799dae245752f32cff09d6589150868b27a578b00",
-      "tests_digest": "sha256:9978db28a46f639d777be5c4d5c31772d1ee3ce5f4bb8d8913c419e838cc440e"
+      "bundle_digest": "sha256:4a5211641137a4f8582277a1706c7a16efd990671711da10e51da3abebbef4e4",
+      "tests_digest": "sha256:9978db28a46f639d777be5c4d5c31772d1ee3ce5f4bb8d8913c419e838cc440e",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32): bit-exact ASS/SSA Dialogue parser (OOB/len/header enforcement, start<=end<=35999990ms, layer<=999999, exact layer=0 witness, text_off>=39 & text_off+text_len<=len, reserved==0, frame_outside(out,0,24), mem_unchanged_all on -1)."
     }
   }
 }

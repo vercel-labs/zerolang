@@ -1,0 +1,128 @@
+0000: 06 00 80 d2 ; movz x6, #0
+0004: 06 20 a0 f2 ; movk x6, #0x0100, lsl #16 ; x6 = 16777216 (16 MiB)
+0008: 3f 00 06 eb ; cmp  x1, x6 ; dst_cap <= 16 MiB?
+000c: 68 0f 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0010: 7f 00 06 eb ; cmp  x3, x6 ; src_len <= 16 MiB?
+0014: 28 0f 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0018: a7 00 40 b9 ; ldr  w7, [x5, #0] ; x7 = src_w
+001c: a8 04 40 b9 ; ldr  w8, [x5, #4] ; x8 = src_h
+0020: c7 0e 00 b4 ; cbz  x7, ret_err             ; -> 0x1f8
+0024: ff 04 40 f1 ; cmp  x7, #4096
+0028: 88 0e 00 54 ; b.hi ret_err                 ; -> 0x1f8
+002c: 68 0e 00 b4 ; cbz  x8, ret_err             ; -> 0x1f8
+0030: 1f 05 40 f1 ; cmp  x8, #4096
+0034: 28 0e 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0038: a9 08 40 b9 ; ldr  w9, [x5, #8] ; x9 = src_stride
+003c: aa 0c 40 b9 ; ldr  w10, [x5, #12] ; x10 = dst_stride
+0040: 3f 01 07 eb ; cmp  x9, x7
+0044: a3 0d 00 54 ; b.lo ret_err                 ; -> 0x1f8
+0048: 3f 01 06 eb ; cmp  x9, x6
+004c: 68 0d 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0050: 0b 05 00 d1 ; sub  x11, x8, #1
+0054: 6b 7d 09 9b ; mul  x11, x11, x9
+0058: 6b 01 07 8b ; add  x11, x11, x7
+005c: 7f 01 03 eb ; cmp  x11, x3 ; (src_h-1)*src_stride + src_w <= src_len
+0060: c8 0c 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0064: ab 10 40 b9 ; ldr  w11, [x5, #16] ; tile_x
+0068: ac 14 40 b9 ; ldr  w12, [x5, #20] ; tile_y
+006c: ad 18 40 b9 ; ldr  w13, [x5, #24] ; tile_w
+0070: ae 1c 40 b9 ; ldr  w14, [x5, #28] ; tile_h
+0074: 2d 0c 00 b4 ; cbz  x13, ret_err            ; -> 0x1f8
+0078: 0e 0c 00 b4 ; cbz  x14, ret_err            ; -> 0x1f8
+007c: 6f 01 0d 8b ; add  x15, x11, x13 ; tile_x_end <= 4096
+0080: ff 05 40 f1 ; cmp  x15, #4096
+0084: a8 0b 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0088: 90 01 0e 8b ; add  x16, x12, x14 ; tile_y_end <= 4096
+008c: 1f 06 40 f1 ; cmp  x16, #4096
+0090: 48 0b 00 54 ; b.hi ret_err                 ; -> 0x1f8
+0094: 5f 01 0f eb ; cmp  x10, x15 ; dst_stride >= tile_x_end
+0098: 03 0b 00 54 ; b.lo ret_err                 ; -> 0x1f8
+009c: 5f 01 06 eb ; cmp  x10, x6
+00a0: c8 0a 00 54 ; b.hi ret_err                 ; -> 0x1f8
+00a4: 10 06 00 d1 ; sub  x16, x16, #1
+00a8: 10 7e 0a 9b ; mul  x16, x16, x10
+00ac: 10 02 0f 8b ; add  x16, x16, x15
+00b0: 1f 02 01 eb ; cmp  x16, x1 ; (tile_y_end-1)*dst_stride + tile_x_end <= dst_cap
+00b4: 28 0a 00 54 ; b.hi ret_err                 ; -> 0x1f8
+00b8: 06 00 80 d2 ; movz x6, #0 ; x6 = ty = 0..tile_h-1
+00bc: af 1c 40 b9 ; y_lp: ldr w15, [x5, #28]
+00c0: df 00 0f eb ; cmp  x6, x15
+00c4: 22 09 00 54 ; b.hs ret_ok                  ; -> 0x1e8
+00c8: df 04 40 f1 ; cmp  x6, #4096
+00cc: 62 09 00 54 ; b.hs ret_err                 ; -> 0x1f8
+00d0: af 14 40 b9 ; ldr  w15, [x5, #20] ; tile_y
+00d4: eb 01 06 8b ; add  x11, x15, x6 ; x11 = oy
+00d8: b0 0c 40 b9 ; ldr  w16, [x5, #12] ; dst_stride
+00dc: 6c 7d 10 9b ; mul  x12, x11, x16 ; x12 = dst_row = oy * dst_stride
+00e0: 0d 00 80 d2 ; movz x13, #0 ; x13 = tx = 0..tile_w-1
+00e4: af 18 40 b9 ; x_lp: ldr w15, [x5, #24]
+00e8: bf 01 0f eb ; cmp  x13, x15
+00ec: a2 07 00 54 ; b.hs y_nx                    ; -> 0x1e0
+00f0: bf 05 40 f1 ; cmp  x13, #4096
+00f4: 22 08 00 54 ; b.hs ret_err                 ; -> 0x1f8
+00f8: af 10 40 b9 ; ldr  w15, [x5, #16] ; tile_x
+00fc: ee 01 0d 8b ; add  x14, x15, x13 ; x14 = ox
+0100: 8f 18 80 b9 ; ldrsw x15, [x4, #24] ; m6
+0104: ef 7d 0e 9b ; mul  x15, x15, x14
+0108: 90 1c 80 b9 ; ldrsw x16, [x4, #28] ; m7
+010c: 10 7e 0b 9b ; mul  x16, x16, x11
+0110: ef 01 10 8b ; add  x15, x15, x16
+0114: 90 20 80 b9 ; ldrsw x16, [x4, #32] ; m8
+0118: ef 01 10 8b ; add  x15, x15, x16 ; x15 = w_den (Q16.16)
+011c: 2f 05 00 b4 ; cbz  x15, put_zero           ; -> 0x1c0
+0120: 90 00 80 b9 ; ldrsw x16, [x4, #0] ; m0 * ox + m1 * oy + m2 -> nx
+0124: 10 7e 0e 9b ; mul  x16, x16, x14
+0128: 91 04 80 b9 ; ldrsw x17, [x4, #4]
+012c: 31 7e 0b 9b ; mul  x17, x17, x11
+0130: 10 02 11 8b ; add  x16, x16, x17
+0134: 91 08 80 b9 ; ldrsw x17, [x4, #8]
+0138: 10 02 11 8b ; add  x16, x16, x17
+013c: 10 be 70 d3 ; lsl  x16, x16, #16 ; nx << 16
+0140: 10 0e cf 9a ; sdiv x16, x16, x15 ; Q16.16 sx
+0144: 11 00 90 d2 ; movz x17, #32768
+0148: 10 02 11 8b ; add  x16, x16, x17
+014c: 10 fe 50 93 ; asr  x16, x16, #16 ; ix = round(sx)
+0150: 1f 02 00 f1 ; cmp  x16, #0
+0154: 6b 03 00 54 ; b.lt put_zero                ; -> 0x1c0
+0158: 1f 02 07 eb ; cmp  x16, x7 ; ix < src_w?
+015c: 22 03 00 54 ; b.hs put_zero                ; -> 0x1c0
+0160: ea 03 10 aa ; mov  x10, x16 ; x10 = ix! (dst_stride lives in [x5,#12])
+0164: 90 0c 80 b9 ; ldrsw x16, [x4, #12] ; m3 * ox + m4 * oy + m5 -> ny
+0168: 10 7e 0e 9b ; mul  x16, x16, x14
+016c: 91 10 80 b9 ; ldrsw x17, [x4, #16]
+0170: 31 7e 0b 9b ; mul  x17, x17, x11
+0174: 10 02 11 8b ; add  x16, x16, x17
+0178: 91 14 80 b9 ; ldrsw x17, [x4, #20]
+017c: 10 02 11 8b ; add  x16, x16, x17
+0180: 10 be 70 d3 ; lsl  x16, x16, #16 ; ny << 16
+0184: 10 0e cf 9a ; sdiv x16, x16, x15 ; Q16.16 sy
+0188: 11 00 90 d2 ; movz x17, #32768
+018c: 10 02 11 8b ; add  x16, x16, x17
+0190: 10 fe 50 93 ; asr  x16, x16, #16 ; iy = round(sy)
+0194: 1f 02 00 f1 ; cmp  x16, #0
+0198: 4b 01 00 54 ; b.lt put_zero                ; -> 0x1c0
+019c: 1f 02 08 eb ; cmp  x16, x8 ; iy < src_h?
+01a0: 02 01 00 54 ; b.hs put_zero                ; -> 0x1c0
+01a4: 10 7e 09 9b ; mul  x16, x16, x9 ; iy * src_stride
+01a8: 10 02 0a 8b ; add  x16, x16, x10 ; src_off = iy * src_stride + ix
+01ac: f0 03 10 2a ; mov  w16, w16
+01b0: 1f 02 03 eb ; cmp  x16, x3 ; < src_len?
+01b4: 62 00 00 54 ; b.hs put_zero                ; -> 0x1c0
+01b8: 50 68 70 38 ; ldrb w16, [x2, x16] ; px = src[src_off]
+01bc: 02 00 00 14 ; b    st_px                   ; -> 0x1c4
+01c0: 10 00 80 d2 ; put_zero: movz x16, #0
+01c4: 91 01 0e 8b ; st_px: add x17, x12, x14 ; dst_off = dst_row + ox
+01c8: f1 03 11 2a ; mov  w17, w17
+01cc: 3f 02 01 eb ; cmp  x17, x1 ; < dst_cap?
+01d0: 42 01 00 54 ; b.hs ret_err                 ; -> 0x1f8
+01d4: 10 68 31 38 ; strb w16, [x0, x17] ; dst[dst_off] = px
+01d8: ad 05 00 91 ; add  x13, x13, #1
+01dc: c2 ff ff 17 ; b    x_lp                    ; -> 0x0e4
+01e0: c6 04 00 91 ; y_nx: add x6, x6, #1
+01e4: b6 ff ff 17 ; b    y_lp                    ; -> 0x0bc
+01e8: a0 18 40 b9 ; ret_ok: ldr w0, [x5, #24] ; tile_w
+01ec: b0 1c 40 b9 ; ldr  w16, [x5, #28] ; tile_h
+01f0: 00 7c 10 9b ; mul  x0, x0, x16 ; return tile_w * tile_h
+01f4: c0 03 5f d6 ; ret
+01f8: 00 00 80 92 ; ret_err: movn x0, #0
+01fc: c0 03 5f d6 ; ret

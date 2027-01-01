@@ -110,6 +110,7 @@ type WasmSelectArm = {
   declCount: number;
   assertCount: number;
   pathSnapshot: string[];
+  insns?: number[];
 };
 
 type WasmCallPrecondCheck = {
@@ -526,6 +527,14 @@ function i8x16AllTrue(v: string): string {
     parts.push("(not (= ((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + v + ") #x00))");
   }
   return "(ite (and " + parts.join(" ") + ") #x00000001 #x00000000)";
+}
+
+function i32Clz(x: string): string {
+  let acc = bv32(32);
+  for (let i = 0; i <= 31; i++) {
+    acc = "(ite (= ((_ extract " + String(i) + " " + String(i) + ") " + x + ") #b1) " + bv32(31 - i) + " " + acc + ")";
+  }
+  return acc;
 }
 
 function i32Ctz(x: string): string {
@@ -1654,6 +1663,15 @@ function stepWasmInsn(
   if (m === "i64.eqz") {
     const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i64.eqz underflow" };
     s.stack.push({ type: "i32", expr: "(ite (= " + a.expr + " #x0000000000000000) #x00000001 #x00000000)" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32.clz") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32.clz underflow" };
+    const sharedArg = shareWasmExpr(s, "i32", a.expr, prefix);
+    if (sharedArg === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    const sharedRes = shareWasmExpr(s, "i32", i32Clz(sharedArg), prefix);
+    if (sharedRes === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: sharedRes });
     return { ok: true, next: [s] };
   }
   if (m === "i32.ctz") {
@@ -4017,6 +4035,223 @@ export function resolveWasmFuncBody(
   return { ok: true, body: mod.codes[defIdx] as WasmDecodedCodeBody, funcType, funcIndex: chosenIdx };
 }
 
+const MAX_PURE_IF_DIAMOND_INSNS = 48;
+
+function isPureIfDiamondMnemonic(m: string): boolean {
+  return (
+    m === "nop" || m === "drop" ||
+    m === "local.get" || m === "local.set" || m === "local.tee" ||
+    m === "i32.const" || m === "i64.const" ||
+    m === "i32.eqz" || m === "i64.eqz" || m === "i32.clz" || m === "i32.ctz" || m === "i64.ctz" ||
+    m === "i32.wrap_i64" || m === "i64.extend_i32_u" || m === "i64.extend_i32_s" ||
+    m === "i32.add" || m === "i32.sub" || m === "i32.mul" || m === "i32.and" || m === "i32.or" || m === "i32.xor" ||
+    m === "i32.shl" || m === "i32.shr_u" || m === "i32.shr_s" ||
+    m === "i64.add" || m === "i64.sub" || m === "i64.mul" || m === "i64.and" || m === "i64.or" || m === "i64.xor" ||
+    m === "i64.shl" || m === "i64.shr_u" || m === "i64.shr_s" ||
+    m === "i32.eq" || m === "i32.ne" || m === "i32.lt_s" || m === "i32.lt_u" || m === "i32.gt_s" || m === "i32.gt_u" ||
+    m === "i32.le_s" || m === "i32.le_u" || m === "i32.ge_s" || m === "i32.ge_u" ||
+    m === "i64.eq" || m === "i64.ne" || m === "i64.lt_s" || m === "i64.lt_u" || m === "i64.gt_s" || m === "i64.gt_u" ||
+    m === "i64.le_s" || m === "i64.le_u" || m === "i64.ge_s" || m === "i64.ge_u"
+  );
+}
+
+function stackValStructurallyEqual(a: StackVal, b: StackVal): boolean {
+  if (a.type !== b.type || a.expr !== b.expr) return false;
+  if (a.lanes === undefined && b.lanes === undefined) return true;
+  if (a.lanes === undefined || b.lanes === undefined || a.lanes.length !== b.lanes.length) return false;
+  for (let i = 0; i < a.lanes.length; i++) {
+    if (a.lanes[i] !== b.lanes[i]) return false;
+  }
+  return true;
+}
+
+function isScalarUnlanedStackVal(v: StackVal): boolean {
+  return (v.type === "i32" || v.type === "i64") && v.lanes === undefined;
+}
+
+/**
+ * Exact, side-effect-free `ite`-merge for short straight-line Wasm `if ... [else ...] end` diamonds.
+ * Avoids 2^N symbolic path blowup on sequential scalar bitmask / local-update guards while
+ * preserving exact bitvector semantics and exact `selectArms` path-coverage feasibility queries.
+ */
+function tryMergePureWasmIfDiamond(
+  st: WasmSymState,
+  curIdx: number,
+  insns: readonly WasmInsn[],
+  cfg: CfgMap,
+  stopIndices: Set<number>,
+  memBytes: number,
+  funcResultCount: number,
+  modTypes: readonly WasmFuncType[],
+  prefix: string,
+  isMemory64: boolean,
+  fpModel: WasmFpModel,
+  conditionalMode: boolean,
+  relyGuarantee: WasmRelyGuaranteeSpec | null,
+  wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null,
+): { matched: false } | { matched: true; result: { ok: true; next: WasmSymState[] } | { ok: false; code: string; message: string } } {
+  const ins = insns[curIdx] as WasmInsn;
+  const endIdx = cfg.endOf.get(curIdx);
+  if (endIdx === undefined || st.stack.length < 1) return { matched: false };
+  if (endIdx - curIdx > MAX_PURE_IF_DIAMOND_INSNS) return { matched: false };
+  const elseIdx = cfg.elseOf.get(curIdx) ?? -1;
+  const ar = resolveBlockArity(ins, modTypes);
+  if (!ar.ok || (ar.arity !== 0 && ar.arity !== 1)) return { matched: false };
+  const arity = ar.arity;
+
+  const thenInsns: number[] = [];
+  const elseInsns: number[] = [];
+  for (let k = curIdx + 1; k < endIdx; k++) {
+    if (stopIndices.has(k)) return { matched: false };
+    if (k === elseIdx) continue;
+    const kins = insns[k] as WasmInsn;
+    const km = kins.mnemonic;
+    if (!isPureIfDiamondMnemonic(km)) return { matched: false };
+    // Refuse merging any diamond that touches a non-scalar / lane-backed (e.g. v128) local.
+    if (km === "local.get" || km === "local.set" || km === "local.tee") {
+      if (kins.imm.kind !== "u32") return { matched: false };
+      const lv = st.locals[kins.imm.value];
+      if (lv === undefined || !isScalarUnlanedStackVal(lv)) return { matched: false };
+    }
+    if (!isWasmStructuralDelimiter(kins.opcode)) {
+      if (elseIdx < 0 || k < elseIdx) thenInsns.push(kins.offset);
+      else elseInsns.push(kins.offset);
+    }
+  }
+
+  const cond = st.stack[st.stack.length - 1] as StackVal;
+  if (cond.type !== "i32") return { matched: false };
+  const baseStack = st.stack.slice(0, st.stack.length - 1);
+  const expectedHeight = baseStack.length + arity;
+
+  // Run then-arm [curIdx + 1 .. thenEnd)
+  const thenEnd = elseIdx >= 0 ? elseIdx : endIdx;
+  let tSt = cloneState(st);
+  tSt.stack = baseStack.slice();
+  const prevTrapLen = tSt.trapChecks.length;
+  for (let k = curIdx + 1; k < thenEnd; k++) {
+    const r = stepWasmInsn(
+      tSt, k, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64,
+      false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees,
+    );
+    if (!r.ok) return { matched: true, result: r };
+    if (r.next.length !== 1) return { matched: false };
+    tSt = r.next[0] as WasmSymState;
+    if (tSt.trapChecks.length !== prevTrapLen || tSt.loc.kind !== "at") return { matched: false };
+    if (!internStepState(tSt, tSt.path.length, prevTrapLen, prefix, isMemory64)) {
+      return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during execution" } };
+    }
+  }
+  if (tSt.stack.length !== expectedHeight) return { matched: false };
+
+  // Run else-arm [elseIdx + 1 .. endIdx) on a state that inherits tSt's SSA decls/asserts/cache/budget so temp IDs stay unique.
+  let fSt = cloneState(st);
+  fSt.stack = baseStack.slice();
+  fSt.extraDecls = tSt.extraDecls.slice();
+  fSt.extraAsserts = tSt.extraAsserts.slice();
+  fSt.termCache = new Map<string, string>(tSt.termCache);
+  fSt.nextFillId = tSt.nextFillId;
+  fSt.termBudget = { remaining: tSt.termBudget.remaining };
+  if (elseIdx >= 0) {
+    for (let k = elseIdx + 1; k < endIdx; k++) {
+      const r = stepWasmInsn(
+        fSt, k, insns, cfg, memBytes, funcResultCount, modTypes, prefix, isMemory64,
+        false, false, "main", false, fpModel, conditionalMode, relyGuarantee, wasmCallees,
+      );
+      if (!r.ok) return { matched: true, result: r };
+      if (r.next.length !== 1) return { matched: false };
+      fSt = r.next[0] as WasmSymState;
+      if (fSt.trapChecks.length !== prevTrapLen || fSt.loc.kind !== "at") return { matched: false };
+      if (!internStepState(fSt, fSt.path.length, prevTrapLen, prefix, isMemory64)) {
+        return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded during execution" } };
+      }
+    }
+  }
+  if (fSt.stack.length !== expectedHeight) return { matched: false };
+  if (fSt.mem !== tSt.mem || fSt.locals.length !== tSt.locals.length) return { matched: false };
+
+  // Ensure every changed local and optional result is scalar i32/i64 (never lane-backed / v128),
+  // using full structural comparison (including `lanes`) so lane-backed v128 values with empty `expr`
+  // can never appear equal across arms.
+  for (let li = 0; li < tSt.locals.length; li++) {
+    const tl = tSt.locals[li] as StackVal;
+    const fl = fSt.locals[li] as StackVal;
+    if (tl.type !== fl.type) return { matched: false };
+    if (!stackValStructurallyEqual(tl, fl) && (!isScalarUnlanedStackVal(tl) || !isScalarUnlanedStackVal(fl))) {
+      return { matched: false };
+    }
+  }
+  if (arity === 1) {
+    const tr = tSt.stack[expectedHeight - 1] as StackVal;
+    const fr = fSt.stack[expectedHeight - 1] as StackVal;
+    if (tr.type !== fr.type || !isScalarUnlanedStackVal(tr) || !isScalarUnlanedStackVal(fr)) {
+      return { matched: false };
+    }
+  }
+
+  // Merge into one exact symbolic state using hash-consed `ite`s.
+  const merged = cloneState(fSt);
+  const elseCond = "(= " + cond.expr + " " + bv32(0) + ")";
+  const condTrue = "(not " + elseCond + ")";
+  merged.selectConds.push({
+    image_offset: ins.offset,
+    insn_index: curIdx,
+    condExpr: condTrue,
+    declCount: merged.extraDecls.length,
+  });
+  if (!merged.overApproximated) {
+    merged.selectArms.push({
+      image_offset: ins.offset,
+      arm: 0,
+      cond: elseCond,
+      declCount: merged.extraDecls.length,
+      assertCount: merged.extraAsserts.length,
+      pathSnapshot: merged.path.slice(),
+      insns: elseInsns,
+    });
+    merged.selectArms.push({
+      image_offset: ins.offset,
+      arm: 1,
+      cond: condTrue,
+      declCount: merged.extraDecls.length,
+      assertCount: merged.extraAsserts.length,
+      pathSnapshot: merged.path.slice(),
+      insns: thenInsns,
+    });
+  } else {
+    merged.approxArms.push({ image_offset: ins.offset, arm: 0 });
+    merged.approxArms.push({ image_offset: ins.offset, arm: 1 });
+  }
+
+  for (let li = 0; li < tSt.locals.length; li++) {
+    const tl = tSt.locals[li] as StackVal;
+    const fl = fSt.locals[li] as StackVal;
+    if (!stackValStructurallyEqual(tl, fl)) {
+      const sh = shareWasmExpr(merged, tl.type, "(ite " + condTrue + " " + tl.expr + " " + fl.expr + ")", prefix);
+      if (sh === null) {
+        return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" } };
+      }
+      merged.locals[li] = { type: tl.type, expr: sh };
+    }
+  }
+  merged.stack = baseStack.slice();
+  if (arity === 1) {
+    const tr = tSt.stack[expectedHeight - 1] as StackVal;
+    const fr = fSt.stack[expectedHeight - 1] as StackVal;
+    if (stackValStructurallyEqual(tr, fr)) {
+      merged.stack.push(tr);
+    } else {
+      const sh = shareWasmExpr(merged, tr.type, "(ite " + condTrue + " " + tr.expr + " " + fr.expr + ")", prefix);
+      if (sh === null) {
+        return { matched: true, result: { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" } };
+      }
+      merged.stack.push({ type: tr.type, expr: sh });
+    }
+  }
+  merged.loc = { kind: "at", idx: endIdx + 1 };
+  return { matched: true, result: { ok: true, next: [merged] } };
+}
+
 function runWasmAcyclic(
   insns: readonly WasmInsn[],
   cfg: CfgMap,
@@ -4081,25 +4316,68 @@ function runWasmAcyclic(
     nextSeen.add(idx);
     const prevPathLen = st.path.length;
     const prevTrapLen = st.trapChecks.length;
-    const stepped = stepWasmInsn(
-      st,
-      idx,
-      insns,
-      cfg,
-      memBytes,
-      funcResultCount,
-      modTypes,
-      prefix,
-      isMemory64,
-      allowThreads,
-      interferenceHavoc,
-      blockingContext,
-      mem0IsShared,
-      fpModel,
-      conditionalMode,
-      relyGuarantee,
-      wasmCallees,
-    );
+    let stepped: { ok: true; next: WasmSymState[] } | { ok: false; code: string; message: string };
+    if (curIns.mnemonic === "if" && !allowThreads && !mem0IsShared && st.relaxedChoices.length === 0) {
+      const mergedIf = tryMergePureWasmIfDiamond(
+        st,
+        idx,
+        insns,
+        cfg,
+        stopIndices,
+        memBytes,
+        funcResultCount,
+        modTypes,
+        prefix,
+        isMemory64,
+        fpModel,
+        conditionalMode,
+        relyGuarantee,
+        wasmCallees,
+      );
+      if (mergedIf.matched) {
+        stepped = mergedIf.result;
+      } else {
+        stepped = stepWasmInsn(
+          st,
+          idx,
+          insns,
+          cfg,
+          memBytes,
+          funcResultCount,
+          modTypes,
+          prefix,
+          isMemory64,
+          allowThreads,
+          interferenceHavoc,
+          blockingContext,
+          mem0IsShared,
+          fpModel,
+          conditionalMode,
+          relyGuarantee,
+          wasmCallees,
+        );
+      }
+    } else {
+      stepped = stepWasmInsn(
+        st,
+        idx,
+        insns,
+        cfg,
+        memBytes,
+        funcResultCount,
+        modTypes,
+        prefix,
+        isMemory64,
+        allowThreads,
+        interferenceHavoc,
+        blockingContext,
+        mem0IsShared,
+        fpModel,
+        conditionalMode,
+        relyGuarantee,
+        wasmCallees,
+      );
+    }
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
       const ns = stepped.next[i] as WasmSymState;
@@ -5591,7 +5869,12 @@ function emitWasmProofVcsImpl(
           const sk = String(sa.image_offset) + ":" + String(sa.arm) + ":" + createHash("sha256").update(sSmt2).digest("hex");
           if (!seenSelectKeys.has(sk)) {
             seenSelectKeys.add(sk);
-            selectArmQueries.push({ image_offset: sa.image_offset, arm: sa.arm, smt2: sSmt2 });
+            selectArmQueries.push({
+              image_offset: sa.image_offset,
+              arm: sa.arm,
+              smt2: sSmt2,
+              insns: sa.insns,
+            });
           }
         } else {
           mayReachViaCutpointOrApprox.push({ image_offset: sa.image_offset, arm: sa.arm });

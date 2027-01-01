@@ -1,7 +1,7 @@
-0000: c5 1b 00 34 ; cbz  w5, ret_zero_early      ; -> 0x378
+0000: a5 1d 00 34 ; cbz  w5, ret_zero_early      ; -> 0x3b4
 0004: ed ff 9f 52 ; movz w13, #0xffff
 0008: bf 00 0d 6b ; cmp  w5, w13 ; n_tris > 65535?
-000c: 68 1b 00 54 ; b.hi ret_zero_early          ; -> 0x378
+000c: 48 1d 00 54 ; b.hi ret_zero_early          ; -> 0x3b4
 0010: e5 03 05 2a ; mov  w5, w5 ; zero-extend n_tris into x5
 0014: a6 f8 7f d3 ; lsl  x6, x5, #1 ; x6 = max_nodes = 2 * n_tris
 0018: a7 f4 7e d3 ; lsl  x7, x5, #2 ; x7 = iter_budget = 4 * n_tris
@@ -24,12 +24,12 @@
 005c: b8 01 27 1e ; fmov s24, w13 ; s24 = 1.0 + 4 ULP
 0060: 9f 00 00 b9 ; str  wzr, [x4, #0] ; stack_buf[0] = 0 (root node)
 0064: 28 00 80 d2 ; movz x8, #1 ; x8 = sp_idx = 1
-0068: 48 14 00 b4 ; main_loop: cbz x8, done_trav ; -> 0x2f0
+0068: 28 16 00 b4 ; main_loop: cbz x8, done_trav ; -> 0x32c
 006c: 08 05 00 d1 ; sub  x8, x8, #1 ; pop sp_idx
-0070: 07 14 00 b4 ; cbz  x7, done_trav           ; -> 0x2f0
+0070: e7 15 00 b4 ; cbz  x7, done_trav           ; -> 0x32c
 0074: e7 04 00 d1 ; sub  x7, x7, #1 ; budget--
 0078: 1f 01 01 f1 ; cmp  x8, #64 ; prove x8 < 64 for stack_buf[x8]
-007c: a2 13 00 54 ; b.hs done_trav               ; -> 0x2f0
+007c: 82 15 00 54 ; b.hs done_trav               ; -> 0x32c
 0080: 8d 78 68 b8 ; ldr  w13, [x4, x8, lsl #2] ; node_idx = stack_buf[x8]
 0084: bf 01 06 eb ; cmp  x13, x6 ; node_idx < 2*n_tris?
 0088: 02 ff ff 54 ; b.hs main_loop               ; -> 0x068
@@ -43,182 +43,197 @@
 00a8: 84 dc 32 6e ; fmul v4.4s, v4.4s, v18.4s ; * inv_dir -> t1
 00ac: 65 f4 a4 4e ; fmin v5.4s, v3.4s, v4.4s ; NaN-propagating min(t0, t1)
 00b0: 66 f4 24 4e ; fmax v6.4s, v3.4s, v4.4s ; NaN-propagating max(t0, t1)
-00b4: a2 48 35 1e ; fmax s2, s5, s21 ; tnear = max(0, min_x)
-00b8: a1 04 0c 4e ; dup  v1.4s, v5.s[1]
-00bc: 21 48 22 1e ; fmax s1, s1, s2 ; max(min_y, tnear)
-00c0: a2 04 14 4e ; dup  v2.4s, v5.s[2]
-00c4: 42 48 21 1e ; fmax s2, s2, s1 ; s2 = tnear (NaN if any min lane NaN)
-00c8: c3 58 34 1e ; fmin s3, s6, s20 ; tfar = min(best_t, max_x)
-00cc: c4 04 0c 4e ; dup  v4.4s, v6.s[1]
-00d0: 84 58 23 1e ; fmin s4, s4, s3 ; min(max_y, tfar)
-00d4: c6 04 14 4e ; dup  v6.4s, v6.s[2]
-00d8: c6 58 24 1e ; fmin s6, s6, s4 ; s6 = tfar
-00dc: c6 08 38 1e ; fmul s6, s6, s24 ; tfar * (1 + 4 ULP)
-00e0: c0 20 22 1e ; fcmp s6, s2 ; tfar < tnear (or NaN)?
-00e4: 2b fc ff 54 ; b.lt main_loop               ; -> 0x068
-00e8: cd 1d 40 b9 ; ldr  w13, [x14, #28] ; tri_count (0 = internal)
-00ec: cb 0d 40 b9 ; ldr  w11, [x14, #12] ; left_child / first_tri
-00f0: ad 01 00 35 ; cbnz w13, leaf_node          ; -> 0x124
-00f4: 1f f9 00 f1 ; cmp  x8, #62 ; internal: sp_idx <= 62?
-00f8: 88 fb ff 54 ; b.hi main_loop               ; -> 0x068
-00fc: 6d 05 00 91 ; add  x13, x11, #1 ; right_child = left + 1
-0100: bf 01 06 eb ; cmp  x13, x6 ; right_child < max_nodes?
-0104: 22 fb ff 54 ; b.hs main_loop               ; -> 0x068
-0108: 7f 01 0d eb ; cmp  x11, x13 ; left < right (no wrap)?
-010c: e2 fa ff 54 ; b.hs main_loop               ; -> 0x068
-0110: 8d 78 28 b8 ; str  w13, [x4, x8, lsl #2] ; push right
-0114: 08 05 00 91 ; add  x8, x8, #1
-0118: 8b 78 28 b8 ; str  w11, [x4, x8, lsl #2] ; push left
-011c: 08 05 00 91 ; add  x8, x8, #1
-0120: d2 ff ff 17 ; b    main_loop               ; -> 0x068
-0124: 7f 01 05 eb ; leaf_node: cmp x11, x5 ; first_tri < n_tris?
-0128: 02 fa ff 54 ; b.hs main_loop               ; -> 0x068
-012c: ae 00 0b cb ; sub  x14, x5, x11 ; remaining = n_tris - first_tri
-0130: bf 01 0e eb ; cmp  x13, x14 ; tri_count <= remaining?
+00b4: a2 42 20 1e ; fmov s2, s21 ; tnear = 0.0 (NaN-skipping max matching x86_64)
+00b8: a0 20 22 1e ; fcmp s5, s2 ; min_x > tnear? (NaN -> skip)
+00bc: 4d 00 00 54 ; b.le tn_x_ok                 ; -> 0x0c4
+00c0: a2 40 20 1e ; fmov s2, s5
+00c4: a1 04 0c 4e ; tn_x_ok: dup v1.4s, v5.s[1]
+00c8: 20 20 22 1e ; fcmp s1, s2 ; min_y > tnear?
+00cc: 4d 00 00 54 ; b.le tn_y_ok                 ; -> 0x0d4
+00d0: 22 40 20 1e ; fmov s2, s1
+00d4: a1 04 14 4e ; tn_y_ok: dup v1.4s, v5.s[2]
+00d8: 20 20 22 1e ; fcmp s1, s2 ; min_z > tnear?
+00dc: 4d 00 00 54 ; b.le tn_z_ok                 ; -> 0x0e4
+00e0: 22 40 20 1e ; fmov s2, s1
+00e4: 83 42 20 1e ; tn_z_ok: fmov s3, s20 ; tfar = best_t (NaN-skipping min matching x86_64)
+00e8: 60 20 26 1e ; fcmp s3, s6 ; tfar > max_x? (NaN -> skip)
+00ec: 4d 00 00 54 ; b.le tf_x_ok                 ; -> 0x0f4
+00f0: c3 40 20 1e ; fmov s3, s6
+00f4: c4 04 0c 4e ; tf_x_ok: dup v4.4s, v6.s[1]
+00f8: 60 20 24 1e ; fcmp s3, s4 ; tfar > max_y?
+00fc: 4d 00 00 54 ; b.le tf_y_ok                 ; -> 0x104
+0100: 83 40 20 1e ; fmov s3, s4
+0104: c4 04 14 4e ; tf_y_ok: dup v4.4s, v6.s[2]
+0108: 60 20 24 1e ; fcmp s3, s4 ; tfar > max_z?
+010c: 4d 00 00 54 ; b.le tf_z_ok                 ; -> 0x114
+0110: 83 40 20 1e ; fmov s3, s4
+0114: 66 40 20 1e ; tf_z_ok: fmov s6, s3 ; s6 = tfar
+0118: c6 08 38 1e ; fmul s6, s6, s24 ; tfar * (1 + 4 ULP)
+011c: c0 20 22 1e ; fcmp s6, s2 ; tfar < tnear (or NaN)?
+0120: 4b fa ff 54 ; b.lt main_loop               ; -> 0x068
+0124: cd 1d 40 b9 ; ldr  w13, [x14, #28] ; tri_count (0 = internal)
+0128: cb 0d 40 b9 ; ldr  w11, [x14, #12] ; left_child / first_tri
+012c: ad 01 00 35 ; cbnz w13, leaf_node          ; -> 0x160
+0130: 1f f9 00 f1 ; cmp  x8, #62 ; internal: sp_idx <= 62?
 0134: a8 f9 ff 54 ; b.hi main_loop               ; -> 0x068
-0138: ac 01 0b 8b ; add  x12, x13, x11 ; x12 = prim_end = first + count (<= x5)
-013c: 7f 01 0c eb ; tri_loop: cmp x11, x12 ; prim_idx < prim_end?
+0138: 6d 05 00 91 ; add  x13, x11, #1 ; right_child = left + 1
+013c: bf 01 06 eb ; cmp  x13, x6 ; right_child < max_nodes?
 0140: 42 f9 ff 54 ; b.hs main_loop               ; -> 0x068
-0144: 7f 01 05 eb ; cmp  x11, x5 ; prove x11 < n_tris inside loop
+0144: 7f 01 0d eb ; cmp  x11, x13 ; left < right (no wrap)?
 0148: 02 f9 ff 54 ; b.hs main_loop               ; -> 0x068
-014c: 27 0d 00 b4 ; cbz  x7, done_trav           ; -> 0x2f0
-0150: e7 04 00 d1 ; sub  x7, x7, #1 ; budget--
-0154: 6e 05 0b 8b ; add  x14, x11, x11, lsl #1 ; x11 * 3
-0158: ce ed 7c d3 ; lsl  x14, x14, #4 ; * 16 = x11 * 48
-015c: 6e 00 0e 8b ; add  x14, x3, x14 ; x14 = &tris[x11]
-0160: c2 09 c0 3d ; ldr  q2, [x14, #32] ; v2 = e2
-0164: c3 05 c0 3d ; ldr  q3, [x14, #16] ; v3 = e1
-0168: 04 04 00 4f ; movi v4.4s, #0 ; v4 = P = cross(dir, e2)
-016c: 20 06 04 4e ; dup  v0.4s, v17.s[0] ; dx
-0170: 21 06 0c 4e ; dup  v1.4s, v17.s[1] ; dy
-0174: 39 06 14 4e ; dup  v25.4s, v17.s[2] ; dz
-0178: 5a 04 04 4e ; dup  v26.4s, v2.s[0] ; e2x
-017c: 5b 04 0c 4e ; dup  v27.4s, v2.s[1] ; e2y
-0180: 5c 04 14 4e ; dup  v28.4s, v2.s[2] ; e2z
-0184: 25 08 3c 1e ; fmul s5, s1, s28 ; dy*e2z
-0188: 26 0b 3b 1e ; fmul s6, s25, s27 ; dz*e2y
-018c: a5 38 26 1e ; fsub s5, s5, s6 ; Px
-0190: af 00 26 1e ; fmov w15, s5
-0194: e4 1d 04 4e ; mov  v4.s[0], w15
-0198: 25 0b 3a 1e ; fmul s5, s25, s26 ; dz*e2x
-019c: 06 08 3c 1e ; fmul s6, s0, s28 ; dx*e2z
-01a0: a5 38 26 1e ; fsub s5, s5, s6 ; Py
-01a4: af 00 26 1e ; fmov w15, s5
-01a8: e4 1d 0c 4e ; mov  v4.s[1], w15
-01ac: 05 08 3b 1e ; fmul s5, s0, s27 ; dx*e2y
-01b0: 26 08 3a 1e ; fmul s6, s1, s26 ; dy*e2x
-01b4: a5 38 26 1e ; fsub s5, s5, s6 ; Pz
-01b8: af 00 26 1e ; fmov w15, s5
-01bc: e4 1d 14 4e ; mov  v4.s[2], w15 ; v4 = P!
-01c0: 65 dc 24 6e ; fmul v5.4s, v3.4s, v4.4s ; det = dot(e1, P)
-01c4: a6 04 0c 4e ; dup  v6.4s, v5.s[1]
-01c8: a0 04 14 4e ; dup  v0.4s, v5.s[2]
-01cc: a5 28 26 1e ; fadd s5, s5, s6
-01d0: a5 28 20 1e ; fadd s5, s5, s0 ; s5 = det
-01d4: a6 c0 20 1e ; fabs s6, s5 ; |det|
-01d8: c0 20 37 1e ; fcmp s6, s23 ; |det| < 1e-8?
-01dc: 6b 08 00 54 ; b.lt next_tri                ; -> 0x2e8
-01e0: c5 1a 25 1e ; fdiv s5, s22, s5 ; s5 = inv_det = 1.0 / det
-01e4: c6 01 c0 3d ; ldr  q6, [x14, #0] ; v0
-01e8: 06 d6 a6 4e ; fsub v6.4s, v16.4s, v6.4s ; v6 = T = ray.origin - v0
-01ec: c7 dc 24 6e ; fmul v7.4s, v6.4s, v4.4s ; dot(T, P)
-01f0: e0 04 0c 4e ; dup  v0.4s, v7.s[1]
-01f4: e1 04 14 4e ; dup  v1.4s, v7.s[2]
-01f8: e7 28 20 1e ; fadd s7, s7, s0
-01fc: e7 28 21 1e ; fadd s7, s7, s1
-0200: e7 08 25 1e ; fmul s7, s7, s5 ; s7 = u = dot(T, P) * inv_det
-0204: e0 20 35 1e ; fcmp s7, s21 ; u < 0?
-0208: 0b 07 00 54 ; b.lt next_tri                ; -> 0x2e8
-020c: c0 22 27 1e ; fcmp s22, s7 ; 1.0 < u?
-0210: cb 06 00 54 ; b.lt next_tri                ; -> 0x2e8
-0214: 04 04 00 4f ; movi v4.4s, #0 ; v4 = Q = cross(T, e1)
-0218: c0 04 04 4e ; dup  v0.4s, v6.s[0] ; Tx
-021c: c1 04 0c 4e ; dup  v1.4s, v6.s[1] ; Ty
-0220: d9 04 14 4e ; dup  v25.4s, v6.s[2] ; Tz
-0224: 7a 04 04 4e ; dup  v26.4s, v3.s[0] ; e1x
-0228: 7b 04 0c 4e ; dup  v27.4s, v3.s[1] ; e1y
-022c: 7c 04 14 4e ; dup  v28.4s, v3.s[2] ; e1z
-0230: 3d 08 3c 1e ; fmul s29, s1, s28
-0234: 3e 0b 3b 1e ; fmul s30, s25, s27
-0238: bd 3b 3e 1e ; fsub s29, s29, s30 ; Qx
-023c: af 03 26 1e ; fmov w15, s29
-0240: e4 1d 04 4e ; mov  v4.s[0], w15
-0244: 3d 0b 3a 1e ; fmul s29, s25, s26
-0248: 1e 08 3c 1e ; fmul s30, s0, s28
-024c: bd 3b 3e 1e ; fsub s29, s29, s30 ; Qy
-0250: af 03 26 1e ; fmov w15, s29
-0254: e4 1d 0c 4e ; mov  v4.s[1], w15
-0258: 1d 08 3b 1e ; fmul s29, s0, s27
-025c: 3e 08 3a 1e ; fmul s30, s1, s26
-0260: bd 3b 3e 1e ; fsub s29, s29, s30 ; Qz
-0264: af 03 26 1e ; fmov w15, s29
-0268: e4 1d 14 4e ; mov  v4.s[2], w15 ; v4 = Q!
-026c: 26 de 24 6e ; fmul v6.4s, v17.4s, v4.4s ; dot(dir, Q)
-0270: c0 04 0c 4e ; dup  v0.4s, v6.s[1]
-0274: c1 04 14 4e ; dup  v1.4s, v6.s[2]
-0278: c6 28 20 1e ; fadd s6, s6, s0
-027c: c6 28 21 1e ; fadd s6, s6, s1
-0280: c6 08 25 1e ; fmul s6, s6, s5 ; s6 = v = dot(dir, Q) * inv_det
-0284: c0 20 35 1e ; fcmp s6, s21 ; v < 0?
-0288: 0b 03 00 54 ; b.lt next_tri                ; -> 0x2e8
-028c: e0 28 26 1e ; fadd s0, s7, s6 ; u + v
-0290: c0 22 20 1e ; fcmp s22, s0 ; 1.0 < u + v?
-0294: ab 02 00 54 ; b.lt next_tri                ; -> 0x2e8
-0298: 40 dc 24 6e ; fmul v0.4s, v2.4s, v4.4s ; dot(e2, Q)
-029c: 01 04 0c 4e ; dup  v1.4s, v0.s[1]
-02a0: 19 04 14 4e ; dup  v25.4s, v0.s[2]
-02a4: 00 28 21 1e ; fadd s0, s0, s1
-02a8: 00 28 39 1e ; fadd s0, s0, s25
-02ac: 00 08 25 1e ; fmul s0, s0, s5 ; s0 = t = dot(e2, Q) * inv_det
-02b0: 00 20 35 1e ; fcmp s0, s21 ; t < 0?
-02b4: ab 01 00 54 ; b.lt next_tri                ; -> 0x2e8
-02b8: 80 22 20 1e ; fcmp s20, s0 ; best_t < t?
-02bc: 6b 01 00 54 ; b.lt next_tri                ; -> 0x2e8
-02c0: 14 40 20 1e ; fmov s20, s0 ; best_t = t
-02c4: 0f 00 26 1e ; fmov w15, s0
-02c8: f3 1d 04 4e ; mov  v19.s[0], w15 ; hit.t
-02cc: ef 00 26 1e ; fmov w15, s7
-02d0: f3 1d 0c 4e ; mov  v19.s[1], w15 ; hit.u
-02d4: cf 00 26 1e ; fmov w15, s6
-02d8: f3 1d 14 4e ; mov  v19.s[2], w15 ; hit.v
-02dc: 73 1d 1c 4e ; mov  v19.s[3], w11 ; hit.prim_id
-02e0: ea 03 0b aa ; mov  x10, x11 ; best_prim_id = prim_idx
-02e4: 29 00 80 d2 ; movz x9, #1 ; hit_flag = 1
-02e8: 6b 05 00 91 ; next_tri: add x11, x11, #1
-02ec: 94 ff ff 17 ; b    tri_loop                ; -> 0x13c
-02f0: 49 04 00 b4 ; done_trav: cbz x9, ret_zero_early ; -> 0x378
-02f4: 5f 01 05 eb ; cmp  x10, x5 ; prove best_prim_id < n_tris
-02f8: 02 04 00 54 ; b.hs ret_zero_early          ; -> 0x378
-02fc: 53 00 80 3d ; str  q19, [x2, #0] ; hit_out[0..15] = (t, u, v, prim_id)
-0300: 4e 05 0a 8b ; add  x14, x10, x10, lsl #1 ; best_prim_id * 3
-0304: ce ed 7c d3 ; lsl  x14, x14, #4 ; * 16 = * 48
-0308: 6e 00 0e 8b ; add  x14, x3, x14
-030c: c1 05 c0 3d ; ldr  q1, [x14, #16] ; e1
-0310: c2 09 c0 3d ; ldr  q2, [x14, #32] ; e2
-0314: 04 04 00 4f ; movi v4.4s, #0 ; v4 = cross(e1, e2)
-0318: 20 04 04 4e ; dup  v0.4s, v1.s[0] ; e1x
-031c: 23 04 0c 4e ; dup  v3.4s, v1.s[1] ; e1y
-0320: 39 04 14 4e ; dup  v25.4s, v1.s[2] ; e1z
-0324: 5a 04 04 4e ; dup  v26.4s, v2.s[0] ; e2x
-0328: 5b 04 0c 4e ; dup  v27.4s, v2.s[1] ; e2y
-032c: 5c 04 14 4e ; dup  v28.4s, v2.s[2] ; e2z
-0330: 65 08 3c 1e ; fmul s5, s3, s28
-0334: 26 0b 3b 1e ; fmul s6, s25, s27
-0338: a5 38 26 1e ; fsub s5, s5, s6 ; nx
-033c: af 00 26 1e ; fmov w15, s5
-0340: e4 1d 04 4e ; mov  v4.s[0], w15
-0344: 25 0b 3a 1e ; fmul s5, s25, s26
-0348: 06 08 3c 1e ; fmul s6, s0, s28
-034c: a5 38 26 1e ; fsub s5, s5, s6 ; ny
-0350: af 00 26 1e ; fmov w15, s5
-0354: e4 1d 0c 4e ; mov  v4.s[1], w15
-0358: 05 08 3b 1e ; fmul s5, s0, s27
-035c: 66 08 3a 1e ; fmul s6, s3, s26
-0360: a5 38 26 1e ; fsub s5, s5, s6 ; nz
-0364: af 00 26 1e ; fmov w15, s5
-0368: e4 1d 14 4e ; mov  v4.s[2], w15
-036c: 44 04 80 3d ; str  q4, [x2, #16] ; hit_out[16..31] = (nx, ny, nz, 0)
-0370: 20 00 80 d2 ; movz x0, #1
-0374: c0 03 5f d6 ; ret
-0378: 00 00 80 d2 ; ret_zero_early: movz x0, #0
-037c: c0 03 5f d6 ; ret
+014c: 8d 78 28 b8 ; str  w13, [x4, x8, lsl #2] ; push right
+0150: 08 05 00 91 ; add  x8, x8, #1
+0154: 8b 78 28 b8 ; str  w11, [x4, x8, lsl #2] ; push left
+0158: 08 05 00 91 ; add  x8, x8, #1
+015c: c3 ff ff 17 ; b    main_loop               ; -> 0x068
+0160: 7f 01 05 eb ; leaf_node: cmp x11, x5 ; first_tri < n_tris?
+0164: 22 f8 ff 54 ; b.hs main_loop               ; -> 0x068
+0168: ae 00 0b cb ; sub  x14, x5, x11 ; remaining = n_tris - first_tri
+016c: bf 01 0e eb ; cmp  x13, x14 ; tri_count <= remaining?
+0170: c8 f7 ff 54 ; b.hi main_loop               ; -> 0x068
+0174: ac 01 0b 8b ; add  x12, x13, x11 ; x12 = prim_end = first + count (<= x5)
+0178: 7f 01 0c eb ; tri_loop: cmp x11, x12 ; prim_idx < prim_end?
+017c: 62 f7 ff 54 ; b.hs main_loop               ; -> 0x068
+0180: 7f 01 05 eb ; cmp  x11, x5 ; prove x11 < n_tris inside loop
+0184: 22 f7 ff 54 ; b.hs main_loop               ; -> 0x068
+0188: 27 0d 00 b4 ; cbz  x7, done_trav           ; -> 0x32c
+018c: e7 04 00 d1 ; sub  x7, x7, #1 ; budget--
+0190: 6e 05 0b 8b ; add  x14, x11, x11, lsl #1 ; x11 * 3
+0194: ce ed 7c d3 ; lsl  x14, x14, #4 ; * 16 = x11 * 48
+0198: 6e 00 0e 8b ; add  x14, x3, x14 ; x14 = &tris[x11]
+019c: c2 09 c0 3d ; ldr  q2, [x14, #32] ; v2 = e2
+01a0: c3 05 c0 3d ; ldr  q3, [x14, #16] ; v3 = e1
+01a4: 04 04 00 4f ; movi v4.4s, #0 ; v4 = P = cross(dir, e2)
+01a8: 20 06 04 4e ; dup  v0.4s, v17.s[0] ; dx
+01ac: 21 06 0c 4e ; dup  v1.4s, v17.s[1] ; dy
+01b0: 39 06 14 4e ; dup  v25.4s, v17.s[2] ; dz
+01b4: 5a 04 04 4e ; dup  v26.4s, v2.s[0] ; e2x
+01b8: 5b 04 0c 4e ; dup  v27.4s, v2.s[1] ; e2y
+01bc: 5c 04 14 4e ; dup  v28.4s, v2.s[2] ; e2z
+01c0: 25 08 3c 1e ; fmul s5, s1, s28 ; dy*e2z
+01c4: 26 0b 3b 1e ; fmul s6, s25, s27 ; dz*e2y
+01c8: a5 38 26 1e ; fsub s5, s5, s6 ; Px
+01cc: af 00 26 1e ; fmov w15, s5
+01d0: e4 1d 04 4e ; mov  v4.s[0], w15
+01d4: 25 0b 3a 1e ; fmul s5, s25, s26 ; dz*e2x
+01d8: 06 08 3c 1e ; fmul s6, s0, s28 ; dx*e2z
+01dc: a5 38 26 1e ; fsub s5, s5, s6 ; Py
+01e0: af 00 26 1e ; fmov w15, s5
+01e4: e4 1d 0c 4e ; mov  v4.s[1], w15
+01e8: 05 08 3b 1e ; fmul s5, s0, s27 ; dx*e2y
+01ec: 26 08 3a 1e ; fmul s6, s1, s26 ; dy*e2x
+01f0: a5 38 26 1e ; fsub s5, s5, s6 ; Pz
+01f4: af 00 26 1e ; fmov w15, s5
+01f8: e4 1d 14 4e ; mov  v4.s[2], w15 ; v4 = P!
+01fc: 65 dc 24 6e ; fmul v5.4s, v3.4s, v4.4s ; det = dot(e1, P)
+0200: a6 04 0c 4e ; dup  v6.4s, v5.s[1]
+0204: a0 04 14 4e ; dup  v0.4s, v5.s[2]
+0208: a5 28 26 1e ; fadd s5, s5, s6
+020c: a5 28 20 1e ; fadd s5, s5, s0 ; s5 = det
+0210: a6 c0 20 1e ; fabs s6, s5 ; |det|
+0214: c0 20 37 1e ; fcmp s6, s23 ; |det| < 1e-8?
+0218: 6b 08 00 54 ; b.lt next_tri                ; -> 0x324
+021c: c5 1a 25 1e ; fdiv s5, s22, s5 ; s5 = inv_det = 1.0 / det
+0220: c6 01 c0 3d ; ldr  q6, [x14, #0] ; v0
+0224: 06 d6 a6 4e ; fsub v6.4s, v16.4s, v6.4s ; v6 = T = ray.origin - v0
+0228: c7 dc 24 6e ; fmul v7.4s, v6.4s, v4.4s ; dot(T, P)
+022c: e0 04 0c 4e ; dup  v0.4s, v7.s[1]
+0230: e1 04 14 4e ; dup  v1.4s, v7.s[2]
+0234: e7 28 20 1e ; fadd s7, s7, s0
+0238: e7 28 21 1e ; fadd s7, s7, s1
+023c: e7 08 25 1e ; fmul s7, s7, s5 ; s7 = u = dot(T, P) * inv_det
+0240: e0 20 35 1e ; fcmp s7, s21 ; u < 0?
+0244: 0b 07 00 54 ; b.lt next_tri                ; -> 0x324
+0248: c0 22 27 1e ; fcmp s22, s7 ; 1.0 < u?
+024c: cb 06 00 54 ; b.lt next_tri                ; -> 0x324
+0250: 04 04 00 4f ; movi v4.4s, #0 ; v4 = Q = cross(T, e1)
+0254: c0 04 04 4e ; dup  v0.4s, v6.s[0] ; Tx
+0258: c1 04 0c 4e ; dup  v1.4s, v6.s[1] ; Ty
+025c: d9 04 14 4e ; dup  v25.4s, v6.s[2] ; Tz
+0260: 7a 04 04 4e ; dup  v26.4s, v3.s[0] ; e1x
+0264: 7b 04 0c 4e ; dup  v27.4s, v3.s[1] ; e1y
+0268: 7c 04 14 4e ; dup  v28.4s, v3.s[2] ; e1z
+026c: 3d 08 3c 1e ; fmul s29, s1, s28
+0270: 3e 0b 3b 1e ; fmul s30, s25, s27
+0274: bd 3b 3e 1e ; fsub s29, s29, s30 ; Qx
+0278: af 03 26 1e ; fmov w15, s29
+027c: e4 1d 04 4e ; mov  v4.s[0], w15
+0280: 3d 0b 3a 1e ; fmul s29, s25, s26
+0284: 1e 08 3c 1e ; fmul s30, s0, s28
+0288: bd 3b 3e 1e ; fsub s29, s29, s30 ; Qy
+028c: af 03 26 1e ; fmov w15, s29
+0290: e4 1d 0c 4e ; mov  v4.s[1], w15
+0294: 1d 08 3b 1e ; fmul s29, s0, s27
+0298: 3e 08 3a 1e ; fmul s30, s1, s26
+029c: bd 3b 3e 1e ; fsub s29, s29, s30 ; Qz
+02a0: af 03 26 1e ; fmov w15, s29
+02a4: e4 1d 14 4e ; mov  v4.s[2], w15 ; v4 = Q!
+02a8: 26 de 24 6e ; fmul v6.4s, v17.4s, v4.4s ; dot(dir, Q)
+02ac: c0 04 0c 4e ; dup  v0.4s, v6.s[1]
+02b0: c1 04 14 4e ; dup  v1.4s, v6.s[2]
+02b4: c6 28 20 1e ; fadd s6, s6, s0
+02b8: c6 28 21 1e ; fadd s6, s6, s1
+02bc: c6 08 25 1e ; fmul s6, s6, s5 ; s6 = v = dot(dir, Q) * inv_det
+02c0: c0 20 35 1e ; fcmp s6, s21 ; v < 0?
+02c4: 0b 03 00 54 ; b.lt next_tri                ; -> 0x324
+02c8: e0 28 26 1e ; fadd s0, s7, s6 ; u + v
+02cc: c0 22 20 1e ; fcmp s22, s0 ; 1.0 < u + v?
+02d0: ab 02 00 54 ; b.lt next_tri                ; -> 0x324
+02d4: 40 dc 24 6e ; fmul v0.4s, v2.4s, v4.4s ; dot(e2, Q)
+02d8: 01 04 0c 4e ; dup  v1.4s, v0.s[1]
+02dc: 19 04 14 4e ; dup  v25.4s, v0.s[2]
+02e0: 00 28 21 1e ; fadd s0, s0, s1
+02e4: 00 28 39 1e ; fadd s0, s0, s25
+02e8: 00 08 25 1e ; fmul s0, s0, s5 ; s0 = t = dot(e2, Q) * inv_det
+02ec: 00 20 35 1e ; fcmp s0, s21 ; t < 0?
+02f0: ab 01 00 54 ; b.lt next_tri                ; -> 0x324
+02f4: 80 22 20 1e ; fcmp s20, s0 ; best_t < t?
+02f8: 6b 01 00 54 ; b.lt next_tri                ; -> 0x324
+02fc: 14 40 20 1e ; fmov s20, s0 ; best_t = t
+0300: 0f 00 26 1e ; fmov w15, s0
+0304: f3 1d 04 4e ; mov  v19.s[0], w15 ; hit.t
+0308: ef 00 26 1e ; fmov w15, s7
+030c: f3 1d 0c 4e ; mov  v19.s[1], w15 ; hit.u
+0310: cf 00 26 1e ; fmov w15, s6
+0314: f3 1d 14 4e ; mov  v19.s[2], w15 ; hit.v
+0318: 73 1d 1c 4e ; mov  v19.s[3], w11 ; hit.prim_id
+031c: ea 03 0b aa ; mov  x10, x11 ; best_prim_id = prim_idx
+0320: 29 00 80 d2 ; movz x9, #1 ; hit_flag = 1
+0324: 6b 05 00 91 ; next_tri: add x11, x11, #1
+0328: 94 ff ff 17 ; b    tri_loop                ; -> 0x178
+032c: 49 04 00 b4 ; done_trav: cbz x9, ret_zero_early ; -> 0x3b4
+0330: 5f 01 05 eb ; cmp  x10, x5 ; prove best_prim_id < n_tris
+0334: 02 04 00 54 ; b.hs ret_zero_early          ; -> 0x3b4
+0338: 53 00 80 3d ; str  q19, [x2, #0] ; hit_out[0..15] = (t, u, v, prim_id)
+033c: 4e 05 0a 8b ; add  x14, x10, x10, lsl #1 ; best_prim_id * 3
+0340: ce ed 7c d3 ; lsl  x14, x14, #4 ; * 16 = * 48
+0344: 6e 00 0e 8b ; add  x14, x3, x14
+0348: c1 05 c0 3d ; ldr  q1, [x14, #16] ; e1
+034c: c2 09 c0 3d ; ldr  q2, [x14, #32] ; e2
+0350: 04 04 00 4f ; movi v4.4s, #0 ; v4 = cross(e1, e2)
+0354: 20 04 04 4e ; dup  v0.4s, v1.s[0] ; e1x
+0358: 23 04 0c 4e ; dup  v3.4s, v1.s[1] ; e1y
+035c: 39 04 14 4e ; dup  v25.4s, v1.s[2] ; e1z
+0360: 5a 04 04 4e ; dup  v26.4s, v2.s[0] ; e2x
+0364: 5b 04 0c 4e ; dup  v27.4s, v2.s[1] ; e2y
+0368: 5c 04 14 4e ; dup  v28.4s, v2.s[2] ; e2z
+036c: 65 08 3c 1e ; fmul s5, s3, s28
+0370: 26 0b 3b 1e ; fmul s6, s25, s27
+0374: a5 38 26 1e ; fsub s5, s5, s6 ; nx
+0378: af 00 26 1e ; fmov w15, s5
+037c: e4 1d 04 4e ; mov  v4.s[0], w15
+0380: 25 0b 3a 1e ; fmul s5, s25, s26
+0384: 06 08 3c 1e ; fmul s6, s0, s28
+0388: a5 38 26 1e ; fsub s5, s5, s6 ; ny
+038c: af 00 26 1e ; fmov w15, s5
+0390: e4 1d 0c 4e ; mov  v4.s[1], w15
+0394: 05 08 3b 1e ; fmul s5, s0, s27
+0398: 66 08 3a 1e ; fmul s6, s3, s26
+039c: a5 38 26 1e ; fsub s5, s5, s6 ; nz
+03a0: af 00 26 1e ; fmov w15, s5
+03a4: e4 1d 14 4e ; mov  v4.s[2], w15
+03a8: 44 04 80 3d ; str  q4, [x2, #16] ; hit_out[16..31] = (nx, ny, nz, 0)
+03ac: 20 00 80 d2 ; movz x0, #1
+03b0: c0 03 5f d6 ; ret
+03b4: 00 00 80 d2 ; ret_zero_early: movz x0, #0
+03b8: c0 03 5f d6 ; ret
