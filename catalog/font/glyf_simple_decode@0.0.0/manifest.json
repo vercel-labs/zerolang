@@ -348,10 +348,13 @@
       "files": {
         "intent.md": "sha256:dc4e72e8f9771dba135467bab0b882157a869d2327a9eff8f1d0ce848e1f382b",
         "wasm32/code.hex": "sha256:9a1aff2f8d72ffdab4fcb2baba7c2e9125c37cca488cdcd55fed5d568a01e1f7",
+        "wasm32/proof.json": "sha256:24f2cad081cb50fd612861119a24c3c08f5717278797d361fc89e73074e1f2a9",
+        "wasm32/spec.json": "sha256:29cb1e8331686e68ecae5796aa24a1701cad8f61e173e9c47d168018af31da88",
         "wasm32/tests/public.json": "sha256:bea1b1a4d4770bd4b7c4a10741c932e2ed6f82a486d94225b14b3c0dbca41cca"
       },
-      "bundle_digest": "sha256:6fda397bd1140abe81e3507db87c6d979fda5ae5a6cf6ccc91d107ad8ad3402a",
-      "tests_digest": "sha256:be6ba42a7f1bda0f5ad1a91c114149344b0cfecdb5d387ee98722122fc857427"
+      "bundle_digest": "sha256:df3e5c24b45833e98703b9bc4ecd780fbee84ba23234ca31dcfa833c31d743be",
+      "tests_digest": "sha256:be6ba42a7f1bda0f5ad1a91c114149344b0cfecdb5d387ee98722122fc857427",
+      "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, quantifier-free wasm32, requires disjoint out_pts/buf in 64KiB): frame_outside(out_pts, 0, okB ? out_cap*8 : 0), OOB/short/over-cap -> -1 + mem_unchanged_all, num_pts == -1 or in 1..out_cap, exact 1-contour 1-point simple glyph decode witness (flag=0x37, dx=10, dy=20 -> out_pts[0]=(10, 20, 0x37), num_pts=1), and termination of all 3 decode passes; repeat flags, 16-bit deltas, and multi-contour outlines are additionally verified by the concrete test suite."
     }
   }
 }
