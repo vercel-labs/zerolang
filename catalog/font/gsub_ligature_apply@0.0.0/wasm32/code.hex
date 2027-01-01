@@ -12,9 +12,9 @@
 0021: 02                                                                                           ; 2 exports
 0022: 06 6d 65 6d 6f 72 79 02 00                                                                   ; export "memory" mem 0
 002b: 13 67 73 75 62 5f 6c 69 67 61 74 75 72 65 5f 61 70 70 6c 79 00 00                            ; export "gsub_ligature_apply" func 0
-0041: 0a 8a 0c                                                                                     ; code section (fixed by zero fmt --fix-sizes)
+0041: 0a 8b 0c                                                                                     ; code section (fixed by zero fmt --fix-sizes)
 0044: 01                                                                                           ; 1 body
-0045: 87 0c                                                                                        ; body size
+0045: 88 0c                                                                                        ; body size
 0047: 01 14 7f                                                                                     ; 20 i32 locals: 6=coff, 7=cfmt, 8=ccnt, 9=lscnt, 10=olen, 11=i, 12=next_i, 13=gid0, 14=fm0, 15=k, 16=off, 17=cidx, 18=tmp, 19=addr, 20=lcnt, 21=loff, 22=ccmp, 23=c, 24=pos, 25=matched
 004a: 20 02 41 80 02 4b 04 40 41 7f 0f 0b                                                          ; count >u 256 -> -1
 0056: 20 05 41 06 49 20 05 41 80 80 04 4b 72 04 40 41 7f 0f 0b                                     ; sub_len <u 6 || sub_len >u 65536 -> -1
@@ -65,75 +65,75 @@
 02e8: 20 04 20 10 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr
 02fa: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 22 11 41 02 6a 20 05 4b 04 40 41 7f 0f 0b          ; lsoff (in local 17) + 2 >u sub_len -> -1
 0316: 20 04 20 11 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr = subtable + lsoff
-0328: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 22 14 41 40 4b 04 40 41 7f 0f 0b                   ; lcnt >u 64 -> -1
-0341: 20 11 41 02 6a 20 14 41 01 74 6a 20 05 4b 04 40 41 7f 0f 0b                                  ; lsoff+2+lcnt*2 >u sub_len -> -1
-0355: 41 00 21 0f                                                                                  ; l = 0 (local 15)
-0359: 02 40 03 40                                                                                  ; block $lig_done; loop $lig_lp
-035d: 20 0f 20 14 4f 0d 01                                                                         ; l >=u lcnt -> br $lig_done
-0364: 20 11 41 02 6a 20 0f 41 01 74 6a 22 10 41 02 6a 20 05 4b 04 40 41 7f 0f 0b                   ; off = lsoff+2+l*2
-037d: 20 04 20 10 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr
-038f: 20 11 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 6a 22 15 41 04 6a 20 05 4b 04 40 41 7f 0f 0b ; loff + 4 >u sub_len -> -1
-03ae: 20 04 20 15 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                                        ; addr = subtable + loff
-03c0: 20 13 2d 00 02 41 08 74 20 13 2d 00 03 72 22 16 41 02 49 20 16 41 08 4b 72 04 40 41 7f 0f 0b ; ccmp<2||ccmp>8 -> -1
-03df: 20 15 41 04 6a 20 16 41 01 6b 41 01 74 6a 20 05 4b 04 40 41 7f 0f 0b                         ; loff+4+(ccmp-1)*2 >u sub_len -> -1
-03f6: 20 0b 21 18 41 01 21 17 41 01 21 19                                                          ; pos=i; c=1; matched=1
-0402: 02 40 03 40                                                                                  ; block $cmp_done; loop $cmp_lp
-0406: 20 17 20 16 4f 0d 01                                                                         ; c >=u ccmp -> br $cmp_done
-040d: 20 18 41 01 6a 21 18                                                                         ; pos++
-0414: 20 03 41 01 71 04 40                                                                         ; if IgnoreMarks
-041b: 02 40 03 40                                                                                  ; block $sk_done; loop $sk_lp
-041f: 20 18 20 02 4f 0d 01                                                                         ; pos >=u count -> br $sk_done
-0426: 20 01 20 18 6a 22 13 41 ff ff 03 4b 0d 01                                                    ; forms[pos] addr
-0434: 20 13 2d 00 00 0d 01                                                                         ; forms[pos] != 0 -> br $sk_done
-043b: 20 18 41 01 6a 21 18 0c 00 0b 0b                                                             ; pos++; br $sk_lp; end; end
-0446: 0b                                                                                           ; end IgnoreMarks if
-0447: 20 18 20 02 4f 04 40 41 00 21 19 0c 02 0b                                                    ; if pos >=u count -> matched=0; br $cmp_done
-0455: 20 15 41 04 6a 20 17 41 01 6b 41 01 74 6a 22 10 41 02 6a 20 05 4b 04 40 41 7f 0f 0b          ; off=loff+4+(c-1)*2
-0471: 20 04 20 10 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr
-0483: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 21 12                                              ; tmp = want
-0493: 20 00 20 18 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[pos] addr
-04a8: 20 13 28 02 00 20 12 47 04 40 41 00 21 19 0c 02 0b                                           ; if gids[pos] != want -> matched=0; br $cmp_done
-04b9: 20 17 41 01 6a 21 17 0c 00 0b 0b                                                             ; c++; br $cmp_lp; end; end
-04c4: 20 19 0d 01                                                                                  ; if matched != 0 -> br $lig_done
-04c8: 20 0f 41 01 6a 21 0f 0c 00 0b 0b                                                             ; l++; br $lig_lp; end; end
-04d3: 0b 0b                                                                                        ; end cidx if, eligible if
-04d5: 20 19 04 40                                                                                  ; if matched != 0
-04d9: 20 04 20 15 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr = subtable + loff
-04eb: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 21 12                                              ; tmp = ligGlyph
-04fb: 20 0a 20 02 4f 04 40 41 7f 0f 0b                                                             ; olen >=u count -> -1
-0506: 20 00 20 0a 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[olen] addr
-051b: 20 13 20 12 36 02 00                                                                         ; gids[olen] = ligGlyph
-0522: 20 01 20 0a 6a 22 13 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; forms[olen] addr
-0534: 20 13 20 0e 3a 00 00                                                                         ; forms[olen] = fm0
-053b: 20 0a 41 01 6a 21 0a                                                                         ; olen++
-0542: 20 03 41 01 71 04 40                                                                         ; if IgnoreMarks
-0549: 20 0b 41 01 6a 21 0f                                                                         ; t = i + 1 (local 15)
-0550: 02 40 03 40                                                                                  ; block $mk_done; loop $mk_lp
-0554: 20 0f 20 18 4f 0d 01                                                                         ; t >=u pos -> br $mk_done
-055b: 20 0f 20 02 4f 0d 01                                                                         ; t >=u count -> br $mk_done
-0562: 20 01 20 0f 6a 22 13 41 ff ff 03 4b 0d 01                                                    ; forms[t] addr
-0570: 20 13 2d 00 00 45 04 40                                                                      ; if forms[t] == 0
-0578: 20 0a 20 02 4f 04 40 41 7f 0f 0b                                                             ; olen >=u count -> -1
-0583: 20 00 20 0f 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[t] addr
-0598: 20 13 28 02 00 21 12                                                                         ; tmp = gids[t]
-059f: 20 00 20 0a 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[olen] addr
-05b4: 20 13 20 12 36 02 00                                                                         ; gids[olen] = tmp
-05bb: 20 01 20 0a 6a 22 13 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; forms[olen] addr
-05cd: 20 13 41 00 3a 00 00                                                                         ; forms[olen] = 0
-05d4: 20 0a 41 01 6a 21 0a                                                                         ; olen++
-05db: 0b                                                                                           ; end if forms[t]==0
-05dc: 20 0f 41 01 6a 21 0f 0c 00 0b 0b                                                             ; t++; br $mk_lp; end; end
-05e7: 0b                                                                                           ; end IgnoreMarks if
-05e8: 20 18 41 01 6a 21 0c                                                                         ; next_i = pos + 1
-05ef: 05                                                                                           ; else (no_match)
-05f0: 20 0a 20 02 4f 04 40 41 7f 0f 0b                                                             ; olen >=u count -> -1
-05fb: 20 00 20 0a 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[olen] addr
-0610: 20 13 20 0d 36 02 00                                                                         ; gids[olen] = gid0
-0617: 20 01 20 0a 6a 22 13 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; forms[olen] addr
-0629: 20 13 20 0e 3a 00 00                                                                         ; forms[olen] = fm0
-0630: 20 0a 41 01 6a 21 0a                                                                         ; olen++
-0637: 20 0b 41 01 6a 21 0c                                                                         ; next_i = i + 1
-063e: 0b                                                                                           ; end matched if
-063f: 0b                                                                                           ; end i>=next_i if
-0640: 20 0b 41 01 6a 21 0b 0c 00 0b 0b                                                             ; i++; br $outer; end; end
-064b: 20 0a 0b                                                                                     ; return olen; end
+0328: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 22 14 41 c0 00 4b 04 40 41 7f 0f 0b                ; lcnt >u 64 -> -1
+0342: 20 11 41 02 6a 20 14 41 01 74 6a 20 05 4b 04 40 41 7f 0f 0b                                  ; lsoff+2+lcnt*2 >u sub_len -> -1
+0356: 41 00 21 0f                                                                                  ; l = 0 (local 15)
+035a: 02 40 03 40                                                                                  ; block $lig_done; loop $lig_lp
+035e: 20 0f 20 14 4f 0d 01                                                                         ; l >=u lcnt -> br $lig_done
+0365: 20 11 41 02 6a 20 0f 41 01 74 6a 22 10 41 02 6a 20 05 4b 04 40 41 7f 0f 0b                   ; off = lsoff+2+l*2
+037e: 20 04 20 10 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr
+0390: 20 11 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 6a 22 15 41 04 6a 20 05 4b 04 40 41 7f 0f 0b ; loff + 4 >u sub_len -> -1
+03af: 20 04 20 15 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                                        ; addr = subtable + loff
+03c1: 20 13 2d 00 02 41 08 74 20 13 2d 00 03 72 22 16 41 02 49 20 16 41 08 4b 72 04 40 41 7f 0f 0b ; ccmp<2||ccmp>8 -> -1
+03e0: 20 15 41 04 6a 20 16 41 01 6b 41 01 74 6a 20 05 4b 04 40 41 7f 0f 0b                         ; loff+4+(ccmp-1)*2 >u sub_len -> -1
+03f7: 20 0b 21 18 41 01 21 17 41 01 21 19                                                          ; pos=i; c=1; matched=1
+0403: 02 40 03 40                                                                                  ; block $cmp_done; loop $cmp_lp
+0407: 20 17 20 16 4f 0d 01                                                                         ; c >=u ccmp -> br $cmp_done
+040e: 20 18 41 01 6a 21 18                                                                         ; pos++
+0415: 20 03 41 01 71 04 40                                                                         ; if IgnoreMarks
+041c: 02 40 03 40                                                                                  ; block $sk_done; loop $sk_lp
+0420: 20 18 20 02 4f 0d 01                                                                         ; pos >=u count -> br $sk_done
+0427: 20 01 20 18 6a 22 13 41 ff ff 03 4b 0d 01                                                    ; forms[pos] addr
+0435: 20 13 2d 00 00 0d 01                                                                         ; forms[pos] != 0 -> br $sk_done
+043c: 20 18 41 01 6a 21 18 0c 00 0b 0b                                                             ; pos++; br $sk_lp; end; end
+0447: 0b                                                                                           ; end IgnoreMarks if
+0448: 20 18 20 02 4f 04 40 41 00 21 19 0c 02 0b                                                    ; if pos >=u count -> matched=0; br $cmp_done
+0456: 20 15 41 04 6a 20 17 41 01 6b 41 01 74 6a 22 10 41 02 6a 20 05 4b 04 40 41 7f 0f 0b          ; off=loff+4+(c-1)*2
+0472: 20 04 20 10 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr
+0484: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 21 12                                              ; tmp = want
+0494: 20 00 20 18 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[pos] addr
+04a9: 20 13 28 02 00 20 12 47 04 40 41 00 21 19 0c 02 0b                                           ; if gids[pos] != want -> matched=0; br $cmp_done
+04ba: 20 17 41 01 6a 21 17 0c 00 0b 0b                                                             ; c++; br $cmp_lp; end; end
+04c5: 20 19 0d 01                                                                                  ; if matched != 0 -> br $lig_done
+04c9: 20 0f 41 01 6a 21 0f 0c 00 0b 0b                                                             ; l++; br $lig_lp; end; end
+04d4: 0b 0b                                                                                        ; end cidx if, eligible if
+04d6: 20 19 04 40                                                                                  ; if matched != 0
+04da: 20 04 20 15 6a 22 13 41 fe ff 03 4b 04 40 41 7f 0f 0b                                        ; addr = subtable + loff
+04ec: 20 13 2d 00 00 41 08 74 20 13 2d 00 01 72 21 12                                              ; tmp = ligGlyph
+04fc: 20 0a 20 02 4f 04 40 41 7f 0f 0b                                                             ; olen >=u count -> -1
+0507: 20 00 20 0a 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[olen] addr
+051c: 20 13 20 12 36 02 00                                                                         ; gids[olen] = ligGlyph
+0523: 20 01 20 0a 6a 22 13 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; forms[olen] addr
+0535: 20 13 20 0e 3a 00 00                                                                         ; forms[olen] = fm0
+053c: 20 0a 41 01 6a 21 0a                                                                         ; olen++
+0543: 20 03 41 01 71 04 40                                                                         ; if IgnoreMarks
+054a: 20 0b 41 01 6a 21 0f                                                                         ; t = i + 1 (local 15)
+0551: 02 40 03 40                                                                                  ; block $mk_done; loop $mk_lp
+0555: 20 0f 20 18 4f 0d 01                                                                         ; t >=u pos -> br $mk_done
+055c: 20 0f 20 02 4f 0d 01                                                                         ; t >=u count -> br $mk_done
+0563: 20 01 20 0f 6a 22 13 41 ff ff 03 4b 0d 01                                                    ; forms[t] addr
+0571: 20 13 2d 00 00 45 04 40                                                                      ; if forms[t] == 0
+0579: 20 0a 20 02 4f 04 40 41 7f 0f 0b                                                             ; olen >=u count -> -1
+0584: 20 00 20 0f 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[t] addr
+0599: 20 13 28 02 00 21 12                                                                         ; tmp = gids[t]
+05a0: 20 00 20 0a 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[olen] addr
+05b5: 20 13 20 12 36 02 00                                                                         ; gids[olen] = tmp
+05bc: 20 01 20 0a 6a 22 13 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; forms[olen] addr
+05ce: 20 13 41 00 3a 00 00                                                                         ; forms[olen] = 0
+05d5: 20 0a 41 01 6a 21 0a                                                                         ; olen++
+05dc: 0b                                                                                           ; end if forms[t]==0
+05dd: 20 0f 41 01 6a 21 0f 0c 00 0b 0b                                                             ; t++; br $mk_lp; end; end
+05e8: 0b                                                                                           ; end IgnoreMarks if
+05e9: 20 18 41 01 6a 21 0c                                                                         ; next_i = pos + 1
+05f0: 05                                                                                           ; else (no_match)
+05f1: 20 0a 20 02 4f 04 40 41 7f 0f 0b                                                             ; olen >=u count -> -1
+05fc: 20 00 20 0a 41 02 74 6a 22 13 41 fc ff 03 4b 04 40 41 7f 0f 0b                               ; gids[olen] addr
+0611: 20 13 20 0d 36 02 00                                                                         ; gids[olen] = gid0
+0618: 20 01 20 0a 6a 22 13 41 ff ff 03 4b 04 40 41 7f 0f 0b                                        ; forms[olen] addr
+062a: 20 13 20 0e 3a 00 00                                                                         ; forms[olen] = fm0
+0631: 20 0a 41 01 6a 21 0a                                                                         ; olen++
+0638: 20 0b 41 01 6a 21 0c                                                                         ; next_i = i + 1
+063f: 0b                                                                                           ; end matched if
+0640: 0b                                                                                           ; end i>=next_i if
+0641: 20 0b 41 01 6a 21 0b 0c 00 0b 0b                                                             ; i++; br $outer; end; end
+064c: 20 0a 0b                                                                                     ; return olen; end

@@ -29,7 +29,7 @@ const ARABIC_BUNDLES: readonly (readonly [string, number])[] = [
   ["catalog/font/arabic_contextual_forms@0.0.0", 7],
   ["catalog/font/arabic_lam_alef_ligature@0.0.0", 6],
   ["catalog/font/gsub_single_apply@0.0.0", 6],
-  ["catalog/font/gsub_ligature_apply@0.0.0", 6],
+  ["catalog/font/gsub_ligature_apply@0.0.0", 7],
 ];
 
 const JT_U = 0;
@@ -659,6 +659,28 @@ describe("catalog/font Arabic shaping & OpenType GSUB (5 routines x 3 arches)", 
         true,
       );
       assert.equal(Number(rWrap.result), -1, `${arch} must reject 16-bit wrapped ligature offset`);
+
+      // LigatureSet with 65 candidates (> 64 cap) must fail closed (-1); 64 candidates (at cap) must succeed
+      const lig65 = be16([1, 8, 1, 14, 1, 1, 10, 65, ...new Array<number>(65).fill(132), 900, 2, 11]);
+      const r65 = callAny(
+        arch,
+        "gsub_ligature_apply",
+        [u32ArrayBytes([10, 11]), Uint8Array.from([2, 4]), lig65],
+        [{ buf: 0 }, { buf: 1 }, 2, 0, { buf: 2 }, lig65.length],
+        true,
+      );
+      assert.equal(Number(r65.result), -1, `${arch} must reject ligatureCount=65 (> 64 cap)`);
+
+      const lig64 = be16([1, 8, 1, 14, 1, 1, 10, 64, ...new Array<number>(64).fill(130), 900, 2, 11]);
+      const r64 = callAny(
+        arch,
+        "gsub_ligature_apply",
+        [u32ArrayBytes([10, 11]), Uint8Array.from([2, 4]), lig64],
+        [{ buf: 0 }, { buf: 1 }, 2, 0, { buf: 2 }, lig64.length],
+        true,
+      );
+      assert.equal(Number(r64.result), 1, `${arch} must accept ligatureCount=64 (at cap)`);
+      assert.deepEqual(readU32Array(r64.buffersAfter[0]!, 1), [900], `${arch} ligatureCount=64 substitution`);
     }
   });
 
