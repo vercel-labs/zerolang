@@ -96,6 +96,54 @@
           "hex": "0600000000000000"
         }
       ]
+    },
+    {
+      "name": "begin_nonzero_even_from_even",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0400000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ]
+    },
+    {
+      "name": "begin_nonzero_even_when_odd_fails",
+      "mem_writes": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:256",
+            "i32:2"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 256,
+          "hex": "0500000000000000"
+        }
+      ]
     }
   ]
 }

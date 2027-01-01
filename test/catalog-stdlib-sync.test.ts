@@ -187,8 +187,11 @@ describe("catalog/sync stdlib area (Area 24: mutex, rwlock, once, semaphore, wai
     assert.equal(seqStep(0, 0), 0); // cannot end when even
     assert.equal(seqStep(0, 1), 1); // 0 -> 1 (writer active)
     assert.equal(seqStep(0, 1), 0); // cannot begin twice
+    assert.equal(seqStep(0, 2), 0); // nonzero even is still begin, must not end active writer
     assert.equal(seqStep(0, 0), 1); // 1 -> 2 (published)
     assert.equal(slU64[0], 2n);
+    assert.equal(seqStep(0, 2), 1); // nonzero even begins from even (2 -> 3)
+    assert.equal(slU64[0], 3n);
   });
 
   it("qualifies all 12 catalog/sync routines across x86_64 and arm64", () => {

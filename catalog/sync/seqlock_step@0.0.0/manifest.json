@@ -230,8 +230,8 @@
         "target": "wasm32-core",
         "isa_profile": "zerolang-wasm32-simd-v1",
         "verification_mode": "self_verified",
-        "code_sha256": "sha256:e87766de9b30acd04e54295999e9e9886d7987a38017f277e938083cf379c5cf",
-        "code_bytes": 110,
+        "code_sha256": "sha256:aad1a9dae1d24bc97be02da3e80de7ef3fdda3e7ffc5c0ed5ce30d8efe17b803",
+        "code_bytes": 113,
         "export": "seqlock_step",
         "abi": {
           "params": [
@@ -267,12 +267,12 @@
       "proof_notes": "Proved live in Z3 5.4.1 (AUFBV, straight-line, wasm32 linear memory): bit-exact memory-coupled state transition, bounds guard, and frame_outside safety matching wasm32/spec.json across all contract inputs.",
       "files": {
         "intent.md": "sha256:98d8ecfbf379a22a5a8179613a9bc9336933face06e45d0cf9cc0592340caccd",
-        "wasm32/code.hex": "sha256:f98fdbec1940a1993837957cda2a7aba9347ab7d2c6ad60a2fd46a852a3f8ba4",
-        "wasm32/spec.json": "sha256:c5f53349ba5af6d8d8bafd1e38cca38b82ec6409b1593fbf14ebbd535708fa59",
-        "wasm32/tests/public.json": "sha256:f1018460e63da17872ab720510e7528bf41bf01872eefd1dc38e67222acfd2e5"
+        "wasm32/code.hex": "sha256:d157b9dc5dd08ecc88b80f5f2c26b376ae078d614de2fafeb5e33ef596707f72",
+        "wasm32/spec.json": "sha256:fdf0f96e2e9f077b41def47c7595b985d544503425e71ba319a731ccfdf85288",
+        "wasm32/tests/public.json": "sha256:a8e73808d301357b27aba3dfdc9cb8585347f9a82486bffb8f61b4506588cc21"
       },
-      "bundle_digest": "sha256:90b89ceef66c46e437945165b70a7b520c7f0cf99d6a77959ab653a7d332f601",
-      "tests_digest": "sha256:ae87a17909a3f190b2a4ec342f7731b991f0b37b6d16adb4fa947efb3e142d58"
+      "bundle_digest": "sha256:47ac3cb103032ac340f8564225eb7047505fef8b8e826616655ede9a3fac7792",
+      "tests_digest": "sha256:776ba83e9af5fa77d0665209f7085887045f8fa448a26a320c29b5cd4073b3e1"
     }
   }
 }
