@@ -1202,6 +1202,35 @@
                 ]
               }
             ]
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "sub",
+                "a": {
+                  "op": "reg",
+                  "name": "local3",
+                  "sort": "u32"
+                },
+                "b": {
+                  "op": "reg",
+                  "name": "local2",
+                  "sort": "u32"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u32",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u32",
+              "v": 0
+            }
           }
         ]
       }
